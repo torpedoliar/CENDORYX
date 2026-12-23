@@ -15,6 +15,7 @@ import { fmtNum } from '../../lib/format'
 import { ORG_MANAGE_ROLES } from '../../lib/roles'
 import { useMediaQuery } from '../../lib/useMediaQuery'
 import { useSession } from '../../app/AuthSession'
+import { GroupsTabs } from '../../app/AppTabs'
 import { useTaxonomy } from '../../app/Taxonomy'
 import { useToast } from '../../app/toast'
 import { groups as sampleGroups, siteById as sampleSiteById } from '../../mock/data'
@@ -173,6 +174,7 @@ function LiveGroupsPage() {
           </Button>
         }
       />
+      <div className="mb-4"><GroupsTabs /></div>
 
       {!base && (
         <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">
@@ -186,7 +188,6 @@ function LiveGroupsPage() {
             <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
               <Layers className="size-4 text-ink-3" aria-hidden />
               <MechLabel>{t('groups.listTitle')}</MechLabel>
-              <Badge tone="ok">{t('shell.live')}</Badge>
               {groups != null && <Badge tone="neutral">{fmtNum(groups.length)}</Badge>}
             </div>
 
@@ -501,6 +502,7 @@ function SampleGroupsPage() {
   return (
     <div className="pb-10">
       <PageHeader title={t('groups.title')} subtitle={t('groups.subtitle')} />
+      <div className="mb-4"><GroupsTabs /></div>
       <div className="px-4 sm:px-6">
         <Card className="overflow-hidden">
           <div className="flex items-center gap-2 border-b border-line px-4 py-3 sm:px-5">

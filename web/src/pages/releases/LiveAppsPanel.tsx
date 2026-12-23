@@ -180,7 +180,6 @@ export function LiveAppsPanel() {
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <MechLabel>{t('releases.live.title')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
           <Button size="sm" className="ml-auto" onClick={() => void load()}>{t('live.reload')}</Button>
         </div>
         {failure && <p role="alert" className="px-5 py-2 text-[13px] text-danger">{failure}</p>}

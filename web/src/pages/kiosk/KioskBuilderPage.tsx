@@ -311,8 +311,7 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
         subtitle={t('kiosk.subtitle')}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="ok">{t('shell.live')}</Badge>
-            <select aria-label={t('kiosk.groupLabel')} value={active.group_id} onChange={(e) => selectGroup(e.target.value)}
+              <select aria-label={t('kiosk.groupLabel')} value={active.group_id} onChange={(e) => selectGroup(e.target.value)}
               className="h-9 min-w-[200px] rounded-ctl border border-line-strong bg-surface px-3 text-[13px] font-medium">
               {profiles.map((p) => (
                 <option key={p.group_id} value={p.group_id}>{p.group_name}</option>

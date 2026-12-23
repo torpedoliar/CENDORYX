@@ -612,7 +612,7 @@ async function readDownloadText(download) {
     console.log('ok: health page shows Provisioning readiness card');
 
     // Settings -> Network tab: rejects private key PEM, uploads/saves public CA PEM, and clears CA PEM.
-    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/settings`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/settings?tab=server`, { waitUntil: 'domcontentloaded' });
     const instanceCard = page.locator('div.mx-auto').filter({ hasText: /Applies to this whole Cendoryx server|Berlaku untuk seluruh server Cendoryx/ }).last();
     await instanceCard.getByRole('radio', { name: /Network|Jaringan/ }).click();
     await page.getByTestId('agent-apk-ca-card').waitFor({ timeout: 10000 });

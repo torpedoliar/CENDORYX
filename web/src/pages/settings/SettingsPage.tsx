@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { useSearch } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Bell, Building2, Check, Cloud, HardDrive, Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
@@ -13,6 +14,7 @@ import { InstanceSettingsCard } from './InstanceSettingsCard'
 import { CentralTasksPanel } from './CentralTasksPanel'
 import { SecurityCard } from './SecurityCard'
 import { useSession } from '../../app/AuthSession'
+import { SettingsTabs } from '../../app/AppTabs'
 
 type Role = 'owner' | 'admin' | 'operatorManager' | 'helpdesk' | 'viewer'
 type Deployment = 'cloud' | 'onPrem'
@@ -56,6 +58,8 @@ export function SettingsPage() {
   // In API mode the live LicenseCard above is the only license on the page; a second,
   // sample "Enterprise · N seats" block would contradict it.
   const { mode, admin } = useSession()
+  const search = useSearch({ from: '/settings' })
+  const tab = search.tab ?? 'license'
   const [config, setConfig] = useState<Config>(fresh)
   const [saved, setSaved] = useState<Config>(fresh)
   const [nextId, setNextId] = useState(6)
@@ -85,21 +89,40 @@ export function SettingsPage() {
     return (
       <div className="pb-10">
         <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
-        <LicenseReminderBanners />
-        <LicenseCard />
-        <InstanceSettingsCard />
-        <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6">
-          {admin?.instance_admin === true && <CentralTasksPanel base={resolveApiBase() ?? ''} />}
-        </div>
-        <LiveSettingsCard />
-        <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6"><SecurityCard /></div>
+        <div className="mb-4"><SettingsTabs settingsTab={tab} /></div>
+        {tab === 'license' && <>
+          <LicenseReminderBanners />
+          <LicenseCard />
+        </>}
+        {tab === 'server' && <>
+          <InstanceSettingsCard />
+          <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6">
+            {admin?.instance_admin === true && <CentralTasksPanel base={resolveApiBase() ?? ''} />}
+          </div>
+          <LiveSettingsCard />
+        </>}
       </div>
     )
   }
 
   return <div className="pb-10">
     <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
-    <LicenseCard />
+    <div className="mb-4"><SettingsTabs settingsTab={tab} /></div>
+    {tab === 'license' && <>
+      <LicenseCard />
+      <div className="mx-auto max-w-[1180px] px-4 sm:px-6">
+        <Card className="p-5 sm:p-6">
+          <SectionTitle icon={<Cloud className="size-5" />} title={t('settings.licenseTitle')} detail={t('settings.licenseHint')} />
+          <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_1.2fr]">
+            <div><MechLabel>{t('settings.deployment')}</MechLabel><div className="mt-2"><Segmented label={t('settings.deployment')} value={config.deployment} onChange={(value) => set('deployment', value)} options={[{ value: 'cloud', label: t('settings.cloud') }, { value: 'onPrem', label: t('settings.onPrem') }]} /></div><p className="mt-3 text-[13px] text-ink-3">{t(config.deployment === 'cloud' ? 'settings.cloudHint' : 'settings.onPremHint')}</p></div>
+            <div className="space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><MechLabel>{t('settings.edition')}</MechLabel><div className="mt-1 font-semibold">{tenant.edition} · {tenant.seats.toLocaleString()} {t('settings.seats')}</div></div><Badge tone="info">{t('settings.sampleLicense')}</Badge></div>
+              <FormRow label={t('settings.billingState')}><select className={inputCls} value={config.billing} onChange={(e) => set('billing', e.target.value as Config['billing'])}><option value="active">{t('settings.billing.active')}</option><option value="trial">{t('settings.billing.trial')}</option><option value="pastDue">{t('settings.billing.pastDue')}</option></select></FormRow><p className="text-[12px] text-ink-3">{t('settings.billingNote')}</p>
+            </div>
+          </div>
+        </Card>
+      </div>
+    </>}
+    {tab === 'server' && <>
     <InstanceSettingsCard />
     <LiveSettingsCard />
     <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6"><SecurityCard /></div>
@@ -179,6 +202,7 @@ export function SettingsPage() {
         <div className="flex gap-2"><Button type="button" onClick={reset} disabled={!dirty}>{t('settings.discard')}</Button><Button type="submit" variant="primary" disabled={!dirty}>{t('settings.save')}</Button></div>
       </div>
     </form>
+    </>}
   </div>
 }
 

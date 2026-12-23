@@ -66,7 +66,17 @@ const groupDetailRoute = createRoute({
 const releasesRoute = createRoute({ getParentRoute: () => root, path: '/releases', beforeLoad: () => { throw redirect({ to: '/apps' }) } })
 const webFilterRoute = createRoute({ getParentRoute: () => root, path: '/web-filter', component: WebFilterPage })
 const alertsRoute = createRoute({ getParentRoute: () => root, path: '/alerts', component: AlertsPage })
-const settingsRoute = createRoute({ getParentRoute: () => root, path: '/settings', component: SettingsPage })
+const SETTINGS_TABS = ['license', 'server'] as const
+export type SettingsTab = (typeof SETTINGS_TABS)[number]
+const settingsRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/settings',
+  component: SettingsPage,
+  validateSearch: (s: Record<string, unknown>): { tab?: SettingsTab } => {
+    const raw = typeof s.tab === 'string' ? s.tab.replace(/\?api=.*$/, '') : ''
+    return SETTINGS_TABS.includes(raw as SettingsTab) ? { tab: raw as SettingsTab } : {}
+  },
+})
 const healthRoute = createRoute({ getParentRoute: () => root, path: '/health', component: HealthPage })
 const organizationRoute = createRoute({ getParentRoute: () => root, path: '/organization', component: OrganizationPage })
 const partnerRoute = createRoute({ getParentRoute: () => root, path: '/partner', component: PartnerPage })

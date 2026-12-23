@@ -76,7 +76,6 @@ export function LiveWebFilterPanel() {
       <Card className="p-5">
         <div className="flex flex-wrap items-center gap-2">
           <MechLabel>{t('webFilter.live.title')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
           <span className="text-[12px] text-ink-3">{t('webFilter.live.hint')}</span>
           <Button size="sm" className="ml-auto" onClick={() => void load()} disabled={busy}>{t('live.reload')}</Button>
         </div>

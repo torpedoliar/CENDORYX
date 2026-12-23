@@ -14,6 +14,7 @@ import { sampleCsv, template, toOperator, validate, type ImportRow } from './csv
 import { ApiError, createOperator, deleteOperator, fetchOperators, fetchSites, resolveApiBase, updateOperator, type ApiOperator, type ApiSite } from '../../lib/api'
 import { PEOPLE_MANAGE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
+import { DevicesTabs } from '../../app/AppTabs'
 
 const DEPTS = ['Warehouse', 'Receiving', 'Production', 'Quality', 'Logistics', 'Maintenance']
 
@@ -27,6 +28,7 @@ export function OperatorsPage() {
     return (
       <div className="flex h-full flex-col pb-8">
         <PageHeader title={t('ops.title')} subtitle={t('ops.subtitle')} />
+        <div className="mb-3"><DevicesTabs /></div>
         {canManage
           ? <LiveOperatorsPanel />
           : <p className="px-6 text-[13px] text-ink-3">{t('errors.codes.forbidden')}</p>}
@@ -38,6 +40,7 @@ export function OperatorsPage() {
     <div className="flex h-full flex-col">
       <PageHeader title={t('ops.title')} subtitle={t('ops.subtitle')}
         actions={<Segmented size="md" label="Tab" value={tab} onChange={setTab} options={[{ value: 'operators', label: t('ops.tabs.operators') }, { value: 'shifts', label: t('ops.tabs.shifts') }]} />} />
+      <div className="mb-3"><DevicesTabs /></div>
       <LiveOperatorsPanel />
       {tab === 'operators' ? <OperatorsTab /> : <ShiftsTab />}
     </div>
@@ -141,7 +144,6 @@ function LiveOperatorsPanel() {
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <MechLabel>{t('ops.live.title')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
           <Button size="sm" className="ml-auto" onClick={() => void load()}>{t('live.reload')}</Button>
         </div>
         {failure && <p role="alert" className="px-5 py-3 text-[13px] text-danger">{t('ops.live.error')}</p>}

@@ -329,8 +329,8 @@ function startStaticServer(dir) {
     for (const hiddenLabel of ['Agent simulator', 'Design system', 'Partner console', 'APK releases', 'Seats']) {
       assert.equal(sidebarText.includes(hiddenLabel), false, `Sidebar must hide "${hiddenLabel}" in API mode`);
     }
-    assert.equal(await page.locator('aside').getByRole('link', { name: 'Groups', exact: true }).count(), 1, 'Sidebar must show /groups');
-    assert.equal(await page.locator('aside').getByRole('link', { name: 'Apps', exact: true }).count(), 1, 'Sidebar must show /apps');
+    assert.equal(await page.locator('aside').getByRole('link', { name: 'Groups & Apps', exact: true }).count(), 1, 'Sidebar must show /groups');
+    assert.equal(await page.locator('aside').getByRole('link').count(), 5, 'Sidebar must show 5 main links in API mode');
     assert.equal(await page.locator('aside a[href*="/releases"]').count(), 0, 'Sidebar must NOT show /releases');
     assert.equal(await page.locator('header').innerText().then((t) => t.includes('Shift')), false, 'Topbar must hide sample Shift');
 
@@ -346,7 +346,7 @@ function startStaticServer(dir) {
     await page.getByRole('combobox').fill('releases');
     assert.equal(await page.locator('#cmdk-list').getByText('APK releases').count(), 0, 'Cmd+K must hide APK releases');
     await page.getByRole('combobox').fill('groups');
-    assert.equal(await page.locator('#cmdk-list').getByText('Groups').count(), 1, 'Cmd+K must include Groups');
+    assert.equal(await page.locator('#cmdk-list').getByText('Groups & Apps').count(), 1, 'Cmd+K must include Groups & Apps');
     await page.keyboard.press('Escape');
 
     // Checklist auto-hides once all 4 steps complete & device is online.
@@ -365,12 +365,12 @@ function startStaticServer(dir) {
 
     // 2. Clean pages in API mode (no Sample/Live toggles, no mock banners/buttons/forms).
     await go('#/web-filter');
-    await page.getByText('Live policy rules').waitFor({ timeout: 10000 });
+    await page.getByText('Active web filter rules').waitFor({ timeout: 10000 });
     assert.equal(await page.getByText('Nothing is enforced on a device until').count(), 0, 'WebFilter mockBanner must not render');
     assert.equal(await page.getByRole('button', { name: 'Add rule' }).count(), 0, 'WebFilter mock Add button must not render');
 
     await go('#/devices');
-    await page.getByText('Live read API').waitFor({ timeout: 10000 });
+    await page.getByText('Server connection').waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('radiogroup', { name: 'Data source' }).count(), 0, 'DevicesPage must hide Sample/Live toggle');
 
     await go(`#/devices/${devId}`);
@@ -403,7 +403,7 @@ function startStaticServer(dir) {
     assert.equal(await page.getByText('Who held it?').count(), 0, 'CustodyPage must not render mock WhoHeld');
 
     await go('#/operators');
-    await page.getByText('Operators (live)', { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByText('Operators', { exact: true }).first().waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('radiogroup', { name: 'Tab' }).count(), 0, 'OperatorsPage must not render sample Operators/Shifts tabs');
 
     await go('#/reports');
@@ -411,7 +411,7 @@ function startStaticServer(dir) {
     assert.equal(await page.getByText('Sample charts only').count(), 0, 'ReportsPage must not render mock banner');
     assert.equal(await page.getByRole('button', { name: /Schedule/ }).count(), 0, 'ReportsPage must not render mock Schedule button');
 
-    await go('#/settings');
+    await go('#/settings?tab=server');
     await page.getByText('Installation settings', { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByText('LOCAL MOCKUP ONLY').count(), 0, 'SettingsPage must not render local-only sample form');
     assert.equal(await page.locator('body').innerText().then((t) => t.includes('PT Sinar Logam')), false);
@@ -436,7 +436,7 @@ function startStaticServer(dir) {
     // 4. Unified /apps and /releases -> /apps redirect.
     await go('#/releases');
     await page.waitForFunction(() => window.location.hash === '#/apps', null, { timeout: 10000 });
-    await page.getByText('App catalog (live)').waitFor({ timeout: 10000 });
+    await page.getByText('App catalog').first().waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('link', { name: /Upload APK/ }).count(), 0, 'AppsPage must not link back to /releases');
     console.log('ok: /releases redirects cleanly to unified #/apps');
 

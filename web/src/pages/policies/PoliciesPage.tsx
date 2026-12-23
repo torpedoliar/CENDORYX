@@ -481,7 +481,6 @@ function LivePoliciesPanel() {
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <MechLabel>{t("pol.live.title")}</MechLabel>
-          <Badge tone="ok">{t("shell.live")}</Badge>
           {list && list.length > 0 &&
             <select value={selected} onChange={(e) => { setSelected(e.target.value); void loadDetail(e.target.value) }} aria-label={t("pol.live.policy")}
               className="ml-2 h-8 rounded-ctl border border-line-strong bg-surface px-2 text-[13px] outline-none focus:border-ink">

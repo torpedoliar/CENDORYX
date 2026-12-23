@@ -13,6 +13,8 @@ import {
 } from '../../lib/api'
 import { ADMINS_MANAGE_ROLES, ORG_MANAGE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
+import { SettingsTabs } from '../../app/AppTabs'
+import { SecurityCard } from '../settings/SecurityCard'
 import { useTaxonomy } from '../../app/Taxonomy'
 import { useToast } from '../../app/toast'
 import { formatEmailError, formatUserError } from '../../lib/errors'
@@ -40,10 +42,12 @@ export function OrganizationPage() {
   return (
     <div className="pb-8">
       <PageHeader title={t('org.title')} subtitle={t('org.subtitle')} />
+      <div className="mb-4"><SettingsTabs /></div>
       {!live && <p className="px-6 text-[13px] text-ink-3">{t('org.liveOnly')}</p>}
       {live && !canOrg && !canAdmins && <p className="px-6 text-[13px] text-ink-3">{t('org.noAccess')}</p>}
       {canOrg && base && <SitesAndGroups base={base} />}
       {canAdmins && base && <Admins base={base} selfId={admin!.id} />}
+      {live && <div className="px-6 pt-4"><SecurityCard /></div>}
     </div>
   )
 }
@@ -91,7 +95,7 @@ function SitesAndGroups({ base }: { base: string }) {
   return (
     <div className="grid gap-4 px-6 lg:grid-cols-2">
       <Card className="overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-line px-5 py-3"><MechLabel>{t('org.sites')}</MechLabel><Badge tone="ok">{t('shell.live')}</Badge></div>
+        <div className="flex items-center gap-2 border-b border-line px-5 py-3"><MechLabel>{t('org.sites')}</MechLabel></div>
         <ul className="max-h-[420px] divide-y divide-line overflow-auto">
           {sites.map((s) => {
             const hasFence = s.latitude != null && s.longitude != null && s.radius_m != null
@@ -173,7 +177,7 @@ function SitesAndGroups({ base }: { base: string }) {
         </form>
       </Card>
       <Card className="overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-line px-5 py-3"><MechLabel>{t('org.groups')}</MechLabel><Badge tone="ok">{t('shell.live')}</Badge></div>
+        <div className="flex items-center gap-2 border-b border-line px-5 py-3"><MechLabel>{t('org.groups')}</MechLabel></div>
         <ul className="max-h-[420px] divide-y divide-line overflow-auto">
           {groups.map((g) => (
             <li key={g.id} className="flex flex-wrap items-center gap-2 px-5 py-2 text-[13px]">
@@ -249,7 +253,7 @@ function Admins({ base, selfId }: { base: string; selfId: string }) {
   return (
     <div className="px-6 pt-4">
       <Card className="overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-line px-5 py-3"><MechLabel>{t('org.admins')}</MechLabel><Badge tone="ok">{t('shell.live')}</Badge></div>
+        <div className="flex items-center gap-2 border-b border-line px-5 py-3"><MechLabel>{t('org.admins')}</MechLabel></div>
         {linkBox}
         <ul className="max-h-[420px] divide-y divide-line overflow-auto">
           {(list ?? []).map((a) => (

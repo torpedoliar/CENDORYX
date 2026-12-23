@@ -86,7 +86,6 @@ export function LiveLocationPanel({ base, deviceId, credentials }: {
       <Card className="p-5">
         <div className="flex flex-wrap items-center gap-2">
           <MechLabel>{t('device.locationTitle')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
           {fixes && fixes.length > 0 && <span className="text-[12px] text-ink-3">{t('device.locationCount', { n: fixes.length })}</span>}
           <Button size="sm" className="ml-auto" onClick={() => void load()} disabled={busy}>{t('live.reload')}</Button>
         </div>

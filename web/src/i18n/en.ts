@@ -22,7 +22,7 @@ export const en = {
   },
   "settings": {
     "live": {
-      "title": "Server settings (live)",
+      "title": "Server settings",
       "hint": "Saved to this tenant on the server: how long silence counts as offline, and where alerts are delivered. The SMTP server and Telegram bot are set in the installation settings by an instance admin.",
       "threshold": "Offline threshold (minutes)",
       "thresholdHint": "Empty uses the deployment default of {{n}} minutes. Range 5–1440.",
@@ -35,7 +35,7 @@ export const en = {
       "saved": "Settings saved.",
       "saveButton": "Save to server",
       "saveError": "The settings could not be saved.",
-      "loadError": "Cannot load the settings from the API.",
+      "loadError": "Cannot load the settings from the server.",
       "loading": "Loading settings…",
       "ownerNote": "Only the owner can change these.",
       "readOnly": "Read-only for your role.",
@@ -46,7 +46,7 @@ export const en = {
     "localOnly": "Sample sections below",
     "localDetail": "Everything below this banner is a sample: edits stay in the page until you leave or refresh, and no service or device is contacted. The live server card above is the exception — it saves to this tenant.",
     "license": {
-      "title": "License (live)",
+      "title": "License",
       "ui": {
         "title": "License",
         "server": "Server",
@@ -60,7 +60,7 @@ export const en = {
           "invalid": { "title": "License invalid", "desc": "The installed license failed verification. Management is read-only until a valid license is installed." },
           "none": { "title": "Connect to the License Server", "desc": "Connect this installation to get a license automatically. Have a registration code from your License Server operator ready." },
           "noneReadOnly": { "title": "No license installed", "desc": "Ask an instance administrator to connect this installation to a License Server." },
-          "error": { "title": "License status unavailable", "desc": "The license state could not be read from the API." }
+          "error": { "title": "License status unavailable", "desc": "The license state could not be read from the server." }
         },
         "seatUsage": "Seat usage",
         "seatUnit": "seats",
@@ -214,7 +214,7 @@ export const en = {
       "expires": "Expires",
       "maintenance": "Maintenance until",
       "none": "—",
-      "unavailable": "License state could not be read from the API.",
+      "unavailable": "License state could not be read from the server.",
       "server": "License server URL",
       "lastCheckIn": "Last verified check-in",
       "warning": "License server unreachable. The license expires within 30 days or has already expired. Reconnect or import a renewal file.",
@@ -325,7 +325,7 @@ export const en = {
   },
   "releases": {
     "live": {
-      "title": "App catalog (live)",
+      "title": "App catalog",
       "package": "Package",
       "version": "Version",
       "channel": "Channel",
@@ -354,7 +354,7 @@ export const en = {
       "groupResult": "Queued for {{queued}} of {{total}} devices ({{failed}} failed).",
       "dispatchFailed": "The command could not be queued for this device.",
       "readOnly": "Your role can read the catalog but not upload.",
-      "error": "Cannot load the app catalog from the API.",
+      "error": "Cannot load the app catalog from the server.",
       "download": "Download APK",
       "adoption": "Reported",
       "adoptionAgent": "{{n}} / {{total}} agents",
@@ -482,7 +482,7 @@ export const en = {
     "acked": "Alert acknowledged",
     "ackError": "Could not acknowledge the alert.",
     "alreadyResolved": "This alert is already resolved.",
-    "liveError": "Cannot load alerts from the API.",
+    "liveError": "Cannot load alerts from the server.",
     "liveEmpty": "No alerts on the server for this filter.",
     "openCount": "{{n}} open alerts",
     "snooze": "Snooze…",
@@ -537,7 +537,7 @@ export const en = {
   },
   "reports": {
     "usage": {
-      "title": "Custody usage (live)",
+      "title": "Custody usage",
       "hint": "Real shift sessions from the server, aggregated per calendar day in {{zone}} (the sites' time zone; UTC when sites use different zones). Open sessions count up to now. Dates are inclusive.",
       "from": "From",
       "to": "To",
@@ -546,13 +546,13 @@ export const en = {
       "total": "Total held",
       "avg": "Average",
       "empty": "No shift sessions in this range.",
-      "error": "Cannot load the usage report from the API.",
+      "error": "Cannot load the usage report from the server.",
       "exportCsv": "Export CSV",
       "exported": "Usage CSV exported ({{n}} sessions)"
     },
     "fleet": {
-      "title": "Live fleet snapshot",
-      "hint": "Computed from the devices API: connection state, attention flags and battery. Nothing here is sampled.",
+      "title": "Fleet snapshot",
+      "hint": "Computed from device data: connection state, attention flags and battery. Nothing here is sampled.",
       "total": "devices",
       "online": "Online",
       "offline": "Offline",
@@ -566,7 +566,7 @@ export const en = {
       "unknown": "{{n}} devices report no battery level.",
       "loading": "Loading devices…",
       "empty": "No devices are enrolled yet.",
-      "error": "Cannot load devices from the API."
+      "error": "Cannot load devices from the server."
     },
     "pilot": {
       "title": "Pilot report & phase gate",
@@ -574,7 +574,7 @@ export const en = {
       "exportCsv": "Export pilot CSV",
       "exported": "Pilot metrics exported",
       "loading": "Loading pilot metrics…",
-      "error": "Cannot load pilot metrics from the API.",
+      "error": "Cannot load pilot metrics from the server.",
       "pass": "Pass",
       "warn": "Attention",
       "pending": "Pending data",
@@ -722,30 +722,53 @@ export const en = {
     "tagline": "Control with Confidence"
   },
   "nav": {
+    "menu": "Menu",
+    "legacy": "Legacy",
+    "internal": "Internal",
     "monitor": "Monitor",
     "manage": "Manage",
     "people": "People",
     "system": "System",
-    "overview": "Overview",
+    "overview": "Home",
+    "allAlerts": "All alerts",
     "devices": "Devices",
-    "groups": "Groups",
+    "groups": "Groups & Apps",
+    "appCatalog": "App catalog",
     "enrollment": "Enrollment",
     "policies": "Policies",
     "apps": "Apps",
     "webFilter": "Web filter",
     "kiosk": "Kiosk builder",
     "operators": "Operators & shifts",
-    "custody": "Custody",
+    "custody": "Handover",
     "alerts": "Alerts",
     "reports": "Reports",
-    "audit": "Audit log",
+    "audit": "Activity history",
     "organization": "Organization",
     "settings": "Settings",
+    "license": "License",
+    "server": "Server",
     "health": "System health",
     "agent": "Agent simulator",
     "releases": "APK releases",
     "partner": "Partner console",
     "design": "Design system"
+  },
+  "tabs": {
+    "overview": "Summary",
+    "allAlerts": "All alerts",
+    "devices": "Devices",
+    "custody": "Handover",
+    "operators": "Operators & shifts",
+    "groups": "Groups",
+    "appCatalog": "App catalog",
+    "webFilter": "Web filter",
+    "reports": "Reports",
+    "audit": "Activity history",
+    "organization": "Organization",
+    "license": "License",
+    "server": "Server",
+    "health": "System health"
   },
   "shell": {
     "sample": "Sample",
@@ -924,7 +947,7 @@ export const en = {
     "identityLevel.software": "Software only",
     "battery": "Battery",
     "liveLoading": "Loading verified device facts…",
-    "liveDetailError": "Could not load this device from the API.",
+    "liveDetailError": "Could not load this device from the server.",
     "policySeen": "Policy seen",
     "policyApplied": "Policy applied",
     "policyApplyState": { "pending": "Applying", "applied": "All rules applied", "partial": "Partially applied" },
@@ -955,7 +978,7 @@ export const en = {
       "generic": "Rule could not be applied on the device."
     },
     "kioskRuleWaiting": "Waiting for prerequisite app install",
-    "locationTitle": "Location history (live)",
+    "locationTitle": "Location history",
     "locationHint": "Fixes the device uploaded while the location rule is on — newest first. Collection is opt-in per policy.",
     "locationCount": "{{n}} fixes recorded",
     "locationLoading": "Reading recorded fixes…",
@@ -1161,7 +1184,7 @@ export const en = {
   },
   "overview": {
     "live": {
-      "title": "Overview (live)",
+      "title": "Overview",
       "hint": "Real counts from the server for this tenant.",
       "devices": "Devices",
       "online": "Online",
@@ -1169,7 +1192,7 @@ export const en = {
       "alertsOpen": "Open alerts",
       "activeShifts": "Active shifts",
       "appReleases": "APKs",
-      "error": "Cannot load the overview from the API."
+      "error": "Cannot load the overview from the server."
     },
     "liveBody": {
       "getStarted": "Get started",
@@ -1235,7 +1258,7 @@ export const en = {
       "noSites": "No sites registered yet — add one in Organization, then enroll a device.",
       "siteEmpty": "No devices yet",
       "noCoords": "{{n}} site(s) have no coordinates yet — set them to pin them on the map.",
-      "attention": "Needs attention (live)",
+      "attention": "Needs attention",
       "noAlerts": "No open alerts.",
       "raised": "raised",
       "viewAlerts": "View all alerts"
@@ -1409,14 +1432,14 @@ export const en = {
     "discard": "Discard",
     "publish": "Publish to {{n}} devices",
     "publishedToast": "Kiosk v{{v}} published to {{n}} devices",
-    "liveTitle": "Publish to a live policy",
+    "liveTitle": "Publish to active rules",
     "liveHint": "Writes this kiosk allowlist into the selected policy as a draft, then publishes it. The preview stays a local design surface.",
     "livePick": "Policy",
     "liveNone": "No policies available",
     "livePublish": "Publish to policy",
     "liveNoApps": "Pick at least one app before publishing.",
     "livePublished": "Published policy v{{v}}.",
-    "liveVersion": "Live policy version: v{{v}}",
+    "liveVersion": "Active rule version: v{{v}}",
     "liveError": "The policy could not be published.",
     "apps": "Apps",
     "appsHint": "Drag to reorder. Tiles appear in this order on the device.",
@@ -1767,7 +1790,7 @@ export const en = {
       "empty": "No compatible schemas reported by this device.", "stale": "Select the current application schema to edit this rule."
     },
     "live": {
-      "title": "Policies (live)",
+      "title": "Policies",
       "policy": "Policy",
       "revision": "revision {{n}}",
       "publishedBadge": "published v{{v}}",
@@ -1781,7 +1804,7 @@ export const en = {
       "conflict": "The policy changed since you loaded it. Reload and retry.",
       "empty": "No policies exist for this tenant yet.",
       "writeRequired": "You need policy write permission to use this editor.",
-      "error": "Cannot load policies from the API.",
+      "error": "Cannot load policies from the server.",
       "rawPreserved": "The rules carry keys this editor does not know ({{keys}}); they are kept untouched on save.",
       "kioskDeviceStatusTitle": "Device kiosk status",
       "rule": {
@@ -1947,7 +1970,7 @@ export const en = {
   },
   "ops": {
     "live": {
-      "title": "Operators (live)",
+      "title": "Operators",
       "list": "Registered operators",
       "add": "Add operator",
       "employeeId": "Employee ID",
@@ -1965,7 +1988,7 @@ export const en = {
       "deleted": "{{name}} deleted",
       "deleteInUse": "This operator has custody history and cannot be deleted. Deactivate them instead.",
       "invalid": "Employee ID, name and site are required (Employee ID 1-64 characters).",
-      "error": "Could not reach the operator API.",
+      "error": "Could not reach the operator server.",
       "created": "Operator registered"
     },
     "title": "Operators & shifts",
@@ -2078,13 +2101,13 @@ export const en = {
     "hide": "Hide password",
     "secure": "Two-step verification",
     "checking": "Checking your session",
-    "checkingHint": "Contacting the API…",
+    "checkingHint": "Contacting the server…",
     "signingIn": "Verifying…",
     "badCredentials": "Email, password, or code is wrong.",
     "throttled": "Too many attempts. Try again in {{seconds}} s.",
     "failed": "Sign-in failed. Try again.",
-    "unreachable": "Cannot reach the API from this page (network or CORS).",
-    "liveNotice": "This form posts to the API. The session is an HttpOnly cookie and failed attempts are rate-limited.",
+    "unreachable": "Cannot reach the server from this page. Check your network connection.",
+    "liveNotice": "This form sends to the server. Your session is stored securely and failed attempts are rate-limited.",
     "logoutLive": "Sign out",
     "tenantFromSession": "Tenant from session",
     "sessionExpired": "Your session has ended. Sign in again to continue.",
@@ -2095,7 +2118,7 @@ export const en = {
     "subtitle": "Domains and categories blocked by the agent’s local DNS filter",
     "mockBanner": "The KPIs, categories, hit counts and bypass toggles below are sample data. Enforcement itself is real: the web_filter rule of a published policy drives the agent's DNS VPN — it is mirrored in the live panel above. Author rules in Policies.",
     "live": {
-      "title": "Live policy rules",
+      "title": "Active web filter rules",
       "hint": "web_filter rules from published policies — what the agent's DNS VPN enforces",
       "error": "Could not read policies.",
       "loading": "Reading published policies…",
@@ -2179,7 +2202,7 @@ export const en = {
     "subtitle": "Append-only trail of administrative actions, agent events and system jobs",
     "export": "Export CSV",
     "liveAppendOnly": "Append-only",
-    "liveError": "Cannot load the audit trail from the API.",
+    "liveError": "Cannot load the activity history from the server.",
     "liveEmpty": "No audit events recorded yet.",
     "loadMore": "Load more",
     "mockBanner": "SAMPLE DATA —",
@@ -2326,7 +2349,7 @@ export const en = {
     "empty": "No commands have been sent to this device yet.",
     "unknownDevice": "Live device",
     "noDeviceEndpoint": "The backend has no single-device read endpoint yet, so model, serial, policy and battery are not shown here. The command history and the form below are real API calls.",
-    "loadError": "Cannot load the command history from the API.",
+    "loadError": "Cannot load the command history from the server.",
     "col": {
       "type": "Command",
       "status": "Status",
@@ -2388,7 +2411,7 @@ export const en = {
     "note": "Issued by the real server. The raw token is stored only as a hash and appears exactly once, in the response that creates it.",
     "empty": "No enrollment tokens have been issued yet.",
     "moreTokens": "More tokens exist on the server; this page shows the newest 50.",
-    "loadError": "Cannot load enrollment tokens from the API.",
+    "loadError": "Cannot load enrollment codes from the server.",
     "col": {
       "token": "Token",
       "group": "Target group",
@@ -2408,7 +2431,7 @@ export const en = {
     "group": "Target group",
     "loadingGroups": "Loading groups…",
     "noGroups": "This tenant has no groups to enroll into.",
-    "groupsError": "Cannot load groups from the API, so a token cannot be issued here.",
+    "groupsError": "Cannot load groups from the server, so a code cannot be issued here.",
     "ttl": "Valid for",
     "ttl1h": "1 hour",
     "ttl24h": "24 hours",
@@ -3126,7 +3149,7 @@ export const en = {
     "title": "System health",
     "subtitle": "Database, disk capacity, certificate expiry, notification queue, device status and backups",
     "refresh": "Refresh",
-    "liveOnly": "Open the dashboard against a running API (?api=...) to inspect system health.",
+    "liveOnly": "Connect the dashboard to a server to inspect system health.",
     "noAccess": "Only an instance admin can view server health.",
     "loadError": "Cannot load system health.",
     "loading": "Checking system health…",
@@ -3163,9 +3186,9 @@ export const en = {
   "live": {
     "toggle": "Data source",
     "sample": "Sample data",
-    "live": "Live API",
+    "live": "Live data",
     "unavailable": "Start the demo read API, then open this page with ?api=http://127.0.0.1:18777",
-    "title": "Live read API",
+    "title": "Server connection",
     "hint": "Served by the Go backend from PostgreSQL with row-level security. This device list is read-only.",
     "hintDemo": "Served by the Go backend. Unauthenticated demo mode: one tenant fixed by server configuration; read-only.",
     "hintAuth": "Served by the Go backend. Authenticated mode: the tenant comes from your session, not from the request. This device list is read-only.",
@@ -3192,7 +3215,7 @@ export const en = {
     "unknown": "unknown",
     "failed": "Request failed:",
     "timeout": "Request timed out",
-    "unreachable": "This page cannot reach the API (network or CORS). Check the address, and that the API accepts this origin.",
+    "unreachable": "This page cannot reach the server. Check the address and your connection.",
     "empty": "No devices for this tenant yet — run the seed command.",
     "missingFields": "Battery, policy version and compliance are not in the backend yet, so they are not shown here.",
     "certsTls": "Server TLS expires",
@@ -3200,7 +3223,7 @@ export const en = {
     "certsLive": "{{count}} live device credentials",
     "certsExpiring": "{{count}} expiring in 30 days",
     "certsExpired": "{{count}} already expired",
-    "subtitle": "Live API · tenant decided by the server"
+    "subtitle": "Connected · organization set by the server"
   },
   "confirm": {
     "title": "Confirm action",

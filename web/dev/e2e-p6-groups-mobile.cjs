@@ -370,9 +370,8 @@ async function main() {
     // 1. Groups list -> click row -> Group Detail Hub + Sidebar nav tidy verification
     await page.goto(urlFor('/groups'), { waitUntil: 'networkidle' })
     const navText = await page.locator('aside').innerText()
-    assert.ok(navText.includes('Grup'), 'Sidebar must include Grup')
-    assert.ok(navText.includes('Pendaftaran'), 'Sidebar must include Pendaftaran')
-    assert.ok(navText.includes('Aplikasi'), 'Sidebar must include Aplikasi')
+    assert.ok(navText.includes('Grup & Aplikasi'), 'Sidebar must include Grup & Aplikasi')
+    assert.ok(navText.includes('Perangkat'), 'Sidebar must include Perangkat')
     assert.equal(await page.locator('aside a[href="#/policies"]').count(), 0, 'Legacy /policies hidden from api nav')
     assert.equal(await page.locator('aside a[href="#/kiosk"]').count(), 0, 'Legacy /kiosk hidden from api nav')
     assert.equal(await page.locator('aside a[href="#/web-filter"]').count(), 0, 'Legacy /web-filter hidden from api nav')

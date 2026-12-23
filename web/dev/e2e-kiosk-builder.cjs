@@ -567,7 +567,7 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
 
     state.role = 'helpdesk';
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByText('App catalog (live)').waitFor({ timeout: 10000 });
+    await page.getByText('App catalog').first().waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('button', { name: 'Approve for Kiosk' }).count(), 0, 'helpdesk must NOT see Approve for Kiosk');
     assert.equal(await page.getByRole('button', { name: 'Revoke' }).count(), 0, 'helpdesk must NOT see Revoke');
     state.role = 'owner';

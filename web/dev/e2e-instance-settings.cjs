@@ -71,7 +71,7 @@ const sink = net.createServer((sock) => {
   }, { base: api, method, path, body });
   const card = () => page.locator('div.mx-auto').filter({ hasText: 'Applies to this whole Cendoryx server' }).last();
   const openSettings = async () => {
-    await page.goto(`${dashboard}/?api=${api}#/settings`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${dashboard}/?api=${api}#/settings?tab=server`, { waitUntil: 'domcontentloaded' });
     await page.getByLabel('SMTP server (host:port)').waitFor({ timeout: 20000 });
   };
   const save = async () => {
@@ -81,7 +81,7 @@ const sink = net.createServer((sock) => {
   let original = null;
 
   try {
-    await page.goto(`${dashboard}/?api=${api}#/settings`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${dashboard}/?api=${api}#/settings?tab=server`, { waitUntil: 'domcontentloaded' });
     await page.getByText('Sign in to Cendoryx', { exact: false }).first().waitFor({ timeout: 20000 });
     await page.locator('input[autocomplete="username"]').fill(email);
     await page.locator('input[autocomplete="current-password"]').fill(password);

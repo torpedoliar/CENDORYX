@@ -60,7 +60,7 @@ const lic = (state, extra = {}) => ({ configured: true, managed: true, state, de
 const full = { edition: 'professional', term: 'annual', seats: 75, expires_at: iso(45), server_url: SERVER, last_check_in: ago(3), last_check_in_at: ago(3), last_result: 'ok' };
 
 const cases = [
-  { name: 'aktif', lang: 'id', body: lic('valid', full), title: 'Lisensi aktif', pill: 'Aktif', text: ['62', '/ 75 seat', 'Professional', '13 seat tersisa · 83% terpakai'], noText: ['Yang perlu dilakukan'] },
+  { name: 'aktif', lang: 'id', body: lic('valid', full), title: 'Lisensi aktif', pill: 'Aktif', text: ['62', '/ 75 perangkat', 'Professional', '13 jatah perangkat tersisa · 83% terpakai'], noText: ['Yang perlu dilakukan'] },
   { name: 'grace', lang: 'id', body: lic('grace', { ...full, expires_at: iso(-3), last_result: 'unreachable' }), title: 'Lisensi aktif (masa tenggang)', pill: 'Masa tenggang' },
   { name: 'menunggu', lang: 'id', body: lic('unlicensed', { devices_used: 0, server_url: SERVER, last_check_in_at: ago(1), last_result: 'pending_license', check_in_interval_seconds: 900 }), title: 'Menunggu lisensi', pill: 'Menunggu lisensi', text: ['Yang perlu dilakukan', 'Belum ada kuota', 'Terhubung — belum ada lisensi diterbitkan', 'inst-c70d…92f0', 'tiap 15 menit'] },
   { name: 'dicabut', lang: 'id', body: lic('revoked', { ...full, last_result: 'revoked', revoked_at: '2026-12-15T00:00:00Z', revoked_reason: 'Salah edisi, lisensi pengganti sedang disiapkan.', check_in_interval_seconds: 900 }), title: 'Lisensi dicabut', pill: 'Dicabut', text: ['hanya-baca', 'Yang perlu dilakukan', 'Lisensi dicabut oleh License Server', 'Alasan dari operator', 'Salah edisi, lisensi pengganti sedang disiapkan.', 'tiap 15 menit', 'Hubungkan ulang / Ganti server…', 'Aktifkan dengan kode'] },
@@ -306,7 +306,7 @@ async function mount(browser, dashboard, lang, state) {
       await dlg.getByLabel('Kode registrasi sekali pakai').fill('CDX-REG-KEY0-0002');
       await dlg.getByRole('button', { name: 'Lanjut' }).click();
       await dlg.getByRole('button', { name: 'Hubungkan', exact: true }).click();
-      await dlg.getByText('Instalasi ini sudah terdaftar di License Server dengan kunci identitas berbeda.').waitFor();
+      await dlg.getByText('Instalasi ini sudah terdaftar di Server Lisensi dengan kunci identitas berbeda.').waitFor();
       assert.deepEqual(pageErrors, []);
       console.log('ok: revoked card reconnect flow shows clear Indonesian error guidance');
       await context.close();

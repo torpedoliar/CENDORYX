@@ -12,6 +12,7 @@ import { fetchCustodySessions, resolveApiBase, type ApiCustodySession } from '..
 import { formatUserError } from '../../lib/errors'
 import { CUSTODY_READ_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
+import { DevicesTabs } from '../../app/AppTabs'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { DAY, HOUR, dayStart, durationLabel, examples, opName, sessionsIn, whoHeld, type Answer, type Row } from './custodyData'
@@ -46,6 +47,7 @@ export function CustodyPage() {
     return (
       <div className="pb-8">
         <PageHeader title={t('custody.title')} subtitle={t('custody.subtitle')} />
+        <div className="mb-4"><DevicesTabs /></div>
         <div className="space-y-4 px-6">
           {canReadCustody
             ? <LiveCustodyPanel />
@@ -58,6 +60,7 @@ export function CustodyPage() {
   return (
     <div className="pb-8">
       <PageHeader title={t('custody.title')} subtitle={t('custody.subtitle')} />
+      <div className="mb-4"><DevicesTabs /></div>
       <div className="space-y-4 px-6">
         <LiveCustodyPanel />
         <p className="flex items-center gap-2 text-[12px] text-ink-3"><Info className="size-3.5" />{t('custody.sampleNote')}</p>
@@ -480,7 +483,6 @@ function LiveCustodyPanel() {
       <div className="p-5">
         <div className="flex flex-wrap items-center gap-2">
           <MechLabel>{t('custody.liveTitle')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
           {mode === 'api' && <Badge tone="neutral">{t('live.authenticated')}</Badge>}
           <Button size="sm" className="ml-auto" onClick={() => void run('', false)}>{t('live.reload')}</Button>
         </div>

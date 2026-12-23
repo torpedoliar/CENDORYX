@@ -100,7 +100,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     if (!r) return
     if (r.kind === 'device' || r.kind === 'live') navigate({ to: '/devices/$deviceId', params: { deviceId: r.d.id } })
     else if (r.kind === 'operator') { if (r.holding) navigate({ to: '/devices/$deviceId', params: { deviceId: r.holding.id } }); else return }
-    else navigate({ to: r.p.to })
+    else navigate({ to: r.p.to, search: r.p.search })
     onClose()
   }
 

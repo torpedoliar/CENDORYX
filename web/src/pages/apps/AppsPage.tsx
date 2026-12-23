@@ -6,6 +6,7 @@ import { PageHeader } from '../../components/ui2'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { apps } from '../../mock/data'
 import { useSession } from '../../app/AuthSession'
+import { GroupsTabs } from '../../app/AppTabs'
 import { resolveApiBase } from '../../lib/api'
 import { LiveAppsPanel } from '../releases/LiveAppsPanel'
 
@@ -25,6 +26,7 @@ export function AppsPage() {
     return (
       <div className="pb-10">
         <PageHeader title={t('appCatalog.title')} subtitle={t('appCatalog.subtitle')} />
+        <div className="mb-4"><GroupsTabs /></div>
         {base
           ? <LiveAppsPanel />
           : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
@@ -35,6 +37,7 @@ export function AppsPage() {
   return (
     <div className="pb-10">
       <PageHeader title={t('appCatalog.title')} subtitle={t('appCatalog.subtitle')} />
+      <div className="mb-4"><GroupsTabs /></div>
       <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink" role="note">
         {t('releases.localOnly')}
       </div>

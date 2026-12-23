@@ -108,8 +108,8 @@ const check = (label, actual, expectedValue) => {
     check('fleet chart is not the sample banner', await page.getByText('Live fleet snapshot', { exact: true }).count(), 1);
 
     // T13.a: the settings card reads and writes the server row.
-    await page.goto(`${dashboard}/?api=${api}#/settings`, { waitUntil: 'domcontentloaded' });
-    await page.getByText('Server settings (live)', { exact: true }).first().waitFor({ timeout: 20000 });
+    await page.goto(`${dashboard}/?api=${api}#/settings?tab=server`, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Server settings', { exact: true }).first().waitFor({ timeout: 20000 });
     const beforeSettings = JSON.parse((await apiFetch('/v1/settings')).body);
     try {
       await page.locator('input[aria-label="Offline threshold (minutes)"]').fill('25');

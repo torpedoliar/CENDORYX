@@ -8,6 +8,7 @@ import { fetchInstanceHealth, resolveApiBase, type ApiInstanceHealth } from '../
 import { formatUserError } from '../../lib/errors'
 import { fmtDateTime } from '../../lib/format'
 import { useSession } from '../../app/AuthSession'
+import { SettingsTabs } from '../../app/AppTabs'
 
 function fmtBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
@@ -86,6 +87,7 @@ export function HealthPage() {
           </Button>
         ) : undefined}
       />
+      <div className="mb-4"><SettingsTabs /></div>
 
       {!live && (
         <p className="px-6 text-[13px] text-ink-3">

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Mail, Send, Server } from 'lucide-react'
-import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
+import { Button, Card, MechLabel, Segmented } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
 import {
   fetchInstanceNetwork, fetchInstanceSettings, resolveApiBase, saveInstanceSettings, testInstanceNotification,
@@ -188,7 +188,6 @@ export function InstanceSettingsCard() {
         <div className="flex flex-wrap items-center gap-2">
           <Server className="size-4 text-ink-3" aria-hidden />
           <MechLabel>{t('instance.title')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
           <div className="ml-auto max-w-full overflow-x-auto">
             <Segmented label={t('instance.title')} value={tab} onChange={setTab} options={[
               { value: 'notify', label: t('instance.tab.notify') },

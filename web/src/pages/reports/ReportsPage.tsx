@@ -9,6 +9,7 @@ import { NOW, devices, siteById, sites } from '../../mock/data'
 import { fetchDevices, fetchPilotReport, fetchUsageReport, resolveApiBase, type ApiDevice, type ApiPilotReport, type ApiUsageDay } from '../../lib/api'
 import { CUSTODY_READ_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
+import { ReportsTabs } from '../../app/AppTabs'
 import { PilotResetsPanel } from './PilotResetsPanel'
 import { fmtDate, fmtDateTime, fmtNum, fmtTime } from '../../lib/format'
 import {
@@ -34,6 +35,7 @@ function LiveReportsPage() {
   return (
     <div className="pb-8">
       <PageHeader title={t('reports.title')} subtitle={t('reports.subtitle')} />
+      <ReportsTabs />
       <LivePilotPanel />
       <LiveUsagePanel />
       <LiveFleetPanel />
@@ -86,6 +88,7 @@ function SampleReportsPage() {
           <Button variant="primary" onClick={() => mockAction(t('reports.mockActionBody'))}><CalendarClock aria-hidden className="size-4" />{t('reports.schedule')}</Button>
         </>}
       />
+      <div className="mb-4"><ReportsTabs /></div>
 
       <div className="mx-6 mb-4 flex items-start gap-3 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink" role="note">
         <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
@@ -480,7 +483,6 @@ function LiveUsagePanel() {
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <MechLabel>{t('reports.usage.title')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
           <label className="ml-2 flex items-center gap-1.5 text-[12px] text-ink-3">
             {t('reports.usage.from')}
             <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
@@ -602,7 +604,6 @@ function LiveFleetPanel() {
       <Card className="p-5">
         <div className="flex flex-wrap items-center gap-2">
           <MechLabel>{t('reports.fleet.title')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
           <Button size="sm" className="ml-auto" onClick={() => void load()} disabled={busy}>{t('live.reload')}</Button>
         </div>
         <p className="mt-1 text-[12px] text-ink-3">{t('reports.fleet.hint')}</p>
@@ -771,7 +772,6 @@ function LivePilotPanel() {
       <Card className="p-5">
         <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3">
           <MechLabel>{t('reports.pilot.title')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
           <label className="ml-2 flex items-center gap-1.5 text-[12px] text-ink-3">
             {t('reports.usage.from')}
             <input type="date" value={from} max={to} onChange={(e) => { setFrom(e.target.value); load() }} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />

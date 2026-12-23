@@ -8,7 +8,7 @@ import { devices, shiftAt, shifts, tenant } from '../mock/data'
 import { shortId } from '../lib/api'
 import { fmtNum, fmtTime } from '../lib/format'
 import { useMediaQuery } from '../lib/useMediaQuery'
-import { visibleNavSections } from './nav'
+import { isNavActive, visibleNavSections } from './nav'
 import { CommandPalette } from './CommandPalette'
 import { PrefsMenu } from './PrefsMenu'
 import { useSession } from './AuthSession'
@@ -163,9 +163,9 @@ function Sidebar({ className, mobile, onClose, onNavigate }: { className?: strin
       <nav className="mt-2 flex-1 overflow-y-auto px-3 pb-3">
         {sections.map((s) => (
           <div key={s.key} className="mt-3">
-            <MechLabel className="block px-2.5 pb-1">{t('nav.' + s.key)}</MechLabel>
+            {s.key !== 'menu' && <MechLabel className="block px-2.5 pb-1">{t('nav.' + s.key)}</MechLabel>}
             {s.items.map((it) => {
-              const on = path === it.to || path.startsWith(it.to + '/')
+              const on = isNavActive(path, it)
               return (
                 <Link
                   key={it.to}

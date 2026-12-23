@@ -32,6 +32,9 @@ function LiveEnrollmentOnlyPage() {
   const apiBase = useMemo(resolveApiBase, [])
   return (
     <div className="pb-8">
+      <div className="px-4 pt-4 sm:px-6">
+        <Link to="/devices" className="text-[13px] font-medium text-ink-3 hover:text-ink">← {t('nav.devices')}</Link>
+      </div>
       <PageHeader title={t('enroll.title')} subtitle={t('enroll.subtitle')} />
       {apiBase
         ? <LiveEnrollmentPanel base={apiBase} />
@@ -64,6 +67,9 @@ function SampleEnrollmentPage() {
   if (source === 'live') {
     return (
       <div className="pb-8">
+        <div className="px-4 pt-4 sm:px-6">
+          <Link to="/devices" className="text-[13px] font-medium text-ink-3 hover:text-ink">← {t('nav.devices')}</Link>
+        </div>
         <PageHeader title={t('enroll.title')} subtitle={t('enroll.subtitle')} actions={headerActions} />
         {apiBase
           ? <LiveEnrollmentPanel base={apiBase} />
@@ -73,6 +79,9 @@ function SampleEnrollmentPage() {
   }
   return (
     <div className="pb-8">
+      <div className="px-4 pt-4 sm:px-6">
+        <Link to="/devices" className="text-[13px] font-medium text-ink-3 hover:text-ink">← {t('nav.devices')}</Link>
+      </div>
       <PageHeader title={t('enroll.title')} subtitle={t('enroll.subtitle')} actions={<>{headerActions}<Button variant="primary" onClick={() => setCreating(true)}><Plus className="size-4" />{t('enroll.newToken')}</Button></>} />
       <div className="grid gap-4 px-4 sm:px-6 xl:grid-cols-[minmax(0,1fr)_480px]">
         <div className="space-y-4">

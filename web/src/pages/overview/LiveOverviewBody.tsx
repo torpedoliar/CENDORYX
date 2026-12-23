@@ -18,6 +18,7 @@ import { SiteMap, type MapSite } from '../../components/SiteMap'
 import { hasValidSiteCoords } from '../../lib/siteMapCamera'
 import { LicenseReminderBanners } from '../../components/LicenseReminderBanners'
 import { LiveOverviewStrip } from './LiveOverviewStrip'
+import { OverviewTabs } from '../../app/AppTabs'
 
 /** Where a checklist step sends the admin; the typed router rejects a union target. */
 type StepLink =
@@ -180,6 +181,7 @@ export function LiveOverviewBody() {
         title={t('overview.title')}
         subtitle={tenantName ? t('overview.subtitle', { tenant: tenantName }) : ''}
       />
+      <div className="mb-4"><OverviewTabs /></div>
 
       {showChecklist && checklistSteps && (
         <div className="px-4 sm:px-6" data-testid="live-onboarding-checklist">

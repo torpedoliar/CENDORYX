@@ -13,6 +13,7 @@ import {
 import { fmtAgo, fmtNum } from '../../lib/format'
 import { useToast } from '../../app/toast'
 import { useSession } from '../../app/AuthSession'
+import { GroupsTabs } from '../../app/AppTabs'
 import { LiveWebFilterPanel } from './LiveWebFilterPanel'
 
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i
@@ -32,6 +33,7 @@ function LiveWebFilterPage() {
         subtitle={t('webFilter.subtitle')}
         actions={<Link to="/groups"><Button variant="primary">{t('groupHub.legacyOpenGroup')} →</Button></Link>}
       />
+      <GroupsTabs />
       <LiveWebFilterPanel />
     </div>
   )
@@ -86,6 +88,7 @@ function SampleWebFilterPage() {
         subtitle={t('webFilter.subtitle')}
         actions={<Button variant="primary" onClick={() => setAdding(true)}><Plus className="size-4" />{t('webFilter.add')}</Button>}
       />
+      <div className="mb-4"><GroupsTabs /></div>
 
       <div className="space-y-4 px-6">
         <LiveWebFilterPanel />
