@@ -29,6 +29,8 @@ func main() {
 	flag.Var(&tcp, "tcp", "listen=target TCP stream (repeatable)")
 	flag.Var(&web, "http", "listen=http://target HTTP reverse proxy (repeatable)")
 	proto := flag.String("proto", "https", "X-Forwarded-Proto the HTTP proxy reports")
+	cert := flag.String("cert", "", "serve the HTTP proxies over TLS with this certificate")
+	key := flag.String("key", "", "private key for -cert")
 	flag.Parse()
 	if len(tcp)+len(web) == 0 {
 		log.Fatal("nothing to proxy: pass -tcp and/or -http")
@@ -61,6 +63,9 @@ func main() {
 		go func() {
 			defer wg.Done()
 			log.Printf("http proxy %s -> %s", listen, target)
+			if *cert != "" {
+				log.Fatal(http.ListenAndServeTLS(listen, *cert, *key, rp))
+			}
 			log.Fatal(http.ListenAndServe(listen, rp))
 		}()
 	}
