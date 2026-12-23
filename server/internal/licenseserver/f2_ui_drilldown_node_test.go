@@ -62,7 +62,7 @@ func TestUIInstallationDrilldownRendering(t *testing.T) {
 	server := httptest.NewServer(h.handler)
 	defer server.Close()
 
-	script := drilldownScript + "\n" + uiNodePrelude
+	script := drilldownScript + "\n" + uiNodePrelude + registrationPanelScript
 	cmd := exec.Command(nodeBin, "-e", script, server.URL, h.opEmail, h.opPass, h.opTOTP, strconv.FormatInt(h.now.Unix(), 10))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -86,7 +86,8 @@ async function afterLogin(dom) {
   const tbody = table.children.find((c) => c.tagName === 'TBODY');
   assert(tbody.children.length === 1, 'exactly one server row, got ' + tbody.children.length);
   const row = tbody.children[0];
-  const rowText = row.children.map((c) => (c.textContent || '') + (c.children || []).map((g) => g.textContent || '').join('')).join('|');
+  const deep = (n) => (n.textContent || '') + (n.children || []).map(deep).join('');
+  const rowText = row.children.map(deep).join('|');
   assert(rowText.includes('Terputus'), 'stale server must read Terputus, got: ' + rowText);
   assert(!rowText.includes('Mati'), 'stale server must never read Mati');
 
@@ -98,14 +99,14 @@ async function afterLogin(dom) {
   const summary = getEl('inst-summary-meta');
   const summaryText = (summary.textContent || '') + summary.children.map((c) => c.textContent || '').join('');
   assert(summaryText.includes('Terputus'), 'summary must show Terputus: ' + summaryText);
-  const note = getEl('connection-note');
-  assert((note.textContent || '').includes('Putus koneksi tidak berarti server mati'), 'connection note missing');
+  const page = await (await fetch(BASE + '/')).text();
+  assert(page.includes('Putus koneksi tidak berarti server mati'), 'connection note missing');
 
   // Activity tab: old -> current state from the stored checkin_diff.
   getEl('inst-tab-activity').listeners.click[0]();
   const activityBody = getEl('inst-activity-table').querySelector('tbody');
   assert(activityBody.children.length === 1, 'one activity row expected, got ' + activityBody.children.length);
-  const actText = JSON.stringify(activityBody.children[0].children.map((c) => (c.textContent || '') + (c.children || []).map((g) => g.textContent || '').join('')));
+  const actText = JSON.stringify(activityBody.children[0].children.map(deep));
   assert(actText.includes('checkin_diff'), 'activity kind missing: ' + actText);
   assert(actText.includes('seats used'), 'snapshot diff keys missing: ' + actText);
   assert(actText.includes('0.2.7') && actText.includes('0.2.8'), 'old -> current versions missing: ' + actText);

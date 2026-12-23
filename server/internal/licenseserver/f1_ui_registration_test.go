@@ -168,6 +168,7 @@ class FakeElement {
     this.disabled = false;
     this.required = false;
     this.dataset = {};
+    this.style = {};
     this.files = [];
     this.options = [];
     this.listeners = {};
@@ -219,6 +220,8 @@ async function main() {
     const el = new FakeElement(tag, id);
     const clsM = /\bclass="([^"]*)"/i.exec(attrs);
     if (clsM) el.className = clsM[1];
+    const tabM = /\bdata-inst-tab="([^"]*)"/i.exec(attrs);
+    if (tabM) el.dataset.instTab = tabM[1];
     byId.set(id, el);
   }
   function getEl(id) {
@@ -252,17 +255,20 @@ async function main() {
     body: new FakeElement('body'),
     getElementById: getEl,
     createElement: (tag) => new FakeElement(tag),
+    createTextNode: (text) => { const n = new FakeElement('#text'); n.textContent = text; return n; },
     querySelector: () => new FakeElement('div'),
-    querySelectorAll: () => [],
+    // Hanya pemilih yang dipakai app.js untuk memasang listener tab server.
+    querySelectorAll: (sel) => (sel === '[data-inst-tab]' ? [...byId.values()].filter((e) => e.dataset.instTab) : []),
   };
   const sandbox = {
-    window: { location: { origin: BASE } },
+    window: { location: { origin: BASE }, listeners: {}, addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); } },
     document,
     fetch: wrappedFetch,
     prompt: () => '',
     FormData,
     Blob,
     URL,
+    URLSearchParams,
     Date,
     setTimeout,
     clearTimeout,
@@ -280,7 +286,7 @@ async function main() {
   assert(!getEl('console-view').classList.contains('hidden'), 'operator login must show #console-view');
 
   // Expose the fake DOM and helper to an optional follow-up script (Task 7 drill-down tests).
-  globalThis.__ui = { getEl, document, byId };
+  globalThis.__ui = { getEl, document, byId, window: sandbox.window, requestedPaths };
   if (typeof afterLogin === 'function') await afterLogin(globalThis.__ui);
 
   // The Instalasi tab is rendered as part of the console data load: fingerprint + history.
@@ -319,7 +325,7 @@ async function main() {
 
 const registrationPanelScript = `
 main().catch((err) => {
-  console.error(err && err.stack ? err.stack : String(err));
+  console.error(String(err && err.message), err && err.stack ? String(err.stack).split('\n').filter((l) => / at /.test(l)).slice(0, 4).join(' | ') : '');
   process.exit(1);
 });
 `

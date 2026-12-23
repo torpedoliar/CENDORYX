@@ -113,7 +113,7 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     await page.locator('#wiz-complete-btn').click();
     await page.locator('#wiz-error').waitFor({ state: 'visible', timeout: 10000 });
     const errBeforePack = await page.locator('#wiz-error').innerText();
-    check('Server A wizard blocks completion before recovery pack download', errBeforePack.toLowerCase().includes('recovery pack'), true);
+    check('Server A wizard blocks completion before recovery pack download', errBeforePack.toLowerCase().includes('paket pemulihan'), true);
 
     // Download encrypted recovery pack
     await page.locator('#wiz-recovery-pass').fill(recoveryPass);
@@ -146,7 +146,7 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
 
     const later = () => page.locator('#later-list strong').allInnerTexts().then((t) => t.join('|'));
     await page.locator('#later-card').waitFor({ state: 'visible', timeout: 10000 });
-    check('after setup without email: Lengkapi nanti lists three rows', await later(), 'Email pemberitahuan|Telegram|Jadwal backup');
+    check('after setup: Lengkapi nanti lists only the backup schedule', await later(), 'Jadwal backup');
 
     // Settings tab: wait for initial settings load, then update settings
     await page.locator('button.tab[data-tab="settings"]').click();
@@ -156,14 +156,15 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     await page.locator('#settings-save-btn').click();
     await page.locator('#global-alert').waitFor({ state: 'visible', timeout: 10000 });
     check('Settings saved via UI', (await page.locator('#global-alert').innerText()).includes('disimpan'), true);
-    await page.locator('button.tab[data-tab="overview"]').click();
-    check('email row stays while the recipient is empty', await later(), 'Email pemberitahuan|Telegram|Jadwal backup');
-    await page.locator('button.tab[data-tab="settings"]').click();
-    await page.locator('#set-alert-email').fill('alerts@cendoryx.example');
+    check('unused notifications are labelled', (await page.locator('#tab-settings').innerText()).includes('Belum dipakai: versi ini belum mengirim pemberitahuan'), true);
+    await page.locator('#settings-subtabs [data-go="backup"]').click();
+    await page.locator('#set-backup-pass').fill('e2e-backup-passphrase');
+    await page.locator('#set-backup-enabled').check();
     await page.locator('#settings-save-btn').click();
+    await page.locator('#global-alert').getByText('disimpan', { exact: false }).waitFor({ timeout: 10000 });
     await page.locator('button.tab[data-tab="overview"]').click();
-    await page.waitForFunction(() => !document.getElementById('later-list').textContent.includes('Email'));
-    check('email row disappears once the server has it', await later(), 'Telegram|Jadwal backup');
+    await page.locator('#later-card').waitFor({ state: 'hidden', timeout: 10000 });
+    check('backup row disappears once the schedule is on', await page.locator('#later-card').isVisible(), false);
     await page.locator('button.tab[data-tab="settings"]').click();
 
     // Rotate key -> stale banner in Keys tab (requires owner step-up)
@@ -171,6 +172,9 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     await page.locator('#keys-advanced > summary').click();
     await page.locator('#rotate-key-btn').click();
     await page.locator('#key-action-form').waitFor({ state: 'visible', timeout: 10000 });
+    check('key change states the consequences first', (await page.locator('#key-action-effects li').allInnerTexts()).join(' ').includes('Paket pemulihan harus diunduh ulang'), true);
+    check('key change needs the acknowledgement', await page.locator('#key-action-form').evaluate((f) => f.checkValidity()), false);
+    await page.locator('#key-action-ack').check();
     await page.locator('#key-action-password').fill(ownerPass);
     await page.locator('#key-action-totp').fill(totp(secretA, Date.now() + 30000));
     await page.locator('#key-action-submit').click();

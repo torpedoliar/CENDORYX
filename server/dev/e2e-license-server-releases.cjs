@@ -121,6 +121,23 @@ function totp(secret, at = Date.now()) {
     check('release v0.2.0 shows verified Ed25519 badge', tableText.includes('Terverifikasi Ed25519'), true);
     check('release table shows sha256 digest', tableText.includes('sha256:'), true);
 
+    await page.locator('#releases-table').getByRole('button', { name: 'Tarik rilis' }).first().click();
+    await page.locator('#yank-dialog').waitFor({ state: 'visible' });
+    check('withdraw dialog states the consequences first', (await page.locator('#yank-dialog').innerText()).includes('tidak bisa lagi mengunduh'), true);
+    check('withdraw dialog holds keyboard focus', await page.evaluate(() => Boolean(document.activeElement.closest('#yank-dialog'))), true);
+    await page.locator('#yank-submit').click();
+    check('withdraw needs the confirmation box', await page.locator('#yank-dialog').isVisible(), true);
+    await page.keyboard.press('Escape');
+    check('Escape closes the withdraw dialog', await page.locator('#yank-dialog').isVisible(), false);
+    await page.locator('#releases-table').getByRole('button', { name: 'Tarik rilis' }).first().click();
+    await page.locator('#yank-reason').fill('E2E');
+    await page.locator('#yank-ack').check();
+    await page.locator('#yank-submit').click();
+    await page.locator('#releases-table').getByRole('button', { name: 'Batal tarik' }).first().waitFor({ timeout: 10000 });
+    check('release withdrawn after confirmation', true, true);
+    await page.locator('#releases-table').getByRole('button', { name: 'Batal tarik' }).first().click();
+    await page.locator('#releases-table').getByRole('button', { name: 'Tarik rilis' }).first().waitFor({ timeout: 10000 });
+
     // 4. Operator tab: create viewer without 2FA, enable 2FA via step-up, verify Disable 2FA hidden for owner
     await page.locator('#settings-subtabs [data-go="security"]').click();
     const ownerRow = page.locator('#operators-table tbody tr', { hasText: ownerEmail });

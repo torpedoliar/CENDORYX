@@ -127,6 +127,8 @@ func TestUIWizardAndGlobalDetailRefreshAndErrorTranslation(t *testing.T) {
 	}
 	var cust Customer
 	_ = json.Unmarshal(cRec.Body.Bytes(), &cust)
+	// Kode masuk Node memakai jendela waktu yang belum terpakai.
+	h.advance(30 * time.Second)
 
 	pub, _, fp := newInstKeys(t)
 	instUUID := newUUIDString()
@@ -150,6 +152,7 @@ func TestUIWizardAndGlobalDetailRefreshAndErrorTranslation(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	ctrlMux.HandleFunc("POST /__test/issue-after-login", func(w http.ResponseWriter, r *http.Request) {
+		h.advance(30 * time.Second)
 		rec := h.do(http.MethodPost, "/v1/installations/"+instUUID+"/licenses", h.withOpStepUp(map[string]any{
 			"seats": 12, "edition": "essential", "term": "annual", "months": 12,
 		}), opCookie)
@@ -182,6 +185,8 @@ async function afterLogin(dom) {
   assert(regRes.status === 204, 'external registration helper failed: ' + regRes.status);
 
   // 2. Click Terbitkan Lisensi (#header-issue equivalent) without manual reload -> must refresh & list Late Reg Server.
+  // DOM palsu tidak bisa memindahkan panel, jadi panel formulir dibuka di sini.
+  getEl('tab-wizard').classList.remove('hidden');
   await getEl('console-view').dispatch('click', {
     target: { closest: () => ({ dataset: { go: 'issue' }, disabled: false }) },
   });
@@ -204,7 +209,7 @@ async function afterLogin(dom) {
   assert(glBody.children.length >= 1, 'global licenses table must render post-login license');
   const codeBtn = glBody.children[0].children[0].children[0];
   assert(codeBtn && typeof codeBtn.onclick === 'function', 'global license code button must exist');
-  await codeBtn.onclick();
+  await codeBtn.onclick({ stopPropagation() {} });
   await new Promise((r) => setTimeout(r, 150));
 
   assert(!getEl('license-detail').classList.contains('hidden'), 'openGlobalLicenseDetail must open #license-detail');
@@ -213,16 +218,20 @@ async function afterLogin(dom) {
   assert(ldText.includes(issued.id), 'license detail must show issued license ID: ' + ldText);
 
   // 4. Open Void dialog and submit wrong TOTP -> error must be translated into Indonesian.
-  getEl('ld-void').onclick();
+  assert(!getEl('ld-revoke-open').classList.contains('hidden'), 'revoke button visible in license detail');
+  getEl('ld-revoke-open').onclick();
   getEl('void-reason').value = 'uji void terjemahan';
   getEl('void-password').value = OP_PASS;
   getEl('void-totp').value = '000000';
   getEl('void-confirm').checked = true;
   await getEl('void-form').dispatch('submit');
-  const modalErr = getEl('void-modal-error').textContent;
+  // Teks yang terlihat: bagian "Detail" (kode teknis) tertutup sampai dibuka.
+  const visible = (n) => (n.tagName === 'DETAILS' ? '' : (n.textContent || '') + (n.children || []).map(visible).join(' '));
+  const modalErr = visible(getEl('void-modal-error')).trim();
   assert(modalErr.length > 0 && !getEl('void-modal-error').classList.contains('hidden'), 'void-modal-error must appear');
   assert(!/valid authenticator|HTTP \d+/i.test(modalErr), 'void error must be Indonesian without raw English/HTTP code, got: ' + modalErr);
-  assert(/TOTP|autentikator/i.test(modalErr), 'void error must mention TOTP/autentikator in Indonesian, got: ' + modalErr);
+  assert(/kode 6 angka/i.test(modalErr), 'void error must mention the 6-digit code, got: ' + modalErr);
+  assert(/HTTP 4\d\d/.test(collectText(getEl('void-modal-error'))), 'technical code sits under Detail: ' + collectText(getEl('void-modal-error')));
 
   // Leave UI back on customer tab so uiNodePrelude follow-up checks see #reg-code-customer populated.
   await getEl('console-view').dispatch('click', {
@@ -232,7 +241,7 @@ async function afterLogin(dom) {
   console.log('AUDIT-UI-OK');
 }
 `
-	cmd := exec.Command(nodeBin, "-e", auditScript+"\n"+uiNodePrelude, ctrlSrv.URL, h.opEmail, h.opPass, h.opTOTP, strconv.FormatInt(h.now.Unix(), 10))
+	cmd := exec.Command(nodeBin, "-e", auditScript+"\n"+uiNodePrelude+registrationPanelScript, ctrlSrv.URL, h.opEmail, h.opPass, h.opTOTP, strconv.FormatInt(h.now.Unix(), 10))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("UI wizard/detail/error audit failed:\n%s\nerr: %v", string(out), err)

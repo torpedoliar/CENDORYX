@@ -84,6 +84,7 @@ async function post(path, body, headers = {}) {
 
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const page = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: api });
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(String(e)));
 
@@ -98,6 +99,12 @@ async function post(path, body, headers = {}) {
     await page.locator('#login-form button[type="submit"]').click();
     await page.locator('#login-error').waitFor({ state: 'visible', timeout: 10000 });
     check('wrong 2FA rejected in UI', await page.locator('#login-error').isVisible(), true);
+    const loginFail = page.locator('#login-error');
+    check('failure says what happened and what to do', (await loginFail.locator('strong').innerText()).length > 0 && (await loginFail.locator('div').innerText()).includes('coba lagi'), true);
+    check('failure keeps the technical code closed under Detail', (await loginFail.locator('summary').innerText()) + '|' + (await loginFail.locator('code').isVisible()), 'Detail|false');
+    await loginFail.locator('summary').click();
+    check('Detail shows code and HTTP status only', /^kode: [a-z_0-9]+ · HTTP 401$/.test(await loginFail.locator('code').innerText()), true);
+    check('failure does not echo the password', (await loginFail.innerText()).includes(password), false);
 
     // 2. Valid login with 2FA
     await page.locator('#login-totp').fill(await freshTotp());
@@ -106,7 +113,7 @@ async function post(path, body, headers = {}) {
     check('signed in to License Server console', await page.locator('#operator-badge').innerText(), `${email} (Pemilik)`);
 
     await page.locator('#later-card').waitFor({ state: 'visible', timeout: 10000 });
-    check('Lengkapi nanti lists unfinished settings', (await page.locator('#later-list strong').allInnerTexts()).join('|'), 'Email pemberitahuan|Telegram|Jadwal backup');
+    check('Lengkapi nanti lists only the backup schedule', (await page.locator('#later-list strong').allInnerTexts()).join('|'), 'Jadwal backup');
 
     // 3. Demo: Create customer "PT X"
     await page.locator('button.tab[data-tab="customers"]').click();
@@ -187,6 +194,9 @@ async function post(path, body, headers = {}) {
     check('Kode Koneksi address is the public URL', decoded.u, publicURL);
     check('Kode Koneksi registration code', /^CDX-REG-[A-Z0-9]{5}-[A-Z0-9]{5}$/.test(decoded.k), true);
     check('Kode Koneksi fingerprint', decoded.f, await page.locator('#authority-fingerprint-value').textContent());
+    await page.locator('#copy-koneksi').click();
+    check('copy button puts the code on the clipboard', await page.evaluate(() => navigator.clipboard.readText()), koneksi);
+    check('copy button confirms', await page.locator('#copy-koneksi').innerText(), 'Tersalin');
     const stored = await page.evaluate(() => JSON.stringify([location.href, { ...localStorage }, { ...sessionStorage }, document.cookie]));
     check('Kode Koneksi is not in URL or storage', stored.includes(koneksi) || stored.includes(decoded.k), false);
     const reg = generateEd25519Keypair();
@@ -307,8 +317,10 @@ async function post(path, body, headers = {}) {
     await openRow();
     check('old MDM: Perpanjang allowed for activation-code license', await kind('renew').isDisabled(), false);
     check('old MDM: Ganti allowed', await kind('replace').isDisabled(), false);
-    check('old MDM: Tambah jatah not allowed', await kind('seats').isDisabled(), true);
-    check('old MDM: reason shown', (await page.locator('#lw-body').innerText()).includes('perbarui MDM dulu'), true);
+    check('old MDM: Tambah jatah not offered', await kind('seats').count(), 0);
+    await page.getByText('Kenapa pilihan lain tidak ada?').click();
+    check('old MDM: reason shown', (await page.locator('.why-not').innerText()).includes('perbarui MDM dulu'), true);
+    check('reasons use plain words', /\(base\)|paket dasar/.test(await page.locator('#lw-body').innerText()), false);
     await kind('replace').check();
     await seatsInput().fill('120');
     await page.locator('#lw-summary', { hasText: '120' }).waitFor({ timeout: 10000 });
@@ -326,7 +338,7 @@ async function post(path, body, headers = {}) {
     // 9. MDM 0.3.0 (melaporkan dukungan paket): Tambah jatah, Tambah edisi, Perpanjang
     check('check-in with package support', (await checkin({ server_version: '0.3.0' }, true)).status, 200);
     await openRow();
-    check('new MDM: Ganti not offered', await kind('replace').isDisabled(), true);
+    check('new MDM: Ganti not offered', await kind('replace').count(), 0);
     await kind('seats').check();
     await seatsInput().fill('30');
     await page.locator('#lw-summary', { hasText: '150' }).waitFor({ timeout: 10000 });
@@ -343,6 +355,17 @@ async function post(path, body, headers = {}) {
     check('upgraded seat count visible in UI', true, true);
 
     await page.locator('#installations-by-customer tbody tr', { hasText: 'PT X Primary' }).getByRole('button', { name: 'Riwayat' }).click();
+    await page.locator('#lic-hist-table').getByRole('button', { name: 'Batalkan' }).first().click();
+    // Fokus tetap di dalam dialog, dan dialog menulis akibatnya dulu.
+    check('revoke dialog states the consequence first', (await page.locator('#void-modal-warn').innerText()).includes('tidak bisa diurungkan'), true);
+    const inDialog = () => page.evaluate(() => Boolean(document.activeElement.closest('#void-modal')));
+    await page.locator('#void-modal-x').focus();
+    await page.keyboard.press('Shift+Tab');
+    check('Shift+Tab stays in the revoke dialog', await inDialog(), true);
+    await page.keyboard.press('Tab');
+    check('Tab stays in the revoke dialog', await inDialog(), true);
+    await page.keyboard.press('Escape');
+    check('Escape closes the revoke dialog', await page.locator('#void-modal').isVisible(), false);
     await page.locator('#lic-hist-table').getByRole('button', { name: 'Batalkan' }).first().click();
     await page.locator('#void-reason').fill('E2E pembatalan');
     await page.locator('#void-password').fill(password);
@@ -412,6 +435,145 @@ async function post(path, body, headers = {}) {
     check('viewer sees only shared settings sections', (await vp.locator('#settings-subtabs button:visible').allInnerTexts()).join('|'), 'Keamanan|Rilis|Riwayat aktivitas');
     check('viewer does not see owner panels', await vp.locator('#tab-settings').isVisible() || await vp.locator('#tab-operators').isVisible(), false);
     await ctx.close();
+
+    // 13. Tahap 3: Perlu tindakan, pencarian, halaman kosong, peran
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(api + '/#customers');
+    await page.locator('#customer-add-open').click();
+    await page.locator('#cust-name').fill('PT Kosong');
+    await page.locator('#customer-form button[type="submit"]').click();
+    await page.locator('#customers-table').getByText('PT Kosong', { exact: true }).waitFor({ timeout: 10000 });
+    await page.goto(api + '/#overview');
+    const noServer = page.locator('#attention-list li', { hasText: 'PT Kosong belum punya server MDM' });
+    await noServer.waitFor({ timeout: 10000 });
+    check('customer without server: one button', (await noServer.locator('button').allInnerTexts()).join('|'), 'Buat Kode Koneksi');
+    await noServer.locator('button').click();
+    await page.locator('#koneksi-dialog').waitFor({ state: 'visible' });
+    check('button opens Kode Koneksi for that customer', await page.locator('#reg-code-customer option:checked').textContent(), 'PT Kosong');
+    check('dialog holds keyboard focus', await page.evaluate(() => Boolean(document.activeElement.closest('#koneksi-dialog'))), true);
+    await page.keyboard.press('Escape');
+    check('Escape closes Kode Koneksi', await page.locator('#koneksi-dialog').isVisible(), false);
+    check('empty customer page explains and offers the first step', (await page.locator('#installations-by-customer .empty-state').innerText()).includes('Server MDM adalah'), true);
+    check('empty customer page button', await page.locator('#installations-by-customer .empty-action').innerText(), 'Buat Kode Koneksi');
+
+    // Server yang belum pernah terhubung: pilih jalur dulu, baru isian; lisensinya tetap bisa dikirim.
+    await page.locator('button.tab[data-tab="customers"]').click();
+    await page.locator('#customers-table').getByText('PT X', { exact: true }).click();
+    await page.locator('#installations-by-customer tbody tr', { hasText: 'PT X Bandung' }).getByRole('button', { name: 'Beri lisensi' }).click();
+    await page.locator('#lw-body input[name="lw-kind"]').first().waitFor({ state: 'attached' });
+    check('never connected: paths come before the fields', await page.locator('#lw-body').evaluate((body) => {
+      const connect = [...body.querySelectorAll('button')].find((b) => b.textContent === 'Hubungkan dulu');
+      return Boolean(connect && connect.compareDocumentPosition(body.querySelector('input[name="lw-kind"]')) & Node.DOCUMENT_POSITION_FOLLOWING);
+    }), true);
+    await send('never connected: license sent and waiting');
+
+    // Keadaan bermasalah dibuat dengan mengubah jawaban server di browser.
+    const insts = (await page.evaluate(async () => (await fetch('/v1/installations')).json())).installations;
+    const [bandung, primary] = [insts.find((i) => i.name === 'PT X Bandung'), insts.find((i) => i.name === 'PT X Primary')];
+    const soon = new Date(Date.now() + 5 * 86400000).toISOString();
+    const fakeOverview = async (route) => {
+      const res = await route.fetch();
+      const json = await res.json();
+      const base = { customer_id: bandung.customer_id, customer_name: 'PT X', installation_id: bandung.id, installation_name: bandung.name, at: soon };
+      json.attention = [{ ...base, kind: 'expiring', severity: 'danger', days: 5 }, { ...base, kind: 'silent', severity: 'warn', days: 9 }, { ...base, kind: 'pending_pickup', severity: 'warn', days: 0 }];
+      json.attention_total = 3;
+      await route.fulfill({ response: res, json });
+    };
+    const fakeInstalls = async (route) => {
+      const res = await route.fetch();
+      const json = await res.json();
+      for (const i of json.installations) if (i.id === primary.id) i.duplicate_warning = true;
+      await route.fulfill({ response: res, json });
+    };
+    await page.route('**/v1/overview', fakeOverview);
+    await page.route('**/v1/installations', fakeInstalls);
+    await page.goto(api + '/#overview');
+    await page.reload();
+    await page.locator('#attention-list li', { hasText: 'Identitas ganda' }).waitFor({ timeout: 10000 });
+    const rows = await page.locator('#attention-list li.attention-row').evaluateAll((list) => list.map((li) => li.querySelector('strong').textContent + ' > ' + [...li.querySelectorAll('button')].map((b) => b.textContent).join(',')));
+    check('duplicate identity row', rows.some((r) => r.startsWith('Identitas ganda di server PT X Primary') && r.endsWith('> Periksa identitas')), true);
+    check('expiring row renews', rows.some((r) => r.includes('habis dalam 5 hari') && r.endsWith('> Perpanjang')), true);
+    check('silent row checks the server', rows.some((r) => r.includes('terputus 9 hari') && r.endsWith('> Periksa server')), true);
+    check('pending row checks the server', rows.some((r) => r.includes('belum diambil') && r.endsWith('> Periksa server')), true);
+    await page.locator('#attention-list li', { hasText: 'Identitas ganda' }).locator('button').click();
+    await page.locator('#installation-detail').waitFor({ state: 'visible' });
+    check('button lands on the server with the fix open', await page.getByRole('button', { name: 'Hapus peringatan identitas ganda' }).isVisible(), true);
+    await page.getByRole('button', { name: 'Ganti identitas server…' }).click();
+    check('identity change states the consequences first', (await page.locator('#rekey-panel .effects').innerText()).includes('identitas lama tidak bisa terhubung'), true);
+    check('identity change needs the confirmation box', await page.locator('#rekey-ack').evaluate((b) => b.required && !b.checked), true);
+    await page.locator('#rekey-cancel').click();
+    await page.goto(api + '/#overview');
+    await page.locator('#attention-list li', { hasText: 'habis dalam 5 hari' }).locator('button').click();
+    await page.locator('#lw-body input[name="lw-kind"]').first().waitFor({ state: 'attached' });
+    check('Perpanjang opens the form on renew', await page.locator('#lw-body input[name="lw-kind"]:checked').getAttribute('value'), 'renew');
+    await page.unroute('**/v1/overview', fakeOverview);
+    await page.unroute('**/v1/installations', fakeInstalls);
+
+    const broken = (route) => route.fulfill({ status: 500, json: { error: 'error', reason: 'x' } });
+    await page.route('**/v1/overview', broken);
+    await page.goto(api + '/#overview');
+    await page.reload();
+    await page.locator('#overview-error').waitFor({ state: 'visible', timeout: 10000 });
+    check('load failure says it could not be checked', (await page.locator('#overview-status').innerText()).includes('belum bisa diperiksa'), true);
+    check('load failure never says Aman', (await page.locator('#tab-overview').innerText()).includes('Aman'), false);
+    await page.unroute('**/v1/overview', broken);
+    await page.locator('#retry-console').click();
+    await noServer.waitFor({ timeout: 10000 });
+    check('retry brings the list back', await page.locator('#overview-error').isVisible(), false);
+
+    const search = async (p, q) => {
+      await p.locator('#global-search').fill(q);
+      return (await p.locator('#search-results .search-hit').evaluateAll((list) => list.map((b) => b.querySelector('small').textContent + ':' + b.querySelector('span').textContent))).join(' | ');
+    };
+    for (const [q, want] of [['void', 'Batalkan lisensi'], ['seat', 'Beri lisensi'], ['rekey', 'Ganti identitas server'], ['pin', 'Kunci di versi tertentu'], ['aktivasi', 'Kode aktivasi'], ['registrasi', 'Buat Kode Koneksi'], ['bandung', 'Server:PT X Bandung'], ['pt kosong', 'Pelanggan:PT Kosong'], ['budi@ptx', 'Pelanggan:PT X']]) {
+      check(`search "${q}" finds ${want}`, (await search(page, q)).includes(want), true);
+    }
+    check('search with no match says so', (await search(page, 'zzzz-tidak-ada')) + '|' + (await page.locator('#search-results').innerText()).includes('Tidak ada hasil'), '|true');
+    const licNo = (await page.evaluate(async () => (await fetch('/v1/licenses?limit=1')).json())).licenses[0];
+    const licNumber = 'LIC-' + licNo.id.replace(/-/g, '').slice(0, 8).toUpperCase();
+    await page.locator('#global-search').fill(licNumber);
+    await page.locator('#search-results .search-hit', { hasText: licNumber }).waitFor({ timeout: 10000 });
+    await page.locator('#global-search').press('ArrowDown');
+    check('arrow down reaches the first result', await page.evaluate(() => document.activeElement.classList.contains('search-hit')), true);
+    await page.keyboard.press('ArrowUp');
+    check('arrow up returns to the box', await page.evaluate(() => document.activeElement.id), 'global-search');
+    await page.keyboard.press('Enter');
+    await page.locator('#license-detail').waitFor({ state: 'visible', timeout: 10000 });
+    check('Enter opens the license', (await page.locator('#ld-code').innerText()).trim(), licNumber);
+    await page.locator('#global-search').fill('pt');
+    await page.locator('#global-search').press('Escape');
+    check('Escape clears the search', (await page.locator('#search-results').isVisible()) + '|' + (await page.locator('#global-search').inputValue()), 'false|');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await search(page, 'pt');
+    check('search results at 390px do not scroll sideways', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    // Peran: hanya halaman yang boleh dibuka yang muncul
+    const op = { email: 'operator-e2e@cendoryx.example', display_name: 'Operator', role: 'operator', password: 'operator-e2e-pass-2026', enable_2fa: true };
+    const opMade = await page.evaluate(async (body) => (await fetch('/v1/operators', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json(), op);
+    for (const who of ['operator', 'viewer']) {
+      const roleCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const rp = await roleCtx.newPage();
+      rp.on('pageerror', (e) => pageErrors.push(String(e)));
+      await rp.goto(api + '/');
+      await rp.locator('#login-email').fill(who === 'operator' ? op.email : viewer.email);
+      await rp.locator('#login-password').fill(who === 'operator' ? op.password : viewer.password);
+      if (who === 'operator') await rp.locator('#login-totp').fill(totp(opMade.totp_secret));
+      await rp.locator('#login-form button[type="submit"]').click();
+      const row = rp.locator('#attention-list li', { hasText: 'PT Kosong' });
+      await row.waitFor({ timeout: 15000 });
+      check(`${who}: attention button`, await row.locator('button').innerText(), who === 'operator' ? 'Buat Kode Koneksi' : 'Lihat pelanggan');
+      check(`${who}: search hides owner pages`, /Backup|Pembaruan|Server & pemberitahuan|Ganti identitas/.test(await search(rp, 'a')) || (await search(rp, 'backup')).includes('Menu:'), false);
+      check(`${who}: search Beri lisensi`, (await search(rp, 'beri lisensi')).includes('Menu:Beri lisensi'), who === 'operator');
+      await rp.locator('#global-search').press('Escape');
+      await rp.goto(api + '/#security');
+      await rp.locator('#settings-subtabs').waitFor({ state: 'visible' });
+      check(`${who}: settings sections`, (await rp.locator('#settings-subtabs button:visible').allInnerTexts()).join('|'), 'Keamanan|Rilis|Riwayat aktivitas');
+      await row.page().goto(api + '/#customers');
+      await rp.locator('#customers-table').getByText('PT Kosong', { exact: true }).click();
+      check(`${who}: empty page button`, await rp.locator('#installations-by-customer .empty-action').count(), who === 'operator' ? 1 : 0);
+      await roleCtx.close();
+    }
   } finally {
     await browser.close();
   }

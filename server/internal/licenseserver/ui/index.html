@@ -21,7 +21,7 @@
               <span class="logo-wordmark">CENDORYX</span>
             </span>
             <h1>Setup awal License Server</h1>
-            <p class="muted">Hanya yang wajib: akun, kode 6 angka dari aplikasi pengaman, dan paket pemulihan. Email, Telegram, dan jadwal backup bisa diisi nanti dari Beranda.</p>
+            <p class="muted">Hanya yang wajib: akun, kode 6 angka dari aplikasi pengaman, dan paket pemulihan. Jadwal backup bisa diisi nanti dari Beranda.</p>
           </div>
         </div>
 
@@ -30,11 +30,12 @@
 
         <form id="wiz-verify-form" class="stack">
           <div class="field">
-            <label for="wiz-code">Kode Setup Sekali Pakai (dari output installer / setup.log / setup-code.txt)</label>
+            <label for="wiz-code">Kode setup (sekali pakai)</label>
+            <span class="muted">Ada di layar pemasangan, atau di berkas setup-code.txt pada komputer server.</span>
             <input id="wiz-code" class="input-mono" type="text" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" required />
           </div>
           <div>
-            <button type="submit" id="wiz-verify-btn" class="btn primary">Verifikasi Kode Setup</button>
+            <button type="submit" id="wiz-verify-btn" class="btn primary">Periksa kode setup</button>
           </div>
         </form>
 
@@ -86,8 +87,8 @@
               <details class="adv">
                 <summary>Lanjutan</summary>
                 <div class="field">
-                  <label for="wiz-trusted-proxies">Perantara tepercaya (alamat IP, pisah koma)</label>
-                  <input id="wiz-trusted-proxies" class="input-mono" type="text" placeholder="10.0.0.2/32" />
+                  <label for="wiz-trusted-proxies">Alamat komputer perantara (kosongkan bila tidak ada)</label>
+                  <input id="wiz-trusted-proxies" class="input-mono" type="text" placeholder="contoh: 10.0.0.2/32" />
                 </div>
               </details>
             </div>
@@ -115,10 +116,10 @@
                 <div class="stack mt-sm">
                   <div class="field">
                     <label for="wiz-restore-json">Tempel isi paket pemulihan</label>
-                    <textarea id="wiz-restore-json" rows="3" placeholder='{"v":1,"kind":"cendoryx-license-recovery-pack",...}'></textarea>
+                    <textarea id="wiz-restore-json" rows="3" placeholder="Buka berkas paket pemulihan, salin semua isinya, lalu tempel di sini"></textarea>
                   </div>
                   <div class="field">
-                    <label for="wiz-restore-pass">Frasa sandi paket</label>
+                    <label for="wiz-restore-pass">Frasa sandi paket pemulihan lama</label>
                     <input id="wiz-restore-pass" type="password" />
                   </div>
                   <div>
@@ -157,7 +158,7 @@
         <div id="login-notice" class="alert ok hidden" role="status"></div>
         <form id="login-form" class="stack">
           <div class="field">
-            <label for="login-email">Email operator</label>
+            <label for="login-email">Email</label>
             <input id="login-email" type="email" autocomplete="username" required />
           </div>
           <div class="field">
@@ -237,6 +238,10 @@
               <span>Server lisensi aktif</span>
             </span>
           </div>
+          <div class="search-box" role="search">
+            <input id="global-search" type="search" aria-controls="search-results" aria-label="Cari pelanggan, server, nomor lisensi, atau menu" placeholder="Cari pelanggan, server, lisensi, menu…" autocomplete="off" />
+            <div id="search-results" class="search-results hidden" aria-live="polite"></div>
+          </div>
         </header>
 
         <main class="container" id="console-main">
@@ -297,6 +302,7 @@
             <div class="card">
               <h2>Kode registrasi</h2>
               <p class="muted mb-sm">Buat kode baru dari halaman pelanggan.</p>
+              <p id="all-reg-codes-empty" class="empty-state hidden"></p>
               <div class="table-wrap">
                 <table id="all-reg-codes-table">
                   <thead><tr><th>Nomor catatan</th><th>Pelanggan</th><th>Berlaku sampai</th><th>Status</th><th>Aksi</th></tr></thead>
@@ -306,6 +312,7 @@
             </div>
             <div class="card">
               <h2>Kode aktivasi</h2>
+              <p id="all-codes-empty" class="empty-state hidden"></p>
               <div class="table-wrap">
                 <table id="all-codes-table">
                   <thead><tr><th>Awalan</th><th>Pelanggan</th><th>Paket</th><th>Status</th><th>Aksi</th></tr></thead>
@@ -340,6 +347,7 @@
               <div id="overview-empty" class="grid-equal hidden">
                 <div class="card">
                   <h2>Mulai dari sini</h2>
+                  <p class="muted">Di halaman ini nanti muncul lisensi yang segera habis dan server pelanggan yang bermasalah.</p>
                   <ol class="steps" id="overview-steps">
                     <li class="step active"><span class="step-n">1</span><div><strong>Tambah pelanggan</strong><p>Catat organisasi yang akan memakai Cendoryx.</p></div><button type="button" class="btn primary write-op" data-go="customers" id="step-customer">Tambah pelanggan</button></li>
                     <li class="step locked"><span class="step-n">2</span><div><strong>Hubungkan server MDM</strong><p>Buat Kode Koneksi di halaman pelanggan, lalu admin menempelkannya di MDM.</p></div></li>
@@ -685,6 +693,11 @@
                 <div class="notice warn">
                   <strong>Konfirmasi Keamanan Pemilik:</strong> Tindakan ini mengganti kunci publik atau pelanggan server dan menghapus peringatan identitas ganda. Aksi ini dicatat permanen di riwayat aktivitas.
                 </div>
+                <ul class="effects">
+                  <li>Server hanya diterima dengan identitas baru; mesin dengan identitas lama tidak bisa terhubung.</li>
+                  <li>Peringatan identitas ganda dihapus.</li>
+                  <li>Dicatat di riwayat aktivitas.</li>
+                </ul>
                 <form id="rekey-form" class="stack">
                   <input id="rekey-inst-id" type="hidden" />
                   <div class="field">
@@ -725,6 +738,10 @@
                       <input id="rekey-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
                     </div>
                   </div>
+                  <label class="checkbox-row">
+                    <input id="rekey-ack" type="checkbox" required />
+                    <span>Saya sudah memastikan permintaan ini dari pelanggan yang benar.</span>
+                  </label>
                   <div class="row-actions">
                     <button type="submit" id="rekey-submit-btn" class="btn danger">Ganti identitas server</button>
                     <button type="button" id="rekey-cancel" class="btn">Batal</button>
@@ -1152,7 +1169,7 @@
                 <form id="key-action-form" class="stack hidden">
                   <input id="key-action-id" type="hidden" />
                   <input id="key-action-type" type="hidden" />
-                  <div class="notice mb-sm"><strong id="key-action-summary">Konfirmasi Aksi Kunci</strong></div>
+                  <div class="notice warn mb-sm"><strong id="key-action-summary">Konfirmasi Aksi Kunci</strong><ul id="key-action-effects" class="effects"></ul></div>
                   <div class="field">
                     <label for="key-action-password">Kata sandi Anda</label>
                     <input id="key-action-password" type="password" autocomplete="current-password" required />
@@ -1171,6 +1188,10 @@
                       <input id="key-action-reason" type="text" maxlength="500" placeholder="Paket rilis offline sudah didistribusikan out-of-band" />
                     </div>
                   </div>
+                  <label class="checkbox-row">
+                    <input id="key-action-ack" type="checkbox" required />
+                    <span>Saya sudah membaca akibatnya.</span>
+                  </label>
                   <div class="row-actions">
                     <button type="submit" id="key-action-submit" class="btn primary">Konfirmasi</button>
                     <button type="button" id="key-action-cancel" class="btn">Batal</button>
@@ -1196,6 +1217,7 @@
                   <button type="button" id="refresh-releases" class="btn">Muat Ulang</button>
                 </div>
               </div>
+              <p id="releases-empty" class="empty-state hidden"></p>
               <div class="table-wrap">
                 <table id="releases-table">
                   <thead>
@@ -1294,7 +1316,7 @@
                   <div class="settings-group-head">
                     <span class="label-mech">Notifikasi</span>
                     <h3>Email (SMTP) &amp; Telegram</h3>
-                    <p>Peringatan otomatis untuk rotasi kunci, backup gagal, dan perubahan lisensi kritis.</p>
+                    <p class="notice warn"><strong>Belum dipakai:</strong> versi ini belum mengirim pemberitahuan. Isian disimpan untuk versi berikutnya.</p>
                   </div>
                   <div class="form-grid-2">
                     <div class="field">
@@ -1512,6 +1534,29 @@
       </div>
     </section>
   </div>
+  <dialog id="yank-dialog" class="koneksi-dialog" aria-labelledby="yank-title">
+    <h2 id="yank-title">Tarik rilis?</h2>
+    <div class="notice warn"><strong>Yang akan terjadi:</strong>
+      <ul class="effects">
+        <li>Server MDM tidak bisa lagi mengunduh rilis ini.</li>
+        <li>Server yang sudah memasangnya tidak berubah.</li>
+        <li>Bisa dipulihkan dengan tombol "Batal tarik".</li>
+      </ul>
+    </div>
+    <form id="yank-form" class="stack mt-sm">
+      <div class="field">
+        <label for="yank-reason">Alasan (opsional)</label>
+        <input id="yank-reason" type="text" maxlength="500" />
+      </div>
+      <label class="checkbox-row"><input id="yank-ack" type="checkbox" required /><span>Saya mengerti rilis ini tidak bisa diunduh lagi.</span></label>
+      <div id="yank-error" class="alert error hidden" role="alert"></div>
+      <div class="row-actions">
+        <button type="button" id="yank-cancel" class="btn">Jangan jadi</button>
+        <button type="submit" id="yank-submit" class="btn danger">Tarik rilis</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="void-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="void-modal-title">
     <div class="modal-card">
       <div class="modal-head">

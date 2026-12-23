@@ -26,6 +26,13 @@ Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-serve
 - UI License Server menyusun `CDX1.` + base64url (tanpa padding) dari JSON `{"u","k","f"}`: alamat publik, kode registrasi, sidik jari otoritas. Contoh palsu untuk klien: `server/internal/licenseserver/testdata/kode-koneksi-contoh.json`.
 - `GET /v1/registration-codes` (peran Hanya lihat ke atas) menyertakan `public_url` hanya-baca; `/v1/settings` tetap khusus Pemilik.
 
+## UI operator (`ui/app.js`)
+- "Perlu tindakan" di Beranda: `GET /v1/overview` (segera habis, belum diambil, terputus, kode kedaluwarsa) ditambah baris yang dihitung di browser (sudah habis, identitas ganda, pelanggan tanpa server). Gagal dimuat = "belum bisa diperiksa".
+- Pencarian kepala halaman: pelanggan, server, nomor lisensi (`GET /v1/licenses?q=`, Operator ke atas), dan `MENU_INDEX` per peran.
+- Pesan gagal lewat `showFail`: apa yang terjadi, apa yang harus dilakukan, "Detail" berisi kode dan status HTTP saja.
+- Setelan email/Telegram disimpan tetapi belum dipakai mengirim apa pun.
+- Tes UI Go menjalankan `app.js` di DOM palsu; skripnya wajib diakhiri `registrationPanelScript` (pemanggil `main()`), tanpa itu tes lulus tanpa menjalankan apa pun.
+
 ## Perintah tes
 - `cd server && go vet ./cmd/central ./internal/licenseserver ./internal/central ./internal/license ./internal/release`
 - `cd server && go test ./cmd/central ./internal/licenseserver ./internal/central ./internal/license ./internal/release -count=1`
