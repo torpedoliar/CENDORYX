@@ -10,8 +10,10 @@ Nilai SHA-256 dan ukuran berkas ada di `01-INSTALLER/SHA256SUMS.txt` dan `RINGKA
 | Biner License Server + MDM 0.3.0 dan MDM 0.2.9 dijalankan sebagai proses sungguhan dengan PostgreSQL sementara (kunci uji): aktivasi, konversi v2 -> v3, tambah/perpanjang/void, kapasitas, pengingat, MDM lama pada LS baru, jalur mundur | **Lulus** (19 PASS, 2 SKIP; skrip `server/dev/e2e-stacked-license.cjs`) |
 | Tes Go PostgreSQL (migrasi `0015` backfill, balapan sequence, matriks penerimaan T1-T31, kompatibilitas dua arah) | **Lulus** (`go test ./...`; 4 gagal lingkungan non-lisensi, lihat catatan) |
 | Kedaluwarsa nyata dan konversi v2 yang sedang dalam tenggang pada biner sungguhan | **Belum diuji di proses nyata** (tidak ada injeksi jam); hanya tes dalam satu proses dengan jam buatan |
+| Jalur **offline-sign** dan **revoke v3** (perbaikan `59c027f`..`38ba22d`): `POST /v1/offline/sign` wajib kata sandi + TOTP operator + konfirmasi penurunan; revoke set v3 terbaru menerbitkan set kosong `sequence+1` dan status `revoked` bertahan sampai paket baru terbit; konversi ulang dari rollback v2 memakai `id`/`issued_at` paket `base` asli | **Diverifikasi oleh tes otomatis di repo** (commit `38ba22d`); **tidak dijalankan ulang** pada proses perakitan paket ini |
 | Installer MSI/tarball/Docker 0.3.0 dipasang di mesin atau VM nyata, dan update dari 0.2.9 lewat installer | **Belum diuji** |
-| Paket Linux **offline** (amd64, arm64) dan arsip **Docker** (6 image, **amd64 saja**) | **Dibuat** setelah Docker Desktop dinyalakan; arsip Docker diperiksa lengkap (semua layer ada, `docker load` berhasil); arm64 Docker **tidak dibuat**; arsip tidak dijalankan sebagai kontainer |
+| Paket Linux **offline** (amd64, arm64) dan arsip **Docker** (6 image, **amd64 saja**) | **Dibangun ulang** dari commit `71c8fe6` (2026-12-23); arm64 Docker **tidak dibuat**; arsip belum dijalankan sebagai kontainer di VM/mesin produksi |
+| APK Android (`versionCode` 21) dan MSI agen Windows (`0.3.0-x64`) | **Dipakai ulang** dari build `7dbed59` (`agent-android` dan `agent-windows` tidak berubah di `git diff 7dbed59..71c8fe6`; SHA-256 diverifikasi cocok) |
 | Paket peta Indonesia `2026.12.16-z15` | **Disalin tanpa perubahan** dari paket 0.2.9 (hash per berkas diverifikasi saat salin); verifier MDM melaporkan `ready` dengan kunci `m1`; tidak ditandatangani ulang |
 | Update APK 0.2.9 -> 0.3.0 di perangkat Android nyata | **Belum diuji** |
 
@@ -31,7 +33,7 @@ Nilai SHA-256 dan ukuran berkas ada di `01-INSTALLER/SHA256SUMS.txt` dan `RINGKA
   string kunci di dalam biner pada tarball.
 - Updater dan License Server menanam kunci rilis `r1:IbT6KHyTIzzUAqpop2zj7W7gV26Ufx4SyXGLy4IEGwc=`.
 - Manifest `cendoryx-0.3.0` dan `cendoryx-license-server-0.3.0` diverifikasi dengan `release-cli verify`
-  memakai kunci publik `r1` (hasil `VERIFIED`, 4 dan 3 artefak); manifest dengan kunci yang salah ditolak
+  memakai kunci publik `r1` (hasil `VERIFIED`); manifest dengan kunci yang salah ditolak
   (`invalid manifest signature`).
 - Tidak ada kunci baru dibuat. Lantai `versionCode` Android naik monoton (20 -> 21).
 - Interoperabilitas biner rilis (yang hanya mempercayai `k1` produksi) dengan License Server uji **tidak** diuji,
@@ -51,13 +53,11 @@ Nilai SHA-256 dan ukuran berkas ada di `01-INSTALLER/SHA256SUMS.txt` dan `RINGKA
 - MDM `0067_license_sets.sql` dan `0068_license_reminders.sql` terapan pada database MDM 0.2.9 yang sudah berisi data
   (uji E2E upgrade biner di atas database yang sama).
 - Migrasi hanya menambah tabel/kolom; rollback biner tidak membatalkannya (lihat `00-Panduan/91-Rollback-dan-Pemulihan.md`).
-- Manifest ditandatangani ulang dengan kunci `r1` yang sudah ada setelah varian offline, Docker, dan MSI agen ditambahkan (15 artefak MDM, 9 artefak License Server); versi awal hanya-online disimpan di `release/manifests/superseded-online-only/`.
+- Manifest ditandatangani dengan kunci `r1` yang sudah ada untuk seluruh varian (15 artefak MDM: Linux online/offline amd64/arm64, MSI server, MSI agen, APK, dan 4 image/arsip Docker amd64; 9 artefak License Server: Linux online/offline amd64/arm64, MSI, dan 2 image/arsip Docker amd64).
 - Skrip penjaga `server/dev/test-expand-contract.ps1` (N-1 terhadap skema N) tidak dijalankan pada rilis ini.
 
 ## Temuan E: batas build
 
-- Build dibuat dari commit `c1008ac` ditambah perubahan penaikan versi (yang kemudian di-commit); angka `commit`
-  pada `/v1/version` biner menunjuk `c1008ac`.
+- Artefak server, License Server, Linux (online/offline amd64/arm64), dan arsip Docker (amd64) dibangun ulang pada **2026-12-23** dari commit `71c8fe6` (mencakup perbaikan lisensi `59c027f` s/d `38ba22d`). APK Android (`versionCode` 21) dan MSI agen Windows dipakai ulang dari build `7dbed59` karena `agent-android` dan `agent-windows` tidak berubah (`git diff 7dbed59..71c8fe6` kosong; hash cocok dengan manifest rujukan).
 - MSI belum ditandatangani Authenticode: cocokkan SHA-256 dan manifest.
-- Tes Go yang gagal karena lingkungan (bukan lisensi): satu tes skrip pendaftaran PowerShell yang tidak stabil,
-  dan tes updater yang butuh `psql`/`pg_dump` di PATH.
+- Uji yang **belum dijalankan** pada build `71c8fe6`: pemasangan/update MSI/tarball/Docker di mesin/VM nyata, update APK di perangkat Android nyata, serta eksekusi ulang suite Go/`e2e-stacked-license.cjs`.

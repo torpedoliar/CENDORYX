@@ -82,8 +82,10 @@ detik). Tanpa klik, check-in otomatis berjalan sesuai jadwal biasa (hingga 24 ja
 - **Tambah seat:** terbitkan paket `seats` (butuh paket `base` aktif). MDM mengagregasi seat setelah
   check-in. Contoh teruji: 10 + 5 = 15. `[E2E]`
 - **Perpanjang:** pilih paket lalu tambah bulan; masa berlaku bertambah. `[E2E]`
-- **Void paket:** langsung berlaku saat set diterima MDM; seat kembali ke jumlah semula. `[E2E]`
+- **Void paket / cabut lisensi:** langsung berlaku saat set diterima MDM; seat kembali ke jumlah semula. `[E2E]`
   Void paket `base` terakhir membuat MDM kehilangan hak (state `expired`). `[E2E]`
+  Pada pencabutan (`RevokeLicense`) set v3 terbaru, License Server menerbitkan set kosong bernomor urut `sequence+1` (`reason: "revoke"`) dalam satu transaksi; status **Dicabut (`revoked`)** bertahan pada check-in MDM lama maupun v3 sampai operator menerbitkan paket baru. Mencabut lisensi lama di riwayat hanya menandainya tanpa mengubah set aktif.
+- **Tanda tangan offline (`/v1/offline/sign`):** sejak perbaikan `ef28ea7`–`38ba22d`, penandatanganan permintaan offline di License Server dijalankan lewat satu transaksi/plan, mewajibkan **verifikasi kata sandi + TOTP** operator, dan meminta **konfirmasi penurunan (`acknowledge_downgrade`)** bila seat atau edisi diturunkan (termasuk saat mengganti term). Validasi parameter dilakukan sebelum step-up agar galat `400` tidak menghabiskan kode TOTP.
 - **Kapasitas:** 5 perangkat dengan 3 seat membuat penulisan ditolak 403 dan `over_capacity: true`;
   menambah paket seat memulihkan penulisan setelah check-in. `[E2E]`
 - **Pengingat:** paket sebulan memunculkan banner `expiring`; void memunculkan `voided`. `[E2E]`
@@ -102,7 +104,7 @@ detik). Tanpa klik, check-in otomatis berjalan sesuai jadwal biasa (hingga 24 ja
   `legacy_mdm_on_v3`; MDM lama berstatus `invalid` (hanya-baca). `[E2E]`
 - **Jalur mundur yang teruji `[E2E]`:** di License Server, **void semua paket kecuali `base`**. Pada
   check-in berikutnya MDM lama (tanpa header kapabilitas), License Server menerbitkan **v2** dari paket
-  `base`; MDM lama kembali `valid` dengan seat paket itu. Konsekuensi: paket tambahan hilang.
+  `base` (khusus paket aktif ber-kind `base`, bukan `trial`); MDM lama kembali `valid` dengan seat paket itu. Konsekuensi: paket tambahan hilang. Jika MDM kembali check-in sebagai v3 setelah rollback v2, konversi ulang memakai `id` dan `issued_at` paket `base` aktif asli (`6ada36d`–`f15ac55`).
 - MDM 0.3.0 yang sudah memasang set v3 menolak turun ke v2; kembali ke 0.2.9 berarti memasang ulang
   biner lama seperti di atas (bukan sekadar menerima v2 di MDM 0.3.0).
 - Jalur "restore backup MDM lalu pakai MDM 0.2.9" setelah License Server 0.3.0 sempat memegang set v3

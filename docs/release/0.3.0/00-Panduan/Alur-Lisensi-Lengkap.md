@@ -81,7 +81,8 @@ Klik **Terbitkan Lisensi** (di header **Ringkasan**, **Pelanggan**, detail pelan
 - Dialog **Void lisensi** mewajibkan: **Alasan void** (bebas, 1–500 karakter, dicatat di **Log Audit**), **Kata sandi** operator, **Kode TOTP (6 digit)**, dan centang konfirmasi.
 - Void bersifat **permanen** (tidak ada fitur "batalkan void").
 - Jika lisensi terbaru/aktif yang di-void:
-  - Instalasi di License Server tidak kembali otomatis ke lisensi lama; statusnya menjadi tanpa lisensi aktif (`Dicabut`), dan banner panduan menawarkan **Terbitkan lisensi baru untuk instalasi ini**.
+  - Pada v3, License Server menerbitkan set kosong bernomor urut `sequence+1` (`reason: "revoke"`). Instalasi di License Server tidak kembali otomatis ke lisensi lama; statusnya menjadi tanpa lisensi aktif (`Dicabut`), dan banner panduan menawarkan **Terbitkan lisensi baru untuk instalasi ini**.
+  - Status **Dicabut** bertahan pada check-in MDM lama maupun v3 sampai paket/lisensi baru diterbitkan. Mencabut lisensi lama di riwayat hanya menandainya tanpa mengubah set aktif.
   - Pada check-in berikutnya (atau setelah MDM offline dihubungkan ke License Server), kartu MDM menampilkan **Dicabut**, alasan operator, dan tanggal pencabutan.
   - Perangkat yang sudah terdaftar tetap berjalan, namun pengelolaan dashboard menjadi **hanya-baca** (`403`) dan **penambahan perangkat baru diblokir** tanpa masa tenggang baru sampai lisensi baru terpasang.
 
@@ -104,4 +105,4 @@ Arti hasil pemeriksaan (`last_result`): `ok` (lisensi terbaru terpasang), `pendi
 | `unreachable` | URL/jaringan/TLS ke License Server | Periksa URL, DNS, proxy, sertifikat |
 | `rejected` | Fingerprint/kunci otoritas tidak cocok, atau lisensi lebih lama | `Memahami-Kunci.md`; terbitkan ulang lisensi yang lebih baru |
 | MDM menampilkan `Dicabut` setelah void | Lisensi aktif telah di-void oleh operator | Terbitkan lisensi baru di License Server, lalu klik **Periksa sekarang** di MDM |
-| MDM tidak bisa menjangkau License Server sama sekali | Jaringan terisolasi | Cadangan offline: di MDM buka **Mode offline…** → **Unduh permintaan offline**, tandatangani di License Server (**Pelanggan → tab Kode → Buat kode aktivasi…** / **File offline**), lalu **Unggah berkas lisensi bertanda tangan** di MDM |
+| MDM tidak bisa menjangkau License Server sama sekali | Jaringan terisolasi | Cadangan offline: di MDM buka **Mode offline…** → **Unduh permintaan offline**, tandatangani di License Server (**Pelanggan → tab Kode → Buat kode aktivasi…** / **File offline**; wajib **kata sandi + TOTP** operator dan centang **konfirmasi penurunan** bila menurunkan seat/edisi), lalu **Unggah berkas lisensi bertanda tangan** di MDM |
