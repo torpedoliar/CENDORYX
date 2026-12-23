@@ -114,12 +114,14 @@ Ganti `<ref>` dengan *digest* image tujuan, `<ts>` dengan stempel waktu berkas c
 
 ```bash
 sudo bash -c 'f=/root/cdx-passphrase; if [ -e "$f" ]; then echo "BERKAS SUDAH ADA: $f — tidak ditimpa"; else umask 077; read -r -s -p "Frasa sandi backup (min 12 karakter): " p; echo; [ "${#p}" -ge 12 ] || { echo "Minimal 12 karakter"; exit 1; }; printf "%s\n" "$p" > "$f"; chmod 600 "$f"; fi'
+mkdir -p backups
 sudo bash backup-license-server.sh --passphrase-file /root/cdx-passphrase
 bash docker-update-license-server.sh --image <ref> --migrate-image <ref> --env-file .env.license-server --skip-pull
-sudo bash restore-license-server.sh backups/cendoryx-license-docker-<ts>.tar.gz --passphrase-file /root/cdx-passphrase
+sudo bash restore-license-server.sh backups/cendoryx-license-docker-<ts>.tar.gz --passphrase-file /root/cdx-passphrase \
+  && sudo chown "$USER" .env.license-server
 ```
 
-*(Arsip hasil `sudo bash backup-license-server.sh` dimiliki `root` dengan izin `0600`; gunakan `sudo` saat menyalin ke luar server.)*
+*(Jalankan `mkdir -p backups` tanpa `sudo` terlebih dahulu agar `docker-update-license-server.sh` tetap dapat menulis di folder `backups/`. Arsip hasil backup tetap milik `root` dengan izin `0600`; gunakan `sudo` saat menyalin ke luar server. Perintah `sudo chown "$USER" .env.license-server` setelah `restore` menjaga agar `docker compose` tanpa `sudo` tetap dapat membacanya tanpa mengubah izin `0600`.)*
 
 Opsi `--skip-pull` dipakai bila image sudah dimuat dari arsip lokal lewat `docker load -i` (hapus opsi itu bila menarik dari *registry*). Skrip pembaruan otomatis mengembalikan versi sebelumnya (*rollback*) jika pemeriksaan kesehatan layanan gagal setelah pembaruan.
 

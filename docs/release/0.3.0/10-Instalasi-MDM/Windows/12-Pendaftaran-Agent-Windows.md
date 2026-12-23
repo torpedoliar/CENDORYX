@@ -40,13 +40,15 @@ Pastikan jendela PowerShell Administrator Anda masih berada di folder yang beris
 **Cara A — Memasang dan mendaftar manual:** ganti `https://mdm-agent.perusahaan.com:8443` dengan alamat perangkat perusahaan Anda, `<TOKEN_DARI_DASHBOARD>` dengan token dari bagian 3, dan `<PIN_SPKI>` dengan kode *pin* keamanan dari dashboard (menu **Pengaturan**, lalu **Jaringan**).
 
 ```powershell
-$p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent-0.3.0-x64.msi" /qn' -Wait -PassThru
-$p.ExitCode
-if ($p.ExitCode -notin 0, 3010) { throw "Pemasangan agen gagal: $($p.ExitCode)" }
-& "C:\Program Files\Cendoryx Agent\cendoryx-agent-windows.exe" enroll `
-  -server 'https://mdm-agent.perusahaan.com:8443' `
-  -token '<TOKEN_DARI_DASHBOARD>' `
-  -pin '<PIN_SPKI>'
+& {
+  $p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent-0.3.0-x64.msi" /qn' -Wait -PassThru
+  $p.ExitCode
+  if ($p.ExitCode -notin 0, 3010) { throw "Pemasangan agen gagal: $($p.ExitCode)" }
+  & "C:\Program Files\Cendoryx Agent\cendoryx-agent-windows.exe" enroll `
+    -server 'https://mdm-agent.perusahaan.com:8443' `
+    -token '<TOKEN_DARI_DASHBOARD>' `
+    -pin '<PIN_SPKI>'
+}
 ```
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.

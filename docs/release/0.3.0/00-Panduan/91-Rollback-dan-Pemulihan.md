@@ -103,8 +103,11 @@ sudo bash install.sh restore /var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts-
 Di folder Docker Anda, ganti `<ts-pra-030>` dan sesuaikan lokasi `/root/cdx-passphrase` dengan berkas frasa sandi Anda (pakai `sudo` karena skrip membaca berkas di `/root`):
 
 ```bash
-sudo bash restore.sh backups/cendoryx-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase
+sudo bash restore.sh backups/cendoryx-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase \
+  && sudo chown "$USER" .env
 ```
+
+*(Perintah `sudo chown "$USER" .env` mengembalikan kepemilikan agar `docker compose` tanpa `sudo` tetap dapat membaca `.env`; izin tetap `0600`.)*
 
 Setelah *restore* selesai:
 1. Pasang ulang paket peta Indonesia karena peta tidak ikut tersimpan di dalam cadangan.
@@ -127,8 +130,9 @@ Di Linux atau Docker (terminal SSH):
 ```bash
 # Linux
 sudo bash install-license-server.sh restore /var/lib/cendoryx-license-server/snapshots/<snapshot-pra-030>.local.tar.gz --use-local-conf
-# Docker (pakai sudo karena membaca berkas di /root)
-sudo bash restore-license-server.sh backups/cendoryx-license-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase
+# Docker (pakai sudo karena membaca berkas di /root; chown menjaga akses tanpa sudo dengan izin tetap 0600)
+sudo bash restore-license-server.sh backups/cendoryx-license-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase \
+  && sudo chown "$USER" .env.license-server
 ```
 
 Jika kunci otoritas ikut perlu dipulihkan, siapkan Paket Pemulihan Terenkripsi (*recovery pack*) beserta frasa sandinya yang dipegang oleh operator berwenang.

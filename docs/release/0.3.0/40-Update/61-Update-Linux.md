@@ -91,7 +91,13 @@ cd cendoryx-license-server-0.3.0-linux-amd64-online
 sudo bash install-license-server.sh upgrade
 ```
 
-Skrip membuat snapshot lokal `/var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-<ts>.local.tar.gz` tanpa mengubah kunci otoritas `k1`, menghentikan layanan, menyimpan biner lama (`*.old`), memasang biner `0.3.0`, menjalankan migrasi `0015`, menyalakan layanan, dan menunggu `/readyz` selama 60 detik (bila gagal, biner lama dikembalikan otomatis).
+Skrip membuat snapshot lokal `/var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-<ts>.local.tar.gz` saat pembaruan berjalan tanpa mengubah kunci otoritas `k1`, menghentikan layanan, menyimpan biner lama (`*.old`), memasang biner `0.3.0`, menjalankan migrasi `0015`, menyalakan layanan, dan menunggu `/readyz` selama 60 detik (bila gagal, biner lama dikembalikan otomatis).
+
+Tepat setelah pembaruan 0.3.0 selesai, catat nama persis snapshot pra-upgrade yang baru dibuat itu (akan dibutuhkan bila kelak harus *rollback*):
+
+```bash
+sudo ls -1t /var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-*.local.tar.gz | head -n 1
+```
 
 Verifikasi License Server:
 
@@ -114,7 +120,13 @@ cd cendoryx-0.3.0-linux-amd64-online
 sudo bash install.sh upgrade
 ```
 
-Skrip membuat cadangan pra-upgrade `/var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts>.tar.gz`, menghentikan `cendoryx`, menyimpan biner lama (`*.old`), memasang biner `0.3.0`, mempertahankan `/var/lib/cendoryx/maps`, menjalankan migrasi `0067` dan `0068`, menyalakan layanan, dan menunggu `/readyz` selama 60 detik.
+Skrip membuat cadangan pra-upgrade `/var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts>.tar.gz` saat pembaruan berjalan, menghentikan `cendoryx`, menyimpan biner lama (`*.old`), memasang biner `0.3.0`, mempertahankan `/var/lib/cendoryx/maps`, menjalankan migrasi `0067` dan `0068`, menyalakan layanan, dan menunggu `/readyz` selama 60 detik.
+
+Tepat setelah pembaruan 0.3.0 selesai, catat nama persis cadangan pra-upgrade yang baru dibuat itu (akan dibutuhkan bila kelak harus *rollback*):
+
+```bash
+sudo ls -1t /var/lib/cendoryx/backups/cendoryx-pre-upgrade-*.tar.gz | head -n 1
+```
 
 Verifikasi MDM:
 
@@ -151,23 +163,23 @@ Jika layanan `cendoryx-updater.service` aktif, Anda dapat memperbarui MDM lewat 
 ## 7. Rollback dan pemulihan
 
 - **Otomatis:** jika `/readyz` tidak siap dalam 60 detik, skrip mengembalikan biner `*.old`, tetapi migrasi database (`0015`, `0067`, `0068`) tidak ikut dibatalkan.
-- **Kembali bersih ke 0.2.9:** perintah `restore` selalu menjalankan ulang migrasi milik program yang sedang terpasang, sedangkan menjalankan `install*.sh upgrade` 0.2.9 akan membuat *snapshot* baru berisi data 0.3.0. **Catat nama persis kedua berkas cadangan pra-update (sebelum naik ke 0.3.0) terlebih dahulu — jangan memilih berkas "terbaru".** Setelah itu, **pasang ulang program 0.2.9 terlebih dahulu (tanpa `--purge`), baru jalankan `restore` memakai cadangan pra-update tersebut di kedua sisi**:
+- **Kembali bersih ke 0.2.9:** perintah `restore` selalu menjalankan ulang migrasi milik program yang sedang terpasang, sedangkan menjalankan `install*.sh upgrade` 0.2.9 akan membuat *snapshot* baru berisi data 0.3.0. **Gunakan nama persis kedua berkas cadangan/snapshot pra-upgrade yang Anda catat tepat setelah upgrade 0.3.0 selesai pada langkah 5a dan 5b — jangan memilih berkas "terbaru".** Setelah itu, **pasang ulang program 0.2.9 terlebih dahulu (tanpa `--purge`), baru jalankan `restore` memakai cadangan pra-upgrade tersebut di kedua sisi** (dirangkai dengan `&&` agar `restore` tidak jalan jika pemasangan 0.2.9 gagal):
 
 ```bash
-# 0. Catat nama persis berkas cadangan SEBELUM naik ke 0.3.0 (bukan yang terbaru nanti!)
+# 0. Isi nama persis cadangan/snapshot yang dicatat tepat setelah langkah 5a dan 5b (bukan yang terbaru nanti!)
 LS_BK="/var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-<ts-pra-030>.local.tar.gz"
 MDM_BK="/var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts-pra-030>.tar.gz"
 
 # 1. License Server: ekstrak paket 0.2.9, pasang ulang program 0.2.9 tanpa --purge, lalu restore
-cd /jalur/paket-license-server-0.2.9
-sudo bash install-license-server.sh upgrade --unattended
-sudo bash install-license-server.sh restore "$LS_BK" --use-local-conf
+cd /jalur/paket-license-server-0.2.9 \
+  && sudo bash install-license-server.sh upgrade --unattended \
+  && sudo bash install-license-server.sh restore "$LS_BK" --use-local-conf
 
 # 2. MDM: ekstrak paket 0.2.9, pasang ulang program 0.2.9 tanpa --purge, lalu restore
 #    (tambahkan --passphrase-file /root/backup-passphrase.txt bila konfigurasi terenkripsi)
-cd /jalur/paket-mdm-0.2.9
-sudo bash install.sh upgrade --unattended
-sudo bash install.sh restore "$MDM_BK"
+cd /jalur/paket-mdm-0.2.9 \
+  && sudo bash install.sh upgrade --unattended \
+  && sudo bash install.sh restore "$MDM_BK"
 ```
 
 Langkah *rollback* 0.3.0 ke 0.2.9 di atas **belum diuji di mesin Linux nyata**. Rincian batas rollback lisensi bertumpuk dan prosedur lengkap ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md).

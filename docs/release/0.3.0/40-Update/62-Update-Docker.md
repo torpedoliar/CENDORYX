@@ -71,12 +71,16 @@ sudo bash -c 'f=/root/cdx-passphrase; if [ -e "$f" ]; then echo "BERKAS SUDAH AD
 ```bash
 # License Server
 cd /opt/cendoryx-license/deploy
+mkdir -p backups
 sudo bash backup-license-server.sh --passphrase-file /root/cdx-passphrase
 
 # MDM (volume peta cendoryx_maps tidak ikut backup)
 cd /opt/cendoryx/deploy
+mkdir -p backups
 sudo bash backup.sh --passphrase-file /root/cdx-passphrase
 ```
+
+*(Menjalankan `mkdir -p backups` tanpa `sudo` terlebih dahulu memastikan folder `backups/` dimiliki akun Anda sehingga `docker-update*.sh` tanpa `sudo` tetap dapat menulis di sana; berkas arsip di dalamnya tetap milik `root` izin `0600`.)*
 
 Catat nama persis kedua berkas cadangan pra-update di atas (jangan nanti memilih berkas "terbaru"). Salin folder `backups/` beserta salinan `.env` dan `.env.license-server` (berisi `CENDORYX_MASTER_KEY`) ke tempat aman di luar server dengan `sudo`.
 
@@ -189,14 +193,18 @@ Berkas `compose.prod.yml` standar tidak menyertakan layanan `updater` (dashboard
 ```bash
 # 1. License Server: kembalikan digest image 0.2.9 di .env.license-server (atau lewat docker load 0.2.9),
 #    lalu jalankan restore memakai nama persis cadangan SEBELUM update ke 0.3.0
-cd /opt/cendoryx-license/deploy
-sudo bash restore-license-server.sh backups/cendoryx-license-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase
+cd /opt/cendoryx-license/deploy \
+  && sudo bash restore-license-server.sh backups/cendoryx-license-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase \
+  && sudo chown "$USER" .env.license-server
 
 # 2. MDM: kembalikan digest image 0.2.9 di .env (atau lewat docker load 0.2.9),
 #    lalu jalankan restore memakai nama persis cadangan SEBELUM update ke 0.3.0
-cd /opt/cendoryx/deploy
-sudo bash restore.sh backups/cendoryx-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase
+cd /opt/cendoryx/deploy \
+  && sudo bash restore.sh backups/cendoryx-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase \
+  && sudo chown "$USER" .env
 ```
+
+*(Perintah `sudo chown "$USER"` mengembalikan kepemilikan berkas `.env` / `.env.license-server` agar `docker compose` tanpa `sudo` tetap dapat membacanya; izin berkas tetap ketat `0600`.)*
 
 Langkah *rollback* 0.3.0 ke 0.2.9 ini **belum diuji di mesin nyata**. Lihat juga `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md). Bila volume peta sempat hilang setelah *restore*, pasang ulang peta (`../30-Peta-Indonesia/52-Peta-Docker.md`).
 
