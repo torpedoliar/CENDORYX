@@ -9,14 +9,36 @@ Peringatan wajib tentang kunci License Server: saat pertama kali menyala di data
 ## 1. Prasyarat
 
 - Server Linux yang sudah terpasang Docker dan plugin `docker compose` v2.
-- Image `cendoryx-license-server` dan `cendoryx-migrate-central` sudah tersedia beserta alamat *digest* tetapnya (`repo@sha256:...`, yaitu pengenal versi image yang tidak dapat berubah).
+- Dua berkas arsip image dari folder `01-INSTALLER/License-Server/Docker/` di paket rilis ini:
+  - `cendoryx-docker-license-server-0.3.0-linux-amd64.tar.gz`
+  - `cendoryx-docker-migrate-central-0.3.0-linux-amd64.tar.gz`
+- Berkas konfigurasi `compose.license-server.yml`, `.env.license-server.example`, dan skrip `backup-license-server.sh`, `docker-update-license-server.sh`, serta `restore-license-server.sh` dari tim/operator deployment (berkas-berkas tersebut tidak ikut di dalam folder `01-INSTALLER/License-Server/Docker/`).
+- Akses internet ke Docker Hub saat pertama kali menyalakan stack untuk mengunduh image database `postgres:16` (atau muat image `postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c` secara manual bila server offline, karena image ini tidak disertakan di arsip rilis).
 - Port `18800` kosong untuk antarmuka web License Server.
 - Jika Anda tidak mengelola *reverse proxy*, DNS, atau sertifikat HTTPS, minta tim jaringan meneruskan alamat HTTPS menuju port `18800` server Docker ini.
 
-## 2. Menyiapkan berkas pengaturan (`.env.license-server`)
+## 2. Memuat image dari arsip paket rilis dan menyiapkan `.env.license-server`
 
 1. Masuk ke server Linux melalui SSH (misalnya `ssh user@alamat-server`; ganti `user` dan `alamat-server` dengan akun serta IP server Anda).
-2. Pindah ke folder deployment Docker lalu salin contoh pengaturan:
+2. Salin kedua arsip `.tar.gz` dari `01-INSTALLER/License-Server/Docker/` ke server (misalnya memakai WinSCP atau `scp`), pindah ke folder tempat Anda menyimpan kedua arsip itu, lalu muat ke Docker:
+
+```bash
+docker load -i cendoryx-docker-license-server-0.3.0-linux-amd64.tar.gz
+docker load -i cendoryx-docker-migrate-central-0.3.0-linux-amd64.tar.gz
+```
+
+Keluaran yang benar menampilkan baris `Loaded image: cendoryx-license-server:0.3.0-amd64` dan `Loaded image: cendoryx-migrate-central:0.3.0-amd64`.
+
+3. Ambil nilai *digest* tetap (`repo@sha256:...`) yang dibutuhkan berkas `compose.license-server.yml` dan skrip pembaruan:
+
+```bash
+docker image inspect cendoryx-license-server:0.3.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
+docker image inspect cendoryx-migrate-central:0.3.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
+```
+
+Keluaran yang benar berupa satu baris masing-masing berformat `cendoryx-license-server@sha256:<64-huruf-dan-angka>` dan `cendoryx-migrate-central@sha256:<64-huruf-dan-angka>` (teruji pada Docker 29.8.0 dengan *containerd image store*, tanpa perlu *registry* luar). Jika perintah tidak mencetak baris apa pun, artinya mesin Docker Anda belum menyimpan *RepoDigests* dari arsip lokal; Anda perlu memakai Docker yang lebih baru atau mendorong image ke *registry* internal dan memakai referensi `repo@sha256:...` dari *registry* tersebut.
+
+4. Pindah ke folder deployment Docker (tempat `compose.license-server.yml` dan `.env.license-server.example` disimpan), lalu salin contoh pengaturan:
 
 ```bash
 cd /opt/cendoryx-license/deploy
@@ -25,7 +47,13 @@ chmod 600 .env.license-server
 ```
 
 Ganti `/opt/cendoryx-license/deploy` bila Anda menaruh berkas deployment di folder lain. Perintah `chmod 600` mengunci izin berkas agar hanya pemiliknya yang bisa membaca kata sandi di dalamnya.
-3. Buka `.env.license-server` dengan penyunting teks (misalnya `nano .env.license-server`), lalu isi nilai `CENDORYX_CENTRAL_IMAGE` dan `CENDORYX_CENTRAL_MIGRATE_IMAGE` (menggunakan *digest* tetap), kata sandi database, serta *master key*. Simpan dan tutup berkas.
+5. Buka `.env.license-server` dengan penyunting teks (misalnya `nano .env.license-server`), lalu isi:
+   - `CENDORYX_CENTRAL_IMAGE` dengan baris `cendoryx-license-server@sha256:...` dari langkah 3.
+   - `CENDORYX_CENTRAL_MIGRATE_IMAGE` dengan baris `cendoryx-migrate-central@sha256:...` dari langkah 3.
+   - `CENDORYX_CENTRAL_MIGRATOR_DB_PASSWORD` dan `CENDORYX_CENTRAL_APP_DB_PASSWORD` (dua kata sandi berbeda, dapat dibuat dengan `openssl rand -hex 32`).
+   - `CENDORYX_CENTRAL_MASTER_KEY` (dapat dibuat dengan `openssl rand -base64 32`).
+   - `CENDORYX_CENTRAL_ALLOWED_ORIGINS` dan `CENDORYX_CENTRAL_PUBLIC_URL` dengan URL HTTPS License Server Anda.
+   Simpan dan tutup berkas.
 
 ## 3. Menjalankan kontainer License Server
 
@@ -76,11 +104,11 @@ Ganti `<ref>` dengan *digest* image tujuan, `<ts>` dengan stempel waktu berkas c
 
 ```bash
 bash backup-license-server.sh --passphrase-file /root/cdx-passphrase
-bash docker-update-license-server.sh --image <ref> --migrate-image <ref> --env-file .env.license-server
+bash docker-update-license-server.sh --image <ref> --migrate-image <ref> --env-file .env.license-server --skip-pull
 bash restore-license-server.sh backups/cendoryx-license-docker-<ts>.tar.gz --passphrase-file /root/cdx-passphrase
 ```
 
-Skrip pembaruan otomatis mengembalikan versi sebelumnya (*rollback*) jika pemeriksaan kesehatan layanan gagal setelah pembaruan.
+Opsi `--skip-pull` dipakai bila image sudah dimuat dari arsip lokal lewat `docker load -i` (hapus opsi itu bila menarik dari *registry*). Skrip pembaruan otomatis mengembalikan versi sebelumnya (*rollback*) jika pemeriksaan kesehatan layanan gagal setelah pembaruan.
 
 ## 8. Jika mengalami kegagalan
 

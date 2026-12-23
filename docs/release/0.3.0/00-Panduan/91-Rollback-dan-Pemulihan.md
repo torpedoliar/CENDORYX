@@ -36,7 +36,7 @@ Gunakan langkah ini hanya jika *rollback* otomatis gagal atau Anda sengaja ingin
 Buka PowerShell sebagai Administrator, ganti `<versi-sebelumnya>` dengan angka versi lama (misalnya `0.2.9`), lalu jalankan:
 
 ```powershell
-msiexec /i "%ProgramData%\Cendoryx\data\updater-cache\cendoryx-server-<versi-sebelumnya>-x64.msi" /qn /l*v rollback.log
+msiexec /i "$env:ProgramData\Cendoryx\data\updater-cache\cendoryx-server-<versi-sebelumnya>-x64.msi" /qn /l*v rollback.log
 ```
 
 Sebagai alternatif tanpa perintah, Anda dapat mengklik tombol **Rollback ke v\<versi\>** di dashboard MDM jika tombol tersebut tersedia.
