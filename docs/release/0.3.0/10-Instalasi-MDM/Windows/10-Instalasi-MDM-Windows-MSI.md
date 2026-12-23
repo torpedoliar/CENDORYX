@@ -10,7 +10,7 @@ Sebelum menjalankan installer, pastikan server memenuhi syarat berikut:
 - Akun **Administrator** lokal pada server tersebut.
 - Ruang disk yang cukup untuk aplikasi, database PostgreSQL bawaan, data, cadangan, serta paket peta Indonesia sekitar 2,4 GB bila dipasang.
 - Port TCP 8080 (dashboard) dan 8443 (perangkat) belum dipakai program lain, atau Anda sudah menyiapkan port pengganti beserta catatan dari formulir data instalasi.
-- Akses ke folder `01-INSTALLER/MDM-Server/Windows/` yang berisi `cendoryx-server-0.3.0-x64.msi` dan `SHA256SUMS.txt`.
+- Akses ke folder `01-INSTALLER/MDM-Server/Windows/` yang berisi `cendoryx-server-0.3.0-x64.msi`, serta berkas `01-INSTALLER/SHA256SUMS.txt` (dua folder di atasnya).
 
 ## 1. Periksa keutuhan berkas MSI
 
@@ -22,10 +22,10 @@ Karena installer Windows pada rilis ini belum memakai tanda tangan Authenticode 
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\cendoryx-server-0.3.0-x64.msi
-Get-Content .\SHA256SUMS.txt
+Select-String -Path ..\..\SHA256SUMS.txt -Pattern 'cendoryx-server-0.3.0-x64.msi'
 ```
 
-Perintah pertama menampilkan kolom `Hash` berisi 64 karakter huruf dan angka. Bandingkan deretan itu (abaikan perbedaan huruf besar dan kecil) dengan baris yang berakhiran `cendoryx-server-0.3.0-x64.msi` pada keluaran `SHA256SUMS.txt` (atau pada `50-Manifest/cendoryx-0.3.0.manifest.json` bila Anda ingin memvalidasi manifest rilis). Keduanya harus persis sama. Jika ada satu karakter saja yang berbeda atau berkas tidak ditemukan, jangan jalankan installer; salin ulang berkas dari media rilis asli lalu periksa kembali.
+Perintah pertama menampilkan kolom `Hash` berisi 64 karakter huruf dan angka. Bandingkan deretan itu (abaikan perbedaan huruf besar dan kecil) dengan baris `MDM-Server/Windows/cendoryx-server-0.3.0-x64.msi` yang dicetak dari `..\..\SHA256SUMS.txt` (atau pada `50-Manifest/cendoryx-0.3.0.manifest.json` bila Anda ingin memvalidasi manifest rilis). Keduanya harus persis sama. Jika ada satu karakter saja yang berbeda atau berkas tidak ditemukan, jangan jalankan installer; salin ulang berkas dari media rilis asli lalu periksa kembali.
 
 ## 2. Siapkan folder peta Indonesia (opsional)
 

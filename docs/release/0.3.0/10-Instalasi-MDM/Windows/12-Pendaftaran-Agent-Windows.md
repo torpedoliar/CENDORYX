@@ -9,7 +9,7 @@ Peringatan: **agen Windows belum memiliki pembaruan otomatis (*self-update*)**, 
 - PC Windows 10, Windows 11, atau Windows Server x64 dengan hak akses **Administrator**.
 - PC dapat menjangkau server MDM melalui **port perangkat `8443`** (bukan port dashboard `8080`), baik langsung maupun lewat *reverse proxy* L4 *passthrough*. Jika koneksi gagal, minta tim jaringan membuka jalur ke port `8443`.
 - Dashboard MDM sudah terbuka di peramban dan akun Anda memiliki hak untuk menerbitkan token pendaftaran.
-- Berkas `cendoryx-agent-0.3.0-x64.msi` beserta daftar pembanding `SHA256SUMS.txt` dari folder `01-INSTALLER/Agent/Windows/`.
+- Berkas `cendoryx-agent-0.3.0-x64.msi` di folder `01-INSTALLER/Agent/Windows/` beserta daftar pembanding `01-INSTALLER/SHA256SUMS.txt` (dua folder di atasnya).
 
 ## 2. Memeriksa keaslian berkas MSI
 
@@ -19,9 +19,10 @@ Peringatan: **agen Windows belum memiliki pembaruan otomatis (*self-update*)**, 
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\cendoryx-agent-0.3.0-x64.msi
+Select-String -Path ..\..\SHA256SUMS.txt -Pattern 'cendoryx-agent-0.3.0-x64.msi'
 ```
 
-Bandingkan nilai pada kolom `Hash` (64 huruf dan angka, abaikan huruf besar atau kecil) dengan baris `cendoryx-agent-0.3.0-x64.msi` di dalam `SHA256SUMS.txt`. Keduanya harus persis sama. Karena berkas MSI ini belum memiliki tanda tangan digital Windows (Authenticode), pemeriksaan hash adalah pengaman utama untuk memastikan berkas tidak rusak atau diubah.
+Bandingkan nilai pada kolom `Hash` (64 huruf dan angka, abaikan huruf besar atau kecil) dengan baris `Agent/Windows/cendoryx-agent-0.3.0-x64.msi` yang dicetak dari `..\..\SHA256SUMS.txt`. Keduanya harus persis sama. Karena berkas MSI ini belum memiliki tanda tangan digital Windows (Authenticode), pemeriksaan hash adalah pengaman utama untuk memastikan berkas tidak rusak atau diubah.
 
 ## 3. Menerbitkan token pendaftaran di dashboard
 
@@ -46,10 +47,10 @@ msiexec /i cendoryx-agent-0.3.0-x64.msi /qn | Out-Null
   -pin '<PIN_SPKI>'
 ```
 
-**Cara B — Memakai skrip dari dashboard:** jika Anda mengunduh berkas `enroll-windows-<id>.ps1` (yang sudah berisi alamat server, token, dan *pin*), pasang MSI terlebih dahulu lalu jalankan skrip tersebut (ganti nama berkas sesuai nama hasil unduhan Anda):
+**Cara B — Memakai skrip dari dashboard:** jika Anda mengunduh berkas `enroll-windows-<id>.ps1` (yang sudah berisi alamat server, token, dan *pin*), pasang MSI terlebih dahulu lalu jalankan skrip tersebut dengan melewati kebijakan eksekusi PowerShell untuk satu kali proses ini saja (tanpa mengubah kebijakan komputer secara permanen; ganti nama berkas sesuai hasil unduhan Anda):
 
 ```powershell
-.\enroll-windows-xxxxxxxx.ps1
+powershell -ExecutionPolicy Bypass -File .\enroll-windows-xxxxxxxx.ps1
 ```
 
 Arti tiap opsi perintah:

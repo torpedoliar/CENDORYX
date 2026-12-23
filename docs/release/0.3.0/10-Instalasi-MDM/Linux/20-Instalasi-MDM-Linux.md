@@ -26,17 +26,16 @@ Jangan memasang dua paket berbeda secara bersamaan. Distro yang didukung penuh a
 
 ## 3. Memeriksa keaslian dan mengekstrak paket
 
-Salin berkas `.tar.gz` pilihan Anda (beserta `SHA256SUMS.txt`) ke server Linux menggunakan WinSCP atau perintah `scp`. Di terminal SSH, pindah ke folder tempat berkas itu disimpan, lalu jalankan (ganti nama berkas sesuai pilihan Anda):
+Salin berkas `.tar.gz` pilihan Anda (beserta `01-INSTALLER/SHA256SUMS.txt` dari dua folder di atasnya) ke server Linux menggunakan WinSCP atau perintah `scp`. Di terminal SSH, pindah ke folder tempat berkas itu disimpan, lalu jalankan (ganti nama berkas sesuai pilihan Anda):
 
 ```bash
 sha256sum cendoryx-0.3.0-linux-amd64-online.tar.gz
-# atau, dari folder yang sama dengan paket:
-sha256sum -c SHA256SUMS.txt
+grep cendoryx-0.3.0-linux-amd64-online.tar.gz SHA256SUMS.txt
 tar -xzf cendoryx-0.3.0-linux-amd64-online.tar.gz
 cd cendoryx-0.3.0-linux-amd64-online
 ```
 
-Perintah `sha256sum -c` harus menampilkan `OK` di sebelah nama berkas paket Anda. Jika muncul `FAILED`, jangan melanjutkan pemasangan dan salin ulang berkas dari media rilis asli. Perintah `tar` mengekstrak isi arsip, lalu `cd` memindahkan Anda ke dalam folder hasil ekstraksi. Jangan mengekstrak di komputer lain lalu menyalin folder hasilnya karena izin eksekusi berkas bisa berubah.
+*(Catatan: `sha256sum -c SHA256SUMS.txt` hanya berjalan bila susunan folder `MDM-Server/Linux/` ikut dipertahankan dari dalam folder `01-INSTALLER/`.)* Bandingkan deretan 64 huruf dan angka dari perintah pertama dengan baris hasil `grep`. Keduanya harus persis sama; jika berbeda, jangan melanjutkan pemasangan dan salin ulang berkas dari media rilis asli. Perintah `tar` mengekstrak isi arsip, lalu `cd` memindahkan Anda ke dalam folder hasil ekstraksi. Jangan mengekstrak di komputer lain lalu menyalin folder hasilnya karena izin eksekusi berkas bisa berubah.
 
 ## 4. Menyiapkan folder peta Indonesia (opsional)
 

@@ -16,17 +16,17 @@ Peringatan wajib tentang kunci License Server: saat pertama kali menyala di data
 ## 2. Memeriksa keaslian dan mengekstrak paket
 
 1. Masuk ke server Linux melalui SSH dari komputer Anda (misalnya ketik `ssh user@alamat-server`; ganti `user` dan `alamat-server` dengan akun serta IP server Anda).
-2. Pindah ke folder tempat Anda menyalin berkas paket `.tar.gz` dan `SHA256SUMS.txt` (misalnya memakai WinSCP atau `scp`).
+2. Pindah ke folder tempat Anda menyalin berkas paket `.tar.gz` dan `01-INSTALLER/SHA256SUMS.txt` dari dua folder di atasnya (misalnya memakai WinSCP atau `scp`).
 3. Jalankan perintah berikut (ganti nama berkas jika Anda memakai `arm64` atau `offline`):
 
 ```bash
 sha256sum cendoryx-license-server-0.3.0-linux-amd64-online.tar.gz
-sha256sum -c SHA256SUMS.txt
+grep cendoryx-license-server-0.3.0-linux-amd64-online.tar.gz SHA256SUMS.txt
 tar -xzf cendoryx-license-server-0.3.0-linux-amd64-online.tar.gz
 cd cendoryx-license-server-0.3.0-linux-amd64-online
 ```
 
-Perintah `sha256sum -c` harus menampilkan kata `OK` pada baris berkas tersebut. Jika muncul `FAILED`, jangan melanjutkan; salin ulang berkas dari media rilis asli. Perintah terakhir memindahkan terminal Anda ke dalam folder hasil ekstraksi tempat skrip installer berada.
+*(Catatan: `sha256sum -c SHA256SUMS.txt` hanya berjalan bila susunan folder `License-Server/Linux/` ikut dipertahankan dari dalam folder `01-INSTALLER/`.)* Bandingkan deretan 64 huruf dan angka dari perintah pertama dengan baris hasil `grep`. Keduanya harus persis sama; jika berbeda, jangan melanjutkan dan salin ulang berkas dari media rilis asli. Perintah terakhir memindahkan terminal Anda ke dalam folder hasil ekstraksi tempat skrip installer berada.
 
 ## 3. Memasang License Server
 

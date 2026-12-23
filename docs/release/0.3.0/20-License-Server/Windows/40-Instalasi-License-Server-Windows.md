@@ -20,9 +20,10 @@ Langkah pemasangan di bawah diturunkan dari skrip installer dan belum diuji lang
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\cendoryx-license-server-0.3.0-x64.msi
+Select-String -Path ..\..\SHA256SUMS.txt -Pattern 'cendoryx-license-server-0.3.0-x64.msi'
 ```
 
-Bandingkan nilai pada kolom `Hash` (abaikan huruf besar atau kecil) dengan baris berkas yang sama di `SHA256SUMS.txt` serta `cendoryx-license-server-0.3.0.manifest.json` di folder `50-Manifest/` bila ada. Keduanya harus persis sama. Jika berbeda, jangan jalankan installer dan salin ulang berkas dari media rilis.
+Bandingkan nilai pada kolom `Hash` (abaikan huruf besar atau kecil) dengan baris `License-Server/Windows/cendoryx-license-server-0.3.0-x64.msi` yang dicetak dari `01-INSTALLER/SHA256SUMS.txt` (`..\..\SHA256SUMS.txt` dari folder MSI) serta `cendoryx-license-server-0.3.0.manifest.json` di folder `50-Manifest/` bila ada. Keduanya harus persis sama. Jika berbeda, jangan jalankan installer dan salin ulang berkas dari media rilis.
 
 ## 3. Memasang License Server
 
