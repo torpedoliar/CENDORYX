@@ -2,13 +2,22 @@
 
 Panduan ini **khusus untuk vendor atau operator penerbit lisensi** yang menjalankan License Server di dalam kontainer Docker (wadah aplikasi siap pakai yang terisolasi dari program lain di server). Konfigurasi ini memakai berkas `compose.license-server.yml` yang terpisah dari server MDM.
 
-Status uji: pemasangan *offline* dengan `--pull never` sudah diuji dari salinan paket sementara di Windows dengan Docker 29.8.0 (`containerd image store`): `postgres` sehat, `migrate-central` selesai 0, `central` sehat, `/readyz` HTTP 200 `{"status":"ready"}`, dan log awal mencatat `version=0.3.0`. Uji penuh di server Linux bersih tanpa internet belum dijalankan. (Folder `release/Cendoryx-Deployment-0.3.0` sendiri baru memuat seluruh berkas pendukung dan arsip PostgreSQL setelah perakitan akhir.)
+Status uji: pemasangan *offline* tanpa jaringan (`--network none`, penyimpanan image kosong) sudah diuji dengan Docker-in-Docker menggunakan `docker:29-dind` (Docker 29.10.2, `io.containerd.snapshotter.v1` bawaan) dan `docker:28-dind` (Docker 28.5.2 dengan `containerd-snapshotter` aktif di `/etc/docker/daemon.json`): `postgres` sehat, `migrate-central` selesai 0, `central` sehat, `/readyz` HTTP 200 `{"status":"ready"}`, dan log awal mencatat `version=0.3.0 active_key_id=k1`. Uji pada `docker:28-dind` klasik (`overlay2` tanpa *containerd image store*) **gagal** saat `compose up --pull never` karena `docker load` tidak menyimpan *digest* (`No such image: postgres:16@sha256:1beaa3084eee...`). Uji penuh di server Linux fisik/VM tanpa internet belum dijalankan. (Folder `release/Cendoryx-Deployment-0.3.0` sendiri baru memuat seluruh berkas pendukung dan arsip PostgreSQL setelah perakitan akhir.)
 
 Peringatan wajib tentang kunci License Server: saat pertama kali menyala di database kosong, License Server membuat kunci otoritas acak. Padahal MDM hanya mempercayai kunci yang tertanam saat program dibuat (sidik jari paket ini `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`). Segera setelah setup selesai, ekspor **Paket Pemulihan Terenkripsi** dan simpan secara *offline* (terpisah dari frasa sandinya); **kehilangan Paket Pemulihan berarti semua MDM harus dibangun ulang**. Untuk server cadangan atau pengganti, pilih **Opsi B: Pulihkan dari Paket Pemulihan Lama (DR)** sebelum setup selesai. **Jangan menghapus bersih (*wipe* atau `down -v`) License Server produksi** karena kunci baru membuat semua MDM tidak cocok. Baca rinciannya di `../../00-Panduan/Memahami-Kunci.md`.
 
 ## 1. Prasyarat
 
-- Server Linux yang sudah terpasang Docker dan plugin `docker compose` v2. Untuk memuat referensi *digest* (`repo@sha256:...`) langsung dari arsip lokal tanpa *registry*, gunakan Docker dengan *containerd image store* (bawaan Docker 29+).
+- Server Linux dengan Docker dan plugin `docker compose` v2 yang memakai **containerd image store** (wajib agar *digest* `repo@sha256:...` dari `docker load` tetap terbaca tanpa *registry*; bawaan Docker 29+). Jalankan perintah cek satu baris berikut sebelum memulai:
+
+```bash
+docker info --format '{{.DriverStatus}}'
+```
+
+  - **Siap dipakai:** keluaran memuat `io.containerd.snapshotter.v1`.
+  - **Tidak siap (penyimpanan klasik):** keluaran tidak memuat `io.containerd.snapshotter.v1` (misalnya hanya `Backing Filesystem extfs`).
+  - **Cara mengaktifkan pada server baru (kosong):** buat atau ubah `/etc/docker/daemon.json` menjadi `{"features":{"containerd-snapshotter":true}}`, lalu mulai ulang layanan Docker (`systemctl restart docker`), dan ulangi perintah cek di atas. (Cara ini sudah diuji pada `docker:28-dind` dan langsung mengaktifkan `io.containerd.snapshotter.v1`.)
+  - **Peringatan penting:** jangan mengaktifkan `containerd-snapshotter` di server yang **sudah menjalankan kontainer lain**, karena pergantian penyimpanan tersebut membuat image dan kontainer lama tidak terlihat lagi (gunakan server baru atau pindahkan ke Docker 29+ terpisah).
 - Isi folder `01-INSTALLER/License-Server/Docker/` di paket rilis (setelah perakitan akhir):
   - `cendoryx-docker-license-server-0.3.0-linux-amd64.tar.gz`
   - `cendoryx-docker-migrate-central-0.3.0-linux-amd64.tar.gz`
@@ -39,7 +48,7 @@ docker image inspect cendoryx-license-server:0.3.0-amd64 --format '{{range .Repo
 docker image inspect cendoryx-migrate-central:0.3.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
 ```
 
-Keluaran yang benar menampilkan ID image PostgreSQL serta satu baris masing-masing berformat `cendoryx-license-server@sha256:<64-huruf-dan-angka>` dan `cendoryx-migrate-central@sha256:<64-huruf-dan-angka>` (teruji pada Docker 29.8.0 dengan *containerd image store*, tanpa perlu *registry* luar). Pada Docker lama dengan penyimpanan klasik (*overlay2* tanpa *containerd image store*), `docker load` tidak menyimpan *RepoDigests*; jika itu terjadi, gunakan Docker 29+ (atau aktifkan *containerd-snapshotter*), pakai *registry* lokal, atau minta persetujuan tim deployment untuk *override* lokal tanpa *digest*.
+Keluaran yang benar menampilkan ID image PostgreSQL serta satu baris masing-masing berformat `cendoryx-license-server@sha256:<64-huruf-dan-angka>` dan `cendoryx-migrate-central@sha256:<64-huruf-dan-angka>` (teruji tanpa jaringan pada `docker:29-dind` dan `docker:28-dind` dengan `containerd-snapshotter`). Pada Docker lama dengan penyimpanan klasik (*overlay2* tanpa *containerd image store*), `docker load` tidak menyimpan *RepoDigests* sehingga `compose up` gagal; referensi *digest* tidak dilonggarkan — gunakan server Docker dengan *containerd image store* (lihat Prasyarat) atau *registry* lokal.
 
 4. Pindah ke folder deployment Docker (tempat `compose.license-server.yml` dan `.env.license-server.example` disimpan), lalu salin contoh pengaturan:
 

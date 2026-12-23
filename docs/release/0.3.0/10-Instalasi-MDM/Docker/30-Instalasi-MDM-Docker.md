@@ -2,17 +2,26 @@
 
 Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.3.0 di dalam kontainer Docker (wadah aplikasi siap pakai yang terisolasi dari program lain). Mulai revisi perakit paket 0.3.0, berkas arsip image, `postgres-16-linux-amd64.tar.gz`, `compose.prod.yml`, `.env.example`, `map-public-key.txt`, skrip operasi (`backup.sh`, `restore.sh`, `docker-update.sh`, `docker-install-maps.sh`, `docker-install-maps.ps1`), folder `lib/`, `linux/`, `windows/`, dan `caddy/Caddyfile.example` seluruhnya disatukan di dalam `01-INSTALLER/MDM-Server/Docker/` sehingga pemasangan bisa dilakukan tanpa internet. (Folder `release/Cendoryx-Deployment-0.3.0` sendiri baru memuat susunan ini setelah perakitan akhir.)
 
-Status uji: pemasangan *offline* dengan `--pull never` sudah diuji dari salinan paket sementara di Windows dengan Docker 29.8.0 (`containerd image store`): seluruh kontainer sehat (`postgres`, `migrate` selesai 0, `api`, `web`), `/readyz` HTTP 200, `/nginx-health` HTTP 200, dan `/v1/version` mengembalikan `{"version":"0.3.0"}`. Uji penuh di server Linux bersih tanpa internet belum dijalankan.
+Status uji: pemasangan *offline* tanpa jaringan (`--network none`, penyimpanan image kosong) sudah diuji dengan Docker-in-Docker menggunakan `docker:29-dind` (Docker 29.10.2, `io.containerd.snapshotter.v1` bawaan) dan `docker:28-dind` (Docker 28.5.2 dengan `containerd-snapshotter` aktif di `/etc/docker/daemon.json`): seluruh kontainer sehat (`postgres`, `migrate` selesai 0, `api`, `web`), `/readyz` HTTP 200, `/nginx-health` `ok`, dan `/v1/version` mengembalikan `{"version":"0.3.0"}`. Uji pada `docker:28-dind` klasik (`overlay2` tanpa *containerd image store*) **gagal** saat `compose up --pull never` karena `docker load` tidak menyimpan *digest* (`No such image: postgres:16@sha256:1beaa3084eee...`). Uji penuh di server Linux fisik/VM tanpa internet belum dijalankan.
 
 ## 1. Prasyarat
 
-- Server Linux dengan Docker Engine dan plugin `docker compose` v2. Untuk memuat referensi *digest* (`repo@sha256:...`) langsung dari arsip lokal tanpa *registry*, gunakan Docker dengan *containerd image store* (bawaan Docker 29+).
+- Server Linux dengan Docker Engine dan plugin `docker compose` v2 yang memakai **containerd image store** (wajib agar *digest* `repo@sha256:...` dari `docker load` tetap terbaca tanpa *registry*; bawaan Docker 29+). Jalankan perintah cek satu baris berikut sebelum memulai:
+
+```bash
+docker info --format '{{.DriverStatus}}'
+```
+
+  - **Siap dipakai:** keluaran memuat `io.containerd.snapshotter.v1`.
+  - **Tidak siap (penyimpanan klasik):** keluaran tidak memuat `io.containerd.snapshotter.v1` (misalnya hanya `Backing Filesystem extfs`).
+  - **Cara mengaktifkan pada server baru (kosong):** buat atau ubah `/etc/docker/daemon.json` menjadi `{"features":{"containerd-snapshotter":true}}`, lalu mulai ulang layanan Docker (`systemctl restart docker`), dan ulangi perintah cek di atas. (Cara ini sudah diuji pada `docker:28-dind` dan langsung mengaktifkan `io.containerd.snapshotter.v1`.)
+  - **Peringatan penting:** jangan mengaktifkan `containerd-snapshotter` di server yang **sudah menjalankan kontainer lain**, karena pergantian penyimpanan tersebut membuat image dan kontainer lama tidak terlihat lagi (gunakan server baru atau pindahkan ke Docker 29+ terpisah).
 - Isi folder `01-INSTALLER/MDM-Server/Docker/` di paket rilis (setelah perakitan akhir):
   - `cendoryx-docker-api-0.3.0-linux-amd64.tar.gz`
   - `cendoryx-docker-web-0.3.0-linux-amd64.tar.gz`
   - `cendoryx-docker-migrate-0.3.0-linux-amd64.tar.gz`
   - `postgres-16-linux-amd64.tar.gz` (image PostgreSQL 16 `amd64`, ~152 MB terkompresi, *digest* sama persis dengan `compose.prod.yml`)
-  - `compose.prod.yml`, `.env.example`, `map-public-key.txt` (opsional bila kunci publik peta disertakan saat merakit)
+  - `compose.prod.yml`, `.env.example`, `map-public-key.txt` (wajib untuk verifikasi paket peta Indonesia)
   - `backup.sh`, `restore.sh`, `docker-update.sh`, `docker-install-maps.sh`, `docker-install-maps.ps1`, `lib/docker-common.sh`, `linux/map-package.sh`, `windows/map-package.ps1`, `caddy/Caddyfile.example`
   *(Arsip `cendoryx-docker-updater-0.3.0-linux-amd64.tar.gz` juga tersedia di folder yang sama bila pembaru mandiri dipakai.)*
 - Ruang disk mencukupi untuk database, cadangan (*backup*), dan paket peta Indonesia (sekitar **2,4 GB**).
@@ -43,7 +52,7 @@ docker image inspect cendoryx-web:0.3.0-amd64 --format '{{range .RepoDigests}}{{
 docker image inspect cendoryx-migrate:0.3.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
 ```
 
-Keluaran yang benar menampilkan ID image PostgreSQL serta satu baris masing-masing berformat `cendoryx-api@sha256:<64-huruf-dan-angka>`, `cendoryx-web@sha256:<64-huruf-dan-angka>`, dan `cendoryx-migrate@sha256:<64-huruf-dan-angka>` (teruji pada Docker 29.8.0 dengan *containerd image store*, tanpa *registry* luar). Pada Docker lama dengan penyimpanan klasik (*overlay2* tanpa *containerd image store*), `docker load` tidak menyimpan *RepoDigests*; jika itu terjadi, gunakan Docker 29+ (atau aktifkan *containerd-snapshotter*), pakai *registry* lokal, atau minta persetujuan tim deployment untuk *override* lokal tanpa *digest*. Catat ketiga baris tersebut untuk langkah berikutnya.
+Keluaran yang benar menampilkan ID image PostgreSQL serta satu baris masing-masing berformat `cendoryx-api@sha256:<64-huruf-dan-angka>`, `cendoryx-web@sha256:<64-huruf-dan-angka>`, dan `cendoryx-migrate@sha256:<64-huruf-dan-angka>` (teruji tanpa jaringan pada `docker:29-dind` dan `docker:28-dind` dengan `containerd-snapshotter`). Pada Docker lama dengan penyimpanan klasik (*overlay2* tanpa *containerd image store*), `docker load` tidak menyimpan *RepoDigests* sehingga `compose up` gagal; referensi *digest* tidak dilonggarkan — gunakan server Docker dengan *containerd image store* (lihat Prasyarat) atau *registry* lokal. Catat ketiga baris tersebut untuk langkah berikutnya.
 
 ## 3. Menyiapkan berkas `.env`
 
