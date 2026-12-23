@@ -1,104 +1,87 @@
 # Update APK agent Android ke Cendoryx 0.3.0 (versionCode 21)
 
-Untuk memperbarui `id.cendoryx.agent` di perangkat yang sudah terdaftar. Sumber:
-`agent-android/app/build.gradle.kts`, `agent-android/README.md`, `server/internal/httpapi/agent_apk.go`,
-`server/internal/httpapi/agent_loop.go`, `server/internal/httpapi/updates.go`,
-`docs/runbooks/release-android.md`, `deploy/build-signed-release.ps1`.
+- **Apakah saya perlu dokumen ini?** Ya, jika Anda ingin memperbarui aplikasi agen Android (`id.cendoryx.agent`) pada perangkat yang sudah terdaftar dari versi `0.2.9` ke **`0.3.0`** (`versionCode 21`).
+- **Cadangan wajib:** Cadangkan server MDM (mencakup katalog APK dan sertifikat CA) sebelum mengunggah APK baru. Data konfigurasi pada perangkat (server dan kredensial) tetap utuh selama tanda tangan sertifikat APK sama.
+- **Berapa layanan yang berhenti:** **0 layanan server** yang berhenti. Pada tiap perangkat Android, hanya proses aplikasi agen yang berhenti beberapa detik saat Android memasang versi baru.
+- **Titik di mana masih bisa mundur:** Sebelum rollout dinaikkan (atau saat persentase rollout masih kecil), Anda dapat menurunkan rollout ke `0%`. Perangkat yang **sudah** terpasang versi `21` tidak dapat diturunkan *in-place* karena Android menolak penurunan `versionCode`; pengembalian membutuhkan reset perangkat atau build baru dengan `versionCode` lebih tinggi.
 
-> **Belum diuji:** pembaruan APK 0.3.0 (dari 0.2.9) di perangkat nyata. Self-update APK diuji di
-> emulator pada pekerjaan sebelumnya.
->
-> **APK 0.3.0:** `versionCode = 21`, `versionName = "0.3.0"` (bawaan build; `-PcdxVersionCode`/
-> `-PcdxVersionName` bisa menimpa saat build). Hash lengkap ada di `SHA256SUMS.txt` setelah build.
-> APK ditandatangani sertifikat rilis yang sama dengan 0.2.9 (sertifikat
-> `CN=Cendoryx Release, OU=Mobile Device Management, O=Cendoryx, C=ID`, SHA-256 `5a239e5e...`),
-> sehingga bisa memperbarui APK 0.2.9 yang sudah terpasang.
+Catatan status uji: pembaruan APK `0.3.0` dari `0.2.9` **belum diuji di perangkat Android nyata** (pembaruan mandiri sebelumnya pernah diuji di emulator).
 
-## 1. Prasyarat `[Terverifikasi]`
+## 1. Prasyarat
 
-- APK baru ditandatangani sertifikat yang sama (jika beda: `INSTALL_FAILED_UPDATE_INCOMPATIBLE`;
-  perangkat Device Owner tidak bisa di-uninstall biasa).
-- `versionCode` baru lebih besar (21 > 20).
-- Perangkat ter-enroll, kredensial valid, ada koneksi ke server.
-- Admin instansi login. APK rilis bertanda tangan v2/v3 (unsigned/v1 ditolak server).
+- Berkas `01-INSTALLER/Agent/Android/cendoryx-agent-0.3.0.apk` (`versionCode = 21`, `versionName = "0.3.0"`).
+- Ditandatangani dengan sertifikat rilis yang **sama persis** dengan 0.2.9 (`CN=Cendoryx Release, OU=Mobile Device Management, O=C=ID`, sidik jari SHA-256 diawali `5a239e5e...`). Perbedaan sertifikat akan memicu `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, sedangkan perangkat *Device Owner* tidak dapat di-uninstall biasa.
+- `versionCode` baru harus lebih tinggi (`21 > 20`).
+- Perangkat sudah terdaftar, kredensial valid, dan terhubung ke server MDM.
+- Anda masuk ke dashboard MDM sebagai **admin instansi**. Server hanya menerima APK bertanda tangan skema v2 atau v3 (ukuran maksimal 100 MiB).
 
-## 2. Cek versi saat ini `[Terverifikasi]`
+## 2. Cek versi saat ini
+
+Lihat di dashboard: **Pengaturan instalasi → APK Agent** menampilkan versi yang saat ini ditawarkan. Untuk memeriksa langsung lewat ADB pada satu perangkat uji:
 
 ```powershell
 adb shell dumpsys package id.cendoryx.agent | Select-String 'versionCode|versionName'
 ```
 
-Dashboard: **Pengaturan instalasi → APK Agent** menampilkan versi yang ditawarkan untuk QR dan katalog.
+## 3. Cocokkan SHA-256 berkas APK
 
-## 3. Cocokkan berkas `[Terverifikasi]`
+Berkas `01-INSTALLER\SHA256SUMS.txt` menyimpan jalur relatif dari folder `01-INSTALLER\`. Dari folder `40-Update\`:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\cendoryx-agent-0.3.0.apk
+Get-FileHash -Algorithm SHA256 ..\01-INSTALLER\Agent\Android\cendoryx-agent-0.3.0.apk
+Select-String -Path ..\01-INSTALLER\SHA256SUMS.txt -Pattern 'cendoryx-agent-0.3.0.apk'
 ```
 
-Bandingkan dengan `SHA256SUMS.txt` dan, bila ada, manifest r1 di `50-Manifest/`
-(`android.version_code`, `android.version_name`, `android.signature_checksum`).
+Pastikan nilai `Hash` cocok persis dengan baris pada `SHA256SUMS.txt`. Untuk verifikasi tanda tangan manifest `r1`, lihat `../80-Verifikasi/71-Memverifikasi-Paket.md`.
 
-## 4. Backup
+## 4. Langkah pembaruan
 
-APK tidak menyimpan data server. Konfigurasi perangkat (server + kredensial) tetap saat update (paket
-dan tanda tangan sama). Yang perlu di-backup adalah server (backup MDM mencakup katalog APK dan CA).
-Untuk kembali ke APK lama secara total, siapkan APK lama bertanda tangan sama atau rencana reset perangkat.
+### 4a. Unggah APK ke server MDM
 
-## 5. Langkah update
-
-### 5a. Unggah APK ke server `[Dari skrip]`
-
-1. Dashboard → **Pengaturan instalasi → APK Agent**.
+1. Buka dashboard MDM → **Pengaturan instalasi → APK Agent**.
 2. Pilih `cendoryx-agent-0.3.0.apk`.
-3. **Tawarkan juga ke perangkat terdaftar**: **Ya, di kanal stable** / **Hanya kanal pilot** /
-   **Tidak, hanya untuk QR baru**.
-4. **Unggah**. Server membaca package, versionCode, versionName, sertifikat; menolak package lain,
-   tanpa v2/v3, atau > 100 MiB.
-5. Atur **Distribusi bertahap agent APK** (kanal + persentase) di tab **Pembaruan**; mulai kecil lalu naikkan.
+3. Pada opsi **Tawarkan juga ke perangkat terdaftar**, pilih salah satu: **Ya, di kanal stable**, **Hanya kanal pilot**, atau **Tidak, hanya untuk QR baru**.
+4. Klik **Unggah**. Server akan memvalidasi nama paket, `versionCode`, `versionName`, dan tanda tangan v2/v3.
+5. Atur **Distribusi bertahap agent APK** (kanal dan persentase) di tab **Pembaruan**. Mulai dari persentase kecil (atau kanal pilot), lalu naikkan setelah perangkat uji berjalan normal.
 
-### 5b. Perangkat memperbarui diri `[Dari skrip]`
+### 4b. Perangkat memperbarui diri otomatis
 
-1. Saat heartbeat (15 menit atau Sinkron sekarang), server menjawab `agent_update_required` bila
-   versionCode katalog > perangkat dan perangkat masuk rollout.
-2. Agent mengunduh APK lewat `/v1/agent/apps/{id}/apk` (kredensial perangkat), memverifikasi SHA-256,
-   lalu memasang lewat `PackageInstaller` sebagai Device Owner. Proses agent mati saat commit;
-   bukti sukses = heartbeat berikutnya melaporkan versionCode baru.
-3. Guard: maksimal 3 percobaan per versionCode, jarak 30 menit.
+1. Saat *heartbeat* (setiap 15 menit atau saat menekan **Sinkron sekarang**), server membalas instruksi pembaruan jika `versionCode` katalog lebih tinggi dan perangkat masuk persentase rollout.
+2. Agen mengunduh APK, memverifikasi SHA-256, lalu memasang lewat `PackageInstaller` sebagai *Device Owner*. Proses agen mati sejenak saat pemasangan; bukti sukses terlihat pada *heartbeat* berikutnya yang melaporkan versi `0.3.0`.
+3. Pembatas keamanan: maksimal 3 percobaan per `versionCode` dengan jeda 30 menit.
 
-### 5c. Provisioning ulang (QR/USB) `[Dari skrip]`
+### 4c. Perangkat baru (QR/USB)
 
-Perangkat baru atau setelah reset: QR dari dashboard menyajikan APK terbaru yang diunggah.
+Perangkat baru atau perangkat setelah reset pabrik yang dipindai dengan QR dari dashboard otomatis mengunduh APK terbaru yang sudah diunggah.
 
-### 5d. Sideload manual (lab/darurat) `[Terverifikasi]`
+### 4d. Pemasangan manual lewat ADB (lab/uji coba)
 
 ```powershell
-adb install -r .\cendoryx-agent-0.3.0.apk
+adb install -r ..\01-INSTALLER\Agent\Android\cendoryx-agent-0.3.0.apk
 adb shell dumpsys package id.cendoryx.agent | Select-String 'versionCode'
 ```
 
-## 6. Verifikasi berhasil `[Dari skrip]`
+## 5. Verifikasi keberhasilan
 
-- `versionCode=21`, `versionName=0.3.0` di perangkat.
-- Dashboard perangkat: versi agent 0.3.0, heartbeat < 20 menit.
-- Riwayat rilis APK menampilkan 0.3.0 di kanal yang dipilih.
+- Perangkat melaporkan `versionCode=21` dan `versionName=0.3.0`.
+- Di dashboard **Perangkat**, versi agen berubah menjadi `0.3.0` dengan waktu *heartbeat* kurang dari 20 menit.
+- Riwayat rilis APK menampilkan `0.3.0` pada kanal yang Anda pilih.
 
-## 7. Rollback / pemulihan `[Dari skrip]`
+## 6. Rollback dan pemulihan
 
-- Server: turunkan rollout ke 0% atau ubah kanal. Perangkat yang sudah ter-update tidak turun otomatis
-  (Android menolak downgrade in-place).
-- Perangkat: reset lalu provisioning ulang dengan APK yang diinginkan, atau build pemulihan versionCode lebih tinggi.
-- `401/403` macet: kredensial dihapus, perangkat perlu daftar ulang.
+- **Hentikan distribusi:** turunkan persentase rollout ke `0%` atau pindahkan kanal di dashboard.
+- **Perangkat yang sudah ter-update:** tidak bisa turun otomatis. Jika wajib kembali ke versi lama, lakukan reset pabrik lalu daftarkan ulang dengan APK lama, atau terbitkan APK perbaikan dengan `versionCode` lebih tinggi.
+- Jika perangkat macet di status `401/403`, kredensial sudah tidak berlaku dan perangkat perlu didaftarkan ulang.
 
-## 8. Masalah umum
+## 7. Masalah umum
 
-| Gejala | Penyebab | Solusi |
+| Gejala | Penyebab | Tindakan |
 |---|---|---|
-| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | sertifikat beda | pakai APK dari keystore rilis yang sama; jangan uninstall (Device Owner) |
-| `INSTALL_FAILED_VERSION_DOWNGRADE` | versionCode <= terpasang | pakai versionCode lebih tinggi |
-| Server menolak: `not signed with APK Signature Scheme v2 or v3` | APK unsigned/v1 | build rilis bertanda tangan |
-| Server menolak: `not the Cendoryx agent` | package lain | unggah `id.cendoryx.agent` |
-| Server menolak: `apk must be at most 100 MiB` | terlalu besar | build normal ±4 MB |
-| Tidak pernah ditawari update | rollout 0%, kanal tidak cocok, versionCode katalog tidak lebih besar | naikkan persen, cocokkan kanal |
-| Update gagal berulang | guard 3x/30 menit habis | perbaiki penyebab, terbitkan versionCode lebih tinggi |
-| `401/403` | kredensial tidak valid | daftar ulang |
+| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | Sertifikat APK berbeda | Gunakan APK dari kunci rilis resmi; jangan mencoba uninstall *Device Owner* |
+| `INSTALL_FAILED_VERSION_DOWNGRADE` | `versionCode` lebih kecil atau sama | Gunakan APK dengan `versionCode` lebih tinggi |
+| `not signed with APK Signature Scheme v2 or v3` | APK tanpa tanda tangan v2/v3 | Gunakan berkas APK rilis resmi |
+| `not the Cendoryx agent` | Nama paket bukan `id.cendoryx.agent` | Pastikan memilih berkas APK agen yang benar |
+| `apk must be at most 100 MiB` | Ukuran berkas melebihi 100 MiB | Periksa kembali berkas yang diunggah (ukuran normal sekitar 4 MB) |
+| Perangkat belum mendapat pembaruan | Rollout `0%`, kanal tidak cocok, atau `versionCode` sama | Naikkan persentase dan periksa kanal perangkat |
+| Pembaruan gagal berulang | Batas 3 percobaan / 30 menit habis | Perbaiki penyebab gagal, lalu terbitkan `versionCode` baru |
+| Galat `401/403` | Kredensial perangkat tidak valid | Daftarkan ulang perangkat |

@@ -1,106 +1,94 @@
 # Update dari web (dashboard) dari 0.2.9 ke Cendoryx 0.3.0
 
-Dashboard: **Pengaturan instalasi → tab Pembaruan**. Sumber: `web/src/pages/settings/UpdatesPanel.tsx`,
-`server/internal/httpapi/updates.go`, `server/internal/updater/updater.go`,
-`server/internal/updater/config.go`, `server/internal/release/entitlement.go`,
-`server/internal/licenseserver/updates.go`.
+- **Apakah saya perlu dokumen ini?** Ya, jika server MDM **0.2.9** Anda memiliki layanan pembaru (*updater*) aktif dan Anda ingin menaikkan ke **0.3.0** lewat antarmuka dashboard (**Pengaturan instalasi → tab Pembaruan**). Untuk Docker Compose standar (tanpa layanan `updater`), gunakan [62-Update-Docker.md](62-Update-Docker.md).
+- **Cadangan wajib:** (1) Simpan **Paket Pemulihan Terenkripsi** License Server secara *offline*, (2) pastikan License Server sudah dicadangkan dan diperbarui ke **0.3.0** terlebih dahulu, dan (3) buat cadangan manual MDM sebelum menekan tombol pembaruan (updater juga membuat cadangan otomatis).
+- **Berapa layanan yang berhenti:** **1 layanan aplikasi MDM** berhenti sebentar saat pertukaran biner (`Cendoryx` pada Windows atau `cendoryx` pada Linux; pada Windows, MSI juga menghentikan sementara `CendoryxPostgreSQL` dan `CendoryxUpdater` saat pemasangan).
+- **Titik di mana masih bisa mundur:** Bila verifikasi berkas gagal sebelum pertukaran, tidak ada yang berubah. Setelah MDM 0.3.0 aktif dan melakukan *check-in* ke License Server 0.3.0 (konversi lisensi v2 ke v3), kembali bersih ke 0.2.9 memerlukan *restore* cadangan pra-update di **kedua sisi** (License Server dan MDM).
 
-> **Belum diuji:** alur update dashboard **0.2.9 -> 0.3.0** belum dijalankan di mesin nyata / VM. Logika dibaca dari kode dan
-> tes unit repo. **Pastikan License Server sudah diperbarui ke 0.3.0 terlebih dahulu** sebelum memperbarui MDM dari dashboard.
+> **Prasyarat wajib:** perbarui **License Server ke 0.3.0 lebih dulu** dan baca [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md). *Check-in* pertama MDM 0.3.0 mengonversi lisensi v2 ke v3 dan **menghanguskan sisa masa tenggang v2**.
 
-> **Prasyarat lisensi (0.3.0):** sebelum menaikkan MDM, baca [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md).
-> Check-in pertama MDM 0.3.0 mengonversi lisensi v2 ke v3 dan **menghanguskan sisa masa tenggang v2**:
-> lisensi yang sudah lewat `expires_at` (walau masih dalam 14 hari) langsung `expired` dan dashboard hanya-baca.
-> Periksa instalasi berstatus *Masa tenggang* di License Server, lalu perpanjang atau tunda sesuai bagian 2 dokumen itu.
+Catatan status uji: alur pembaruan dashboard **0.2.9 ke 0.3.0** disusun dari kode dan tes unit, serta **belum diuji di mesin nyata atau VM**.
 
-## 1. Prasyarat `[Dari skrip]`
+## 1. Prasyarat
 
 - Layanan updater berjalan:
-  - Windows: `CendoryxUpdater` (loopback `127.0.0.1:18910`, `%ProgramData%\Cendoryx\updater.conf`)
-  - Linux: `cendoryx-updater.service` (`127.0.0.1:18910`, `/etc/cendoryx/updater.conf`)
-  - Docker: hanya bila stack punya layanan updater dengan mode `docker` (compose bawaan tidak).
-- License Server sudah versi **0.3.0** (dengan kunci otoritas `k1` tetap, fingerprint `53e39545...`).
-- MDM terhubung ke License Server, lisensi aktif, masa pemeliharaan mencakup tanggal rilis 0.3.0.
-- Kunci rilis updater cocok dengan bundle (`CENDORYX_RELEASE_PUBLIC_KEYS` atau kunci tertanam).
-- Login sebagai admin instansi. Tidak ada update lain berjalan.
+  - Windows: `CendoryxUpdater` (alamat lokal `127.0.0.1:18910`, konfigurasi di `C:\ProgramData\Cendoryx\updater.conf`).
+  - Linux: `cendoryx-updater.service` (alamat lokal `127.0.0.1:18910`, konfigurasi di `/etc/cendoryx/updater.conf`).
+  - Docker: hanya bila stack menyertakan layanan `updater` bermode `docker` (compose standar tidak menyertakannya).
+- License Server sudah versi **0.3.0** dengan sidik jari kunci otoritas `k1` tetap `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`.
+- MDM terhubung ke License Server, lisensi aktif, dan masa pemeliharaan mencakup rilis 0.3.0.
+- Ruang kosong minimal **128 MiB** untuk updater, ditambah minimal **2,4 GB** di drive data bila peta Indonesia terpasang.
+- Masuk sebagai **admin instansi**, dan pastikan tidak ada pembaruan lain yang sedang berjalan.
 
-## 2. Cek versi saat ini `[Terverifikasi]`
+## 2. Cek kondisi awal
 
-Kartu atas tab **Pembaruan** menampilkan versi terpasang, badge updater (**Updater aktif** /
-**Updater tidak menjawab** / **Updater belum dikonfigurasi**), masa lisensi, daftar rilis, dan riwayat.
-Terminal: `curl -fsS http://127.0.0.1:8080/v1/version`.
+Buka dashboard MDM → **Pengaturan instalasi → tab Pembaruan**. Kartu paling atas menampilkan versi terpasang, status updater (**Updater aktif** / **Updater tidak menjawab** / **Updater belum dikonfigurasi**), masa lisensi, daftar rilis tersedia, dan riwayat pembaruan. Anda juga dapat memeriksa lewat terminal:
 
-## 3. Pemeriksaan berlapis `[Dari skrip + tes unit]`
+```bash
+curl -fsS http://127.0.0.1:8080/v1/version
+```
 
-1. License Server: kunci rilis terkonfigurasi, manifest Ed25519 valid, lisensi aktif, `CheckEntitlement`.
-2. MDM sebelum menampilkan daftar: status lisensi tidak `revoked`/`invalid`/`expired`/`unavailable`.
-3. MDM saat **Update sekarang**: admin instansi, License Server + identitas, Release ID valid, bundle diunduh.
-4. Updater sebelum menyentuh apa pun: tanda tangan bundle + SHA-256 tiap artifact, produk sama,
-   `CheckEntitlement` (versi target lebih baru, `min_from_version`, lisensi), disk >= 128 MiB,
-   ping DB, dan di Windows tidak ada `msiexec` lain.
+## 3. Pemeriksaan otomatis sebelum pembaruan
 
-| Pesan | Arti | Tindakan |
+Sebelum mengubah berkas apa pun, sistem memeriksa tanda tangan digital rilis, kesesuaian SHA-256 tiap berkas, masa pemeliharaan lisensi, ruang kosong disk (minimal 128 MiB), koneksi database, serta memastikan tidak ada `msiexec` lain yang berjalan di Windows.
+
+| Pesan kesalahan | Penyebab | Tindakan |
 |---|---|---|
-| `release: target version is not newer than current version` | bundle bukan versi lebih baru | pakai rilis lebih baru |
-| `release: current version is below min_from_version` | lompatan terlalu jauh | update bertahap |
-| `release: license maintenance window does not cover this release` | masa pemeliharaan tidak mencakup | perpanjang lisensi |
-| `license is expired` / `license is required` | lisensi | aktifkan lisensi |
-| `release signature verification failed` / `checksum` | bundle rusak | unduh ulang bundle resmi |
-| `insufficient disk space` | < 128 MiB | kosongkan disk |
-| `another update is already running` | update ganda | tunggu |
-| `license key_id is not trusted by this binary` | kunci License Server != k1 tertanam di MDM | bandingkan fingerprint (`53e39545...`) via `/v1/authority/info`; lihat `00-Panduan/Memahami-Kunci.md` aturan 4 |
+| `target version is not newer than current version` | Versi paket tidak lebih baru dari versi aktif | Pilih rilis yang lebih baru |
+| `current version is below min_from_version` | Lompatan versi terlalu jauh | Perbarui secara bertahap |
+| `license maintenance window does not cover this release` | Masa pemeliharaan lisensi tidak mencakup rilis ini | Perpanjang lisensi |
+| `license is expired` / `license is required` | Lisensi habis atau belum terpasang | Aktifkan atau perpanjang lisensi |
+| `release signature verification failed` / `checksum` | Berkas bundel rusak atau tidak resmi | Unduh ulang bundel resmi |
+| `insufficient disk space` | Ruang kosong kurang dari 128 MiB | Kosongkan ruang disk |
+| `another update is already running` | Ada proses pembaruan lain berjalan | Tunggu hingga selesai |
+| `license key_id is not trusted by this binary` | Kunci License Server tidak cocok dengan `k1` | Cocokkan sidik jari `53e39545...` (lihat `../00-Panduan/Memahami-Kunci.md`) |
 
-## 4. Backup `[Dari skrip]`
+## 4. Cadangan otomatis updater
 
-Updater membuat backup otomatis sebagai langkah pertama: Windows dump DB di `updater-backups\` + MSI N/N-1
-di `updater-cache\`; Linux dump di `/var/lib/cendoryx/updater-backups/` + binary `*.old`; Docker `prev-images.env`.
-Backup manual tetap disarankan (dokumen platform). Peta tidak ikut backup.
+Sebagai langkah pertama, updater membuat cadangan otomatis:
+- **Windows:** dump database di `updater-backups\` dan cache MSI versi lama/baru di `updater-cache\`.
+- **Linux:** dump database di `/var/lib/cendoryx/updater-backups/` dan biner lama `*.old`.
+- **Docker:** catatan image sebelumnya di `prev-images.env`.
 
-## 5. Langkah update
+Paket peta Indonesia tidak ikut masuk ke cadangan. Cadangan manual tetap disarankan sebelum memperbarui server produksi.
 
-### 5a. Online (1-klik) `[Dari skrip]`
+## 5. Langkah pembaruan
 
-1. Pastikan badge **Updater aktif**.
-2. Di **Rilis tersedia**, cari baris `0.3.0` (kanal sesuai **Kanal rilis server**).
+### 5a. Online (1 klik)
+
+1. Pastikan badge berstatus **Updater aktif**.
+2. Pada daftar **Rilis tersedia**, temukan baris `0.3.0`.
 3. Klik **Update sekarang**.
-4. Tunggu pesan mulai ("Pembaruan ke 0.3.0 dimulai...") dan hasilnya (halaman memantau sampai 90 detik).
+4. Tunggu pesan dimulainya pembaruan hingga halaman menampilkan hasil akhir (halaman memantau hingga 90 detik).
 
-### 5b. Offline (bundle bertanda tangan) `[Dari skrip]`
+### 5b. Offline (unggah bundel bertanda tangan)
 
-1. Dari License Server tab **Rilis** -> pilih target (`windows-x64`, `linux-amd64`, `linux-arm64`,
-   `docker-amd64`, `docker-arm64`) -> **Bundle offline** (maks 1 GiB).
-2. Di **Unggah bundle pembaruan offline**, pilih berkas lalu **Unggah & Terapkan**.
+1. Dari dashboard License Server → tab **Rilis**, pilih target (`windows-x64`, `linux-amd64`, `linux-arm64`, `docker-amd64`, atau `docker-arm64`), lalu unduh **Bundle offline** (maksimal 1 GiB).
+2. Di dashboard MDM → bagian **Unggah bundle pembaruan offline**, pilih berkas tersebut lalu klik **Unggah & Terapkan**.
 
-### 5c. Jendela update terjadwal `[Dari skrip + tes unit]`
+### 5c. Jendela pembaruan terjadwal
 
-1. Centang **Aktifkan pembaruan otomatis saat maintenance window**, isi jam (HH:MM), pilih kanal, simpan.
-2. Server memeriksa tiap 30 detik dan menerapkan rilis terbaru yang layak sekali per hari.
+Anda dapat mencentang **Aktifkan pembaruan otomatis saat maintenance window**, mengisi jam (HH:MM), memilih kanal, lalu menyimpan. Server memeriksa tiap 30 detik dan menerapkan rilis terbaru yang layak sekali per hari.
 
-Catatan: jendela pembaruan terjadwal (update server) berbeda dengan jendela maintenance konsol pusat
-(tugas dari License Server) dan rollout persen APK agent.
-
-## 6. Verifikasi berhasil `[Terverifikasi]`
+## 6. Verifikasi keberhasilan
 
 ```bash
 curl -fsS http://127.0.0.1:8080/readyz
-curl -fsS http://127.0.0.1:8080/v1/version    # 0.3.0
+curl -fsS http://127.0.0.1:8080/v1/version
 ```
 
-Windows: `Get-Service Cendoryx, CendoryxPostgreSQL, CendoryxUpdater`; Linux: `systemctl status cendoryx cendoryx-updater`.
-Di dashboard: riwayat pembaruan `0.2.9 -> 0.3.0` status `succeeded`, login berhasil, buka **Pengaturan → Lisensi** lalu klik **Periksa sekarang**, pastikan peta selesai diverifikasi di latar belakang (butuh ≥ 2,4 GB ruang kosong di drive data untuk `maps-cache`; paket peta tidak perlu dipasang ulang), satu perangkat heartbeat, dan log tanpa error baru.
+- Pastikan `/v1/version` mengembalikan `0.3.0`.
+- Periksa layanan: `Get-Service Cendoryx, CendoryxPostgreSQL, CendoryxUpdater` (Windows) atau `systemctl status cendoryx cendoryx-updater` (Linux).
+- Di dashboard, riwayat pembaruan menampilkan `0.2.9 -> 0.3.0` dengan status `succeeded`.
+- Buka **Pengaturan → Lisensi**, klik **Periksa sekarang**, dan pastikan `GET /v1/license` menampilkan `format_version: 3` serta `set_sequence >= 1` (jika status menjadi `expired` disertai pemberitahuan konversi, perpanjang paket `base` di License Server lalu klik **Periksa sekarang**).
+- Pastikan peta Indonesia selesai diverifikasi di latar belakang (ruang kosong minimal **2,4 GB** di drive data) dan minimal satu perangkat mengirim *heartbeat*.
 
-Setelah check-in pertama, `GET /v1/license` harus menampilkan `format_version: 3` dan `set_sequence >= 1` dengan seat/edisi yang sama (bila v2 masih berlaku). Bila `state` menjadi `expired` dengan notice konversi, itu akibat konversi (bagian 2 Migrasi-Lisensi-0.3.0.md): perpanjang paket `base` di License Server, lalu **Periksa sekarang**.
+## 7. Bila pembaruan gagal
 
-## 7. Bila gagal `[Dari skrip + tes unit]`
+- **Gagal saat verifikasi awal:** tidak ada berkas yang diubah; riwayat mencatat `failed` beserta alasannya.
+- **Gagal setelah penggantian berkas (`/readyz` tidak sehat dalam 45 detik):** Windows mengembalikan versi lama (`rolled_back`), atau menandai `failed` bila perlu pemulihan manual. Linux/Docker mengembalikan biner/image lama dan memulihkan database dari dump bila migrasi sudah berjalan.
+- **Gagal memulihkan database:** muncul pesan `also DB restore failed`; lakukan pemulihan manual dari cadangan pra-update.
 
-- Verifikasi gagal: tidak ada yang diubah; status `failed` + alasan.
-- Gagal setelah swap (health `/readyz`/versi tidak sesuai dalam 45 detik): Windows kembali ke versi lama -> `rolled_back`;
-  jika tidak bisa dipastikan -> `failed` ("Perlu pemulihan manual"). Linux/Docker mengembalikan binary/image lama
-  dan DB dari dump bila migrasi sudah jalan.
-- Rollback DB gagal: pesan `also DB restore failed`; restore manual dari dump.
-- Tidak ada downgrade otomatis setelah migrasi: pemulihan penuh = restore backup pra-update.
+## 8. Rollback manual dan batas 0.3.0 ke 0.2.9
 
-## 8. Rollback manual `[Dari skrip]`
-
-Tombol **Rollback ke v<versi>** muncul bila update terakhir sukses dan versi aktif sama dengan versi itu
-(Windows memakai MSI N-1, Linux `*.old`, Docker `prev-images.env`). Migrasi database tidak dikembalikan.
+Tombol **Rollback ke v\<versi\>** muncul bila pembaruan terakhir sukses dan versi aktif sama dengan versi tersebut. Namun, **migrasi database 0.3.0 (`0067`, `0068`) bersifat menambah saja (*expand-only*) dan tidak dibatalkan oleh tombol rollback**. Untuk kembali bersih ke 0.2.9, lakukan *restore* cadangan pra-update di **kedua sisi** (MDM dan License Server). Lihat `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md).

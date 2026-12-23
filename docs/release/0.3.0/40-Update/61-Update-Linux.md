@@ -1,32 +1,27 @@
 # Update Linux dari 0.2.9 ke Cendoryx 0.3.0
 
-Berlaku untuk paket MDM (`install.sh`) dan License Server (`install-license-server.sh`), **online** dan
-**offline**, **amd64** dan **arm64**, bagi pemilik yang **sudah menjalankan 0.2.9**.
-Sumber: `deploy/linux/install.sh`, `deploy/linux/install-license-server.sh`,
-`deploy/linux/README.md`, `server/migrations/`, `server/migrations-central/`.
+- **Apakah saya perlu dokumen ini?** Ya, jika server License Server atau MDM **0.2.9** Anda dipasang di Linux (Ubuntu 22.04/24.04 atau Debian 12) memakai `install-license-server.sh` dan `install.sh` (baik online maupun offline, `amd64` maupun `arm64`). Untuk pemasangan baru, gunakan `../10-Instalasi-MDM/Linux/20-Instalasi-MDM-Linux.md` atau `../20-License-Server/Linux/41-Instalasi-License-Server-Linux.md`.
+- **Cadangan wajib:** (1) Paket Pemulihan Terenkripsi License Server yang disimpan *offline* beserta frasa sandinya, (2) cadangan terenkripsi License Server (`install-license-server.sh backup`), dan (3) arsip `/var/lib/cendoryx/backups` serta `/etc/cendoryx` dari MDM. Salin semua ke luar server.
+- **Berapa layanan yang berhenti:** **1 layanan utama per server** berhenti sementara saat pembaruan dijalankan: `cendoryx-license-server` pada License Server, lalu `cendoryx` pada MDM (database PostgreSQL tetap menyala untuk menjalankan migrasi).
+- **Titik di mana masih bisa mundur:** Selama MDM belum dinaikkan ke 0.3.0, rollback cukup mengembalikan snapshot License Server. Setelah MDM 0.3.0 terhubung ke License Server 0.3.0 (konversi v2 ke v3), kembali bersih ke 0.2.9 mengharuskan *restore* cadangan pra-update di **kedua sisi** (License Server dan MDM).
 
-> **Belum diuji:** update **0.2.9 -> 0.3.0** di mesin nyata / VM. Pola `install.sh upgrade`
-> (backup, ganti binary, migrasi, cek `/readyz`, rollback otomatis) pernah diuji harness lifecycle
-> dengan versi lain; langkah runtime tetap ditandai `[Dari skrip]`.
+> **Prasyarat lisensi:** sebelum menaikkan MDM, baca [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md). *Check-in* pertama MDM 0.3.0 mengonversi lisensi v2 ke v3 dan **menghanguskan sisa masa tenggang v2**. Periksa instalasi berstatus *Masa tenggang* terlebih dahulu.
 
-> **Prasyarat lisensi (0.3.0):** sebelum menaikkan MDM, baca [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md).
-> Check-in pertama MDM 0.3.0 mengonversi lisensi v2 ke v3 dan **menghanguskan sisa masa tenggang v2**:
-> lisensi yang sudah lewat `expires_at` (walau masih dalam 14 hari) langsung `expired` dan dashboard hanya-baca.
-> Periksa instalasi berstatus *Masa tenggang* di License Server, lalu perpanjang atau tunda sesuai bagian 2 dokumen itu.
+Catatan status uji: prosedur pembaruan Linux **0.2.9 ke 0.3.0** di bawah **belum diuji di mesin Linux nyata atau VM**.
 
-## 1. Prasyarat `[Dari skrip]`
+## 1. Prasyarat
 
-- Ubuntu 22.04/24.04 atau Debian 12 (systemd), akun `sudo`.
-- **Online:** akses repositori OS. **Offline:** gunakan tarball `-offline.tar.gz` yang membawa `debs/<distro>/`.
-- Arsitektur cocok (`uname -m`: `x86_64` = `amd64`, `aarch64` = `arm64`).
-- Disk: minimal 2x ukuran data dir + database, ditambah minimal **2,4 GB ruang kosong** di drive `/var/lib/cendoryx` (untuk snapshot `maps-cache` saat verifikasi peta).
-- PostgreSQL 16 aktif; `psql`, `pg_dump`, `pg_restore` tersedia.
-- **Urutan wajib:** **License Server DULU, lalu MDM.**
+- Ubuntu 22.04/24.04 atau Debian 12 (systemd) dengan akses `sudo`.
+- **Online:** akses ke repositori paket OS. **Offline:** gunakan arsip `-offline.tar.gz` yang sudah menyertakan paket `.deb` untuk distro Anda.
+- Arsitektur server cocok dengan arsip (`uname -m`: `x86_64` berarti `amd64`, `aarch64` berarti `arm64`).
+- Ruang disk mencukupi (minimal 2 kali ukuran folder data + database), ditambah minimal **2,4 GB ruang kosong** pada partisi `/var/lib/cendoryx` untuk snapshot `maps-cache` peta Indonesia.
+- PostgreSQL 16 aktif dan perintah `psql`, `pg_dump`, serta `pg_restore` tersedia.
+- **Urutan wajib:** **License Server dulu, lalu MDM.**
 - **Jangan pernah memakai `--purge`** pada server produksi.
 
-## 2. Cek versi saat ini (0.2.9) `[Terverifikasi]`
+## 2. Cek kondisi awal (0.2.9)
 
-License Server:
+Periksa License Server:
 
 ```bash
 sudo systemctl status cendoryx-license-server --no-pager
@@ -34,40 +29,44 @@ curl -fsS http://127.0.0.1:18800/readyz
 curl -fsS http://127.0.0.1:18800/v1/version
 ```
 
-MDM:
+Periksa MDM:
 
 ```bash
 sudo systemctl status cendoryx --no-pager
 curl -fsS http://127.0.0.1:8080/readyz
 curl -fsS http://127.0.0.1:8080/v1/version
 sudo grep CENDORYX_LISTEN_ADDR /etc/cendoryx/cendoryx.conf
-curl -fsS http://127.0.0.1:8080/v1/license | head -c 400   # key_id lisensi aktif
+curl -fsS http://127.0.0.1:8080/v1/license | head -c 400
 ```
 
-## 3. Cocokkan paket 0.3.0 `[Terverifikasi]`
+Catat versi saat ini, `key_id`, dan `state` lisensi (perhatikan bila masih `grace`).
 
-Dari folder `01-INSTALLER/License-Server/Linux/` dan `01-INSTALLER/MDM-Server/Linux/`:
+## 3. Cocokkan SHA-256 paket 0.3.0
+
+Berkas `SHA256SUMS.txt` berada di folder akar `01-INSTALLER/` dengan jalur relatif seperti `*License-Server/Linux/...` dan `*MDM-Server/Linux/...`. Pindah ke folder `01-INSTALLER/` terlebih dahulu, lalu periksa baris arsip yang Anda pakai (ganti `amd64` dan `online` sesuai varian Anda):
 
 ```bash
-sha256sum -c SHA256SUMS.txt
-# atau per berkas (ganti <arch> dan <online|offline>):
-sha256sum cendoryx-license-server-0.3.0-linux-amd64-online.tar.gz
-sha256sum cendoryx-0.3.0-linux-amd64-online.tar.gz
+cd /jalur/ke/paket-0.3.0/01-INSTALLER
+grep 'cendoryx-license-server-0.3.0-linux-amd64-online.tar.gz' SHA256SUMS.txt | sha256sum -c -
+grep 'cendoryx-0.3.0-linux-amd64-online.tar.gz' SHA256SUMS.txt | sha256sum -c -
 ```
 
-## 4. Backup sebelum mulai
+Keluaran yang benar menampilkan `: OK` untuk masing-masing berkas. Untuk verifikasi tanda tangan manifest `r1`, ikuti `../80-Verifikasi/71-Memverifikasi-Paket.md`.
 
-### 4a. License Server: Paket Pemulihan + Backup manual `[Dari skrip]`
+## 4. Buat cadangan wajib sebelum mulai
 
-1. Pastikan **Paket Pemulihan Terenkripsi** License Server sudah disimpan **offline**.
-2. Buat backup terenkripsi sebelum upgrade (dari folder installer License Server):
+### 4a. License Server
+
+1. Pastikan **Paket Pemulihan Terenkripsi** License Server beserta frasa sandinya tersimpan di luar server.
+2. Buat cadangan terenkripsi dari folder installer License Server:
 
 ```bash
 sudo bash install-license-server.sh backup --passphrase-file /root/ls-passphrase.txt
-# -> /var/lib/cendoryx-license-server/backups/cendoryx-license-manual-<ts>.tar.gz
 ```
 
-### 4b. MDM: Salin backup & konfigurasi ke off-host `[Terverifikasi]`
+Hasil cadangan berada di `/var/lib/cendoryx-license-server/backups/cendoryx-license-manual-<ts>.tar.gz`. Salin ke penyimpanan di luar server.
+
+### 4b. MDM
 
 ```bash
 sudo install -d -m 0700 /var/backups/cendoryx
@@ -75,15 +74,15 @@ sudo tar -C /var/lib/cendoryx -czf /var/backups/cendoryx/backups-$(date -u +%Y%m
 sudo cp -a /etc/cendoryx /var/backups/cendoryx/etc-cendoryx-$(date -u +%Y%m%dT%H%M%SZ)
 ```
 
-*(Catatan: `install.sh upgrade` juga membuat `/var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts>.tar.gz` otomatis; paket peta sengaja tidak ikut ke arsip.)* Salin `/var/backups/cendoryx/` ke penyimpanan off-host.
+*(Saat `install.sh upgrade` berjalan, skrip juga membuat `/var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts>.tar.gz` otomatis tanpa menyertakan paket peta.)* Salin isi `/var/backups/cendoryx/` ke luar server.
 
-## 5. Langkah update berurutan
+## 5. Langkah pembaruan berurutan
 
-Ekstrak tarball **0.3.0** ke folder baru (jangan menimpa folder ekstrak 0.2.9).
+Ekstrak arsip **0.3.0** ke folder baru (jangan menimpa folder ekstrak 0.2.9).
 
-### 5a. Langkah 1 — Update License Server DULU `[Dari skrip]`
+### 5a. Langkah 1 — Perbarui License Server lebih dulu
 
-Contoh **online amd64** (untuk **offline** atau **arm64**, ganti nama berkas tarball menjadi `-offline.tar.gz` / `-arm64-`):
+Contoh di bawah untuk **online amd64** (ganti nama berkas ke `-offline.tar.gz` atau `-arm64-` bila memakai varian tersebut):
 
 ```bash
 tar -xzf cendoryx-license-server-0.3.0-linux-amd64-online.tar.gz
@@ -91,26 +90,22 @@ cd cendoryx-license-server-0.3.0-linux-amd64-online
 sudo bash install-license-server.sh upgrade
 ```
 
-Yang dilakukan `do_upgrade`:
-- Pre-validasi PostgreSQL & disk (min 32 MB), membuat snapshot lokal `/var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-<ts>.local.tar.gz` tanpa mengubah kunci otoritas `k1`.
-- Menghentikan layanan, menyimpan binary lama (`*.old`), memasang binary `0.3.0`, menjalankan seluruh migrasi `migrations-central/` **secara otomatis** (yang baru di 0.3.0: `0015_license_packages.sql`, tabel paket/set lisensi beserta backfill idempoten dari lisensi v2), menyalakan layanan, dan menunggu `/readyz` 60 detik (gagal -> rollback otomatis).
+Skrip membuat snapshot lokal `/var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-<ts>.local.tar.gz` tanpa mengubah kunci otoritas `k1`, menghentikan layanan, menyimpan biner lama (`*.old`), memasang biner `0.3.0`, menjalankan migrasi `0015`, menyalakan layanan, dan menunggu `/readyz` selama 60 detik (bila gagal, biner lama dikembalikan otomatis).
 
 Verifikasi License Server:
 
 ```bash
 sudo systemctl status cendoryx-license-server --no-pager
 curl -fsS http://127.0.0.1:18800/readyz
-curl -fsS http://127.0.0.1:18800/v1/version      # harus 0.3.0
+curl -fsS http://127.0.0.1:18800/v1/version
 sudo journalctl -u cendoryx-license-server -n 50 --no-pager
 ```
 
-Login UI License Server, periksa menu **Keamanan** (fingerprint `53e39545...`).
+Pastikan `/v1/version` mengembalikan `0.3.0`. Masuk ke UI License Server, buka menu **Keamanan**, dan pastikan sidik jari kunci otoritas tetap `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`.
 
-### 5b. Langkah 2 — Update MDM ke 0.3.0 `[Dari skrip]`
+### 5b. Langkah 2 — Perbarui MDM ke 0.3.0
 
-> Jalankan langkah ini **hanya setelah** License Server 0.3.0 sehat pada langkah 5a.
-
-Contoh **online amd64** (atau ganti ke `cendoryx-0.3.0-linux-<amd64|arm64>-offline.tar.gz` untuk server tanpa internet):
+Jalankan langkah ini **hanya setelah** License Server 0.3.0 sehat pada langkah 5a.
 
 ```bash
 tar -xzf cendoryx-0.3.0-linux-amd64-online.tar.gz
@@ -118,83 +113,62 @@ cd cendoryx-0.3.0-linux-amd64-online
 sudo bash install.sh upgrade
 ```
 
-Yang dilakukan `do_upgrade`:
-- Memastikan `/etc/cendoryx/cendoryx.conf` ada, membuat backup pra-upgrade `/var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts>.tar.gz`.
-- Menghentikan `cendoryx`, menyimpan binary lama (`*.old`), memasang binary `0.3.0`, mempertahankan `/var/lib/cendoryx/maps`, menjalankan seluruh migrasi `migrations/` **secara otomatis** (yang baru di 0.3.0: `0067_license_sets.sql` dan `0068_license_reminders.sql`), mempertahankan port/proxy dari `/etc/cendoryx/installer.conf`, menyalakan layanan, dan menunggu `/readyz` 60 detik.
+Skrip membuat cadangan pra-upgrade `/var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts>.tar.gz`, menghentikan `cendoryx`, menyimpan biner lama (`*.old`), memasang biner `0.3.0`, mempertahankan `/var/lib/cendoryx/maps`, menjalankan migrasi `0067` dan `0068`, menyalakan layanan, dan menunggu `/readyz` selama 60 detik.
 
 Verifikasi MDM:
 
 ```bash
 sudo systemctl status cendoryx --no-pager
 curl -fsS http://127.0.0.1:8080/readyz
-curl -fsS http://127.0.0.1:8080/v1/version      # harus 0.3.0
+curl -fsS http://127.0.0.1:8080/v1/version
 sudo journalctl -u cendoryx -n 50 --no-pager
 ```
 
-### 5c. Langkah 3 — Verifikasi lisensi tetap valid & Periksa sekarang `[Terverifikasi]`
+### 5c. Langkah 3 — Periksa lisensi dan klik Periksa sekarang
 
-Setelah check-in pertama, `GET /v1/license` harus menampilkan `format_version: 3` dan `set_sequence >= 1` dengan seat/edisi yang sama (bila v2 masih berlaku). Bila `state` menjadi `expired` dengan notice konversi, itu akibat konversi (bagian 2 Migrasi-Lisensi-0.3.0.md): perpanjang paket `base` di License Server, lalu **Periksa sekarang**.
+1. Buka dashboard MDM → **Pengaturan → Lisensi**, lalu klik **Periksa sekarang**.
+2. Pastikan `GET /v1/license` menampilkan `format_version: 3`, `set_sequence >= 1`, `key_id: "k1"`, dan jumlah *seat*/edisi sesuai sebelum pembaruan (bila v2 belum kedaluwarsa).
+3. Jika status menjadi **Kedaluwarsa** dengan pemberitahuan konversi, perpanjang paket `base` di License Server lalu klik **Periksa sekarang** (lihat [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md)).
+4. Pastikan di License Server status penyaluran instalasi terbaca **Terpasang di MDM**.
 
-- Paket MDM 0.3.0 menanam kunci otoritas `k1` yang sama (`53e39545...`) dengan 0.2.9. Selama License Server tidak di-wipe, lisensi tetap valid.
-- Login dashboard MDM → **Pengaturan → Lisensi**: pastikan status **Aktif**, lalu klik **Periksa sekarang** (`POST /v1/instance/license/check-now`). Pastikan hasilnya **Berhasil** dan status penyaluran di License Server terbaca **Terpasang di MDM**.
+### 5d. Langkah 4 — Verifikasi peta Indonesia di latar belakang
 
-### 5d. Langkah 4 — Peta saat upgrade & verifikasi latar belakang `[Dari skrip + kode]`
-
-- **Peta tidak perlu dipasang ulang:** `install.sh upgrade` mempertahankan `/var/lib/cendoryx/maps` bila paket peta yang sama/lebih baru sudah terpasang.
-- Saat layanan `cendoryx` start, verifikasi peta berjalan di latar belakang:
-  - Dashboard menampilkan progres **%** (`GET /v1/maps/config` memuat `progress_bytes` dan `total_bytes`).
-  - Log (`sudo journalctl -u cendoryx | grep "map package verification"`) mencatat `started`, `progress`, lalu `finished`/`failed`.
-  - Snapshot ditulis ke `/var/lib/cendoryx/data/maps-cache` (`DATA_DIR/maps-cache`): butuh ruang kosong **≥ 2,4 GB** di drive `/var/lib/cendoryx`.
-- **Jika macet** (> 30 menit di `verifying` atau `invalid` padahal ruang cukup), kirim ke vendor (tanpa kunci/kata sandi):
-  1. Output `GET /v1/maps/config` (`state`, `reason`, `progress_bytes`, `total_bytes`).
-  2. Output `sudo journalctl -u cendoryx -n 200 --no-pager | grep "map package verification"`.
-  3. Output `df -h /var/lib/cendoryx` dan `ls -lh /var/lib/cendoryx/data/maps-cache`.
-  4. Jenis installer (`Linux online/offline`), `/v1/version`, jenis disk (SSD/HDD/NFS), dan status antivirus/AppArmor/SELinux.
-  5. Isi `/var/lib/cendoryx/maps/manifest.json` dan hasil `sha256sum -c` paket asal.
-
-### 5e. Varian offline dan arm64
-
-Prosedur identik; pakai berkas yang sesuai:
+- **Peta tidak perlu dipasang ulang.** Folder `/var/lib/cendoryx/maps` dipertahankan.
+- Saat `cendoryx` menyala, verifikasi peta berjalan di latar belakang dan menulis snapshot ke `/var/lib/cendoryx/data/maps-cache` (butuh ruang kosong **≥ 2,4 GB** pada `/var/lib/cendoryx`).
+- Pantau log dengan:
 
 ```bash
-tar -xzf cendoryx-license-server-0.3.0-linux-arm64-offline.tar.gz
-cd cendoryx-license-server-0.3.0-linux-arm64-offline
-sudo bash install-license-server.sh upgrade
-
-tar -xzf cendoryx-0.3.0-linux-arm64-offline.tar.gz
-cd cendoryx-0.3.0-linux-arm64-offline
-sudo bash install.sh upgrade
+sudo journalctl -u cendoryx | grep "map package verification"
 ```
 
-## 6. Update dari dashboard (alternatif)
+Jika macet lebih dari 30 menit atau berubah menjadi `invalid`, siapkan output `GET /v1/maps/config`, baris log di atas, `df -h /var/lib/cendoryx`, isi `/var/lib/cendoryx/data/maps-cache`, dan `/var/lib/cendoryx/maps/manifest.json` untuk tim dukungan.
 
-Bila `cendoryx-updater.service` aktif: **Pengaturan instalasi → Pembaruan**. Lihat [63-Update-dari-Web.md](63-Update-dari-Web.md).
+## 6. Alternatif lewat dashboard
 
-## 7. Rollback / pemulihan
+Jika layanan `cendoryx-updater.service` aktif, Anda dapat memperbarui MDM lewat dashboard (**Pengaturan instalasi → Pembaruan**); lihat [63-Update-dari-Web.md](63-Update-dari-Web.md). License Server tetap harus diperbarui lebih dulu.
 
-- **Otomatis:** jika `/readyz` gagal dalam 60 detik, `install.sh upgrade` mengembalikan binary `*.old` (database sudah termigrasi; lakukan restore backup bila perlu mundur penuh).
-- **Restore penuh MDM (backup pra-upgrade):**
+## 7. Rollback dan pemulihan
+
+- **Otomatis:** jika `/readyz` tidak siap dalam 60 detik, skrip mengembalikan biner `*.old`, tetapi migrasi database (`0015`, `0067`, `0068`) tidak ikut dibatalkan.
+- **Restore penuh (untuk kembali bersih ke 0.2.9, pulihkan kedua sisi):**
 
 ```bash
+# MDM (tambahkan --passphrase-file /root/backup-passphrase.txt bila konfigurasi terenkripsi)
 sudo bash install.sh restore /var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts>.tar.gz
-# jika cendoryx.conf terenkripsi: tambahkan --passphrase-file /root/backup-passphrase.txt
-```
 
-- **Restore penuh License Server (snapshot pra-upgrade):**
-
-```bash
+# License Server
 sudo bash install-license-server.sh restore /var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-<ts>.local.tar.gz --use-local-conf
 ```
 
-Rincian: `00-Panduan/91-Rollback-dan-Pemulihan.md`.
+Rincian batas rollback lisensi bertumpuk dan prosedur lengkap ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md).
 
 ## 8. Masalah umum
 
-| Gejala | Penyebab | Solusi |
+| Gejala | Penyebab | Tindakan |
 |---|---|---|
-| `no installation found (...cendoryx.conf missing)` | belum pernah dipasang | jalankan `install.sh`, bukan `upgrade` |
-| `the package is incomplete` | ekstrak sebagian | ekstrak ulang tarball |
-| `run as root` | tanpa sudo | jalankan dengan `sudo bash ...` |
-| `rolling the binaries back` | versi baru tidak siap 60 detik | cek `journalctl -u cendoryx`; restore backup bila DB sudah termigrasi |
-| Peta `invalid` karena ruang disk | `/var/lib/cendoryx` < 2,4 GB bebas | kosongkan minimal 2,4 GB lalu `sudo systemctl restart cendoryx` |
-| Lisensi ditolak | License Server sempat di-wipe/Purge | pulihkan Paket Pemulihan `k1` (`53e39545...`); `00-Panduan/Memahami-Kunci.md` |
+| `no installation found (...cendoryx.conf missing)` | Belum pernah dipasang sebelumnya | Gunakan `install.sh`, bukan `upgrade` |
+| `the package is incomplete` | Ekstraksi arsip tidak lengkap | Ekstrak ulang tarball |
+| `run as root` | Perintah dijalankan tanpa `sudo` | Tambahkan `sudo bash ...` |
+| `rolling the binaries back` | Versi baru belum siap dalam 60 detik | Periksa `journalctl -u cendoryx`; lakukan restore cadangan bila DB sudah berubah |
+| Peta berubah `invalid` | `/var/lib/cendoryx` kurang dari 2,4 GB kosong | Kosongkan minimal 2,4 GB lalu `sudo systemctl restart cendoryx` |
+| Lisensi ditolak | License Server sempat dihapus bersih (`--purge`) | Pulihkan Paket Pemulihan `k1` (`53e39545...`) lewat **Opsi B: Pulihkan dari Paket Pemulihan Lama (DR)** |

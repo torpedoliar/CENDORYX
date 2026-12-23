@@ -1,118 +1,86 @@
-# Migrasi lisensi 0.2.9 -> 0.3.0: baca sebelum memperbarui
+# Migrasi lisensi 0.2.9 ke 0.3.0: baca sebelum memperbarui
 
-Berlaku untuk semua jenis installer (MSI, Linux, Docker, dashboard). Sumber keputusan: ADR 0066
-(`docs/decisions/0066-lisensi-bertumpuk.md`). Di dokumen ini, tanda `[E2E]` berarti perilaku itu
-dijalankan pada proses License Server dan MDM sungguhan dengan database sementara; `[Uji kode]` berarti
-hanya dibuktikan oleh tes Go di dalam satu proses; `[Belum diuji]` berarti belum dijalankan sama sekali.
+- **Apakah saya perlu dokumen ini?** **Wajib** dibaca operator License Server dan administrator MDM sebelum menaikkan instalasi **0.2.9** ke **0.3.0** (berlaku untuk Windows MSI, Linux, Docker, maupun pembaruan dari dashboard).
+- **Cadangan wajib:** Simpan **Paket Pemulihan Terenkripsi** License Server secara *offline* beserta frasa sandinya, serta buat cadangan database/data License Server dan MDM sebelum pembaruan.
+- **Berapa layanan yang berhenti:** Dokumen ini tidak menjalankan pembaruan sendiri; jumlah layanan yang berhenti mengikuti dokumen installer yang Anda gunakan (`60`, `61`, `62`, atau `63`).
+- **Titik di mana masih bisa mundur:** Sebelum MDM 0.3.0 melakukan *check-in* pertama ke License Server 0.3.0, lisensi masih berada di format **v2**. Setelah konversi ke **v3** terjadi, kembali bersih ke 0.2.9 memerlukan *restore* cadangan pra-update di **kedua sisi** (License Server dan MDM); lihat bagian 6.
 
-## 1. Apa yang berubah
+## 1. Apa yang berubah dari v2 ke v3
 
-- Lisensi lama (**v2**): satu berkas bertanda tangan per instalasi, dengan masa tenggang 14 hari setelah
-  `expires_at`.
-- Lisensi baru (**v3**): satu **set** bertanda tangan bernomor urut yang berisi beberapa **paket**
-  (`base`, tambahan `seats`, `edition`; `trial` hanya bila belum ada lisensi). Seat total, edisi, dan
-  masa berlaku dihitung dari paket yang masih berlaku. Operator bisa **menambah**, **memperpanjang**
-  (boleh sekaligus mengubah seat/edisi, penurunan perlu konfirmasi), dan **void** satu paket.
-- **Aturan v3 tidak punya masa tenggang.** Paket yang lewat `expires_at` langsung tidak dihitung. Bila
-  yang habis adalah paket `base`, status menjadi `expired` dan dashboard MDM hanya-baca. Sebagai
-  pengimbang, MDM dan License Server menampilkan pengingat 60/30/14/7/1 hari dan saat kedaluwarsa.
-- Kelebihan perangkat di v3 (perangkat lebih banyak dari seat) membuat dashboard hanya-baca sampai
-  perangkat dipensiunkan atau seat ditambah (hapus perangkat tetap diizinkan). Di v2 hanya peringatan.
+- **Format lama (v2):** satu berkas lisensi per instalasi dengan masa tenggang **14 hari** setelah tanggal berakhir (`expires_at`).
+- **Format baru (v3 — lisensi bertumpuk):** satu **set** bertanda tangan bernomor urut berisi beberapa **paket**:
+  - `base`: paket dasar utama.
+  - `seats`: paket tambahan kuota perangkat.
+  - `edition`: paket peningkatan edisi (dipilih edisi tertinggi di antara paket `base` dan `edition` yang aktif).
+  - `trial`: paket uji coba (hanya untuk instalasi yang belum pernah berlisensi).
+- **Aturan v3 tidak memiliki masa tenggang.** Paket berjangka (bulanan, tahunan, atau `trial`) dihitung hanya sampai tanggal berakhir (`expires_at`). Begitu lewat satu detik pun, paket itu langsung berhenti dihitung. Sebagai gantinya, MDM dan License Server menampilkan pengingat pada **60, 30, 14, 7, dan 1 hari** sebelum kedaluwarsa serta saat kedaluwarsa.
+- **Kelebihan perangkat dibanding *seat*:** di v2 hanya peringatan; di v3, dashboard berubah menjadi **hanya-baca** sampai jumlah perangkat dikurangi (hapus/pensiun perangkat tetap diizinkan) atau paket `seats` ditambah.
 
-## 2. Dampak masa tenggang yang sudah disetujui (penting)
+## 2. Contoh perhitungan *seat* sederhana
 
-**Konversi v2 -> v3 berlaku langsung pada check-in pertama MDM 0.3.0 ke License Server 0.3.0. Sisa
-tenggang v2 hangus, dan tidak bisa ditunda atau ditolak dari dashboard.**
+Bayangkan sebuah kantor memiliki dua paket di dalam satu set lisensi v3:
+1. Paket dasar (`base`): **10 seat**, berlaku sampai **31 Desember 2026**.
+2. Paket tambahan (`seats`): **5 seat**, berlaku sampai **30 Juni 2026**.
 
-| Kondisi lisensi v2 saat check-in pertama MDM 0.3.0 | Hasil setelah konversi |
+| Tanggal | Paket yang masih dihitung | Total seat aktif | Jika terdaftar **10** perangkat | Jika terdaftar **12** perangkat |
+|---|---|---|---|---|
+| 1 Juni 2026 | `base` (10) + `seats` (5) | **15 seat** | Normal (masih ada sisa 5) | Normal (masih ada sisa 3) |
+| 1 Juli 2026 (paket tambahan lewat tanggal) | `base` (10) saja | **10 seat** | Pas **10 = 10**: dashboard **masih bisa ditulis**, tetapi pendaftaran perangkat ke-11 ditolak | **Kelebihan kapasitas (12 > 10)**: dashboard **hanya-baca** sampai 2 perangkat dipensiunkan atau ditambah paket `seats` minimal 2 seat |
+| 1 Januari 2027 (paket dasar lewat tanggal) | Tidak ada | **0 seat** | Status **`expired`**, dashboard **hanya-baca** (tanpa masa tenggang 14 hari) | Status **`expired`**, dashboard **hanya-baca** (tanpa masa tenggang 14 hari) |
+
+Catatan penting: perangkat yang sudah terdaftar tetap berjalan normal walau dashboard berstatus hanya-baca; yang dikunci adalah perubahan konfigurasi dan pendaftaran perangkat baru.
+
+## 3. Dampak masa tenggang v2 saat naik ke 0.3.0
+
+**Konversi v2 ke v3 terjadi otomatis pada *check-in* pertama MDM 0.3.0 ke License Server 0.3.0.** Sisa masa tenggang 14 hari pada lisensi v2 **langsung hangus** dan tidak dapat ditunda dari dalam dashboard.
+
+| Kondisi lisensi v2 saat *check-in* pertama MDM 0.3.0 | Hasil setelah konversi ke v3 |
 |---|---|
-| Masih berlaku (`expires_at` di masa depan) | v3 `valid`, seat dan edisi sama, tidak ada notice. `[E2E]` |
-| Sudah lewat `expires_at` tetapi masih dalam 14 hari | v3 **`expired`**, dashboard hanya-baca, kartu menampilkan notice konversi, License Server mencatat `grace_forfeited_until` dan audit `license.convert_v3`, alert `license.v2_grace_forfeited` ke penerima berwenang. `[Uji kode]` (T21) |
-| Sudah lewat tenggang | Tetap `expired` (tidak ada yang hangus), notice konversi saja. `[Uji kode]` |
+| Masih berlaku (`expires_at` di masa depan) | Menjadi v3 **`valid`** dengan jumlah *seat* dan edisi yang sama; tidak ada pemberitahuan konversi. |
+| Sudah lewat `expires_at`, tetapi masih dalam masa tenggang 14 hari | Langsung menjadi v3 **`expired`**, dashboard hanya-baca, kartu menampilkan pemberitahuan konversi, dan License Server mencatat audit serta peringatan hangusnya masa tenggang. |
+| Sudah lewat masa tenggang 14 hari | Tetap **`expired`** (tidak ada sisa tenggang yang hangus), disertai pemberitahuan konversi. |
 
-Tidak ada set v3 yang menyatakan lisensi aktif setelah `expires_at`.
+### Langkah wajib sebelum menaikkan MDM
 
-### Sebelum memperbarui: periksa instalasi yang sedang dalam tenggang
+1. Di License Server 0.2.9, buka menu **Lisensi** atau detail pelanggan, lalu cari instalasi berstatus **Masa tenggang**.
+2. Di MDM 0.2.9, periksa kartu **Pengaturan → Lisensi** atau `GET /v1/license` (cari `state: "grace"`).
+3. Untuk instalasi yang sudah lewat `expires_at` atau jatuh tempo dalam beberapa hari ke depan, pilih salah satu:
+   - **(a) Disarankan:** perpanjang lisensi v2 di License Server **sebelum** memperbarui MDM. Pastikan MDM sudah menerimanya lewat *check-in* atau tombol **Periksa sekarang**, baru naikkan MDM.
+   - **(b)** Tunda pembaruan MDM instalasi tersebut sampai masa tenggang v2 selesai sepenuhnya.
+   - **(c)** Terima status `expired` sesaat setelah pembaruan, lalu **Perpanjang paket `base`** di License Server 0.3.0; masa berlaku baru dihitung dari saat perpanjangan dan MDM pulih pada *check-in* berikutnya.
+4. Kabari administrator instansi sebelum jadwal pembaruan.
 
-1. Di License Server 0.2.9: menu **Lisensi** / detail pelanggan, cari instalasi berstatus **Masa tenggang**.
-2. Di MDM 0.2.9: `GET /v1/license` (atau kartu **Pengaturan -> Lisensi**), perhatikan `state: "grace"`.
-3. Untuk setiap instalasi yang `expires_at`-nya sudah lewat atau jatuh dalam beberapa hari ke depan,
-   pilih salah satu:
-   - **(a)** Perpanjang lisensi v2 di License Server **sebelum** memperbarui MDM. MDM menerimanya pada
-     check-in berikutnya (otomatis, atau **Periksa sekarang**). Setelah itu aman diperbarui.
-   - **(b)** Tunda pembaruan MDM instalasi itu sampai lisensi benar-benar `expired` di v2 (lewat
-     tenggang). Tidak ada yang hangus karena memang sudah habis.
-   - **(c)** Terima status `expired` setelah update, lalu **Perpanjang paket `base`** di License
-     Server 0.3.0. Paket yang sudah lewat boleh diperpanjang; masa berlaku baru dihitung dari
-     sekarang. MDM pulih pada check-in berikutnya (otomatis, atau **Periksa sekarang**).
-4. Beritahu admin instansi sebelum jadwal update. Tidak ada opsi aplikasi untuk menunda konversi
-   selain tidak menaikkan biner MDM.
+## 4. Urutan wajib dan tabel kompatibilitas
 
-Jendela risiko: instalasi yang `expires_at`-nya jatuh pada hari-hari update.
+Urutan wajib selalu sama: **License Server dulu ke 0.3.0, baru MDM ke 0.3.0.**
 
-## 3. Urutan dan kompatibilitas
-
-Urutan wajib: **License Server dulu, baru MDM** (sama seperti rilis sebelumnya).
-
-| MDM \ License Server | LS 0.2.9 | LS 0.3.0 |
+| Versi MDM \ Versi License Server | License Server 0.2.9 | License Server 0.3.0 |
 |---|---|---|
-| MDM 0.2.9 | v2 seperti biasa | LS menerbitkan **v2** satu paket. Menambah paket kedua ditolak (`legacy_mdm_single_package`). Perpanjang tetap jalan dan diterima MDM lama. `[E2E]` |
-| MDM 0.3.0 | v2 legacy, grace 14 hari tetap berlaku, tidak ada konversi | **Check-in pertama berkapabilitas langsung dikonversi ke v3** (lihat bagian 2). `[E2E]` |
+| **MDM 0.2.9** | Format v2 seperti biasa | License Server mengirim **v2** satu paket. Penambahan paket kedua ditolak. Perpanjangan tetap berjalan normal. |
+| **MDM 0.3.0** | Tetap v2 lama (masa tenggang 14 hari tetap berlaku, belum dikonversi) | **Konversi otomatis ke v3** pada *check-in* pertama (lihat bagian 3). |
 
-Aktivasi pertama (kode aktivasi) selalu menghasilkan v2 satu paket; set v3 pertama datang lewat
-check-in berikutnya. `[E2E]`
+Aktivasi pertama memakai kode aktivasi selalu menerbitkan v2 satu paket; set v3 pertama dikirim pada *check-in* berikutnya. Setelah memperbarui MDM, klik **Pengaturan → Lisensi → Periksa sekarang** (jeda minimum 10 detik) agar tidak perlu menunggu jadwal otomatis hingga 24 jam.
 
-Untuk mempercepat setelah update MDM: **Pengaturan -> Lisensi -> Periksa sekarang** (jeda minimum 10
-detik). Tanpa klik, check-in otomatis berjalan sesuai jadwal biasa (hingga 24 jam pada status normal).
+## 5. Verifikasi setelah pembaruan
 
-## 4. Langkah verifikasi setelah update
+1. **License Server:** `/readyz` siap, versi `0.3.0` (dari `/v1/version` pada Windows/Linux atau log awal `version=0.3.0` pada Docker), sidik jari kunci otoritas `k1` tetap `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`, dan migrasi `0015` sudah terpasang (instalasi yang sudah dicabut tidak dihidupkan kembali).
+2. **MDM:** migrasi `0067` dan `0068` terpasang; `GET /v1/license` menampilkan `format_version: 3`, `set_sequence >= 1`, serta jumlah *seat*, edisi, dan `state` sesuai bagian 3.
+3. **Status penyaluran:** detail instalasi di License Server menampilkan **Terpasang di MDM**.
+4. **Tutup pemberitahuan:** bila muncul notice konversi di kartu MDM, menutupnya hanya menyembunyikan pesan dan tidak mengubah hak lisensi.
 
-1. License Server: `/readyz`, `/v1/version` = `0.3.0`, fingerprint otoritas `k1` tidak berubah, migrasi
-   `0015_license_packages.sql` terpasang (backfill idempoten dari lisensi v2; instalasi tercabut tidak
-   dihidupkan kembali). `[Uji kode]` (TestFaseDPGMigrationBackfillConcurrencyAndLifecycle, PostgreSQL nyata)
-2. MDM: migrasi `0067_license_sets.sql` dan `0068_license_reminders.sql`; `GET /v1/license` menampilkan
-   `format_version: 3`, `set_sequence >= 1`, `seats`, `edition`, `state` sesuai tabel bagian 2. `[E2E]`
-3. Di License Server, detail instalasi menampilkan paket dan set terbaru; **Terpasang di MDM** muncul
-   setelah MDM mengambil set.
-4. Tutup notice konversi di MDM (`POST /v1/license/notice-ack`, tombol di kartu) bila ada. Ini hanya
-   menyembunyikan notice; entitlement tidak berubah. `[E2E]` (endpoint menerima, 204)
+## 6. Operasi harian di 0.3.0
 
-## 5. Operasi harian di 0.3.0 (ringkas)
+- **Tambah *seat*:** terbitkan paket `seats` baru (memerlukan paket `base` yang masih aktif).
+- **Perpanjang:** pilih paket tertentu lalu tambahkan masa berlaku.
+- **Void / cabut lisensi:** jika yang dicabut adalah set aktif terbaru, License Server menerbitkan set kosong bernomor urut berikutnya (`sequence+1`, `reason: "revoke"`). Status **Dicabut** (`revoked`) bertahan pada *check-in* MDM lama maupun baru sampai operator menerbitkan paket baru. Mencabut baris riwayat lama hanya menandai baris tersebut tanpa mengubah set aktif.
+- **Tanda tangan *offline*:** penandatanganan berkas permintaan *offline* di License Server kini meminta **kata sandi dan kode TOTP** operator, serta centang konfirmasi penurunan bila *seat* atau edisi turun. Parameter divalidasi lebih dulu agar kesalahan isian tidak menghabiskan kode TOTP.
 
-- **Tambah seat:** terbitkan paket `seats` (butuh paket `base` aktif). MDM mengagregasi seat setelah
-  check-in. Contoh teruji: 10 + 5 = 15. `[E2E]`
-- **Perpanjang:** pilih paket lalu tambah bulan; masa berlaku bertambah. `[E2E]`
-- **Void paket / cabut lisensi:** langsung berlaku saat set diterima MDM; seat kembali ke jumlah semula. `[E2E]`
-  Void paket `base` terakhir membuat MDM kehilangan hak (state `expired`). `[E2E]`
-  Pada pencabutan (`RevokeLicense`) set v3 terbaru, License Server menerbitkan set kosong bernomor urut `sequence+1` (`reason: "revoke"`) dalam satu transaksi; status **Dicabut (`revoked`)** bertahan pada check-in MDM lama maupun v3 sampai operator menerbitkan paket baru. Mencabut lisensi lama di riwayat hanya menandainya tanpa mengubah set aktif.
-- **Tanda tangan offline (`/v1/offline/sign`):** sejak perbaikan `ef28ea7`–`38ba22d`, penandatanganan permintaan offline di License Server dijalankan lewat satu transaksi/plan, mewajibkan **verifikasi kata sandi + TOTP** operator, dan meminta **konfirmasi penurunan (`acknowledge_downgrade`)** bila seat atau edisi diturunkan (termasuk saat mengganti term). Validasi parameter dilakukan sebelum step-up agar galat `400` tidak menghabiskan kode TOTP.
-- **Kapasitas:** 5 perangkat dengan 3 seat membuat penulisan ditolak 403 dan `over_capacity: true`;
-  menambah paket seat memulihkan penulisan setelah check-in. `[E2E]`
-- **Pengingat:** paket sebulan memunculkan banner `expiring`; void memunculkan `voided`. `[E2E]`
-- **Kedaluwarsa nyata** (waktu berjalan melewati `expires_at`) hanya diuji dalam satu proses dengan jam
-  buatan (`TestFaseDAcceptanceMatrixLSAndMDMLifecycle`, matriks T1-T31). `[Uji kode]` Biner nyata
-  tidak punya injeksi jam sehingga ini belum dijalankan di proses sungguhan. `[Belum diuji]`
+## 7. Batas rollback dari 0.3.0 ke 0.2.9
 
-## 6. Rollback lisensi: batas yang jujur
+- Migrasi database 0.3.0 (`0015` di License Server, `0067` dan `0068` di MDM) bersifat menambah saja (*expand-only*) dan **tidak dibatalkan** oleh penurunan biner. Pemulihan bersih ke 0.2.9 memerlukan *restore* cadangan pra-update di **kedua sisi** (MDM **dan** License Server); memulihkan satu sisi saja tidak mengembalikan sisi lainnya.
+- **Biner MDM 0.2.9 di atas instalasi yang sudah v3:** MDM lama tidak memahami format set v3. Jika terdapat lebih dari satu paket aktif, License Server tidak mengirim lisensi dan menandai `legacy_mdm_on_v3`, sehingga MDM lama berstatus `invalid` (hanya-baca).
+- **Jalur mundur sementara bila terpaksa memakai MDM 0.2.9:** di License Server, **void semua paket kecuali paket `base`**. Pada *check-in* berikutnya, MDM lama menerima format v2 dari paket `base` dan kembali `valid` dengan jumlah *seat* paket `base` (seluruh paket tambahan hilang). Jika MDM nantinya dinaikkan lagi ke v3, konversi ulang tetap memakai identitas asli paket `base`.
+- MDM 0.3.0 yang sudah memasang set v3 menolak turun ke v2; untuk kembali ke 0.2.9 Anda harus mengganti biner ke 0.2.9 seperti di atas.
+- Sisa masa tenggang v2 yang hangus tidak kembali karena rollback. Kunci otoritas `k1` tetap sama; jangan pernah menghapus bersih (*wipe*/*purge*) License Server atau MDM.
 
-- Migrasi database 0.3.0 bersifat menambah (tabel/kolom baru) dan **tidak dibatalkan** oleh downgrade
-  biner. Pemulihan sejati = **restore backup** yang dibuat sebelum update
-  (`00-Panduan/91-Rollback-dan-Pemulihan.md`). Restore backup MDM mengembalikan data MDM, tetapi tidak
-  mengembalikan keadaan di License Server; License Server perlu dipulihkan terpisah bila perlu.
-- **Biner MDM 0.2.9 pada instalasi yang sudah v3:** MDM lama tidak bisa memverifikasi set v3. Bila
-  instalasi punya lebih dari satu paket aktif, License Server tidak mengirim lisensi dan menandai
-  `legacy_mdm_on_v3`; MDM lama berstatus `invalid` (hanya-baca). `[E2E]`
-- **Jalur mundur yang teruji `[E2E]`:** di License Server, **void semua paket kecuali `base`**. Pada
-  check-in berikutnya MDM lama (tanpa header kapabilitas), License Server menerbitkan **v2** dari paket
-  `base` (khusus paket aktif ber-kind `base`, bukan `trial`); MDM lama kembali `valid` dengan seat paket itu. Konsekuensi: paket tambahan hilang. Jika MDM kembali check-in sebagai v3 setelah rollback v2, konversi ulang memakai `id` dan `issued_at` paket `base` aktif asli (`6ada36d`–`f15ac55`).
-- MDM 0.3.0 yang sudah memasang set v3 menolak turun ke v2; kembali ke 0.2.9 berarti memasang ulang
-  biner lama seperti di atas (bukan sekadar menerima v2 di MDM 0.3.0).
-- Jalur "restore backup MDM lalu pakai MDM 0.2.9" setelah License Server 0.3.0 sempat memegang set v3
-  **belum diuji end-to-end**. `[Belum diuji]`
-- Kunci otoritas `k1` tidak berubah. Jangan wipe/Purge License Server atau MDM.
-
-## 7. Ringkasan status uji dokumen ini
-
-Lihat `Temuan-Update-0.3.0.md` untuk hasil uji nyata dan batasannya. Update 0.2.9 -> 0.3.0 pada
-**mesin/VM nyata dengan installer MSI/tarball/Docker belum diuji**; yang diuji adalah biner License
-Server dan MDM 0.2.9 dan 0.3.0 yang dijalankan langsung dengan PostgreSQL sementara.
+Catatan status uji: perilaku konversi dan pencabutan di atas diuji lewat biner 0.2.9 dan 0.3.0 serta pengujian kode otomatis. Alur kedaluwarsa berjalan waktu nyata pada biner produksi, *restore* cadangan MDM ditambah biner 0.2.9 setelah License Server sempat memegang set v3, serta pembaruan melalui installer di mesin nyata/VM belum diuji langsung.
