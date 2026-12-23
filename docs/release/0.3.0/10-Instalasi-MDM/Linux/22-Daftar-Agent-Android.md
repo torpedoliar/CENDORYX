@@ -1,59 +1,55 @@
-# Daftar agent Android (MDM Linux/Windows/Docker)
+# Daftar agen Android (MDM Linux)
 
-Perangkat Android didaftarkan dengan memindai **QR pendaftaran** dari dashboard setelah APK agent
-dipasang dan dijadikan Device Owner. Sumber: halaman **Pendaftaran** di dashboard
-(`web/src/pages/enrollment/`), `web/src/i18n/id.ts` (`enrollLive.*`), `agent-android/README.md`.
+Panduan ini disusun untuk teknisi atau petugas IT yang memegang langsung ponsel atau handheld Android yang akan didaftarkan ke server MDM Cendoryx. Anda akan mengunggah aplikasi agen (APK) ke dashboard satu kali per rilis, menerbitkan kode QR pendaftaran, lalu memindainya dari perangkat yang baru direset ke setelan pabrik agar agen otomatis menjadi pengelola penuh perangkat (*Device Owner*).
 
 ## 1. Prasyarat
 
-- APK agent 0.3.0 sudah diunggah ke dashboard: **Pengaturan → Pengaturan instalasi → APK Agent**
-  (APK ada di `01-INSTALLER/Agent/Android/`).
-- Server perangkat bisa dijangkau perangkat di port 8443 (reverse proxy L4 atau langsung).
-- Alamat perangkat (`host:8443`) dan SPKI pin diisi di **Pengaturan → Jaringan**
-  ("pin di QR baru").
-- Perangkat Android 8+ (beberapa fitur butuh versi lebih baru), di-reset pabrik dan belum punya akun.
-- Grup tujuan sudah ada.
+- Berkas `cendoryx-agent-0.3.0.apk` (dari folder `01-INSTALLER/Agent/Android/`, `versionCode 21`) sudah siap untuk diunggah ke dashboard: menu **Pengaturan**, bagian **Pengaturan instalasi**, lalu **APK Agent**.
+- Perangkat Android dapat menjangkau server pada **port perangkat `8443`** (baik langsung maupun lewat *reverse proxy* L4 *passthrough*). Jika Anda tidak mengelola jaringan, minta tim jaringan memastikan port `8443` terbuka menuju server.
+- Alamat perangkat (`host:8443`) dan *SPKI pin* (pengunci identitas sertifikat server) sudah diisi di menu **Pengaturan**, lalu **Jaringan** (bagian *pin di QR baru*).
+- Perangkat menjalankan **Android 8 atau lebih baru**, sudah direset ke setelan pabrik, dan belum ditambahkan akun Google maupun akun kerja mana pun.
+- Grup tujuan perangkat sudah dibuat di dashboard MDM.
 
-## 2. Siapkan APK (sekali per rilis)
+## 2. Mengunggah APK agen (cukup satu kali per rilis)
 
-1. Dashboard -> **Pengaturan -> Pengaturan instalasi -> APK Agent**.
-2. Unggah `cendoryx-agent-0.3.0.apk` (versionCode 21).
-3. Pilih penawaran: **Ya, di kanal stable**, **Hanya kanal pilot**, atau **Tidak, hanya untuk QR baru**.
-4. Simpan. APK yang dilayani ke QR baru adalah APK terbaru yang diunggah.
+1. Di dashboard MDM, buka menu **Pengaturan**, pilih **Pengaturan instalasi**, lalu **APK Agent**.
+2. Unggah berkas `cendoryx-agent-0.3.0.apk` (`versionCode 21`).
+3. Pilih opsi penawaran rilis: **Ya, di kanal stable**, **Hanya kanal pilot**, atau **Tidak, hanya untuk QR baru**.
+4. Simpan perubahan. APK yang otomatis diunduh saat memindai QR baru adalah APK terbaru yang sudah diunggah.
 
-## 3. Terbitkan token dan QR
+## 3. Menerbitkan token dan kode QR di dashboard
 
-1. Halaman **Pendaftaran** -> tab perangkat Android.
-2. Pilih **Grup tujuan**, masa berlaku token, jumlah maksimum perangkat.
-3. Opsional: isi **Wi-Fi** (SSID, keamanan, kata sandi) agar perangkat yang baru di-reset tersambung dulu sebelum mengunduh agent.
-4. Klik **Terbitkan token**. QR pendaftaran muncul. Token mentah ditampilkan sekali; jangan muat ulang halaman sebelum dipakai.
+1. Buka halaman **Pendaftaran**, lalu pilih tab perangkat Android.
+2. Pilih **Grup tujuan**, masa berlaku token, dan jumlah maksimum perangkat yang boleh memakai token tersebut.
+3. *(Opsional)* Isi pengaturan **Wi-Fi** (nama jaringan SSID, jenis keamanan, dan kata sandi) agar perangkat yang baru direset bisa tersambung ke Wi-Fi secara otomatis sebelum mengunduh agen.
+4. Klik **Terbitkan token**. Kode QR pendaftaran akan muncul di layar. Token mentah hanya tampil satu kali, jadi jangan memuat ulang halaman sebelum seluruh perangkat yang disiapkan selesai memindai.
 
-## 4. Daftarkan perangkat
+## 4. Mendaftarkan perangkat dari tangan Anda
 
-1. Reset pabrik perangkat.
-2. Di layar sambutan (Welcome), ketuk area yang sama beberapa kali untuk membuka pembaca QR (pola Android setup wizard), sambungkan Wi-Fi bila diminta.
-3. Pindai QR dari dashboard.
-4. Wizard mengunduh agent, memverifikasi sertifikat tanda tangan, menjadikan agent Device Owner, dan mendaftar mTLS.
-5. Tunggu pesan **Perangkat siap**. Jangan matikan perangkat.
+1. Pastikan perangkat Android dalam keadaan baru direset pabrik (menampilkan layar sambutan pertama atau *Welcome*).
+2. Di layar sambutan tersebut, ketuk area kosong yang sama beberapa kali (biasanya 6 kali beruntun) sampai kamera pembaca kode QR Android terbuka. Sambungkan ke Wi-Fi jika diminta (tidak perlu jika Wi-Fi sudah disematkan di QR).
+3. Arahkan kamera perangkat ke kode QR yang tampil di layar dashboard komputer Anda.
+4. Perangkat akan mengunduh aplikasi Cendoryx Agent secara otomatis, memeriksa keaslian tanda tangan APK, menjadikan agen sebagai *Device Owner* (pengelola penuh perangkat), dan melakukan pendaftaran aman (*mTLS*).
+5. Biarkan layar menyala dan **jangan mematikan atau mengunci paksa perangkat** sampai di layar muncul pesan **Perangkat siap**.
 
-## 5. Verifikasi berhasil
+## 5. Cara memastikan berhasil
 
-- Perangkat muncul di dashboard **Perangkat** dengan grup yang dipilih, status terhubung, heartbeat terbaru.
-- Di perangkat, aplikasi agent menampilkan status terdaftar.
-- Kiosk/policy grup diterapkan (bila grup punya kebijakan).
+- Pada perangkat Android, muncul notifikasi status **Cendoryx Agent active** dan aplikasi agen menampilkan status terdaftar.
+- Di dashboard MDM menu **Perangkat**, perangkat baru tersebut muncul di dalam **Grup tujuan** yang dipilih dengan status terhubung dan waktu *heartbeat* (laporan hidup berkala) terbaru.
+- Jika grup tersebut sudah memiliki kebijakan (*kiosk* atau aturan aplikasi), aturan mulai diterapkan ke perangkat.
 
-## 6. Rollback / pemulihan
+## 6. Pembatalan token dan pemulihan
 
-- Token salah terbit: **Cabut** token di halaman Pendaftaran; perangkat yang sudah terdaftar tetap terkelola.
-- Perangkat gagal mendaftar: reset pabrik lalu ulangi dengan QR baru.
-- Jangan meng-uninstall agent pada perangkat Device Owner; lepaskan kepemilikan dari dashboard dulu bila memang perlu.
+- **Token terlanjur salah terbit:** klik **Cabut** pada token terkait di halaman **Pendaftaran**. Perangkat yang sudah telanjur terdaftar tidak akan terputus dan tetap terkelola.
+- **Perangkat gagal mendaftar di tengah jalan:** lakukan reset pabrik kembali pada perangkat, lalu ulangi langkah 4 dengan kode QR baru.
+- **Jangan menghapus aplikasi agen secara manual** pada perangkat *Device Owner*. Jika perangkat memang ingin dilepas dari pengelolaan MDM, lepaskan kepemilikannya dari dashboard terlebih dahulu.
 
-## 7. Kalau gagal
+## 7. Jika mengalami kegagalan
 
-| Gejala | Penyebab | Solusi |
+| Gejala | Penyebab umum | Tindakan |
 |---|---|---|
-| QR tidak dibaca perangkat | layar/kamera, atau QR kedaluwarsa | perbesar QR, terbitkan token baru |
-| Agent tidak terunduh | APK belum diunggah atau alamat server salah | unggah APK; cek URL perangkat di Pengaturan → Jaringan |
-| Sertifikat ditolak saat unduh | pin/CA tidak cocok (proxy memutus TLS) | pastikan proxy passthrough L4 di 8443 |
-| `401/403` setelah enroll | kredensial dicabut | daftar ulang perangkat dengan token baru |
-| Perangkat tidak bisa di-reset lagi | Device Owner terpasang | gunakan perintah pelepasan dari dashboard/agent sebelum reset |
+| Kode QR tidak terbaca oleh perangkat | Kecerahan layar kurang, kamera buram, atau QR sudah kedaluwarsa | Perbesar tampilan kode QR di layar komputer, atau terbitkan token baru bila masa berlakunya habis. |
+| Aplikasi agen gagal diunduh | APK belum diunggah atau alamat server keliru | Pastikan APK 0.3.0 sudah diunggah dan periksa URL perangkat di menu **Pengaturan**, lalu **Jaringan**. |
+| Sertifikat ditolak saat mengunduh | *Pin* atau sertifikat CA tidak cocok, atau *reverse proxy* memutus TLS | Minta tim jaringan memastikan port `8443` memakai *passthrough* L4 tanpa terminasi TLS. |
+| Muncul `401` atau `403` setelah pendaftaran | Kredensial perangkat sudah dicabut | Reset perangkat dan daftarkan ulang memakai token baru. |
+| Perangkat tidak dapat direset lewat pengaturan biasa | *Device Owner* masih aktif melindungi perangkat | Kirim perintah pelepasan kepemilikan dari dashboard sebelum mereset perangkat. |

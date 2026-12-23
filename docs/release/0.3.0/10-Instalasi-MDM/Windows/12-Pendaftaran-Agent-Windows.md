@@ -1,44 +1,42 @@
 # Pendaftaran agen Windows (PC)
 
-Untuk PC Windows yang akan dikelola MDM. Agen Windows dipasang dengan MSI
-`cendoryx-agent-0.3.0-x64.msi` (folder `01-INSTALLER/Agent/Windows/`), lalu didaftarkan dengan token
-sekali pakai dari dashboard. Sumber: `web/src/pages/enrollment/WindowsEnrollmentTab.tsx`,
-`web/src/lib/windowsEnrollment.ts`, `agent-windows/main.go`, `agent-windows/installer/agent.wxs`.
+Panduan ini disusun untuk teknisi atau petugas IT yang memegang langsung PC Windows yang akan dikelola oleh server MDM Cendoryx. Anda akan memasang berkas installer agen `cendoryx-agent-0.3.0-x64.msi` (dari folder `01-INSTALLER/Agent/Windows/`), lalu mendaftarkan PC tersebut memakai token sekali pakai dari dashboard MDM. Setelah selesai, PC akan muncul di daftar **Perangkat** dashboard dengan status terhubung.
 
-> **Agen Windows tidak punya self-update** (tidak ada jalur `agent_update` di `agent-windows/*.go`,
-> berbeda dengan agen Android). Update = pasang MSI baru secara manual/lewat alat deploy.
-> Lihat `40-Update/65-Update-Windows-Agent.md`.
+Peringatan: **agen Windows belum memiliki pembaruan otomatis (*self-update*)**, berbeda dengan agen Android. Untuk memperbarui agen Windows di masa depan, Anda perlu memasang berkas MSI versi baru secara manual atau lewat alat distribusi perusahaan (baca `../../40-Update/65-Update-Windows-Agent.md`).
 
 ## 1. Prasyarat
 
-- PC Windows 10/11 atau Windows Server x64, PowerShell **Administrator**.
-- PC bisa menjangkau server pada **port perangkat 8443** (bukan 8080) lewat reverse proxy L4
-  atau langsung.
-- Dashboard MDM terbuka dan Anda punya peran yang boleh menerbitkan token.
-- MSI agen 0.3.0 dan SHA-256-nya dari `SHA256SUMS.txt`.
+- PC Windows 10, Windows 11, atau Windows Server x64 dengan hak akses **Administrator**.
+- PC dapat menjangkau server MDM melalui **port perangkat `8443`** (bukan port dashboard `8080`), baik langsung maupun lewat *reverse proxy* L4 *passthrough*. Jika koneksi gagal, minta tim jaringan membuka jalur ke port `8443`.
+- Dashboard MDM sudah terbuka di peramban dan akun Anda memiliki hak untuk menerbitkan token pendaftaran.
+- Berkas `cendoryx-agent-0.3.0-x64.msi` beserta daftar pembanding `SHA256SUMS.txt` dari folder `01-INSTALLER/Agent/Windows/`.
 
-## 2. Cocokkan berkas
+## 2. Memeriksa keaslian berkas MSI
+
+1. Di PC Windows yang akan didaftarkan, klik tombol Start, ketik `PowerShell`, klik kanan **Windows PowerShell**, lalu pilih **Run as administrator** (klik **Yes** bila muncul konfirmasi).
+2. Pindah ke folder tempat Anda menyimpan `cendoryx-agent-0.3.0-x64.msi`, misalnya `cd "D:\Cendoryx-Deployment-0.3.0\01-INSTALLER\Agent\Windows"` (ganti huruf drive dan jalur sesuai lokasi Anda).
+3. Jalankan perintah berikut:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\cendoryx-agent-0.3.0-x64.msi
 ```
 
-Bandingkan dengan `SHA256SUMS.txt` di folder installer (`01-INSTALLER/Agent/Windows/`). MSI belum ditandatangani Authenticode:
-hash adalah pemeriksaan utama.
+Bandingkan nilai pada kolom `Hash` (64 huruf dan angka, abaikan huruf besar atau kecil) dengan baris `cendoryx-agent-0.3.0-x64.msi` di dalam `SHA256SUMS.txt`. Keduanya harus persis sama. Karena berkas MSI ini belum memiliki tanda tangan digital Windows (Authenticode), pemeriksaan hash adalah pengaman utama untuk memastikan berkas tidak rusak atau diubah.
 
-## 3. Terbitkan token di dashboard
+## 3. Menerbitkan token pendaftaran di dashboard
 
-1. Buka halaman **Pendaftaran** MDM, tab **Windows** (agen Windows).
-2. Pilih **Grup tujuan**, masa berlaku token (1 jam/24 jam/7 hari), lalu **Terbitkan token**.
-3. Bila ada peringatan kesiapan (URL perangkat belum diisi, pin belum tersedia), perbaiki dulu di
-   **Pengaturan → Jaringan**.
-4. Salin perintah yang ditampilkan, atau unduh skrip `enroll-windows-<id>.ps1`.
+1. Di dashboard MDM, buka halaman **Pendaftaran**, lalu pilih tab **Windows** (agen Windows).
+2. Pilih **Grup tujuan** tempat PC ini akan dimasukkan, pilih masa berlaku token (1 jam, 24 jam, atau 7 hari), lalu klik **Terbitkan token**.
+3. Jika muncul peringatan kesiapan (misalnya URL perangkat belum diisi atau *pin* belum tersedia), lengkapi terlebih dahulu di menu **Pengaturan**, lalu **Jaringan**.
+4. Salin perintah yang muncul di layar, atau unduh skrip siap pakai `enroll-windows-<id>.ps1`.
 
-Token ditampilkan sekali; memuat ulang halaman membuangnya.
+Token hanya ditampilkan **satu kali**. Jangan memuat ulang halaman sebelum Anda menyalin perintah atau mengunduh skrip tersebut.
 
-## 4. Pasang dan daftarkan
+## 4. Memasang dan mendaftarkan agen di PC
 
-Jalankan dari PowerShell Administrator, di folder berisi MSI:
+Pastikan jendela PowerShell Administrator Anda masih berada di folder yang berisi berkas `cendoryx-agent-0.3.0-x64.msi`. Anda dapat memilih salah satu cara berikut:
+
+**Cara A — Memasang dan mendaftar manual:** ganti `https://mdm-agent.perusahaan.com:8443` dengan alamat perangkat perusahaan Anda, `<TOKEN_DARI_DASHBOARD>` dengan token dari bagian 3, dan `<PIN_SPKI>` dengan kode *pin* keamanan dari dashboard (menu **Pengaturan**, lalu **Jaringan**).
 
 ```powershell
 msiexec /i cendoryx-agent-0.3.0-x64.msi /qn | Out-Null
@@ -48,44 +46,45 @@ msiexec /i cendoryx-agent-0.3.0-x64.msi /qn | Out-Null
   -pin '<PIN_SPKI>'
 ```
 
-Atau pakai skrip dari dashboard (sudah berisi token + pin + server):
+**Cara B — Memakai skrip dari dashboard:** jika Anda mengunduh berkas `enroll-windows-<id>.ps1` (yang sudah berisi alamat server, token, dan *pin*), pasang MSI terlebih dahulu lalu jalankan skrip tersebut (ganti nama berkas sesuai nama hasil unduhan Anda):
 
 ```powershell
 .\enroll-windows-xxxxxxxx.ps1
 ```
 
-- `-server`: alamat perangkat (port 8443), bukan alamat dashboard.
-- `-pin`: SPKI pin dari dashboard (**Pengaturan → Jaringan → pin di QR baru**). Jangan memakai
-  `-allow-insecure-http` atau `-system-trust` di produksi.
-- `-state <file>`: opsional, lokasi berkas state (bawaan
-  `%ProgramData%\Cendoryx\agent-state.json`).
+Arti tiap opsi perintah:
+- `-server`: alamat server khusus perangkat (port `8443`), **bukan** alamat dashboard.
+- `-pin`: *SPKI pin* (pengunci identitas sertifikat server agar agen tidak tertipu server palsu) yang terlihat di dashboard (**Pengaturan**, lalu **Jaringan**, pada bagian *pin di QR baru*). Jangan menggunakan opsi `-allow-insecure-http` atau `-system-trust` di lingkungan produksi.
+- `-state <file>`: opsional untuk mengubah lokasi penyimpanan identitas agen (lokasi bawaan adalah `C:\ProgramData\Cendoryx\agent-state.json`).
 
-## 5. Verifikasi berhasil
+**Apa yang terlihat di layar saat berhasil:** perintah `enroll` mencetak satu baris dimulai dengan `enrolled: device=... credential=... state=...` (menunjukkan ID perangkat, jenis kredensial, dan lokasi berkas status). Jika gagal, di layar muncul baris `error: ...` beserta alasannya.
+
+## 5. Memastikan pendaftaran berhasil
+
+Masih di PowerShell Administrator, jalankan:
 
 ```powershell
 Get-Service CendoryxAgent
 Get-Content "$env:ProgramData\Cendoryx\agent.log" -Tail 20
 ```
 
-- Layanan `CendoryxAgent` berjalan.
-- Log tidak memuat `401`/`403`; heartbeat terkirim.
-- Dashboard **Perangkat**: perangkat Windows baru muncul, status terhubung, heartbeat terbaru.
+Arti keluaran yang benar:
+- `Get-Service` menampilkan layanan `CendoryxAgent` dengan status `Running`.
+- Isi 20 baris terakhir `agent.log` tidak menampilkan kode galat `401` atau `403`, dan menunjukkan aktivitas *heartbeat* (laporan hidup berkala ke server).
+- Pada dashboard MDM menu **Perangkat**, PC Windows baru tersebut muncul dengan status terhubung dan waktu *heartbeat* terbaru.
 
-## 6. Rollback / pemulihan
+## 6. Mendaftar ulang atau menghapus agen
 
-Agen tidak menyimpan data bisnis yang perlu di-backup; konfigurasi (server + kredensial) ada di
-`%ProgramData%\Cendoryx\agent-state.json`.
+Agen Windows tidak menyimpan data bisnis pengguna; identitas dan kredensialnya hanya disimpan pada berkas `%ProgramData%\Cendoryx\agent-state.json`.
+- **Untuk mendaftar ulang:** hapus berkas `agent-state.json` tersebut (dalam PowerShell: `Remove-Item "$env:ProgramData\Cendoryx\agent-state.json"`), lalu jalankan ulang perintah `enroll` memakai token baru dari dashboard.
+- **Untuk menghapus agen:** jalankan `msiexec /x cendoryx-agent-0.3.0-x64.msi /qn`. Berkas status di `%ProgramData%\Cendoryx` sengaja tidak ikut terhapus otomatis; hapus manual folder tersebut jika Anda ingin membersihkan seluruh jejak agen.
 
-- Daftar ulang: hapus state lalu jalankan `enroll` lagi dengan token baru.
-- Hapus agen: `msiexec /x cendoryx-agent-0.3.0-x64.msi /qn` (state tetap; tambahkan pembersihan manual
-  folder `%ProgramData%\Cendoryx` bila ingin bersih total).
+## 7. Jika mengalami kegagalan
 
-## 7. Kalau gagal
-
-| Gejala | Penyebab | Solusi |
+| Gejala | Penyebab umum | Tindakan |
 |---|---|---|
-| Token ditolak (`enrollment refused`) | token kedaluwarsa/habis dipakai/dicabut | terbitkan token baru (1 pemakaian per perangkat) |
-| Gagal TLS / `certificate` | pin salah atau proxy memutus TLS | salin pin terbaru dari dashboard; pastikan proxy passthrough L4 |
-| Tidak bisa menghubungi server | port salah (8080) atau firewall | pakai `:8443`; uji `Test-NetConnection mdm-agent.perusahaan.com -Port 8443` |
-| `401/403` di log | kredensial tidak valid | daftar ulang perangkat |
-| Token tidak bisa diterbitkan | peran kurang atau URL perangkat belum diisi | minta admin; lengkapi Pengaturan → Jaringan |
+| Token ditolak (`enrollment refused`) | Token kedaluwarsa, sudah terpakai, atau dicabut | Terbitkan token baru di dashboard (satu token berlaku untuk satu kali pakai per perangkat). |
+| Gagal TLS atau galat `certificate` | Nilai *pin* salah atau *reverse proxy* memutus TLS di port `8443` | Salin *pin* terbaru dari dashboard; minta tim jaringan memastikan port `8443` memakai *passthrough* L4. |
+| Tidak dapat menghubungi server | Port salah (`8080`) atau diblokir firewall | Pastikan alamat memakai `:8443`, lalu uji dengan `Test-NetConnection mdm-agent.perusahaan.com -Port 8443` (`TcpTestSucceeded : True` berarti terbuka). |
+| Muncul `401` atau `403` di log | Kredensial perangkat sudah dicabut atau tidak valid | Hapus `agent-state.json` dan daftarkan ulang PC dengan token baru. |
+| Token tidak dapat diterbitkan | Hak akun kurang atau URL perangkat belum diisi | Minta bantuan administrator dan lengkapi URL perangkat di menu **Pengaturan**, lalu **Jaringan**. |
