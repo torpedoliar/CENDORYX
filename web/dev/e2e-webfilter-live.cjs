@@ -45,8 +45,8 @@ const check = (label, actual, expectedValue) => {
     await page.getByRole('button', { name: 'Verify code' }).click();
 
     // The live panel only renders for an authenticated API session (devices.read).
-    await page.getByText('Live policy rules', { exact: true }).first().waitFor({ timeout: 20000 });
-    check('live panel visible', await page.getByText('Live policy rules', { exact: true }).count() >= 1, true);
+    await page.getByText('Active web filter rules', { exact: true }).first().waitFor({ timeout: 20000 });
+    check('live panel visible', await page.getByText('Active web filter rules', { exact: true }).count() >= 1, true);
 
     // The published rule must appear with its mode and scope; the panel re-fetches on load,
     // so poll briefly rather than racing the detail requests.

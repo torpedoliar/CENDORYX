@@ -76,7 +76,7 @@ const check = (label, actual, expected) => {
     const list = await call('GET', `/v1/devices/${target.id}/commands?page_size=20`);
     const row = (list.json.commands || []).find((c) => c.id === queued.json.id);
     check('the queued lock is now cancelled', row && row.status, 'cancelled');
-    check('the retire card is offered to the owner', await page.getByText('Retire device', { exact: true }).count() >= 1, true);
+    check('the retire card is offered to the owner', await page.getByRole('button', { name: 'Release device' }).count() >= 1, true);
 
     // --- install a release on a whole group from the Apps page ---------------------------
     const releases = await call('GET', '/v1/apps?page_size=100');

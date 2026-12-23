@@ -8,7 +8,8 @@
 //
 //   node dev/e2e-agent-apk.cjs [path/to/agent.apk]
 //
-// Prerequisites: the API on 18781 with CENDORYX_DATA_DIR + CENDORYX_MASTER_KEY and
+// Prerequisites: the API on 18781 with CENDORYX_DATA_DIR + CENDORYX_MASTER_KEY, a non-loopback
+// CENDORYX_AGENT_PUBLIC_URL (+ pins) and
 // CENDORYX_ALLOWED_ORIGINS=http://localhost:5173; `pnpm dev` on 5173; a dev admin that is
 // instance admin; the debug agent build (or a path) and apksigner from the Android SDK.
 const fs = require('node:fs');
@@ -107,7 +108,7 @@ function stripSigningBlock(buf) {
     await card().getByRole('button', { name: 'Upload', exact: true }).click();
     await page.getByTestId('agent-apk-checksum').waitFor({ timeout: 60000 });
     check('checksum shown equals apksigner', (await page.getByTestId('agent-apk-checksum').innerText()).trim(), expected);
-    check('version read from the manifest', (await page.getByTestId('agent-apk-version').innerText()).trim(), '0.2.0-agent-loop (2)');
+    check('version read from the manifest', (await page.getByTestId('agent-apk-version').innerText()).trim(), process.env.CENDORYX_AGENT_APK_VERSION || '0.2.0-agent-loop (2)');
     const url = (await page.getByTestId('agent-apk-url').innerText()).trim();
     check('download URL', url, `${api}/agent/cendoryx-agent.apk`);
     const status = (await page.getByRole('status').filter({ hasText: /Uploaded/ }).first().innerText()).trim();
@@ -120,7 +121,14 @@ function stripSigningBlock(buf) {
     check('downloaded bytes equal the build', crypto.createHash('sha256').update(body).digest('hex'), sha);
 
     // --- a token with Wi-Fi gives a QR ready for a factory-reset device ---------------------
+    // A blank device only downloads over HTTPS from a non-loopback name: the dashboard URL
+    // from the network settings, not this local test origin.
+    const dashboardURL = process.env.CENDORYX_AGENT_APK_DASHBOARD_URL || 'https://mdm.sinarlogam.example';
+    check('dashboard HTTPS URL saved', (await call('PUT', '/v1/instance/settings', { dashboard_url: dashboardURL })).status, 200);
+    const qrUrl = `${dashboardURL}/agent/cendoryx-agent.apk`;
+
     await page.goto(`${dashboard}/?api=${api}#/enrollment`, { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('enroll-advanced-from-start').locator('summary').first().click();
     await page.getByText('Wi-Fi for a factory-reset device').click({ timeout: 20000 });
     await page.getByLabel('Network name (SSID)').fill('Gudang-E2E');
     await page.getByLabel('Password', { exact: true }).fill('rahasia-123');
@@ -130,7 +138,7 @@ function stripSigningBlock(buf) {
     await page.getByText('QR payload (JSON)').click();
     const payload = JSON.parse(await page.locator('details pre').last().innerText());
     const k = (s) => payload['android.app.extra.' + s];
-    check('payload download location', k('PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION'), url);
+    check('payload download location', k('PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION'), qrUrl);
     check('payload signature checksum', k('PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM'), expected);
     check('payload Wi-Fi SSID', k('PROVISIONING_WIFI_SSID'), 'Gudang-E2E');
     check('payload Wi-Fi password', k('PROVISIONING_WIFI_PASSWORD'), 'rahasia-123');

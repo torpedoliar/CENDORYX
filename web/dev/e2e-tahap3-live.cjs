@@ -195,8 +195,8 @@ async function confirmations(page, deviceId) {
   await dialog.waitFor();
   assert.equal(await dialog.evaluate((el) => el.contains(document.activeElement)), true, 'focus moves into the release dialog');
   assert.equal(await dialog.getByRole('button', { name: 'Lepas perangkat' }).isDisabled(), true, 'serial still has to be typed');
-  await dialog.getByRole('radio', { name: /Wipe pabrik/ }).click();
-  assert.equal(await dialog.getByRole('button', { name: /Mulai wipe/ }).isDisabled(), true);
+  await dialog.getByRole('radio', { name: /Hapus semua data HP/ }).click();
+  assert.equal(await dialog.getByRole('button', { name: /Hapus semua data HP & lepas/ }).isDisabled(), true);
   await shot(page, 't3-konfirmasi-hapus-data');
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });

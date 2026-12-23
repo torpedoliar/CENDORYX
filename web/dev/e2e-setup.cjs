@@ -119,6 +119,7 @@ const check = (label, actual, expected) => {
     await page.getByRole('button', { name: 'Verify code' }).click();
     await page.waitForTimeout(1500);
     await page.goto(`${dashboard}/?api=${api}#/enrollment`, { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('enroll-advanced-from-start').locator('summary').first().click();
     await page.getByRole('button', { name: 'Issue token' }).click({ timeout: 20000 });
     await page.getByTestId('qr-not-ready-badge').waitFor({ timeout: 10000 });
     await page.getByTestId('qr-not-ready-warning').waitFor({ timeout: 10000 });

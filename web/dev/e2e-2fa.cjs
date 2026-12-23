@@ -74,6 +74,8 @@ function totp(b32) {
     const secretText = await page.getByRole('dialog').locator('p.font-mono').first().innerText();
     const secret = secretText.trim();
     check('begin returned a secret', secret.length >= 16, true);
+    // The password field is cleared after the first step, so confirming asks for it again.
+    await page.getByRole('dialog').locator('input[autocomplete="current-password"]').fill(password);
     await page.locator('input[autocomplete="one-time-code"]').fill(totp(secret));
     await page.getByRole('button', { name: 'Enable 2FA' }).last().click();
     await page.waitForTimeout(3500);
