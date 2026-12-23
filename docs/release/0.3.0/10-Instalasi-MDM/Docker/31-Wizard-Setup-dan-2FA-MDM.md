@@ -1,50 +1,64 @@
 # Wizard setup pertama dan 2FA dengan QR (MDM, Docker)
 
-Setelah stack Docker berjalan (`30-Instalasi-MDM-Docker.md`). Isi wizard sama dengan Windows/Linux;
-yang berbeda hanya cara membaca kode setup.
+Panduan ini dijalankan setelah stack Docker selesai dijalankan (`30-Instalasi-MDM-Docker.md`). Anda akan membuat organisasi pertama, akun administrator utama, dan mengaktifkan autentikasi dua faktor (2FA, kode keamanan 6 digit dari aplikasi di ponsel). Menjalankan wizard pada instalasi nyata 0.3.0 belum dilakukan pada tahap perakitan.
 
-## 1. Buka dashboard
+## 1. Membuka dashboard dan membaca kode setup
 
-`http://127.0.0.1:8902` (layanan web) atau `http://127.0.0.1:8080` (API langsung), atau lewat reverse
-proxy HTTPS.
-
-## 2. Kode setup
+1. Dari server Docker, buka peramban lalu kunjungi `http://127.0.0.1:8902` (layanan web) atau `http://127.0.0.1:8080` (API langsung). Dari komputer lain, buka alamat *reverse proxy* HTTPS (misalnya `https://mdm.perusahaan.com`).
+2. Untuk membaca kode setup (kode sekali pakai untuk membuka wizard), masuk ke server Linux lewat SSH, pindah ke folder tempat berkas `.env` dan `compose.prod.yml` disimpan (misalnya `/opt/cendoryx`), lalu jalankan perintah berikut:
 
 ```bash
 docker compose --env-file .env -f compose.prod.yml exec api cat /var/lib/cendoryx/data/setup-code.txt
 ```
 
-## 3. Langkah wizard
+Salin kode yang tampil di layar. Berkas kode ini otomatis dihapus setelah wizard setup selesai.
 
-1. Kode setup
-2. Organisasi (nama, lokasi, zona waktu, grup pertama)
-3. Admin pertama (email, kata sandi min. 12 karakter)
-4. 2FA opsional (lihat bagian 4)
-5. Alamat: URL dashboard + `host:8443` untuk perangkat
-6. Periksa -> Selesaikan setup -> login
+## 2. Langkah wizard setup
 
-## 4. 2FA dengan QR
+1. **Kode setup:** tempel kode yang Anda baca dari berkas `setup-code.txt`.
+2. **Organisasi:** isi nama organisasi, lokasi (*site*) pertama, zona waktu (misalnya `Asia/Jakarta`), dan nama grup perangkat pertama.
+3. **Admin pertama:** isi nama lengkap, email (dipakai untuk masuk dashboard), kata sandi (**minimal 12 karakter**), lalu ulangi kata sandi.
+4. **2FA (opsional, bisa dinyalakan sekarang):** centang **Nyalakan login dua faktor sekarang**. Kode QR akan tampil di layar (lihat bagian 3).
+5. **Alamat:** isi URL dashboard (misalnya `https://mdm.perusahaan.com`) dan alamat perangkat dalam format `host:port` (misalnya `mdm-agent.perusahaan.com:8443`). Alamat perangkat **tidak boleh** memakai `localhost`.
+6. **Periksa** ringkasan isian Anda, lalu klik **Selesaikan setup**.
+7. Masuk menggunakan akun administrator baru tersebut. Jika 2FA sudah dinyalakan, sistem akan meminta kode 6 digit setelah kata sandi.
 
-Centang **Nyalakan login dua faktor sekarang** di langkah admin:
+## 3. Menyiapkan 2FA dengan kode QR
 
-1. QR muncul di layar (dibuat offline oleh dashboard), secret teks di sampingnya.
-2. Pindai QR dengan authenticator, atau ketik secret manual.
-3. Masukkan kode 6 digit untuk konfirmasi.
+Di layar tampil kotak kode QR di sebelah kiri, teks **secret** (kunci cadangan) di sebelah kanan, dan kolom **Kode 6 digit saat ini**.
 
-Setelah setup: **Pengaturan → Autentikasi dua faktor** untuk mengaktifkan/menonaktifkan
-(perlu kata sandi saat ini; sesi berakhir setelah perubahan). Simpan secret teks sebagai cadangan.
+1. Buka aplikasi autentikator di ponsel Anda (Google Authenticator, Microsoft Authenticator, atau aplikasi TOTP sejenis).
+2. Pilih **Scan QR code** / **Pindai kode QR**, lalu arahkan kamera ke kode QR di layar komputer.
+3. Jika kamera tidak dapat membaca layar (misalnya melalui koneksi layar jarak jauh atau QR terlihat buram), pilih **Enter setup key** / **Masukkan kunci secara manual**, lalu ketik teks **secret** yang tampil di samping atau bawah kode QR.
+4. Aplikasi akan menampilkan entri `Cendoryx (<email>)` dengan kode 6 digit yang berganti setiap 30 detik. Ketik kode tersebut ke kolom **Kode 6 digit saat ini**, lalu lanjutkan atau simpan.
 
-## 5. Verifikasi berhasil
+Catatan penting:
+- Kode QR berisi tautan `otpauth://` yang sama dengan teks *secret*. Kode QR dibuat langsung di dalam peramban (*offline*, tanpa internet), sehingga tetap berfungsi di server tertutup.
+- Jam ponsel dan jam server harus akurat karena kode hanya cocok dalam rentang sekitar 30 detik. Jika kode selalu ditolak, sinkronkan tanggal dan waktu otomatis pada ponsel Anda.
+- **Simpan teks secret di tempat aman** (di luar server dan bukan di formulir instalasi) sebagai cadangan bila ponsel hilang.
 
-- `curl -fsS http://127.0.0.1:8080/readyz` = 200.
-- Login meminta kode 6 digit bila 2FA aktif.
-- Dashboard menampilkan peta (bila paket peta sudah dipasang) dan status lisensi.
+## 4. Mengaktifkan atau menonaktifkan 2FA setelah setup
 
-## 6. Kalau gagal
+Autentikasi dua faktor bersifat pilihan (*opt-in*) bagi admin MDM; setiap akun mengaturnya sendiri. Buka menu **Pengaturan**, lalu cari kartu **Autentikasi dua faktor**:
 
-| Gejala | Solusi |
+- **Aktifkan 2FA:** masukkan kata sandi saat ini, tunggu kode QR dan teks *secret* muncul, pindai dengan ponsel, masukkan kode 6 digit, lalu konfirmasi. Sesi Anda akan diakhiri dan Anda diminta masuk ulang menggunakan kode 6 digit.
+- **Nonaktifkan 2FA:** masukkan kata sandi saat ini untuk konfirmasi. Sesi Anda juga akan diakhiri setelah perubahan.
+
+## 5. Cara memastikan berhasil
+
+- Saat masuk ulang, sistem meminta kode 6 digit (bila 2FA diaktifkan).
+- Kartu **Autentikasi dua faktor** di menu **Pengaturan** menampilkan status **Aktif**.
+- Perintah `curl -fsS http://127.0.0.1:8080/readyz` berhasil tanpa pesan kesalahan (kode HTTP `200`).
+
+## 6. Jika mengalami kegagalan
+
+| Gejala | Tindakan |
 |---|---|
-| Kode setup ditolak | berkas dibaca dari container yang benar; kode sekali pakai |
-| QR tidak terbaca | ketik secret manual |
-| Kode 6 digit ditolak | sinkronkan jam ponsel |
-| Lupa kata sandi admin | restore dari backup Docker (`deploy/restore.sh`) atau hubungi vendor |
+| Kode setup ditolak | Pastikan Anda membaca isi berkas dari kontainer yang benar; kode bersifat sekali pakai dan hilang setelah setup selesai. Muat ulang halaman login jika perlu. |
+| Kode QR tidak terbaca kamera | Perbesar tampilan peramban, atau ketik teks **secret** secara manual di aplikasi autentikator. |
+| Kode 6 digit selalu ditolak | Periksa jam ponsel dan server, tunggu kode baru muncul, dan pastikan teks *secret* disalin utuh. |
+| Lupa kata sandi admin | Pulihkan server dari berkas cadangan mengikuti `../../00-Panduan/91-Rollback-dan-Pemulihan.md`, atau hubungi vendor. |
+
+## 7. Rollback
+
+Mengaktifkan 2FA tidak mengubah data perangkat; Anda cukup mematikannya dari kartu yang sama bila diperlukan. Jika akun terkunci total, pulihkan dari cadangan pra-perubahan atau hubungi vendor.

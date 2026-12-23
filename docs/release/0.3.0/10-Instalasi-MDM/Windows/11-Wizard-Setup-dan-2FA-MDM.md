@@ -1,80 +1,64 @@
 # Wizard setup pertama dan 2FA dengan QR (MDM, Windows)
 
-Dijalankan setelah MSI selesai (`10-Instalasi-MDM-Windows-MSI.md`). Sumber:
-`web/src/pages/setup/SetupPage.tsx`, `web/src/pages/settings/SecurityCard.tsx`,
-`web/src/components/QrCode.tsx`, `server/internal/httpapi/setup.go`,
-`server/internal/httpapi/account_security.go`.
+Panduan ini dijalankan setelah pemasangan installer Windows selesai (`10-Instalasi-MDM-Windows-MSI.md`). Anda akan membuat organisasi pertama, akun administrator utama, dan mengaktifkan autentikasi dua faktor (2FA, kode keamanan 6 digit dari aplikasi di ponsel). Menjalankan wizard pada instalasi nyata 0.3.0 belum dilakukan pada tahap perakitan.
 
-> Status: alur wizard dibaca dari kode; 2FA QR tersedia sejak 0.2.9. Menjalankan wizard pada
-> instalasi nyata belum dilakukan di mesin ini.
+## 1. Membuka dashboard dan membaca kode setup
 
-## 1. Buka dashboard
+1. Dari server Windows, buka peramban lalu kunjungi `http://localhost:8080` (ganti `8080` bila Anda memilih port lain). Dari komputer lain, buka alamat *reverse proxy* HTTPS (misalnya `https://mdm.perusahaan.com`) atau gunakan terowongan SSH (`ssh -L 8080:127.0.0.1:8080 user@server`).
+2. Untuk membaca kode setup (kode sekali pakai untuk membuka wizard), klik tombol Start Windows, ketik `PowerShell`, klik kanan **Windows PowerShell**, lalu pilih **Run as administrator**. Jalankan perintah berikut:
 
-Dari server: `http://localhost:8080` (ganti port bila berbeda). Dari komputer lain, lewat
-reverse proxy HTTPS (`https://mdm.perusahaan.com`) atau tunnel SSH
-(`ssh -L 8080:127.0.0.1:8080 user@server`).
+```powershell
+Get-Content "$env:ProgramData\Cendoryx\data\setup-code.txt"
+```
 
-## 2. Langkah wizard
+Salin kode yang tampil di layar. Berkas kode ini otomatis dihapus setelah wizard setup selesai.
 
-1. **Kode setup**: tempel kode dari `setup-code.txt` (Windows:
-   `Get-Content "$env:ProgramData\Cendoryx\data\setup-code.txt"`). Kode hilang setelah setup.
-2. **Organisasi**: nama organisasi, lokasi pertama, zona waktu (mis. `Asia/Jakarta`),
-   grup perangkat pertama.
-3. **Admin pertama**: nama, email (untuk login), kata sandi (**minimal 12 karakter**), ulangi.
-4. **2FA (opsional, bisa dinyalakan sekarang)**: centang **Nyalakan login dua faktor sekarang**.
-   QR muncul (lihat bagian 3).
-5. **Alamat**: URL dashboard (mis. `https://mdm.perusahaan.com`) dan alamat perangkat
-   (`host:port`, mis. `mdm-agent.perusahaan.com:8443`). Alamat perangkat tidak boleh localhost.
-6. **Periksa** lalu **Selesaikan setup**.
-7. Login dengan akun baru. Bila 2FA dinyalakan, login meminta kode 6 digit setelah kata sandi.
+## 2. Langkah wizard setup
 
-## 3. 2FA dengan QR
+1. **Kode setup:** tempel kode yang Anda baca dari berkas `setup-code.txt`.
+2. **Organisasi:** isi nama organisasi, lokasi (*site*) pertama, zona waktu (misalnya `Asia/Jakarta`), dan nama grup perangkat pertama.
+3. **Admin pertama:** isi nama lengkap, email (dipakai untuk masuk dashboard), kata sandi (**minimal 12 karakter**), lalu ulangi kata sandi.
+4. **2FA (opsional, bisa dinyalakan sekarang):** centang **Nyalakan login dua faktor sekarang**. Kode QR akan tampil di layar (lihat bagian 3).
+5. **Alamat:** isi URL dashboard (misalnya `https://mdm.perusahaan.com`) dan alamat perangkat dalam format `host:port` (misalnya `mdm-agent.perusahaan.com:8443`). Alamat perangkat **tidak boleh** memakai `localhost`.
+6. **Periksa** ringkasan isian Anda, lalu klik **Selesaikan setup**.
+7. Masuk menggunakan akun administrator baru tersebut. Jika 2FA sudah dinyalakan, sistem akan meminta kode 6 digit setelah kata sandi.
 
-Tampilan: kotak QR di kiri, **secret** teks di kanan, lalu kolom kode 6 digit.
+## 3. Menyiapkan 2FA dengan kode QR
 
-1. Buka aplikasi authenticator di ponsel (Google Authenticator, Microsoft Authenticator,
-   atau yang kompatibel TOTP).
-2. Pilih **Scan QR code** / **Pindai kode QR**, arahkan kamera ke QR di layar.
-3. Bila kamera tidak bisa (layar jarak jauh, QR buram): pilih **Enter setup key** /
-   **Masukkan kunci secara manual** dan ketik secret teks yang ditampilkan di bawah QR.
-4. Aplikasi menampilkan entri `Cendoryx (<email>)`. Ketik kode 6 digit yang tampil ke kolom
-   **Kode 6 digit saat ini**, lalu lanjut/simpan.
+Di layar tampil kotak kode QR di sebelah kiri, teks **secret** (kunci cadangan) di sebelah kanan, dan kolom **Kode 6 digit saat ini**.
 
-Catatan:
+1. Buka aplikasi autentikator di ponsel Anda (Google Authenticator, Microsoft Authenticator, atau aplikasi TOTP sejenis).
+2. Pilih **Scan QR code** / **Pindai kode QR**, lalu arahkan kamera ke kode QR di layar komputer.
+3. Jika kamera tidak dapat membaca layar (misalnya melalui koneksi layar jarak jauh atau QR terlihat buram), pilih **Enter setup key** / **Masukkan kunci secara manual**, lalu ketik teks **secret** yang tampil di samping atau bawah kode QR.
+4. Aplikasi akan menampilkan entri `Cendoryx (<email>)` dengan kode 6 digit yang berganti setiap 30 detik. Ketik kode tersebut ke kolom **Kode 6 digit saat ini**, lalu lanjutkan atau simpan.
 
-- QR berisi URI `otpauth://` yang sama dengan isi secret. Kode QR dibuat offline oleh dashboard
-  (tidak ada permintaan ke internet), jadi tetap jalan di server tanpa internet.
-- Jam ponsel dan server harus benar: kode TOTP hanya cocok dalam ±30 detik. Bila kode ditolak,
-  sinkronkan jam aplikasi authenticator.
-- **Simpan kunci teks** (secret) di tempat aman sebagai cadangan bila ponsel hilang. Jangan
-  simpan di server atau di formulir instalasi.
+Catatan penting:
+- Kode QR berisi tautan `otpauth://` yang sama dengan teks *secret*. Kode QR dibuat langsung di dalam peramban (*offline*, tanpa internet), sehingga tetap berfungsi di server tertutup.
+- Jam ponsel dan jam server harus akurat karena kode hanya cocok dalam rentang sekitar 30 detik. Jika kode selalu ditolak, sinkronkan tanggal dan waktu otomatis pada ponsel Anda.
+- **Simpan teks secret di tempat aman** (di luar server dan bukan di formulir instalasi) sebagai cadangan bila ponsel hilang.
 
-## 4. Mengaktifkan/menonaktifkan 2FA setelah setup
+## 4. Mengaktifkan atau menonaktifkan 2FA setelah setup
 
-**Pengaturan → Autentikasi dua faktor** (kartu di halaman Pengaturan):
+Autentikasi dua faktor bersifat pilihan (*opt-in*) bagi admin MDM; setiap akun mengaturnya sendiri. Buka menu **Pengaturan**, lalu cari kartu **Autentikasi dua faktor**:
 
-- **Aktifkan 2FA**: masukkan kata sandi saat ini -> QR + secret muncul -> pindai -> masukkan kode 6 digit -> Aktifkan.
-  Sesi berakhir setelah 2FA aktif; login lagi dengan kode.
-- **Nonaktifkan 2FA**: konfirmasi dengan kata sandi saat ini. Sesi juga berakhir.
+- **Aktifkan 2FA:** masukkan kata sandi saat ini, tunggu kode QR dan teks *secret* muncul, pindai dengan ponsel, masukkan kode 6 digit, lalu konfirmasi. Sesi Anda akan diakhiri dan Anda diminta masuk ulang menggunakan kode 6 digit.
+- **Nonaktifkan 2FA:** masukkan kata sandi saat ini untuk konfirmasi. Sesi Anda juga akan diakhiri setelah perubahan.
 
-2FA bersifat opt-in untuk admin MDM; setiap akun mengaktifkannya sendiri.
+## 5. Cara memastikan berhasil
 
-## 5. Verifikasi berhasil
+- Saat masuk ulang, sistem meminta kode 6 digit (bila 2FA diaktifkan).
+- Kartu **Autentikasi dua faktor** di menu **Pengaturan** menampilkan status **Aktif**.
+- Log layanan `Cendoryx` tidak menampilkan galat kode `500` saat login.
 
-- Login ulang: diminta kode 6 digit.
-- **Pengaturan → Autentikasi dua faktor** menampilkan badge **Aktif**.
-- `Cendoryx` log tidak menampilkan error 500 saat login.
+## 6. Jika mengalami kegagalan
 
-## 6. Kalau gagal
-
-| Gejala | Solusi |
+| Gejala | Tindakan |
 |---|---|
-| Kode setup ditolak | Pastikan membaca berkas terbaru; kode hilang setelah setup sukses. Jalankan ulang wizard dari halaman login |
-| QR tidak terbaca kamera | Perbesar layar, atau ketik secret manual |
-| Kode 6 digit ditolak | Periksa jam ponsel/server; tunggu kode berikutnya; pastikan secret tersalin lengkap |
-| Lupa kata sandi admin | Lihat `00-Panduan/91-Rollback-dan-Pemulihan.md` (restore backup adalah cara paling aman) |
+| Kode setup ditolak | Pastikan Anda membaca isi berkas terbaru; kode bersifat sekali pakai dan hilang setelah setup selesai. Muat ulang halaman login jika perlu. |
+| Kode QR tidak terbaca kamera | Perbesar tampilan peramban, atau ketik teks **secret** secara manual di aplikasi autentikator. |
+| Kode 6 digit selalu ditolak | Periksa jam ponsel dan server, tunggu kode baru muncul, dan pastikan teks *secret* disalin utuh. |
+| Lupa kata sandi admin | Pulihkan server dari berkas cadangan mengikuti `../../00-Panduan/91-Rollback-dan-Pemulihan.md`, atau hubungi vendor. |
 
 ## 7. Rollback
 
-2FA tidak mengubah data; menonaktifkannya cukup dari kartu yang sama. Bila akun terkunci total,
-pulihkan dari backup pra-perubahan atau hubungi vendor.
+Mengaktifkan 2FA tidak mengubah data perangkat; Anda cukup mematikannya dari kartu yang sama bila diperlukan. Jika akun terkunci total, pulihkan dari cadangan pra-perubahan atau hubungi vendor.
