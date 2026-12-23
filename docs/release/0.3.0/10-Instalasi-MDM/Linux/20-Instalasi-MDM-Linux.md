@@ -1,33 +1,32 @@
 # Instalasi MDM di Linux
 
-Berlaku untuk `cendoryx-0.3.0-linux-<arch>-<online|offline>.tar.gz` dari `01-INSTALLER/MDM-Server/Linux/` di paket
-standar ini, untuk **online** dan **offline**, **amd64** dan **arm64**. Sumber:
-`deploy/linux/install.sh`, `deploy/linux/README.md`.
+Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.3.0 di server Linux menggunakan berkas paket `cendoryx-0.3.0-linux-<arch>-<online|offline>.tar.gz` dari folder `01-INSTALLER/MDM-Server/Linux/`. Arsip `.tar.gz` adalah berkas terkompresi mirip `.zip`. Ganti teks `<arch>` dan `<online|offline>` sesuai jenis server Anda.
 
-> Status uji: pola `install.sh` pernah diuji harness lifecycle dengan versi lain; instalasi 0.3.0
-> di VM belum dijalankan. Semua langkah di bawah `[Dari skrip]` kecuali yang ditandai.
+Instalasi 0.3.0 di mesin atau mesin virtual Linux nyata belum dijalankan langsung pada tahap perakitan, jadi pastikan Anda memeriksa setiap hasil perintah pada bagian 7.
 
-## 1. Pilih satu paket
+## 1. Memilih satu paket yang sesuai
 
-| Pilihan | Pakai bila |
+Untuk mengetahui jenis prosesor server Linux Anda, masuk lewat SSH (program terminal, misalnya `ssh user@alamat-server`; ganti `user` dan `alamat-server` dengan akun serta IP server Anda), lalu ketik `uname -m`.
+
+| Pilihan | Dipakai jika |
 |---|---|
-| `amd64` | `uname -m` = `x86_64` |
-| `arm64` | `uname -m` = `aarch64` |
-| `online` | server bisa mengakses repositori OS (PostgreSQL dari apt/dnf) |
-| `offline` | jaringan tertutup; tarball membawa `.deb` PostgreSQL 16 untuk Ubuntu 22.04/24.04, Debian 12 |
+| `amd64` | Hasil `uname -m` adalah `x86_64` (server Intel atau AMD umum) |
+| `arm64` | Hasil `uname -m` adalah `aarch64` (server berbasis ARM) |
+| `online` | Server memiliki akses internet ke repositori OS untuk mengunduh PostgreSQL |
+| `offline` | Server tidak terhubung ke internet; arsip sudah membawa paket `.deb` PostgreSQL 16 untuk Ubuntu 22.04/24.04 dan Debian 12 |
 
-Jangan memasang dua paket sekaligus. Distro didukung: Ubuntu 22.04/24.04, Debian 12 (systemd); RHEL-family best effort.
+Jangan memasang dua paket berbeda secara bersamaan. Distro yang didukung penuh adalah Ubuntu 22.04, Ubuntu 24.04, dan Debian 12 (memakai `systemd` sebagai pengelola layanan); distro keluarga RHEL bersifat *best effort*.
 
 ## 2. Prasyarat
 
-- Akun `sudo`/root.
-- Disk: data + database + backup + **peta (~2,4 GB)**.
-- Port 8080/8443 (atau pilihan Anda) bebas; PostgreSQL 5432 tidak diperlukan (installer memakai cluster sendiri).
-- Formulir data instalasi sudah terisi.
+- Akun Linux dengan hak `sudo` atau `root` (hak administrator penuh).
+- Ruang disk mencukupi untuk data aplikasi, database, cadangan (*backup*), serta paket peta Indonesia (sekitar **2,4 GB**).
+- Port `8080` dan `8443` kosong (atau siapkan port pengganti). Port PostgreSQL bawaan `5432` tidak dibutuhkan karena installer membuat instance database sendiri.
+- Formulir `../../00-Panduan/01-Persiapan-Server-dan-Jaringan.md` sudah terisi. Jika Anda tidak mengelola DNS, *reverse proxy*, atau sertifikat HTTPS, minta tim jaringan menyiapkan domain dan alamat IP internal *reverse proxy* terlebih dahulu.
 
-## 3. Cocokkan dan ekstrak `[Terverifikasi]`
+## 3. Memeriksa keaslian dan mengekstrak paket
 
-Salin tarball ke server, lalu:
+Salin berkas `.tar.gz` pilihan Anda (beserta `SHA256SUMS.txt`) ke server Linux menggunakan WinSCP atau perintah `scp`. Di terminal SSH, pindah ke folder tempat berkas itu disimpan, lalu jalankan (ganti nama berkas sesuai pilihan Anda):
 
 ```bash
 sha256sum cendoryx-0.3.0-linux-amd64-online.tar.gz
@@ -37,19 +36,20 @@ tar -xzf cendoryx-0.3.0-linux-amd64-online.tar.gz
 cd cendoryx-0.3.0-linux-amd64-online
 ```
 
-Ganti nama berkas sesuai pilihan (arch + online/offline). Jangan mengekstrak di komputer lain lalu menyalin folder.
+Perintah `sha256sum -c` harus menampilkan `OK` di sebelah nama berkas paket Anda. Jika muncul `FAILED`, jangan melanjutkan pemasangan dan salin ulang berkas dari media rilis asli. Perintah `tar` mengekstrak isi arsip, lalu `cd` memindahkan Anda ke dalam folder hasil ekstraksi. Jangan mengekstrak di komputer lain lalu menyalin folder hasilnya karena izin eksekusi berkas bisa berubah.
 
-## 4. Siapkan folder peta (opsional)
+## 4. Menyiapkan folder peta Indonesia (opsional)
 
-Installer mencari paket peta otomatis di folder paket, induknya, folder kerja, dan `/opt/Peta`
-(lihat `30-Peta-Indonesia/51-Peta-Linux.md`). Cara paling mudah:
+Installer otomatis mencari paket peta di dalam folder paket, folder induknya, folder kerja saat ini, dan `/opt/Peta` (baca `../../30-Peta-Indonesia/51-Peta-Linux.md`). Jika Anda meletakkan peta di lokasi lain, jalankan installer dengan parameter `--maps`:
 
 ```bash
 # tarball di /root/paket, peta di /root/paket/Peta-Indonesia/package
 sudo bash install.sh --maps /root/paket/Peta-Indonesia/package
 ```
 
-## 5. Instal `[Dari skrip]`
+## 5. Menjalankan installer
+
+Dari dalam folder hasil ekstraksi (langkah 3), jalankan salah satu perintah berikut. Gunakan perintah pertama untuk mode interaktif (installer akan menanyakan port dan IP *reverse proxy*), atau perintah kedua untuk pemasangan otomatis (ganti `10.0.0.2` dengan IP *reverse proxy* Anda):
 
 ```bash
 sudo bash install.sh                 # interaktif: port + IP proxy
@@ -59,20 +59,21 @@ sudo bash install.sh --unattended --proxy-ip 10.0.0.2 --dashboard-port 8080 --ag
 sudo bash install.sh --dashboard-https
 ```
 
-Installer menolak port yang dipakai program lain, port di bawah batas unprivileged, port 5432,
-dua port yang sama, atau IP proxy bukan IPv4. Ia memasang PostgreSQL, membuat database dan role,
-memasang peta (bila ada), menulis unit systemd, dan mengatur firewall (ufw/firewalld).
+Installer otomatis menolak port yang sedang dipakai program lain, port di bawah batas aman (`1024`), port `5432`, dua port yang sama, atau IP proxy selain IPv4 yang valid. Selama berjalan, installer memasang PostgreSQL, membuat database dan akunnya, menyalin peta (bila tersedia), mendaftarkan layanan `systemd`, serta mengatur aturan firewall (`ufw` atau `firewalld`). Tunggu sampai proses selesai tanpa pesan galat merah.
 
-## 6. Kode setup `[Terverifikasi]`
+## 6. Membaca kode setup dan membuka wizard awal
+
+Kode setup adalah kode sekali pakai untuk membuka wizard konfigurasi pertama kali di peramban. Jalankan:
 
 ```bash
 sudo cat /var/lib/cendoryx/setup-code.txt
 ```
 
-Buka dashboard (`http://IP_SERVER:8080` dari LAN, atau tunnel SSH `ssh -L 8080:127.0.0.1:8080 user@server`)
-dan lanjutkan di `21-Wizard-Setup-dan-2FA-MDM.md`.
+Salin kode yang tampil di layar. Buka dashboard melalui alamat `http://IP_SERVER:8080` dari jaringan lokal (ganti `IP_SERVER` dengan IP server Anda), atau buat terowongan SSH (*SSH tunnel*) dari terminal laptop Anda dengan `ssh -L 8080:127.0.0.1:8080 user@server` lalu buka `http://127.0.0.1:8080` di peramban. Selanjutnya ikuti panduan `21-Wizard-Setup-dan-2FA-MDM.md`.
 
-## 7. Verifikasi berhasil `[Terverifikasi]`
+## 7. Memastikan pemasangan berhasil
+
+Jalankan perintah berikut di terminal SSH (ganti `8080` bila Anda memilih port dashboard lain):
 
 ```bash
 sudo systemctl status cendoryx --no-pager
@@ -82,21 +83,30 @@ grep -E 'CENDORYX_(LISTEN_ADDR|MAP_DIR)' /etc/cendoryx/cendoryx.conf
 sudo journalctl -u cendoryx -n 50 --no-pager
 ```
 
-Peta: setelah login, dashboard menampilkan peta Indonesia. Bila tidak, cek
-`sudo grep -i map /var/lib/cendoryx/... 2>/dev/null; sudo ls /var/lib/cendoryx/maps`.
+Arti keluaran yang benar:
+- `systemctl status` menampilkan status `active (running)`. Jika tertulis `failed` atau `inactive`, layanan gagal berjalan.
+- `curl` ke `/readyz` selesai tanpa pesan kesalahan.
+- `curl` ke `/v1/version` menampilkan versi `0.3.0`.
+- `grep` menampilkan baris alamat dengar (`CENDORYX_LISTEN_ADDR`) dan folder peta (`CENDORYX_MAP_DIR`).
+- `journalctl` menampilkan 50 baris log terbaru tanpa pesan galat berulang di bagian akhir.
 
-## 8. Rollback
+Untuk memastikan peta, masuk ke dashboard dan lihat apakah peta Indonesia tampil. Jika kosong, periksa dengan perintah berikut (folder `/var/lib/cendoryx/maps` harus berisi berkas peta):
 
-Lihat `00-Panduan/91-Rollback-dan-Pemulihan.md`. `install.sh upgrade` menyimpan binary lama sebagai
-`*.old` dan otomatis kembali bila `/readyz` gagal 60 detik.
+```bash
+sudo grep -i map /var/lib/cendoryx/... 2>/dev/null; sudo ls /var/lib/cendoryx/maps
+```
 
-## 9. Kalau gagal
+## 8. Rollback dan pemulihan
 
-| Gejala | Penyebab | Solusi |
+Lihat `../../00-Panduan/91-Rollback-dan-Pemulihan.md`. Saat pembaruan, `install.sh upgrade` menyimpan program lama sebagai `*.old` dan otomatis mengembalikannya jika pemeriksaan `/readyz` gagal selama 60 detik.
+
+## 9. Jika mengalami kegagalan
+
+| Gejala | Penyebab umum | Tindakan |
 |---|---|---|
-| `run as root (sudo ./install.sh)` | tanpa sudo | `sudo bash install.sh` |
-| port ditolak | dipakai program lain / di bawah 1024 / 5432 | pilih port yang ditawarkan installer |
-| Distro offline tidak dikenali | `/etc/os-release` tidak ada di bundel `debs/` | pakai paket online atau distro yang didukung |
-| `the package is incomplete` | ekstrak sebagian / salah folder | ekstrak ulang dan jalankan dari folder hasil ekstrak |
-| `the server did not become ready` | DB/port/disk | `sudo journalctl -u cendoryx -n 80 --no-pager` |
-| Browser luar tidak tersambung, `/readyz` lokal OK | firewall/proxy | periksa `ufw status` dan arah proxy; jangan membuka PostgreSQL |
+| `run as root (sudo ./install.sh)` | Dijalankan tanpa hak administrator | Tambahkan `sudo` di depan perintah: `sudo bash install.sh`. |
+| Port ditolak | Dipakai program lain, di bawah `1024`, atau `5432` | Pilih port kosong lain yang ditawarkan installer. |
+| Distro offline tidak dikenali | Isi `/etc/os-release` tidak tersedia pada bundel `debs/` | Gunakan paket `online` atau sistem operasi yang didukung penuh. |
+| `the package is incomplete` | Ekstraksi terpotong atau perintah dijalankan di luar folder hasil ekstraksi | Ekstrak ulang arsip dan masuk ke folder hasil ekstraksi sebelum menjalankan skrip. |
+| `the server did not become ready` | Masalah database, port, atau ruang disk penuh | Periksa penyebab di baris akhir `sudo journalctl -u cendoryx -n 80 --no-pager`. |
+| Peramban luar gagal tersambung, tetapi `/readyz` lokal berhasil | Diblokir firewall atau arah *reverse proxy* keliru | Periksa `ufw status` bersama tim jaringan dan pastikan arah *reverse proxy* benar. Jangan membuka port PostgreSQL keluar. |
