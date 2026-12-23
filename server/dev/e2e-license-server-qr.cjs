@@ -92,7 +92,8 @@ const decodeInPage = async (locator) => locator.evaluate((el) => {
     check('operator signs in', true);
 
     // Operator tab: create an operator with 2FA → one-time QR.
-    await page.locator('.tab[data-tab="security"]').click();
+    await page.locator('.tab[data-tab="settings"]').click();
+    await page.locator('#settings-subtabs [data-go="security"]').click();
     const opEmail = `qr-e2e-${Date.now()}@vendor.example`;
     await page.locator('#op-email').fill(opEmail);
     await page.locator('#op-name').fill('QR E2E Operator');
@@ -113,7 +114,7 @@ const decodeInPage = async (locator) => locator.evaluate((el) => {
     await page.locator('#op-password').fill('qr-e2e-password-1234');
     await page.locator('#operator-form button[type="submit"]').click();
     const row = page.locator('#operators-table tbody tr', { hasText: vEmail });
-    await row.getByRole('button', { name: 'Aktifkan 2FA' }).click();
+    await row.getByRole('button', { name: 'Pasang kode pengaman' }).click();
     await page.locator('#op-2fa-panel:not(.hidden)').waitFor({ timeout: 10000 });
     const opUri = (await page.locator('#op-2fa-secret').innerText()).match(/otpauth:\/\/[^\s)]+/)[0];
     const opQr = await decodeInPage(page.locator('#op-2fa-qr'));

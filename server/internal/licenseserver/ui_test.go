@@ -345,11 +345,11 @@ async function main() {
   }
 
   // Owner row must hide "Nonaktifkan 2FA" and show "Reset 2FA".
-  assert(!findRowButton(OWNER_EMAIL, 'Nonaktifkan 2FA'), 'owner row must hide Nonaktifkan 2FA');
-  assert(findRowButton(OWNER_EMAIL, 'Reset 2FA'), 'owner row must show Reset 2FA');
+  assert(!findRowButton(OWNER_EMAIL, 'Matikan kode pengaman'), 'owner row must hide Matikan kode pengaman');
+  assert(findRowButton(OWNER_EMAIL, 'Reset kode pengaman'), 'owner row must show Reset kode pengaman');
 
   // 3. Owner enabling 2FA for viewer must keep owner in #console-view (no false redirect).
-  const enableOtherBtn = findRowButton(OTHER_EMAIL, 'Aktifkan 2FA');
+  const enableOtherBtn = findRowButton(OTHER_EMAIL, 'Pasang kode pengaman');
   assert(enableOtherBtn, 'viewer row must have Aktifkan 2FA button');
   await enableOtherBtn.onclick();
   const otherSecret = getEl('op-2fa-secret').textContent.split(' ')[0].trim();
@@ -362,7 +362,7 @@ async function main() {
   assert(!getEl('global-alert').classList.contains('error'), 'enabling 2FA for viewer must not error: ' + getEl('global-alert').textContent);
 
   // 4. Disabling 2FA for viewer uses step-up panel and keeps owner signed in.
-  const disableViewerBtn = findRowButton(OTHER_EMAIL, 'Nonaktifkan 2FA');
+  const disableViewerBtn = findRowButton(OTHER_EMAIL, 'Matikan kode pengaman');
   assert(disableViewerBtn, 'viewer row must have Nonaktifkan 2FA button');
   disableViewerBtn.onclick();
   assert(!getEl('op-stepup-panel').classList.contains('hidden'), 'stepup panel must open for viewer 2FA disable');

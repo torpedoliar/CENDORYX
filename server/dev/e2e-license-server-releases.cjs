@@ -97,7 +97,9 @@ function totp(secret, at = Date.now()) {
     check('login succeeds with valid TOTP', true, true);
 
     // 3. Create release publisher token + upload signed v0.2.0 via CLI + verify in Rilis tab
-    await page.locator('button.tab[data-tab="releases"]').click();
+    await page.locator('button.tab[data-tab="settings"]').click();
+    await page.locator('#settings-subtabs [data-go="releases"]').click();
+    await page.locator('#tab-releases details > summary').click();
     await page.locator('#rel-tok-label').fill('e2e-pipeline');
     await page.locator('#rel-tok-create-btn').click();
     await page.locator('#generated-release-token').waitFor({ state: 'visible', timeout: 10000 });
@@ -119,11 +121,28 @@ function totp(secret, at = Date.now()) {
     check('release v0.2.0 shows verified Ed25519 badge', tableText.includes('Terverifikasi Ed25519'), true);
     check('release table shows sha256 digest', tableText.includes('sha256:'), true);
 
+    await page.locator('#releases-table').getByRole('button', { name: 'Tarik rilis' }).first().click();
+    await page.locator('#yank-dialog').waitFor({ state: 'visible' });
+    check('withdraw dialog states the consequences first', (await page.locator('#yank-dialog').innerText()).includes('tidak bisa lagi mengunduh'), true);
+    check('withdraw dialog holds keyboard focus', await page.evaluate(() => Boolean(document.activeElement.closest('#yank-dialog'))), true);
+    await page.locator('#yank-submit').click();
+    check('withdraw needs the confirmation box', await page.locator('#yank-dialog').isVisible(), true);
+    await page.keyboard.press('Escape');
+    check('Escape closes the withdraw dialog', await page.locator('#yank-dialog').isVisible(), false);
+    await page.locator('#releases-table').getByRole('button', { name: 'Tarik rilis' }).first().click();
+    await page.locator('#yank-reason').fill('E2E');
+    await page.locator('#yank-ack').check();
+    await page.locator('#yank-submit').click();
+    await page.locator('#releases-table').getByRole('button', { name: 'Batal tarik' }).first().waitFor({ timeout: 10000 });
+    check('release withdrawn after confirmation', true, true);
+    await page.locator('#releases-table').getByRole('button', { name: 'Batal tarik' }).first().click();
+    await page.locator('#releases-table').getByRole('button', { name: 'Tarik rilis' }).first().waitFor({ timeout: 10000 });
+
     // 4. Operator tab: create viewer without 2FA, enable 2FA via step-up, verify Disable 2FA hidden for owner
-    await page.locator('button.tab[data-tab="operators"]').click();
+    await page.locator('#settings-subtabs [data-go="security"]').click();
     const ownerRow = page.locator('#operators-table tbody tr', { hasText: ownerEmail });
     await ownerRow.waitFor({ state: 'visible', timeout: 10000 });
-    check('owner row hides Nonaktifkan 2FA button', await ownerRow.getByRole('button', { name: 'Nonaktifkan 2FA' }).count(), 0);
+    check('owner row hides Matikan kode pengaman button', await ownerRow.getByRole('button', { name: 'Matikan kode pengaman' }).count(), 0);
 
     await page.locator('#op-role').selectOption('viewer');
     await page.locator('#op-enable-2fa').uncheck();
@@ -134,14 +153,14 @@ function totp(secret, at = Date.now()) {
 
     const viewerRow = page.locator('#operators-table tbody tr', { hasText: 'viewer-rel@cendoryx.example' });
     await viewerRow.waitFor({ state: 'visible', timeout: 10000 });
-    await viewerRow.getByRole('button', { name: 'Aktifkan 2FA' }).click();
+    await viewerRow.getByRole('button', { name: 'Pasang kode pengaman' }).click();
     await page.locator('#op-2fa-panel').waitFor({ state: 'visible', timeout: 10000 });
     const raw2FASecret = (await page.locator('#op-2fa-secret').innerText()).split(' ')[0].trim();
     await page.locator('#op-2fa-password').fill(ownerPass);
     await page.locator('#op-2fa-current-code').fill(totp(ownerTotpSecret));
     await page.locator('#op-2fa-code').fill(totp(raw2FASecret));
     await page.locator('#op-2fa-confirm-btn').click();
-    await viewerRow.getByRole('button', { name: 'Nonaktifkan 2FA' }).waitFor({ timeout: 10000 });
+    await viewerRow.getByRole('button', { name: 'Matikan kode pengaman' }).waitFor({ timeout: 10000 });
     check('owner enabled 2FA for viewer with step-up in UI', true, true);
   } finally {
     await browser.close();

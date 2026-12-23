@@ -1282,7 +1282,10 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusInternalServerError, "error", "failed to list registration codes")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"registration_codes": list})
+		// public_url saja (bukan setelan lain): peran non-Pemilik memerlukannya untuk menyusun
+		// Kode Koneksi. Kosong bila belum diisi atau gagal dibaca; UI tidak menebaknya.
+		pubSet, _ := readPublicSettings(r.Context(), opts.Store, opts.DataDir)
+		writeJSON(w, http.StatusOK, map[string]any{"registration_codes": list, "public_url": pubSet.PublicURL})
 	}))
 	mux.Handle("POST /v1/registration-codes", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
 		var req struct {

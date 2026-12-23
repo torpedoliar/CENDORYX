@@ -148,139 +148,101 @@ async function afterLogin(dom) {
   }
   await navHash('#customer/' + CUST_ID);
 
-  // 1. Issue base 25 essential annual via Wizard (uses /license-plan and step-up #lw-password + #lw-totp).
+  // 1. Lisensi pertama: 25 jatah Essential lewat formulir "Beri lisensi".
   const custRows = findAll(getEl('installations-by-customer'), (n) => n.tagName === 'TR' && n.onclick);
   assert(custRows.length === 1, 'expected 1 installation row');
-  const issueBtn = findAll(custRows[0], (n) => n.tagName === 'BUTTON' && /Terbitkan/i.test(n.textContent))[0];
-  assert(issueBtn, 'expected Terbitkan button on unlicensed installation');
-  issueBtn.onclick({ stopPropagation() {} });
-  await tick(6);
-  // Step 2 -> 3
-  assert(getEl('lw-title').textContent.includes('Jenis'), 'expected step 2 title, got ' + getEl('lw-title').textContent);
-  await getEl('lw-next').onclick();
-  await tick(6);
-  // Step 3 -> Step 4 (triggers POST /license-plan)
-  const inputs3 = findAll(getEl('lw-body'), (n) => n.tagName === 'INPUT');
-  inputs3[0].value = '25';
-  inputs3[0].oninput();
-  const selects3 = findAll(getEl('lw-body'), (n) => n.tagName === 'SELECT');
-  selects3[0].value = 'essential';
-  selects3[0].onchange();
-  await getEl('lw-next').onclick();
-  await tick(8);
+  const rowIssue = () => findAll(getEl('installations-by-customer'), (n) => n.tagName === 'BUTTON' && n.textContent === 'Beri lisensi')[0];
+  const body = () => getEl('lw-body');
+  const kind = (id) => findAll(body(), (n) => n.tagName === 'INPUT' && n.name === 'lw-kind' && n.value === id)[0];
+  const seatsInput = () => findAll(body(), (n) => n.tagName === 'INPUT' && n.type === 'number')[0];
+  const editionSelect = () => findAll(body(), (n) => n.tagName === 'SELECT' && n.options.some((o) => o.value === 'enterprise'))[0];
+  const summary = () => collectText(getEl('lw-summary'));
+  async function open() {
+    await navHash('#customer/' + CUST_ID);
+    rowIssue().onclick({ stopPropagation() {} });
+    await tick(10);
+  }
+  async function send() {
+    getEl('lw-password').value = OP_PASS;
+    getEl('lw-totp').value = await freshTOTP();
+    await getEl('lw-next').dispatch('click');
+    await tick(10);
+  }
+  async function done(label) {
+    assert(!getEl('lw-done').classList.contains('hidden'), label + ' should reach done; err=' + getEl('lw-error').textContent);
+    assert(collectText(getEl('lw-done')).includes('sudah dibuat'), label + ' done text: ' + collectText(getEl('lw-done')));
+  }
+
+  await open();
+  assert(kind('new') && !kind('renew'), 'unlicensed server offers Baru, not Perpanjang');
+  assert(collectText(body()).includes('Kenapa pilihan lain tidak ada?'), 'unavailable kinds are explained');
+  assert(!/\(base\)|paket dasar/.test(collectText(body())), 'no technical package wording');
+  seatsInput().value = '25';
+  seatsInput().oninput();
+  editionSelect().value = 'essential';
+  editionSelect().onchange();
+  await tick(30);
   assert(requestedPaths.some((p) => p.includes('/license-plan')), 'expected /license-plan call');
-  assert(!getEl('lw-stepup').classList.contains('hidden'), 'step-up container must be visible on step 4');
-  assert(collectText(getEl('lw-body')).includes('Sesudah (v3 · seq 1)'), 'expected v3 diff table header on step 4');
-  getEl('lw-password').value = OP_PASS;
-  getEl('lw-totp').value = await freshTOTP();
-  await getEl('lw-next').onclick();
-  await tick(10);
-  assert(!getEl('lw-done').classList.contains('hidden'), 'wizard should reach done after base issue; err=' + getEl('lw-error').textContent);
-  assert(collectText(getEl('lw-done')).includes('Sequence #1'), 'expected Sequence #1 in done view');
+  assert(summary().includes('Yang akan terjadi') && summary().includes('25'), 'summary before sending: ' + summary());
+  assert(!getEl('lw-stepup').classList.contains('hidden'), 'step-up container must be visible');
+  await send();
+  await done('base issue');
 
-  // 2. Add stacked seats (+15) via Wizard.
-  await navHash('#customer/' + CUST_ID);
-  const custRows2 = findAll(getEl('installations-by-customer'), (n) => n.tagName === 'TR' && n.onclick);
-  custRows2[0].onclick();
-  await tick(8);
-  getEl('inst-tab-license').onclick();
-  await tick(4);
-  const manageBtn = findAll(getEl('inst-license-summary'), (n) => n.tagName === 'BUTTON' && /Kelola/.test(n.textContent))[0];
-  assert(manageBtn, 'expected Kelola / tambah paket button for v3 summary');
-  manageBtn.onclick();
-  await tick(8);
-  // Step 1 -> Step 2 (wait for packages to finish loading inside wizard)
-  await getEl('lw-next').onclick();
-  await tick(8);
-  const radios = findAll(getEl('lw-body'), (n) => n.tagName === 'INPUT' && n.name === 'lw-kind');
-  const seatsRadio = radios[2]; // new, renew, seats, edition, trial
-  assert(!seatsRadio.disabled, 'seats package kind must be enabled on supports_v3 installation');
-  seatsRadio.checked = true;
-  seatsRadio.onchange();
-  await getEl('lw-next').onclick();
-  await tick(4);
-  const seatDeltaInput = findAll(getEl('lw-body'), (n) => n.tagName === 'INPUT')[0];
-  seatDeltaInput.value = '15';
-  seatDeltaInput.oninput();
-  await getEl('lw-next').onclick();
-  await tick(8);
-  assert(collectText(getEl('lw-body')).includes('40'), 'expected 25 + 15 = 40 total seats in plan diff');
-  getEl('lw-password').value = OP_PASS;
-  getEl('lw-totp').value = await freshTOTP();
-  await getEl('lw-next').onclick();
-  await tick(10);
-  assert(collectText(getEl('lw-done')).includes('Sequence #2'), 'expected Sequence #2 after seats package');
+  // 2. Tambah jatah (+15).
+  await open();
+  kind('seats').onchange();
+  seatsInput().value = '15';
+  seatsInput().oninput();
+  await tick(30);
+  assert(summary().includes('40'), 'expected 25 + 15 = 40 total seats: ' + summary());
+  await send();
+  await done('seats package');
 
-  // 3. Add stacked edition (enterprise) via Wizard.
-  await navHash('#customer/' + CUST_ID);
-  findAll(getEl('installations-by-customer'), (n) => n.tagName === 'TR' && n.onclick)[0].onclick();
-  await tick(8);
-  findAll(getEl('inst-license-summary'), (n) => n.tagName === 'BUTTON' && /Kelola/.test(n.textContent))[0].onclick();
-  await tick(8);
-  await getEl('lw-next').onclick();
-  await tick(8);
-  const edRadio = findAll(getEl('lw-body'), (n) => n.tagName === 'INPUT' && n.name === 'lw-kind')[3];
-  assert(!edRadio.disabled, 'edition package kind must be enabled when base < enterprise');
-  edRadio.checked = true;
-  edRadio.onchange();
-  await getEl('lw-next').onclick();
-  await tick(4);
-  const edSel = findAll(getEl('lw-body'), (n) => n.tagName === 'SELECT')[0];
-  edSel.value = 'enterprise';
-  edSel.onchange();
-  await getEl('lw-next').onclick();
-  await tick(8);
-  assert(collectText(getEl('lw-body')).includes('Enterprise'), 'expected Enterprise in plan diff');
-  getEl('lw-password').value = OP_PASS;
-  getEl('lw-totp').value = await freshTOTP();
-  await getEl('lw-next').onclick();
-  await tick(10);
-  assert(collectText(getEl('lw-done')).includes('Sequence #3'), 'expected Sequence #3 after edition package');
+  // 3. Tambah edisi (Enterprise).
+  await open();
+  kind('edition').onchange();
+  editionSelect().value = 'enterprise';
+  editionSelect().onchange();
+  await tick(30);
+  assert(summary().includes('Enterprise'), 'expected Enterprise in summary: ' + summary());
+  await send();
+  await done('edition package');
 
-  // 4. Downgrade renew (base 25 -> 10 seats) requires #lw-ack-downgrade checkbox!
-  await navHash('#customer/' + CUST_ID);
-  findAll(getEl('installations-by-customer'), (n) => n.tagName === 'TR' && n.onclick)[0].onclick();
-  await tick(8);
-  findAll(getEl('installations-by-customer'), (n) => n.tagName === 'BUTTON' && /Perpanjang/.test(n.textContent))[0].onclick({ stopPropagation() {} });
-  await tick(8);
-  await getEl('lw-next').onclick();
-  await tick(4);
-  const renewSeatsInput = findAll(getEl('lw-body'), (n) => n.tagName === 'INPUT')[0];
-  renewSeatsInput.value = '10';
-  renewSeatsInput.oninput();
-  await getEl('lw-next').onclick();
-  await tick(8);
-  const ackCB = findAll(getEl('lw-body'), (n) => n.id === 'lw-ack-downgrade')[0];
-  assert(ackCB, 'expected #lw-ack-downgrade checkbox for seat reduction');
-  getEl('lw-password').value = OP_PASS;
-  getEl('lw-totp').value = await freshTOTP();
-  await getEl('lw-next').onclick(); // unchecked -> blocked client-side!
-  assert(getEl('lw-error').textContent.includes('Centang'), 'unchecked downgrade must block submit');
+  // 4. Perpanjang dengan jatah turun (25 -> 10) wajib disetujui.
+  await open();
+  kind('renew').onchange();
+  await tick(10);
+  seatsInput().value = '10';
+  seatsInput().oninput();
+  await tick(30);
+  const ackCB = findAll(getEl('lw-summary'), (n) => n.id === 'lw-ack-downgrade')[0];
+  assert(ackCB, 'expected #lw-ack-downgrade checkbox for seat reduction: ' + summary());
+  await send(); // belum dicentang -> ditahan di browser
+  assert(getEl('lw-error').textContent.includes('Centang'), 'unchecked downgrade must block submit: ' + getEl('lw-error').textContent);
   ackCB.checked = true;
   ackCB.onchange();
-  await getEl('lw-next').onclick();
-  await tick(10);
-  assert(collectText(getEl('lw-done')).includes('Sequence #4'), 'expected Sequence #4 after downgrade renew');
+  await send();
+  await done('downgrade renew');
 
   // 5. Inspect installation detail packages table (3 active packages) & sets table, then void all down to last package warning!
   await navHash('#customer/' + CUST_ID);
   findAll(getEl('installations-by-customer'), (n) => n.tagName === 'TR' && n.onclick)[0].onclick();
   await tick(10);
-  getEl('inst-tab-license').onclick();
+  await getEl('inst-tab-license').dispatch('click');
   await tick(4);
-  const pkgRows = findAll(getEl('inst-packages-table'), (n) => n.tagName === 'TR').slice(1);
-  assert(pkgRows.length === 3, 'expected 3 packages in #inst-packages-table, got ' + pkgRows.length);
+  const pkgRows = findAll(getEl('inst-packages-table'), (n) => n.tagName === 'TR');
+  assert(pkgRows.length === 3, 'expected 3 packages in #inst-packages-table, got ' + pkgRows.length + ': ' + pkgRows.map(collectText).join(' / '));
   const setsText = collectText(getEl('inst-sets-table'));
   assert(setsText.includes('#4') && setsText.includes('#1'), 'expected sequence history #4..#1');
 
   for (let i = 0; i < 3; i++) {
-    const voidBtns = findAll(getEl('inst-packages-table'), (n) => n.tagName === 'BUTTON' && n.textContent === 'Void');
-    assert(voidBtns.length >= 1, 'expected Void button for remaining active package #' + i);
+    const voidBtns = findAll(getEl('inst-packages-table'), (n) => n.tagName === 'BUTTON' && n.textContent === 'Batalkan');
+    assert(voidBtns.length >= 1, 'expected Batalkan button for remaining active package #' + i);
     await voidBtns[0].onclick();
     await tick(6);
     const warnTxt = collectText(getEl('void-modal-warn-text'));
     if (voidBtns.length === 1) {
-      assert(warnTxt.includes('paket aktif terakhir'), 'expected last package warning on final void, got ' + warnTxt);
+      assert(warnTxt.includes('lisensi aktif terakhir'), 'expected last package warning on final void, got ' + warnTxt);
     }
     getEl('void-reason').value = 'UI void #' + i;
     getEl('void-password').value = OP_PASS;
@@ -290,12 +252,12 @@ async function afterLogin(dom) {
     await tick(10);
     assert(getEl('void-modal').classList.contains('hidden'), 'void modal must close on success; err=' + getEl('void-modal-error').textContent);
   }
-  const activeVoidBtns = findAll(getEl('inst-packages-table'), (n) => n.tagName === 'BUTTON' && n.textContent === 'Void');
-  assert(activeVoidBtns.length === 0, 'all packages should now be voided (0 active Void buttons)');
+  const activeVoidBtns = findAll(getEl('inst-packages-table'), (n) => n.tagName === 'BUTTON' && n.textContent === 'Batalkan');
+  assert(activeVoidBtns.length === 0, 'all packages should now be voided (0 active Batalkan buttons)');
 }
 `
 
-	cmd := exec.Command(nodeBin, "-e", faseBScript+"\n"+uiNodePrelude, srv.URL, h.opEmail, h.opPass, h.opTOTP, strconv.FormatInt(h.now.Unix(), 10))
+	cmd := exec.Command(nodeBin, "-e", faseBScript+"\n"+uiNodePrelude+registrationPanelScript, srv.URL, h.opEmail, h.opPass, h.opTOTP, strconv.FormatInt(h.now.Unix(), 10))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("Fase B Node UI test failed: %v\n%s", err, string(out))

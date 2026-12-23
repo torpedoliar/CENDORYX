@@ -22,6 +22,18 @@ Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-serve
 - **Tabel utama (`migrations-central/`):** `central_instance`, `central_telemetry`, `license_authority_key`, `license_operator`, `license_operator_session`, `license_login_throttle`, `license_customer`, `license_installation`, `license_activation_code`, `license_issued`, `license_license_set`, `license_package`, `license_audit_log`, `license_setup_state`, `license_server_settings`, `license_backup_run`, `license_release_token`, `license_release`, `license_update_run`, `license_registration_code`, `license_installation_activity`, `license_remote_task`.
 - **Kontrak bersama:** JSON API di atas HTTPS (panduan: `docs/license-server.md`); MDM meng-embed `LicenseKeys` (`license.KeyRing`) dan `release` keyring terpisah.
 
+## Kode Koneksi
+- UI License Server menyusun `CDX1.` + base64url (tanpa padding) dari JSON `{"u","k","f"}`: alamat publik, kode registrasi, sidik jari otoritas. Contoh palsu untuk klien: `server/internal/licenseserver/testdata/kode-koneksi-contoh.json`.
+- `GET /v1/registration-codes` (peran Hanya lihat ke atas) menyertakan `public_url` hanya-baca; `/v1/settings` tetap khusus Pemilik.
+
+## UI operator (`ui/app.js`)
+- "Perlu tindakan" di Beranda: `GET /v1/overview` (segera habis, belum diambil, terputus, kode kedaluwarsa) ditambah baris yang dihitung di browser (sudah habis, identitas ganda, pelanggan tanpa server). Gagal dimuat = "belum bisa diperiksa".
+- Pencarian kepala halaman: pelanggan, server, nomor lisensi (`GET /v1/licenses?q=`, Operator ke atas), dan `MENU_INDEX` per peran.
+- Pesan gagal lewat `showFail`: apa yang terjadi, apa yang harus dilakukan, "Detail" berisi kode dan status HTTP saja.
+- Setelan email/Telegram disimpan tetapi belum dipakai mengirim apa pun.
+- Isian rahasia baru wajib masuk `SECRET_INPUTS` (dikosongkan saat ganti halaman, batal, keluar, dan setelah verifikasi ulang). Selama pemasangan 2FA wajib, `navigate` tidak membuka halaman.
+- Tes UI Go menjalankan `app.js` di DOM palsu; skripnya wajib diakhiri `registrationPanelScript` (pemanggil `main()`), tanpa itu tes lulus tanpa menjalankan apa pun.
+
 ## Perintah tes
 - `cd server && go vet ./cmd/central ./internal/licenseserver ./internal/central ./internal/license ./internal/release`
 - `cd server && go test ./cmd/central ./internal/licenseserver ./internal/central ./internal/license ./internal/release -count=1`

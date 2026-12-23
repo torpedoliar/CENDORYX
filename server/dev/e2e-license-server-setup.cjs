@@ -98,18 +98,22 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     const rawTotpTextA = await page.locator('#wiz-totp-secret').innerText();
     const secretA = rawTotpTextA.split(' ')[0].trim();
 
+    check('setup asks no email, Telegram, or backup schedule', await page.locator('#wiz-smtp-addr, #wiz-alert-email, #wiz-backup-enabled, #wiz-telegram-token').count(), 0);
+    check('public address is not guessed from the browser', await page.locator('#wiz-public-url').inputValue(), '');
+    check('restore-from-old-pack is visible in setup', await page.locator('#wiz-restore > summary').isVisible(), true);
     await page.locator('#wiz-email').fill(ownerEmail);
     await page.locator('#wiz-name').fill('Founder A');
     await page.locator('#wiz-password').fill(ownerPass);
     await page.locator('#wiz-totp-code').fill(totp(secretA));
     await page.locator('#wiz-public-url').fill('https://license-a.cendoryx.example');
+    await page.locator('#wiz-trusted-proxies').locator('xpath=ancestor::details').locator('summary').click();
     await page.locator('#wiz-trusted-proxies').fill('10.0.0.2/32');
 
     // Attempt finish BEFORE downloading recovery pack -> refused!
     await page.locator('#wiz-complete-btn').click();
     await page.locator('#wiz-error').waitFor({ state: 'visible', timeout: 10000 });
     const errBeforePack = await page.locator('#wiz-error').innerText();
-    check('Server A wizard blocks completion before recovery pack download', errBeforePack.toLowerCase().includes('recovery pack'), true);
+    check('Server A wizard blocks completion before recovery pack download', errBeforePack.toLowerCase().includes('paket pemulihan'), true);
 
     // Download encrypted recovery pack
     await page.locator('#wiz-recovery-pass').fill(recoveryPass);
@@ -140,6 +144,10 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     origK1PubB64 = keysA.keys.find((k) => k.key_id === 'k1').public_key;
     check('Server A has active k1 key', Boolean(origK1PubB64), true);
 
+    const later = () => page.locator('#later-list strong').allInnerTexts().then((t) => t.join('|'));
+    await page.locator('#later-card').waitFor({ state: 'visible', timeout: 10000 });
+    check('after setup: Lengkapi nanti lists only the backup schedule', await later(), 'Jadwal backup');
+
     // Settings tab: wait for initial settings load, then update settings
     await page.locator('button.tab[data-tab="settings"]').click();
     await page.waitForFunction(() => Boolean(document.getElementById('set-backup-time')?.value));
@@ -148,11 +156,25 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     await page.locator('#settings-save-btn').click();
     await page.locator('#global-alert').waitFor({ state: 'visible', timeout: 10000 });
     check('Settings saved via UI', (await page.locator('#global-alert').innerText()).includes('disimpan'), true);
+    check('unused notifications are labelled', (await page.locator('#tab-settings').innerText()).includes('Belum dipakai: versi ini belum mengirim pemberitahuan'), true);
+    await page.locator('#settings-subtabs [data-go="backup"]').click();
+    await page.locator('#set-backup-pass').fill('e2e-backup-passphrase');
+    await page.locator('#set-backup-enabled').check();
+    await page.locator('#settings-save-btn').click();
+    await page.locator('#global-alert').getByText('disimpan', { exact: false }).waitFor({ timeout: 10000 });
+    await page.locator('button.tab[data-tab="overview"]').click();
+    await page.locator('#later-card').waitFor({ state: 'hidden', timeout: 10000 });
+    check('backup row disappears once the schedule is on', await page.locator('#later-card').isVisible(), false);
+    await page.locator('button.tab[data-tab="settings"]').click();
 
     // Rotate key -> stale banner in Keys tab (requires owner step-up)
-    await page.locator('button.tab[data-tab="keys"]').click();
+    await page.locator('#settings-subtabs [data-go="security"]').click();
+    await page.locator('#keys-advanced > summary').click();
     await page.locator('#rotate-key-btn').click();
     await page.locator('#key-action-form').waitFor({ state: 'visible', timeout: 10000 });
+    check('key change states the consequences first', (await page.locator('#key-action-effects li').allInnerTexts()).join(' ').includes('Paket pemulihan harus diunduh ulang'), true);
+    check('key change needs the acknowledgement', await page.locator('#key-action-form').evaluate((f) => f.checkValidity()), false);
+    await page.locator('#key-action-ack').check();
     await page.locator('#key-action-password').fill(ownerPass);
     await page.locator('#key-action-totp').fill(totp(secretA, Date.now() + 30000));
     await page.locator('#key-action-submit').click();
@@ -174,6 +196,7 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     const rawTotpTextB = await pageB.locator('#wiz-totp-secret').innerText();
     const secretB = rawTotpTextB.split(' ')[0].trim();
 
+    await pageB.locator('#wiz-restore > summary').click();
     await pageB.locator('#wiz-restore-json').fill(recoveryPackJsonText);
     await pageB.locator('#wiz-restore-pass').fill(recoveryPass);
     await pageB.locator('#wiz-restore-pack-btn').click();
@@ -195,6 +218,7 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
 
     // Create customer + sign offline license on Server B -> verify signature against Server A's ORIGINAL k1 public key!
     await pageB.locator('button.tab[data-tab="customers"]').click();
+    await pageB.locator('#customer-add-open').click();
     await pageB.locator('#cust-name').fill('PT Restored');
     await pageB.locator('#customer-form button[type="submit"]').click();
     await pageB.locator('#customers-table').getByText('PT Restored').waitFor({ timeout: 10000 });
@@ -212,14 +236,17 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     };
     const offSig = crypto.sign(null, Buffer.from(JSON.stringify(offPayload), 'utf8'), privateKey).toString('base64');
 
-    await pageB.locator('button.tab[data-tab="licenses"]').click();
+    await pageB.locator('#customers-table').getByText('PT Restored').click();
+    await pageB.locator('#cpane-codes button[data-go="activate"]').click();
     await pageB.locator('button[data-method="offline"]').click();
     await pageB.locator('#tab-offline summary').click();
     await pageB.locator('#offline-req-json').fill(JSON.stringify({ ...offPayload, signature: offSig }));
     await pageB.locator('#offline-seats').fill('300');
+    await pageB.locator('#offline-password').fill(ownerPass);
+    await pageB.locator('#offline-totp').fill(totp(secretB, Date.now() + 30000));
     await pageB.locator('#offline-form button[type="submit"]').click();
-    await pageB.locator('#offline-license-json').waitFor({ state: 'visible', timeout: 10000 });
-    const signedLic = JSON.parse(await pageB.locator('#offline-license-json').innerText());
+    await pageB.locator('#offline-result').waitFor({ state: 'visible', timeout: 10000 });
+    const signedLic = JSON.parse(await pageB.locator('#offline-license-json').textContent());
     const canonicalPayload = Buffer.from(JSON.stringify(signedLic.license), 'utf8');
     const sigOK = verifyEd25519Base64Pub(origK1PubB64, canonicalPayload, signedLic.signature);
     check('license signed by restored Server B verifies against Server A k1 public key', sigOK, true);

@@ -1,0 +1,9 @@
+{
+  "catatan": "Contoh PALSU untuk tes pembaca Kode Koneksi (MDM Web). Bukan kode hidup.",
+  "kode_koneksi": "CDX1.eyJ1IjoiaHR0cHM6Ly9saXNlbnNpLmNvbnRvaC5leGFtcGxlIiwiayI6IkNEWC1SRUctQ09OVE8tSFBBTFMiLCJmIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiJ9",
+  "isi": {
+    "u": "https://lisensi.contoh.example",
+    "k": "CDX-REG-CONTO-HPALS",
+    "f": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+}
