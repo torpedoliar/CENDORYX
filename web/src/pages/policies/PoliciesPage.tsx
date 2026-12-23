@@ -375,8 +375,8 @@ function LivePoliciesPanel() {
           setSelected(target.id)
           setDetail(target)
           setRules(applyInventoryAppAction(rulesOf(target), packageId, appAction))
-        } catch {
-          if (!cancelled && !c.signal.aborted) setFailure(t('inventoryPolicy.targetError'))
+        } catch (e) {
+          if (!cancelled && !c.signal.aborted) setFailure(formatUserError(e, t, 'inventoryPolicy.targetError'))
         }
       })()
       return () => { cancelled = true; c.abort() }
@@ -389,7 +389,7 @@ function LivePoliciesPanel() {
         setSelected(first)
         if (first) void loadDetail(first, c.signal)
       })
-      .catch(() => { if (!c.signal.aborted) setFailure(t("pol.live.error")) })
+      .catch((e: unknown) => { if (!c.signal.aborted) setFailure(formatUserError(e, t, "pol.live.error")) })
     return () => c.abort()
   }, [base, canWrite, loadDetail, t, deviceId, packageId, appAction, askConfirm])
 
@@ -422,8 +422,8 @@ function LivePoliciesPanel() {
       } while (pageToken)
       const groups = await fetchGroups(base).catch(() => null)
       setConfirm({ revision: detail.revision, policyId: detail.id, count: ids.size, group: groups?.groups.find((group) => group.id === detail.group_id)?.name ?? detail.group_id })
-    } catch {
-      setFailure(t('inventoryPolicy.scopeError'))
+    } catch (e) {
+      setFailure(formatUserError(e, t, 'inventoryPolicy.scopeError'))
     } finally {
       setBusy(false)
     }
@@ -481,7 +481,6 @@ function LivePoliciesPanel() {
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <MechLabel>{t("pol.live.title")}</MechLabel>
-          <Badge tone="ok">{t("shell.live")}</Badge>
           {list && list.length > 0 &&
             <select value={selected} onChange={(e) => { setSelected(e.target.value); void loadDetail(e.target.value) }} aria-label={t("pol.live.policy")}
               className="ml-2 h-8 rounded-ctl border border-line-strong bg-surface px-2 text-[13px] outline-none focus:border-ink">

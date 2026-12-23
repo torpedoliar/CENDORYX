@@ -14,6 +14,9 @@ import { sampleCsv, template, toOperator, validate, type ImportRow } from './csv
 import { ApiError, createOperator, deleteOperator, fetchOperators, fetchSites, resolveApiBase, updateOperator, type ApiOperator, type ApiSite } from '../../lib/api'
 import { PEOPLE_MANAGE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
+import { DevicesTabs } from '../../app/AppTabs'
+import { formatUserError } from '../../lib/errors'
+import { EmptyState } from '../../components/EmptyState'
 
 const DEPTS = ['Warehouse', 'Receiving', 'Production', 'Quality', 'Logistics', 'Maintenance']
 
@@ -27,6 +30,7 @@ export function OperatorsPage() {
     return (
       <div className="flex h-full flex-col pb-8">
         <PageHeader title={t('ops.title')} subtitle={t('ops.subtitle')} />
+        <div className="mb-3"><DevicesTabs /></div>
         {canManage
           ? <LiveOperatorsPanel />
           : <p className="px-6 text-[13px] text-ink-3">{t('errors.codes.forbidden')}</p>}
@@ -38,6 +42,7 @@ export function OperatorsPage() {
     <div className="flex h-full flex-col">
       <PageHeader title={t('ops.title')} subtitle={t('ops.subtitle')}
         actions={<Segmented size="md" label="Tab" value={tab} onChange={setTab} options={[{ value: 'operators', label: t('ops.tabs.operators') }, { value: 'shifts', label: t('ops.tabs.shifts') }]} />} />
+      <div className="mb-3"><DevicesTabs /></div>
       <LiveOperatorsPanel />
       {tab === 'operators' ? <OperatorsTab /> : <ShiftsTab />}
     </div>
@@ -56,7 +61,7 @@ function LiveOperatorsPanel() {
   // panel fetches nothing. The sample tabs below stay clearly labelled.
   const canManage = mode === 'api' && admin != null && PEOPLE_MANAGE_ROLES.has(admin.role)
   const [ops, setOps] = useState<ApiOperator[] | null>(null)
-  const [failure, setFailure] = useState(false)
+  const [failure, setFailure] = useState('')
   const [employeeId, setEmployeeId] = useState('')
   const [name, setName] = useState('')
   const [siteId, setSiteId] = useState('')
@@ -71,11 +76,11 @@ function LiveOperatorsPanel() {
     try {
       const page = await fetchOperators(base, { signal, credentials: 'include' })
       setOps(page.operators)
-      setFailure(false)
-    } catch {
-      if (!signal?.aborted) setFailure(true)
+      setFailure('')
+    } catch (e) {
+      if (!signal?.aborted) setFailure(formatUserError(e, t, 'ops.live.error'))
     }
-  }, [base])
+  }, [base, t])
   useEffect(() => {
     if (!base || !canManage) return
     const c = new AbortController()
@@ -92,8 +97,8 @@ function LiveOperatorsPanel() {
       await updateOperator(base, o.id, { active: !o.active }, 'include')
       toast({ tone: 'ok', title: o.active ? t('ops.live.deactivated', { name: o.name }) : t('ops.live.activated', { name: o.name }) })
       await load()
-    } catch {
-      toast({ tone: 'info', title: t('ops.live.error') })
+    } catch (e) {
+      toast({ tone: 'info', title: formatUserError(e, t, 'ops.live.error') })
     } finally {
       setRowBusy(null)
     }
@@ -106,7 +111,7 @@ function LiveOperatorsPanel() {
       toast({ tone: 'ok', title: t('ops.live.deleted', { name: o.name }) })
       await load()
     } catch (e) {
-      toast({ tone: 'info', title: e instanceof ApiError && e.status === 409 ? t('ops.live.deleteInUse') : t('ops.live.error') })
+      toast({ tone: 'info', title: e instanceof ApiError && e.status === 409 ? t('ops.live.deleteInUse') : formatUserError(e, t, 'ops.live.error') })
     } finally {
       setRowBusy(null)
     }
@@ -129,8 +134,8 @@ function LiveOperatorsPanel() {
       setEmployeeId(''); setName(''); setDepartment('')
       toast({ tone: 'ok', title: t('ops.live.created') })
       await load()
-    } catch {
-      setFormError(t('ops.live.error'))
+    } catch (e) {
+      setFormError(formatUserError(e, t, 'ops.live.error'))
     } finally {
       setSubmitting(false)
     }
@@ -141,14 +146,13 @@ function LiveOperatorsPanel() {
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <MechLabel>{t('ops.live.title')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
           <Button size="sm" className="ml-auto" onClick={() => void load()}>{t('live.reload')}</Button>
         </div>
-        {failure && <p role="alert" className="px-5 py-3 text-[13px] text-danger">{t('ops.live.error')}</p>}
+        {failure && <p role="alert" className="px-5 py-3 text-[13px] text-danger">{failure}</p>}
         <div className="grid gap-4 p-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div>
             <MechLabel>{t('ops.live.list')}</MechLabel>
-            {ops && ops.length === 0 && <p className="mt-2 text-[13px] text-ink-3">{t('ops.live.empty')}</p>}
+            {ops && ops.length === 0 && <EmptyState kind="operators" onClick={() => document.getElementById('new-operator-id')?.focus()} />}
             {ops && ops.length > 0 &&
               <ul className="mt-2 max-h-56 divide-y divide-line overflow-auto">
                 {ops.map((o) => (
@@ -171,7 +175,7 @@ function LiveOperatorsPanel() {
           </div>
           <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void submit() }}>
             <MechLabel>{t('ops.live.add')}</MechLabel>
-            <input value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} placeholder={t('ops.live.employeeId')} spellCheck={false}
+            <input id="new-operator-id" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} placeholder={t('ops.live.employeeId')} spellCheck={false}
               className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('ops.live.name')} spellCheck={false}
               className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[13px] outline-none focus:border-ink" />

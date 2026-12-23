@@ -10,10 +10,17 @@ import {
   checkLicenseNow,
   fetchInstanceHealth,
   fetchLicense,
+  formatAuthorityFingerprint,
   resolveApiBase,
   updateLicense,
   type ApiLicense,
 } from '../../lib/api'
+import {
+  parseConnectionCode,
+  shortAuthorityFingerprint,
+  type ConnectionCodeError,
+  type ParsedConnectionCode,
+} from '../../lib/connectionCode'
 import { formatUserError } from '../../lib/errors'
 import { checkInIntervalParts, daysUntil, isLegacyV2Grace, licenseView, type LicenseView } from '../../lib/licenseView'
 import { useSession } from '../../app/AuthSession'
@@ -42,7 +49,7 @@ export function LicenseCard() {
   const { mode, admin } = useSession()
   const base = useMemo(resolveApiBase, [])
   const [license, setLicense] = useState<ApiLicense | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [connectOpen, setConnectOpen] = useState(false)
@@ -53,7 +60,18 @@ export function LicenseCard() {
   const [checking, setChecking] = useState(false)
   const [checkNote, setCheckNote] = useState<{ tone: Tone; text: string } | null>(null)
   const [cooldown, setCooldown] = useState(false)
+  const [connCode, setConnCode] = useState('')
+  const [parsedConn, setParsedConn] = useState<ParsedConnectionCode | null>(null)
+  const [connError, setConnError] = useState<ConnectionCodeError | ''>('')
+  const [connConsent, setConnConsent] = useState(false)
+  const [justConnected, setJustConnected] = useState(false)
   const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
+
+  useEffect(() => () => {
+    setConnCode('')
+    setParsedConn(null)
+    setConnConsent(false)
+  }, [])
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
@@ -61,11 +79,11 @@ export function LicenseCard() {
       const v = await fetchLicense(base, { credentials: 'include', signal })
       if (signal?.aborted) return
       setLicense(v)
-      setFailed(false)
-    } catch {
-      if (!signal?.aborted) setFailed(true)
+      setFailed('')
+    } catch (e) {
+      if (!signal?.aborted) setFailed(formatUserError(e, t, 'settings.license.unavailable'))
     }
-  }, [base])
+  }, [base, t])
 
   useEffect(() => {
     if (!base || mode !== 'api') return
@@ -74,7 +92,7 @@ export function LicenseCard() {
     return () => c.abort()
   }, [base, mode, reload])
 
-  const view = licenseView(license, failed)
+  const view = licenseView(license, failed !== '')
   const connected = Boolean(license?.server_url)
 
   // Light polling while waiting for the operator to issue a license.
@@ -142,8 +160,42 @@ export function LicenseCard() {
 
   async function register(b: { url: string; code: string; fingerprint: string }) {
     const ok = await apply({ action: 'register', url: b.url, code: b.code, expected_authority_fingerprint: b.fingerprint })
-    if (ok) { setConnectOpen(false); setCheckNote(null) }
+    if (ok) { setConnectOpen(false); setCheckNote(null); setJustConnected(true) }
     return ok
+  }
+
+  function inspectConnectionCode() {
+    setMessage('')
+    setConnConsent(false)
+    const res = parseConnectionCode(connCode)
+    if (!res.ok) {
+      setParsedConn(null)
+      setConnError(res.error)
+      return
+    }
+    setConnError('')
+    setParsedConn(res.value)
+    // Drop raw pasted string from state immediately once parsed into memory.
+    setConnCode('')
+  }
+
+  function cancelConnectionCode() {
+    setConnCode('')
+    setParsedConn(null)
+    setConnError('')
+    setConnConsent(false)
+    setMessage('')
+  }
+
+  async function confirmConnectionCode() {
+    if (!parsedConn || !connConsent || busy) return
+    const payload = parsedConn
+    // Clear single-use credentials from state before sending the request.
+    setParsedConn(null)
+    setConnCode('')
+    setConnConsent(false)
+    setConnError('')
+    await register(payload)
   }
 
   async function activateCode(b: { url: string; code: string }) {
@@ -153,6 +205,11 @@ export function LicenseCard() {
   }
 
   async function switchServer(b: { url: string }) {
+    const okConfirm = await askConfirm(t('settings.license.ui.switchServerConfirm', { url: b.url }), {
+      title: t('settings.license.ui.switchServerConfirmTitle'),
+      danger: true,
+    })
+    if (!okConfirm) return false
     const ok = await apply({ action: 'switch', url: b.url })
     if (ok) { setConnectOpen(false); setCheckNote(null) }
     return ok
@@ -198,7 +255,7 @@ export function LicenseCard() {
         setCheckNote({ tone: 'neutral', text: t('settings.license.ui.checkNotConnected') })
         await reload()
       } else {
-        setCheckNote({ tone: 'danger', text: t('settings.license.ui.checkFailed') })
+        setCheckNote({ tone: 'danger', text: formatUserError(error, t, 'settings.license.ui.checkFailed') })
       }
     } finally { setChecking(false) }
   }
@@ -262,11 +319,12 @@ export function LicenseCard() {
           {serverUrl && <span className="ml-auto break-all text-[13px] text-ink-3">{t('settings.license.ui.server')}: <span className="font-mono text-ink-2">{serverUrl}</span></span>}
         </div>
 
-        <div className={cx('flex flex-wrap items-center gap-4 px-5 py-4', view === 'none' && 'justify-center py-8 text-center')}>
+        <div className={cx('flex flex-wrap items-center gap-3 px-5 py-4', view === 'none' && 'justify-center py-5 text-center')}>
           <div className={cx('flex size-11 shrink-0 items-center justify-center rounded-card', TILE[tone])}>{HERO_ICON[view]}</div>
           <div className={cx('min-w-0 flex-1', view === 'none' && 'basis-full flex-none')}>
             <h3 className="font-display text-[22px] font-semibold leading-tight" data-testid="license-hero-title">{t(`settings.license.ui.hero.${heroKey}.title`)}</h3>
             <p className={cx('mt-0.5 text-[13px] text-ink-2', view === 'none' && 'mx-auto max-w-[460px]')} data-testid={view === 'revoked' && license?.revoked_at ? 'license-revoked-at' : undefined}>{heroDesc}</p>
+            {failed && <p role="alert" className="mt-2 text-[13px] text-danger">{failed}</p>}
             {view === 'invalid' && (
               <p role="alert" className="mt-2 text-[13px] text-danger">
                 {t('settings.license.invalidReason.' + (license?.error_reason ?? 'verification_failed'), {
@@ -278,16 +336,107 @@ export function LicenseCard() {
           {view !== 'none' && view !== 'error' && <Badge tone={pillTone} data-testid="license-pill">{t(`settings.license.ui.pill.${pillKey}`)}</Badge>}
           {view === 'error' && <Badge tone="neutral" data-testid="license-pill">{t('settings.license.ui.pill.error')}</Badge>}
           {view === 'none' && canManage && (
-            <div className="grid basis-full justify-items-center gap-3">
-              <Button variant="primary" onClick={() => openConnect('register')}><Link2 className="size-4" />{t('settings.license.ui.connectBtn')}</Button>
-              <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[13px]">
-                <button type="button" className="text-info underline" onClick={() => openConnect('activate')}>{t('settings.license.ui.activateWithCodeLink')}</button>
-                <button type="button" className="text-info underline" onClick={() => { setMessage(''); setOfflineOpen(true) }}>{t('settings.license.ui.noNetwork')}</button>
-              </div>
+            <div className="grid basis-full justify-items-center gap-3 text-left" data-testid="connection-code-card">
+              {!parsedConn ? (
+                <form
+                  className="grid w-full max-w-[520px] gap-3"
+                  onSubmit={(e) => { e.preventDefault(); inspectConnectionCode() }}
+                >
+                  <p className="text-center text-[13px] text-ink-2">{t('settings.license.ui.connectionCode.prompt')}</p>
+                  <label className="grid gap-1.5">
+                    <span className="label-mech">{t('settings.license.ui.connectionCode.label')}</span>
+                    <textarea
+                      data-testid="connection-code-input"
+                      rows={3}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={t('settings.license.ui.connectionCode.placeholder')}
+                      value={connCode}
+                      onChange={(e) => { setConnCode(e.currentTarget.value); if (connError) setConnError('') }}
+                      className="w-full rounded-ctl border border-line-strong bg-surface px-3 py-2 font-mono text-[13px] outline-none focus:border-ink"
+                    />
+                  </label>
+                  {connError && (
+                    <p role="alert" data-testid="connection-code-error" className="rounded-ctl border border-danger/30 bg-danger-soft px-3 py-2 text-[13px] text-danger">
+                      {t('settings.license.ui.connectionCode.errors.' + connError)}
+                    </p>
+                  )}
+                  <div className="flex justify-center">
+                    <Button type="submit" variant="primary" disabled={busy} data-testid="connection-code-check">
+                      <Link2 className="size-4" />{t('settings.license.ui.connectionCode.checkBtn')}
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <div className="grid w-full max-w-[560px] gap-2.5 rounded-card border border-line bg-sunken/40 p-3.5" data-testid="connection-code-review">
+                  <div>
+                    <h4 className="text-[15px] font-semibold">{t('settings.license.ui.connectionCode.reviewTitle')}</h4>
+                    <p className="text-[13px] text-ink-2">{t('settings.license.ui.connectionCode.reviewHint')}</p>
+                  </div>
+                  <dl className="grid gap-2 rounded-ctl border border-line bg-surface p-2.5 text-[13px] sm:grid-cols-2">
+                    <div>
+                      <dt className="label-mech">{t('settings.license.ui.connectionCode.serverLabel')}</dt>
+                      <dd className="mt-0.5 break-all font-mono font-medium" data-testid="connection-code-url">{parsedConn.url}</dd>
+                    </div>
+                    <div>
+                      <dt className="label-mech">{t('settings.license.ui.connectionCode.fingerprintLabel')}</dt>
+                      <dd className="mt-0.5 font-mono text-ink-2" data-testid="connection-code-fp-short">{shortAuthorityFingerprint(parsedConn.fingerprint)}</dd>
+                    </div>
+                  </dl>
+                  <details className="text-[12px] text-ink-2" data-testid="connection-code-detail">
+                    <summary className="cursor-pointer font-semibold hover:text-ink">{t('settings.license.ui.connectionCode.detailSummary')}</summary>
+                    <p className="mt-1.5 label-mech">{t('settings.license.ui.connectionCode.fullFingerprintLabel')}</p>
+                    <p className="mt-0.5 break-all rounded-ctl border border-line bg-surface px-2.5 py-2 font-mono text-[12px]" data-testid="connection-code-fp-full">
+                      {formatAuthorityFingerprint(parsedConn.fingerprint)}
+                    </p>
+                  </details>
+                  <p className="text-[12px] text-ink-3">{t('settings.license.ui.connectionCode.unrecognizedWarning')}</p>
+                  <label className="flex items-start gap-2 text-[13px]">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      data-testid="connection-code-consent"
+                      checked={connConsent}
+                      onChange={(e) => setConnConsent(e.currentTarget.checked)}
+                    />
+                    <span>{t('settings.license.ui.connectionCode.consent')}</span>
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="primary" disabled={!connConsent || busy} onClick={() => void confirmConnectionCode()} data-testid="connection-code-confirm">
+                      <Link2 className="size-4" />{t('settings.license.ui.connectionCode.confirmBtn')}
+                    </Button>
+                    <Button disabled={busy} onClick={cancelConnectionCode} data-testid="connection-code-cancel">
+                      {t('settings.license.ui.connectionCode.cancelBtn')}
+                    </Button>
+                  </div>
+                </div>
+              )}
+              <details className="w-full max-w-[520px] rounded-ctl border border-line px-4 py-2.5" data-testid="license-other-ways">
+                <summary className="cursor-pointer text-[13px] font-semibold text-ink-2 hover:text-ink">{t('settings.license.ui.otherWays')}</summary>
+                <div className="mt-3 flex flex-col items-start gap-2 text-[13px]">
+                  <button type="button" className="text-info underline" onClick={() => openConnect('register')}>{t('settings.license.ui.connectBtn')}</button>
+                  <button type="button" className="text-info underline" onClick={() => openConnect('activate')}>{t('settings.license.ui.activateWithCodeLink')}</button>
+                  <button type="button" className="text-info underline" onClick={() => { setMessage(''); setOfflineOpen(true) }}>{t('settings.license.ui.noNetwork')}</button>
+                </div>
+              </details>
             </div>
           )}
         </div>
 
+        {view === 'active' && used === 0 && (
+          <div data-testid="license-active-next-step" className="flex flex-wrap items-center gap-3 border-t border-ok/30 bg-ok-soft px-5 py-3 text-[13px]">
+            <Check className="size-4 shrink-0 text-ok" />
+            <span className="min-w-0 flex-1 font-medium text-ink">{t('settings.license.ui.activeNextHint')}</span>
+            <Link to="/enrollment" className="shrink-0">
+              <Button size="sm" variant="primary" data-testid="license-add-first-device">{t('settings.license.ui.addFirstDevice')}</Button>
+            </Link>
+          </div>
+        )}
+        {justConnected && view === 'pending' && (
+          <p role="status" data-testid="license-connected-pending-note" className="border-t border-line bg-safety-soft px-5 py-3 text-[13px] text-safety-ink">
+            {t('settings.license.ui.connectedPendingHint')}
+          </p>
+        )}
         {(hasLicense || view === 'pending') && (
           <div className="grid border-t border-line md:grid-cols-3 md:divide-x md:divide-line">
             <div className="px-5 py-4">
@@ -471,32 +620,42 @@ export function LicenseCard() {
         )}
 
         {view !== 'none' && canManage && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-line bg-sunken/40 px-5 py-3">
-            {connected && (
-              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5" aria-live="polite">
-                <MechLabel>{t('settings.license.ui.lastChecked')}</MechLabel>
-                <span className="text-[13px] font-semibold" data-testid="license-last-checked">{lastAt ? fmtDateTime(lastAt) : t('settings.license.ui.neverChecked')}</span>
-                {(checkNote || resultText) && (
-                  <Badge tone={checkNote?.tone ?? resultTone} className="h-auto min-h-[22px] whitespace-normal py-0.5 font-medium" data-testid="license-check-result">{checkNote?.text ?? resultText}</Badge>
+          <div className="border-t border-line bg-sunken/40 px-5 py-3 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+              {connected && (
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5" aria-live="polite">
+                  <MechLabel>{t('settings.license.ui.lastChecked')}</MechLabel>
+                  <span className="text-[13px] font-semibold" data-testid="license-last-checked">{lastAt ? fmtDateTime(lastAt) : t('settings.license.ui.neverChecked')}</span>
+                  {(checkNote || resultText) && (
+                    <Badge tone={checkNote?.tone ?? resultTone} className="h-auto min-h-[22px] whitespace-normal py-0.5 font-medium" data-testid="license-check-result">{checkNote?.text ?? resultText}</Badge>
+                  )}
+                </div>
+              )}
+              <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
+                {connected ? (
+                  <Button variant="primary" onClick={() => void checkNow()} disabled={checking || cooldown} data-testid="license-check-now">
+                    <RefreshCw className={cx('size-4', checking && 'animate-spin')} />
+                    {checking ? t('settings.license.ui.checking') : view === 'pending' ? t('settings.license.ui.checkAgainBtn') : t('settings.license.ui.checkNowBtn')}
+                  </Button>
+                ) : (
+                  <button type="button" className={link} onClick={() => openConnect('register')}>{t('settings.license.ui.connectBtn')}</button>
                 )}
               </div>
-            )}
-            <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
-              <button type="button" className={link} onClick={() => { setMessage(''); setOfflineOpen(true) }}>{t('settings.license.ui.offlineBtn')}</button>
-              {(view === 'revoked' || view === 'expired') && (
-                <button type="button" className={link} onClick={() => openConnect('activate')}>{t('settings.license.ui.activateBtn')}</button>
-              )}
-              {connected
-                ? <button type="button" className={link} onClick={() => openConnect(view === 'revoked' || view === 'expired' ? 'register' : 'switch')}>
+            </div>
+            <details className="text-[13px]" data-testid="license-other-ways-connected">
+              <summary className="cursor-pointer font-semibold text-ink-2 hover:text-ink">{t('settings.license.ui.otherWays')}</summary>
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+                <button type="button" className={link} onClick={() => { setMessage(''); setOfflineOpen(true) }}>{t('settings.license.ui.offlineBtn')}</button>
+                {(view === 'revoked' || view === 'expired') && (
+                  <button type="button" className={link} onClick={() => openConnect('activate')}>{t('settings.license.ui.activateBtn')}</button>
+                )}
+                {connected && (
+                  <button type="button" className={link} onClick={() => openConnect(view === 'revoked' || view === 'expired' ? 'register' : 'switch')}>
                     {t(view === 'revoked' || view === 'expired' ? 'settings.license.ui.reconnectOrChangeServerBtn' : 'settings.license.ui.changeServerBtn')}
                   </button>
-                : <button type="button" className={link} onClick={() => openConnect('register')}>{t('settings.license.ui.connectBtn')}</button>}
-              {connected && (
-                <Button variant="primary" onClick={() => void checkNow()} disabled={checking || cooldown} data-testid="license-check-now">
-                  <RefreshCw className={cx('size-4', checking && 'animate-spin')} />{checking ? t('settings.license.ui.checking') : t('settings.license.ui.checkNowBtn')}
-                </Button>
-              )}
-            </div>
+                )}
+              </div>
+            </details>
           </div>
         )}
         {message && !connectOpen && !offlineOpen && <p role="status" className="border-t border-line px-5 py-3 text-[13px]">{message}</p>}

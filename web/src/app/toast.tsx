@@ -14,7 +14,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback((t: Omit<Toast, 'id'>) => {
     const id = ++seq
     setItems((s) => [...s.slice(-2), { ...t, id }])
-    setTimeout(() => dismiss(id), 4500)
+    // A multi-line title is an error with its next step: leave time to read it.
+    setTimeout(() => dismiss(id), t.title.includes('\n') ? 12000 : 4500)
   }, [])
   return (
     <Ctx.Provider value={push}>
@@ -35,7 +36,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 {t.tone === 'ok' ? <Check className="size-3" strokeWidth={3.5} /> : <Info className="size-3" strokeWidth={3} />}
               </span>
               <div className="min-w-0 flex-1">
-                <div className="text-[14px] font-semibold">{t.title}</div>
+                <div className="text-[14px] font-semibold break-words whitespace-pre-line">{t.title}</div>
                 {t.body && <div className="mt-0.5 text-[13px] text-ink-3">{t.body}</div>}
               </div>
               <button onClick={() => dismiss(t.id)} aria-label="Dismiss" className="self-start text-ink-3 hover:text-ink"><X className="size-4" /></button>

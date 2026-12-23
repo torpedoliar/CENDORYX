@@ -86,7 +86,7 @@ async function decode(page, locator) {
   // 2) Settings -> Security
   {
     const page = await mkPage('signedin');
-    await page.goto(`${dash}/?api=${encodeURIComponent(API)}#/settings`);
+    await page.goto(`${dash}/?api=${encodeURIComponent(API)}#/organization`);
     await page.getByRole('button', { name: /enable/i }).first().click();
     await page.locator('input[autocomplete="current-password"]').first().fill('synthetic-password-123');
     await page.getByRole('button', { name: /continue|generate|next|show/i }).last().click();

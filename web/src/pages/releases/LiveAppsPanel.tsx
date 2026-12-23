@@ -11,6 +11,7 @@ import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
 import { newIdempotencyKey } from '../devices/LiveCommandsPanel'
 import { formatUserError } from '../../lib/errors'
+import { EmptyState } from '../../components/EmptyState'
 
 const APK_UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const sizeLabel = (n: number) => (n / 1_000_000).toFixed(1) + ' MB'
@@ -54,8 +55,8 @@ export function LiveAppsPanel() {
       setReleases(relResp.releases)
       setDevices(devResp.devices)
       setFailure('')
-    } catch {
-      if (!signal?.aborted) setFailure(t('releases.live.error'))
+    } catch (e) {
+      if (!signal?.aborted) setFailure(formatUserError(e, t, 'releases.live.error'))
     }
   }, [base, t])
 
@@ -180,11 +181,10 @@ export function LiveAppsPanel() {
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <MechLabel>{t('releases.live.title')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
           <Button size="sm" className="ml-auto" onClick={() => void load()}>{t('live.reload')}</Button>
         </div>
         {failure && <p role="alert" className="px-5 py-2 text-[13px] text-danger">{failure}</p>}
-        {releases && releases.length === 0 && <p className="px-5 py-3 text-[13px] text-ink-3">{t('releases.live.empty')}</p>}
+        {releases && releases.length === 0 && <EmptyState kind="apps" allowed={canUpload} onClick={() => document.getElementById('apk-file')?.click()} />}
         {releases && releases.length > 0 && (
           <div className="overflow-x-auto px-5 py-3">
             <table className="w-full text-left text-[13px]">
@@ -300,7 +300,7 @@ export function LiveAppsPanel() {
                 <Segmented value={channel} label={t('releases.live.channelPick')} onChange={setChannel}
                   options={[{ value: 'pilot', label: t('releases.live.channelPilot') }, { value: 'stable', label: t('releases.live.channelStable') }]} />
               </div>
-              <input type="file" accept=".apk" onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              <input id="apk-file" type="file" accept=".apk" onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                 className="block w-full text-[12px] text-ink-3 file:mr-3 file:rounded-ctl file:border file:border-line-strong file:bg-sunken file:px-3 file:py-1.5 file:text-[12px]" />
               <Button type="submit" size="sm" variant="primary" disabled={busy || !file}><UploadCloud className="size-4" />{t('releases.live.upload')}</Button>
             </form>

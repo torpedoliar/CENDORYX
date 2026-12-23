@@ -7,6 +7,7 @@ import { inputCls } from '../../components/Modal'
 import { useToast } from '../../app/toast'
 import { useSession } from '../../app/AuthSession'
 import { ApiError } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 
 type Step = 'credentials' | 'code'
 
@@ -42,9 +43,9 @@ export function LoginPage({ initialEmail = '' }: { initialEmail?: string } = {})
           if (err.status === 429) setError(t('auth.throttled', { seconds: err.retryAfterSeconds ?? 60 }))
           else if (err.code === 'totp_required') { setStep('code'); setError('') }
           else if (err.status === 401) setError(t('auth.badCredentials'))
-          else setError(t('auth.failed'))
+          else setError(formatUserError(err, t, 'auth.failed'))
         } else {
-          setError(t('auth.unreachable'))
+          setError(formatUserError(err, t, 'auth.failed'))
         }
       } finally {
         setBusy(false)
@@ -61,9 +62,9 @@ export function LoginPage({ initialEmail = '' }: { initialEmail?: string } = {})
       if (err instanceof ApiError) {
         if (err.status === 429) setError(t('auth.throttled', { seconds: err.retryAfterSeconds ?? 60 }))
         else if (err.status === 401) setError(t('auth.badCredentials'))
-        else setError(t('auth.failed'))
+        else setError(formatUserError(err, t, 'auth.failed'))
       } else {
-        setError(t('auth.unreachable'))
+        setError(formatUserError(err, t, 'auth.failed'))
       }
     } finally {
       setBusy(false)

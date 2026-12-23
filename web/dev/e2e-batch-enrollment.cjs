@@ -44,7 +44,7 @@ const GROUP = process.env.T20_GROUP
     // Capture the actual print layout: only the sheet is visible under print media.
     await page.emulateMedia({ media: 'print' })
     const visible = await page.locator('#enrollment-print-sheet').isVisible()
-    const chromeVisible = await page.getByText('Live read API', { exact: false }).first().isVisible().catch(() => false)
+    const chromeVisible = await page.getByRole('button', { name: /Reload|Muat ulang/i }).first().isVisible().catch(() => false)
     await page.emulateMedia({ media: 'screen' })
     assert.equal(visible, true, 'print sheet must be visible under print media')
     assert.equal(chromeVisible, false, 'app chrome must be hidden under print media')

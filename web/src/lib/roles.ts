@@ -4,6 +4,9 @@
  */
 export const CUSTODY_READ_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'operator_manager'])
 
+/** The roles the server grants audit.read (rbac.go). */
+export const AUDIT_READ_ROLES: ReadonlySet<string> = new Set(['owner', 'admin'])
+
 /** The roles the server grants people.manage (server/internal/auth/rbac.go). */
 export const PEOPLE_MANAGE_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'operator_manager'])
 

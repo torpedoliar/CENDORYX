@@ -520,7 +520,7 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     await summary.getByText('Camera: Enable', { exact: true }).waitFor();
 
     // Editing kiosk allowlist manually in RuleEditor keeps kiosk.items in sync (package-only 1:1).
-    const kioskBox = page.getByLabel('Lock task packages, one per line');
+    const kioskBox = page.getByLabel('Kiosk app package names, one per line');
     await kioskBox.fill('id.cendoryx.agent\ncom.android.chrome\ncom.sli.qc');
     const draftSaveResp = page.waitForResponse((r) => r.url().endsWith('/draft') && r.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Save draft' }).click();
@@ -567,7 +567,7 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
 
     state.role = 'helpdesk';
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByText('App catalog (live)').waitFor({ timeout: 10000 });
+    await page.getByText('App catalog').first().waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('button', { name: 'Approve for Kiosk' }).count(), 0, 'helpdesk must NOT see Approve for Kiosk');
     assert.equal(await page.getByRole('button', { name: 'Revoke' }).count(), 0, 'helpdesk must NOT see Revoke');
     state.role = 'owner';

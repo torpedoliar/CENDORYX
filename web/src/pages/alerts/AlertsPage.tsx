@@ -8,6 +8,7 @@ import { devices, siteById, sites, type Device, type Issue, type SiteId } from '
 import { fmtAgo, fmtDateTime, fmtNum } from '../../lib/format'
 import { resolveApiBase } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
+import { OverviewTabs } from '../../app/AppTabs'
 import { LiveAlertsPanel } from './LiveAlertsPanel'
 
 type AlertType = Issue | 'offline'
@@ -43,6 +44,7 @@ function LiveAlertsOnlyPage() {
   return (
     <div className="pb-8">
       <PageHeader title={t('alerts.title')} subtitle={t('alerts.subtitle')} />
+      <div className="mb-4"><OverviewTabs /></div>
       {apiBase
         ? <LiveAlertsPanel base={apiBase} />
         : <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}
@@ -81,6 +83,7 @@ function SampleAlertsPage() {
     return (
       <div className="pb-8">
         <PageHeader title={t('alerts.title')} subtitle={t('alerts.subtitle')} actions={headerActions} />
+        <div className="mb-4"><OverviewTabs /></div>
         {apiBase
           ? <LiveAlertsPanel base={apiBase} />
           : <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}
@@ -91,6 +94,7 @@ function SampleAlertsPage() {
   return (
     <div className="pb-8">
       <PageHeader title={t('alerts.title')} subtitle={t('alerts.subtitle')} actions={headerActions} />
+      <div className="mb-4"><OverviewTabs /></div>
       <div className="mx-4 mb-4 flex items-start gap-3 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6" role="note">
         <BellRing aria-hidden className="mt-0.5 size-4 shrink-0" />
         <span><strong>{t('alerts.mockLabel')}</strong> {t('alerts.sampleReadOnly')}</span>

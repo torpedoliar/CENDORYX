@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, Led, MechLabel } from '../../components/ui'
+import { Button, Card, Led } from '../../components/ui'
 import { fetchOverview, resolveApiBase, type ApiOverview } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
+import { formatUserError } from '../../lib/errors'
 
 /**
  * The landing page's real numbers. The sample cards below keep their own (clearly
@@ -14,16 +15,16 @@ export function LiveOverviewStrip() {
   const base = useMemo(resolveApiBase, [])
   const signedIn = mode === 'api' && admin != null
   const [counts, setCounts] = useState<ApiOverview | null>(null)
-  const [failure, setFailure] = useState(false)
+  const [failure, setFailure] = useState('')
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
     try {
       setCounts(await fetchOverview(base, { signal, credentials: 'include' }))
-      setFailure(false)
-    } catch {
-      if (!signal?.aborted) setFailure(true)
+      setFailure('')
+    } catch (e) {
+      if (!signal?.aborted) setFailure(formatUserError(e, t, 'overview.live.error'))
     }
-  }, [base])
+  }, [base, t])
   useEffect(() => {
     if (!base || !signedIn) return
     const c = new AbortController()
@@ -40,15 +41,12 @@ export function LiveOverviewStrip() {
     [t('overview.live.appReleases'), String(counts.app_releases)],
   ] : []
   return (
-    <div className="px-4 pt-4 sm:px-6 sm:pt-5">
+    <div className="px-4 sm:px-6">
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
-          <MechLabel>{t('overview.live.title')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
-          <span className="text-[13px] text-ink-3">{t('overview.live.hint')}</span>
-          <Button size="sm" className="ml-auto" onClick={() => void load()}>{t('live.reload')}</Button>
+        <div className="flex flex-wrap items-center justify-end gap-2 border-b border-line px-4 py-2 sm:px-5">
+          <Button size="sm" onClick={() => void load()}>{t('live.reload')}</Button>
         </div>
-        {failure && <p role="alert" className="px-4 py-2 text-[13px] text-danger sm:px-5">{t('overview.live.error')}</p>}
+        {failure && <p role="alert" className="px-4 py-2 text-[13px] text-danger sm:px-5">{failure}</p>}
         {counts && (
           <div className="grid grid-cols-2 divide-line sm:grid-cols-3 lg:grid-cols-6">
             {items.map(([label, value, tone]) => (

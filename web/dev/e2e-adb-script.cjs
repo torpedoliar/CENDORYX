@@ -122,6 +122,9 @@ async function readDownloadText(download) {
           },
         });
       }
+      if (p === '/v1/license' && m === 'GET') {
+        return route.fulfill({ json: { configured: true, state: 'valid', writes_blocked: false, devices_used: 0, seats: 50, edition: 'professional', term: 'annual' } });
+      }
       if (p === '/v1/groups' && m === 'GET') {
         return route.fulfill({
           json: {
@@ -234,6 +237,8 @@ async function readDownloadText(download) {
             updates_window_enabled: false, updates_window_time: '03:00', updates_channel: 'stable',
             agent_update_channel: 'stable', agent_update_rollout_percent: 100,
             agent_apk_ca_pem: state.caPem, agent_apk_ca_set: Boolean(state.caPem),
+            central_auto_approve_sync_license: true, central_auto_approve_backup: false, central_auto_approve_upgrade: false,
+            central_maintenance_window_enabled: false, central_maintenance_window_start: '01:00', central_maintenance_window_end: '05:00', central_maintenance_window_timezone: 'Asia/Jakarta',
           },
         });
       }
@@ -256,6 +261,8 @@ async function readDownloadText(download) {
             updates_window_enabled: false, updates_window_time: '03:00', updates_channel: 'stable',
             agent_update_channel: 'stable', agent_update_rollout_percent: 100,
             agent_apk_ca_pem: state.caPem, agent_apk_ca_set: Boolean(state.caPem),
+            central_auto_approve_sync_license: true, central_auto_approve_backup: false, central_auto_approve_upgrade: false,
+            central_maintenance_window_enabled: false, central_maintenance_window_start: '01:00', central_maintenance_window_end: '05:00', central_maintenance_window_timezone: 'Asia/Jakarta',
           },
         });
       }
@@ -418,8 +425,14 @@ async function readDownloadText(download) {
     });
 
     // 1. Misconfigured state: warning banner + disabled button + 409 check.
+    const openAdvanced = async () => {
+      const d = page.getByTestId('enroll-advanced-from-start');
+      await d.waitFor({ timeout: 20000 });
+      if ((await d.getAttribute('open')) === null) await d.locator('summary').click();
+    };
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/enrollment`, { waitUntil: 'domcontentloaded' });
-    const banner = page.getByTestId('provisioning-config-banner');
+    await openAdvanced();
+    const banner = page.getByTestId('provisioning-config-banner').first();
     await banner.waitFor({ timeout: 20000 });
     await banner.getByText(/localhost:9443/).waitFor();
     await banner.getByRole('link', { name: /Settings|Pengaturan/ }).waitFor();
@@ -454,6 +467,7 @@ async function readDownloadText(download) {
     // Non-instance admin sees contact-admin note instead of Settings link.
     state.instanceAdmin = false;
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await openAdvanced();
     await banner.waitFor({ timeout: 10000 });
     assert.equal(await banner.getByRole('link').count(), 0);
     await banner.getByText(/instance administrator|administrator instansi/i).waitFor();
@@ -463,6 +477,7 @@ async function readDownloadText(download) {
     // 2. Configured state: banner gone, download .ps1 and .sh, tokens and audit updated.
     state.configured = true;
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await openAdvanced();
     await page.locator('[data-testid="adb-script-download"]:not([disabled])').waitFor({ timeout: 10000 });
     assert.equal(await page.getByTestId('provisioning-config-banner').count(), 0);
     assert.equal(await page.getByTestId('adb-script-download').isDisabled(), false);
@@ -530,6 +545,7 @@ async function readDownloadText(download) {
 
     // Configured QR issuance shows unblocked QR, 3 operator steps, Wi-Fi notes without plaintext password, and print sheet.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/enrollment`, { waitUntil: 'domcontentloaded' });
+    await openAdvanced();
     await page.locator('[data-testid="adb-script-download"]:not([disabled])').waitFor({ timeout: 10000 });
     await page.getByText(/Wi-Fi for a factory-reset device|Wi-Fi untuk perangkat yang di-reset pabrik/).click();
     await page.getByLabel(/Network name \(SSID\)|Nama jaringan \(SSID\)/).fill('Gudang-WiFi');
@@ -562,6 +578,7 @@ async function readDownloadText(download) {
     // Re-open page while configured, then flip to not-ready before clicking Issue token (stale mount state -> fresh re-fetch blocks QR).
     state.configured = true;
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await openAdvanced();
     await page.locator('[data-testid="adb-script-download"]:not([disabled])').waitFor({ timeout: 10000 });
     state.configured = false;
     await page.getByRole('button', { name: /Issue token|Terbitkan token/ }).click();
@@ -583,8 +600,9 @@ async function readDownloadText(download) {
     // and Health page must NOT show green "All ready" message.
     state.privateCA = true;
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await openAdvanced();
     await page.locator('[data-testid="adb-script-download"]:not([disabled])').waitFor({ timeout: 10000 });
-    await page.getByTestId('provisioning-config-banner').getByText(/publicly trusted|dipercaya publik/i).waitFor({ timeout: 5000 });
+    await page.getByTestId('provisioning-config-banner').first().getByText(/publicly trusted|dipercaya publik/i).waitFor({ timeout: 5000 });
     await page.getByRole('button', { name: /Issue token|Terbitkan token/ }).click();
     await page.getByTestId('qr-not-ready-badge').waitFor({ timeout: 10000 });
     await page.getByTestId('qr-not-ready-warning').getByText(/publicly trusted|dipercaya publik/i).waitFor({ timeout: 5000 });
@@ -608,11 +626,11 @@ async function readDownloadText(download) {
     assert.match(healthProvText, /Provisioning readiness|Kesiapan penyiapan perangkat/i);
     assert.match(healthProvText, /10\.10\.6\.9:8443/);
     await healthProv.getByRole('link', { name: /Open Settings|Buka Pengaturan/ }).waitFor();
-    await healthProv.getByRole('link', { name: /Open Enrollment|Buka Pendaftaran/ }).waitFor();
+    await healthProv.getByRole('link', { name: /Add a phone|Buka Tambah HP/ }).waitFor();
     console.log('ok: health page shows Provisioning readiness card');
 
     // Settings -> Network tab: rejects private key PEM, uploads/saves public CA PEM, and clears CA PEM.
-    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/settings`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/settings?tab=server`, { waitUntil: 'domcontentloaded' });
     const instanceCard = page.locator('div.mx-auto').filter({ hasText: /Applies to this whole Cendoryx server|Berlaku untuk seluruh server Cendoryx/ }).last();
     await instanceCard.getByRole('radio', { name: /Network|Jaringan/ }).click();
     await page.getByTestId('agent-apk-ca-card').waitFor({ timeout: 10000 });

@@ -4,6 +4,7 @@ import { Check, Link2 } from 'lucide-react'
 import { Button } from '../../components/ui'
 import { FormRow, Modal, inputCls } from '../../components/Modal'
 import { formatAuthorityFingerprint, normalizeAuthorityFingerprint } from '../../lib/api'
+import { validateLicenseServerUrl } from '../../lib/connectionCode'
 
 export type ConnectMode = 'register' | 'activate' | 'switch'
 
@@ -53,10 +54,11 @@ export function LicenseConnectDialog({
   }
 
   const normalized = normalizeAuthorityFingerprint(fingerprint)
-  const registerStepOk = step === 1 ? url.trim() !== '' : step === 2 ? code.trim() !== '' : normalized !== '' && consent
+  const validUrl = validateLicenseServerUrl(url) !== null
+  const registerStepOk = step === 1 ? validUrl : step === 2 ? code.trim() !== '' : normalized !== '' && consent
   const directOk = mode === 'activate'
-    ? url.trim() !== '' && code.trim() !== ''
-    : url.trim() !== ''
+    ? validUrl && code.trim() !== ''
+    : validUrl
   const canSubmit = mode === 'register' ? registerStepOk : directOk
   const steps = [t('settings.license.ui.connect.step1'), t('settings.license.ui.connect.step2'), t('settings.license.ui.connect.step3')]
 

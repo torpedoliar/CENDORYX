@@ -12,7 +12,9 @@ import { usePrefs } from '../../lib/prefs'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { useSession } from '../../app/AuthSession'
+import { DevicesTabs } from '../../app/AppTabs'
 import { resolveApiBase } from '../../lib/api'
+import { ENROLLMENT_ISSUE_ROLES } from '../../lib/roles'
 import { LiveDevicesPanel } from './LiveDevicesPanel'
 
 type SortKey = 'device' | 'status' | 'battery' | 'seen'
@@ -28,14 +30,17 @@ export function DevicesPage() {
 
 function LiveDevicesOnlyPage() {
   const { t } = useTranslation()
+  const { admin } = useSession()
+  const canEnroll = admin != null && ENROLLMENT_ISSUE_ROLES.has(admin.role)
   const apiBase = useMemo(resolveApiBase, [])
   return (
     <div className="flex h-full flex-col pb-8">
       <PageHeader
         title={t('devices.title')}
         subtitle={t('live.subtitle')}
-        actions={<Link to="/enrollment"><Button variant="primary"><Plus className="size-4" />{t('devices.enroll')}</Button></Link>}
+        actions={canEnroll && <Link to="/enrollment"><Button variant="primary"><Plus className="size-4" />{t('devices.enroll')}</Button></Link>}
       />
+      <div className="mb-3"><DevicesTabs /></div>
       {apiBase
         ? <LiveDevicesPanel base={apiBase} />
         : <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}
@@ -112,9 +117,10 @@ function SampleDevicesPage() {
           <Segmented label={t('live.toggle')} value={source} onChange={setSource}
             options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
           <Button><Download className="size-4" />{t('devices.export')}</Button>
-          <Button variant="primary"><Plus className="size-4" />{t('devices.enroll')}</Button>
+          <Link to="/enrollment"><Button variant="primary"><Plus className="size-4" />{t('devices.enroll')}</Button></Link>
         </>}
       />
+      <div className="mb-3"><DevicesTabs /></div>
 
       {source === 'live' && apiBase && <LiveDevicesPanel base={apiBase} />}
       {source === 'live' && !apiBase && <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}

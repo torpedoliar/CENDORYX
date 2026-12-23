@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { ArrowRight, Check, Layers, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
@@ -15,9 +15,11 @@ import { fmtNum } from '../../lib/format'
 import { ORG_MANAGE_ROLES } from '../../lib/roles'
 import { useMediaQuery } from '../../lib/useMediaQuery'
 import { useSession } from '../../app/AuthSession'
+import { GroupsTabs } from '../../app/AppTabs'
 import { useTaxonomy } from '../../app/Taxonomy'
 import { useToast } from '../../app/toast'
 import { groups as sampleGroups, siteById as sampleSiteById } from '../../mock/data'
+import { EmptyState } from '../../components/EmptyState'
 
 const MODES: DeviceMode[] = ['dedicated', 'shared_login', 'shared_anonymous']
 const selectCls = 'h-9 rounded-ctl border border-line-strong bg-surface px-2.5 text-[13px] outline-none focus:border-ink'
@@ -35,6 +37,7 @@ function LiveGroupsPage() {
   const { t } = useTranslation()
   const toast = useToast()
   const navigate = useNavigate()
+  const search = useSearch({ from: '/groups' })
   const { admin } = useSession()
   const { reload: reloadTaxonomy } = useTaxonomy()
   const isMobile = useMediaQuery('(max-width: 639px)')
@@ -164,6 +167,13 @@ function LiveGroupsPage() {
 
   return (
     <div className="pb-10">
+      {search.returnTo === 'enrollment' && (
+        <div className="px-4 pt-4 sm:px-6">
+          <Link to="/enrollment" data-testid="return-to-enrollment" className="text-[13px] font-semibold text-info hover:underline">
+            ← {t('enrollWizard.returnToWizard')}
+          </Link>
+        </div>
+      )}
       <PageHeader
         title={t('groups.title')}
         subtitle={t('groups.subtitle')}
@@ -173,6 +183,7 @@ function LiveGroupsPage() {
           </Button>
         }
       />
+      <div className="mb-4"><GroupsTabs /></div>
 
       {!base && (
         <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">
@@ -186,7 +197,6 @@ function LiveGroupsPage() {
             <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
               <Layers className="size-4 text-ink-3" aria-hidden />
               <MechLabel>{t('groups.listTitle')}</MechLabel>
-              <Badge tone="ok">{t('shell.live')}</Badge>
               {groups != null && <Badge tone="neutral">{fmtNum(groups.length)}</Badge>}
             </div>
 
@@ -201,16 +211,9 @@ function LiveGroupsPage() {
             )}
 
             {!loading && groups != null && groups.length === 0 && (
-              <div className="p-8 text-center text-[13px] text-ink-3">
-                <p>{t('groups.empty')}</p>
-                {sites.length === 0 && (
-                  <p className="mt-2">
-                    <Link to="/organization" className="font-medium text-ink underline underline-offset-2">
-                      {t('groups.createSiteFirst')} →
-                    </Link>
-                  </p>
-                )}
-              </div>
+              sites.length === 0
+                ? <EmptyState kind="groupsNoSite" to="/organization" allowed={canManage} />
+                : <EmptyState kind="groups" allowed={canManage} onClick={() => document.getElementById('new-group-name')?.focus()} />
             )}
 
             {groups != null && groups.length > 0 && (
@@ -277,7 +280,7 @@ function LiveGroupsPage() {
                                 disabled={busy}
                                 aria-label={t('org.deleteGroup', { name: g.name })}
                                 onClick={() => {
-                                  void askConfirm(t('org.deleteConfirm', { name: g.name }), { danger: true }).then((ok) => {
+                                  void askConfirm(t('org.deleteGroupConfirm', { name: g.name }), { danger: true }).then((ok) => {
                                     if (ok) void mutate(() => deleteGroup(base, g.id), t('org.deleted', { name: g.name }))
                                   })
                                 }}
@@ -426,7 +429,7 @@ function LiveGroupsPage() {
                                     disabled={busy}
                                     aria-label={t('org.deleteGroup', { name: g.name })}
                                     onClick={() => {
-                                      void askConfirm(t('org.deleteConfirm', { name: g.name }), { danger: true }).then((ok) => {
+                                      void askConfirm(t('org.deleteGroupConfirm', { name: g.name }), { danger: true }).then((ok) => {
                                         if (ok) void mutate(() => deleteGroup(base, g.id), t('org.deleted', { name: g.name }))
                                       })
                                     }}
@@ -459,6 +462,7 @@ function LiveGroupsPage() {
                 }}
               >
                 <input
+                  id="new-group-name"
                   className={inputCls + ' min-w-[180px] flex-1'}
                   placeholder={t('org.groupName')}
                   aria-label={t('org.groupName')}
@@ -501,6 +505,7 @@ function SampleGroupsPage() {
   return (
     <div className="pb-10">
       <PageHeader title={t('groups.title')} subtitle={t('groups.subtitle')} />
+      <div className="mb-4"><GroupsTabs /></div>
       <div className="px-4 sm:px-6">
         <Card className="overflow-hidden">
           <div className="flex items-center gap-2 border-b border-line px-4 py-3 sm:px-5">

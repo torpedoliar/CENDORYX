@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, Ban, CheckCircle2, Copy, Download, Loader2, Plus, RefreshCw, RotateCcw, ServerCog, Terminal } from 'lucide-react'
+import { AlertTriangle, Ban, CheckCircle2, Copy, Download, Loader2, Plus, RefreshCw, RotateCcw, Terminal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import { QrCode } from '../../components/QrCode'
@@ -125,7 +125,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       setTokens({ k: 'ready', data: page.tokens })
       setMoreTokens(Boolean(page.next_page_token))
     } catch (e) {
-      setTokens({ k: 'error', message: formatUserError(e, t) })
+      setTokens({ k: 'error', message: formatUserError(e, t, 'enrollLive.loadError') })
     } finally {
       clearTimeout(timer)
     }
@@ -349,10 +349,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
       <Card className="h-fit overflow-hidden" data-testid="enrollment-tokens-card">
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
-          <ServerCog className="size-4 text-ink-3" aria-hidden />
           <MechLabel>{t('enrollLive.listTitle')}</MechLabel>
-          {mode === 'api' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
-          <span className="font-mono text-[12px] text-ink-3">{base}</span>
           <div className="ml-auto">
             <Button size="sm" onClick={() => void loadTokens()} aria-label={t('live.reload')}><RefreshCw className="size-3.5" /></Button>
           </div>
@@ -364,7 +361,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
         {tokens.k === 'error' && (
           <div className="flex items-start gap-2 p-5 text-[13px] text-danger" role="alert">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <span>{t('enrollLive.loadError')} <span className="font-mono">{tokens.message}</span></span>
+            <span>{tokens.message}</span>
           </div>
         )}
         {tokens.k === 'ready' && tokens.data.length === 0 && (
@@ -508,7 +505,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
         <Card className="overflow-hidden" data-testid="enrollment-issue-card">
           <div className="border-b border-line bg-sunken px-5 py-2.5"><MechLabel>{t('enrollLive.issueTitle')}</MechLabel></div>
           <div className="space-y-3 p-5">
-            {groups.k === 'error' && <p className="text-[12px] text-danger">{t('enrollLive.groupsError')}</p>}
+            {groups.k === 'error' && <p role="alert" className="text-[12px] text-danger">{groups.message}</p>}
             <label className="flex flex-col gap-1.5">
               <span className="label-mech">{t('enrollLive.group')}</span>
               <select
@@ -636,7 +633,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                     </ul>
                   )}
                   {enrollConfig.k === 'error' && (
-                    <p className="mt-1.5">{t('enrollLive.qrConfigFetchFailed')}</p>
+                    <p className="mt-1.5 whitespace-pre-line">{enrollConfig.message}</p>
                   )}
                   <p className="mt-1.5">
                     {admin?.instance_admin

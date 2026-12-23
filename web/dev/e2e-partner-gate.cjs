@@ -230,7 +230,7 @@ function startStubApi() {
     check('auth bad partner key shows partner.badKey', (await page.locator('[role="alert"]').textContent()).trim(), 'The access key was not accepted.');
 
     // Navigate from #/partner to #/overview via sidebar (pushState), then sign out -> LoginPage (not PartnerPage!)
-    await page.locator('aside').getByRole('link', { name: 'Overview' }).click();
+    await page.locator('aside').getByRole('link', { name: 'Home' }).click();
     await page.waitForFunction(() => window.location.hash === '#/overview', null, { timeout: 3000 });
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.waitForFunction(() => document.querySelector('h1')?.textContent?.trim() === 'Sign in to Cendoryx', null, { timeout: 3000 });

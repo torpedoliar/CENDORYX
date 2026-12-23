@@ -12,6 +12,7 @@ import { useToast } from '../../app/toast'
 import { LiveOverviewStrip } from './LiveOverviewStrip'
 import { LiveOverviewBody } from './LiveOverviewBody'
 import { useSession } from '../../app/AuthSession'
+import { OverviewTabs } from '../../app/AppTabs'
 
 const RANK: Record<DeviceStatus, number> = { danger: 3, warning: 2, offline: 1, online: 0 }
 
@@ -52,7 +53,6 @@ function SampleOverviewPage() {
 
   return (
     <div className="pb-8">
-      <LiveOverviewStrip />
       <PageHeader
         title={t('overview.title')}
         subtitle={<span className="flex flex-wrap items-center gap-2">{t('overview.subtitleSample', { tenant: tenant.name })}<Badge tone="neutral">{t('shell.sample')}</Badge></span>}
@@ -67,6 +67,8 @@ function SampleOverviewPage() {
           </div>
         }
       />
+      <div className="mb-4"><OverviewTabs /></div>
+      <div className="mb-4"><LiveOverviewStrip /></div>
 
       <div className="grid gap-4 px-4 sm:px-6 xl:grid-cols-[1.25fr_1fr]">
         {/* KPI + map column */}

@@ -60,7 +60,7 @@ const lic = (state, extra = {}) => ({ configured: true, managed: true, state, de
 const full = { edition: 'professional', term: 'annual', seats: 75, expires_at: iso(45), server_url: SERVER, last_check_in: ago(3), last_check_in_at: ago(3), last_result: 'ok' };
 
 const cases = [
-  { name: 'aktif', lang: 'id', body: lic('valid', full), title: 'Lisensi aktif', pill: 'Aktif', text: ['62', '/ 75 seat', 'Professional', '13 seat tersisa · 83% terpakai'], noText: ['Yang perlu dilakukan'] },
+  { name: 'aktif', lang: 'id', body: lic('valid', full), title: 'Lisensi aktif', pill: 'Aktif', text: ['62', '/ 75 perangkat', 'Professional', '13 jatah perangkat tersisa · 83% terpakai'], noText: ['Yang perlu dilakukan'] },
   { name: 'grace', lang: 'id', body: lic('grace', { ...full, expires_at: iso(-3), last_result: 'unreachable' }), title: 'Lisensi aktif (masa tenggang)', pill: 'Masa tenggang' },
   { name: 'menunggu', lang: 'id', body: lic('unlicensed', { devices_used: 0, server_url: SERVER, last_check_in_at: ago(1), last_result: 'pending_license', check_in_interval_seconds: 900 }), title: 'Menunggu lisensi', pill: 'Menunggu lisensi', text: ['Yang perlu dilakukan', 'Belum ada kuota', 'Terhubung — belum ada lisensi diterbitkan', 'inst-c70d…92f0', 'tiap 15 menit'] },
   { name: 'dicabut', lang: 'id', body: lic('revoked', { ...full, last_result: 'revoked', revoked_at: '2026-12-15T00:00:00Z', revoked_reason: 'Salah edisi, lisensi pengganti sedang disiapkan.', check_in_interval_seconds: 900 }), title: 'Lisensi dicabut', pill: 'Dicabut', text: ['hanya-baca', 'Yang perlu dilakukan', 'Lisensi dicabut oleh License Server', 'Alasan dari operator', 'Salah edisi, lisensi pengganti sedang disiapkan.', 'tiap 15 menit', 'Hubungkan ulang / Ganti server…', 'Aktifkan dengan kode'] },
@@ -112,6 +112,10 @@ async function mount(browser, dashboard, lang, state) {
       if (tc.pill) assert.equal(await page.getByTestId('license-pill').innerText(), tc.pill, tc.name);
       const card = page.locator('main').first();
       await page.waitForLoadState("networkidle");
+      for (const tid of ['license-other-ways', 'license-other-ways-connected']) {
+        const d = page.getByTestId(tid);
+        if ((await d.count()) > 0 && (await d.getAttribute('open')) === null) await d.locator('summary').click();
+      }
       const bodyText = (await page.locator("body").innerText()).toLowerCase();
       for (const x of tc.text ?? []) assert.ok(bodyText.includes(x.toLowerCase()), `${tc.name}: missing "${x}"`);
       for (const x of tc.noText ?? []) assert.ok(!bodyText.includes(x.toLowerCase()), `${tc.name}: unexpected "${x}"`);
@@ -191,6 +195,7 @@ async function mount(browser, dashboard, lang, state) {
     {
       const state = { body: cases.find((c) => c.name === 'belum-terhubung').body };
       const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-other-ways').locator('summary').click();
       await page.getByRole('button', { name: 'Hubungkan ke License Server' }).click();
       const dlg = page.getByRole('dialog');
       await dlg.getByRole('button', { name: 'Lanjut' }).waitFor();
@@ -203,16 +208,16 @@ async function mount(browser, dashboard, lang, state) {
       await dlg.getByRole('button', { name: 'Lanjut' }).click();
       const submit = dlg.getByRole('button', { name: 'Hubungkan', exact: true });
       assert.equal(await submit.isDisabled(), true);
-      await dlg.getByLabel('Fingerprint otoritas (dari operator)').fill('xyz');
-      await dlg.getByText('Fingerprint harus tepat 64 karakter heksadesimal.').waitFor();
+      await dlg.getByLabel('Sidik jari otoritas (dari operator)').fill('xyz');
+      await dlg.getByText('Sidik jari harus tepat 64 karakter heksadesimal.').waitFor();
       const fp = '5339 5E45 A1C7 08B2 9D4F 61E0 7A3C 2B88'.replace(/ /g, '').toLowerCase().padEnd(64, '0');
-      await dlg.getByLabel('Fingerprint otoritas (dari operator)').fill(fp.toUpperCase());
+      await dlg.getByLabel('Sidik jari otoritas (dari operator)').fill(fp.toUpperCase());
       assert.equal(await submit.isDisabled(), true, 'consent is required');
       await dlg.getByRole('checkbox').check();
       if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm2-3.png') });
       state.update = (route) => route.fulfill({ status: 400, json: { status: 'authority_fingerprint_mismatch', reason: 'mismatch' } });
       await submit.click();
-      await dlg.getByText('Registrasi ditolak: fingerprint otoritas server').waitFor();
+      await dlg.getByText('Registrasi ditolak: sidik jari otoritas server').waitFor();
       if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm2-3-ditolak.png') });
       assert.deepEqual(state.posts[0], { action: 'register', url: SERVER, code: 'REG-CODE-123', expected_authority_fingerprint: fp });
       state.update = (route) => { state.body = lic('unlicensed', { devices_used: 0, server_url: SERVER, last_result: 'pending_license' }); return route.fulfill({ status: 204 }); };
@@ -233,6 +238,7 @@ async function mount(browser, dashboard, lang, state) {
       const state = { body: cases.find((c) => c.name === 'belum-terhubung').body };
       state.update = (route) => { state.body = lic('valid', { ...full }); return route.fulfill({ status: 204 }); };
       const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-other-ways').locator('summary').click();
       await page.getByRole('button', { name: 'Punya kode aktivasi? Aktifkan dengan kode' }).click();
       const dlg = page.getByRole('dialog');
       await dlg.getByLabel('URL Server Lisensi').fill(SERVER);
@@ -252,6 +258,7 @@ async function mount(browser, dashboard, lang, state) {
       const nextUrl = 'https://dr.cendoryx.example';
       state.update = (route) => { state.body = lic('valid', { ...full, server_url: nextUrl }); return route.fulfill({ status: 204 }); };
       const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-other-ways-connected').locator('summary').click();
       await page.getByRole('button', { name: 'Ganti server…' }).click();
       const dlg = page.getByRole('dialog');
       const urlInput = dlg.getByLabel('URL Server Lisensi');
@@ -260,7 +267,9 @@ async function mount(browser, dashboard, lang, state) {
       await page.waitForTimeout(250);
       if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm2-switch.png') });
       await dlg.getByRole('button', { name: 'Ganti Server Lisensi', exact: true }).click();
-      await page.getByRole('dialog').waitFor({ state: 'detached' });
+      // Changing the server is confirmed, with the consequence written first.
+      await page.getByTestId('confirm-dialog-proceed').click();
+      await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
       assert.deepEqual(state.posts[0], { action: 'switch', url: nextUrl });
       assert.deepEqual(pageErrors, []);
       console.log('ok: change server posts action=switch');
@@ -271,6 +280,7 @@ async function mount(browser, dashboard, lang, state) {
     {
       const state = { body: cases[0].body };
       const { context, page } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-other-ways-connected').locator('summary').click();
       await page.getByRole('button', { name: 'Mode offline…' }).click();
       const dlg = page.getByRole('dialog');
       await dlg.getByRole('link', { name: 'Unduh permintaan offline' }).waitFor();
@@ -288,6 +298,7 @@ async function mount(browser, dashboard, lang, state) {
     {
       const state = { body: cases.find((c) => c.name === 'dicabut').body };
       const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-other-ways-connected').locator('summary').click();
       await page.getByRole('button', { name: 'Hubungkan ulang / Ganti server…' }).click();
       const dlg = page.getByRole('dialog');
       const urlInput = dlg.getByLabel('URL Server Lisensi (HTTPS)');
@@ -296,7 +307,7 @@ async function mount(browser, dashboard, lang, state) {
       await dlg.getByLabel('Kode registrasi sekali pakai').fill('CDX-REG-USED-0001');
       await dlg.getByRole('button', { name: 'Lanjut' }).click();
       const fp = '5339 5E45 A1C7 08B2 9D4F 61E0 7A3C 2B88'.replace(/ /g, '').toLowerCase().padEnd(64, '0');
-      await dlg.getByLabel('Fingerprint otoritas (dari operator)').fill(fp);
+      await dlg.getByLabel('Sidik jari otoritas (dari operator)').fill(fp);
       await dlg.getByRole('checkbox').check();
       state.update = (route) => route.fulfill({ status: 409, json: { status: 'code_used', reason: 'registration code has already been redeemed' } });
       await dlg.getByRole('button', { name: 'Hubungkan', exact: true }).click();
@@ -306,7 +317,7 @@ async function mount(browser, dashboard, lang, state) {
       await dlg.getByLabel('Kode registrasi sekali pakai').fill('CDX-REG-KEY0-0002');
       await dlg.getByRole('button', { name: 'Lanjut' }).click();
       await dlg.getByRole('button', { name: 'Hubungkan', exact: true }).click();
-      await dlg.getByText('Instalasi ini sudah terdaftar di License Server dengan kunci identitas berbeda.').waitFor();
+      await dlg.getByText('Instalasi ini sudah terdaftar di Server Lisensi dengan kunci identitas berbeda.').waitFor();
       assert.deepEqual(pageErrors, []);
       console.log('ok: revoked card reconnect flow shows clear Indonesian error guidance');
       await context.close();

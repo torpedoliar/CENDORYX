@@ -15,6 +15,8 @@ import { useToast } from '../../app/toast'
 import { newIdempotencyKey } from '../devices/LiveCommandsPanel'
 import { MoveGroupModal } from '../devices/MoveGroupModal'
 import { ReleaseDeviceModal } from '../devices/ReleaseDeviceModal'
+import { EmptyState } from '../../components/EmptyState'
+import { ENROLLMENT_ISSUE_ROLES } from '../../lib/roles'
 
 const PAGE = 25
 
@@ -191,9 +193,9 @@ export function GroupDevicesTab({
         <MechLabel>{t('groupHub.devices.title')}</MechLabel>
         {page && <Badge tone="neutral">{fmtNum(devices.length)}</Badge>}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          <Link to="/enrollment">
+          {admin != null && ENROLLMENT_ISSUE_ROLES.has(admin.role) && <Link to="/enrollment">
             <Button size="sm" variant="primary"><Plus className="size-3.5" />{t('groupHub.devices.enrollCta')}</Button>
-          </Link>
+          </Link>}
           <Button size="sm" disabled={loading} onClick={refresh}>
             <RefreshCw className="size-3.5" />{t('live.reload')}
           </Button>
@@ -221,7 +223,7 @@ export function GroupDevicesTab({
       )}
 
       {!loading && page && devices.length === 0 && (
-        <div className="p-8 text-center text-[13px] text-ink-3">{t('groupHub.devices.empty')}</div>
+        <EmptyState kind="groupDevices" to="/enrollment" allowed={admin != null && ENROLLMENT_ISSUE_ROLES.has(admin.role)} />
       )}
 
       {page && devices.length > 0 && (

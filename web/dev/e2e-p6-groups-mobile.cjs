@@ -370,9 +370,8 @@ async function main() {
     // 1. Groups list -> click row -> Group Detail Hub + Sidebar nav tidy verification
     await page.goto(urlFor('/groups'), { waitUntil: 'networkidle' })
     const navText = await page.locator('aside').innerText()
-    assert.ok(navText.includes('Grup'), 'Sidebar must include Grup')
-    assert.ok(navText.includes('Pendaftaran'), 'Sidebar must include Pendaftaran')
-    assert.ok(navText.includes('Aplikasi'), 'Sidebar must include Aplikasi')
+    assert.ok(navText.includes('Grup & Aplikasi'), 'Sidebar must include Grup & Aplikasi')
+    assert.ok(navText.includes('Perangkat'), 'Sidebar must include Perangkat')
     assert.equal(await page.locator('aside a[href="#/policies"]').count(), 0, 'Legacy /policies hidden from api nav')
     assert.equal(await page.locator('aside a[href="#/kiosk"]').count(), 0, 'Legacy /kiosk hidden from api nav')
     assert.equal(await page.locator('aside a[href="#/web-filter"]').count(), 0, 'Legacy /web-filter hidden from api nav')
@@ -391,7 +390,7 @@ async function main() {
     assert.notEqual(await kioskAdv.getAttribute('open'), null, 'Kiosk Mode lanjutan expands on click')
 
     // Item 2: discard() resets rawAllowText in Mode lanjutan back to saved allowlist
-    const rawAllowInput = page.getByLabel('Daftar allowlist mentah (satu per baris)')
+    const rawAllowInput = page.getByLabel('Daftar aplikasi yang diizinkan (satu per baris)')
     assert.equal(await rawAllowInput.inputValue(), 'com.company.wms', 'Initial rawAllowText matches saved allowlist')
     await rawAllowInput.fill('com.company.wms\ncom.extra.scanner')
     assert.equal(await page.getByRole('button', { name: 'Buang', exact: true }).isDisabled(), false, 'Discard enabled after rawAllowText edit')
@@ -584,12 +583,12 @@ async function main() {
 
     // Low 3: read-only viewer sees readOnlyNotice and disabled ExitPinControl / ManagedConfigEditor
     await page.goto(urlFor('/groups/grp-1?tab=apps'), { waitUntil: 'networkidle' })
-    await page.getByText(/Akses hanya baca/).first().waitFor()
-    assert.ok(await page.getByText(/Akses hanya baca/).first().isVisible(), 'Viewer sees readOnlyNotice on Apps tab')
+    await page.getByText(/Hanya bisa dilihat/).first().waitFor()
+    assert.ok(await page.getByText(/Hanya bisa dilihat/).first().isVisible(), 'Viewer sees readOnlyNotice on Apps tab')
     assert.equal(await page.getByLabel(/Perangkat referensi|Pilih perangkat/i).count(), 1, 'ManagedConfigEditor hides interactive device select for read-only viewer')
     await page.goto(urlFor('/groups/grp-1?tab=security'), { waitUntil: 'networkidle' })
-    await page.getByText(/Akses hanya baca/).first().waitFor()
-    assert.ok(await page.getByText(/Akses hanya baca/).first().isVisible(), 'Viewer sees readOnlyNotice on Security tab')
+    await page.getByText(/Hanya bisa dilihat/).first().waitFor()
+    assert.ok(await page.getByText(/Hanya bisa dilihat/).first().isVisible(), 'Viewer sees readOnlyNotice on Security tab')
     assert.equal(await page.getByLabel('PIN keluar', { exact: true }).isDisabled(), true, 'ExitPinControl input disabled for viewer')
 
     // 8. 375x812 Mobile responsiveness + Drawer + Low 1 (focus outside & >= lg auto-close) + optional screenshots
@@ -613,7 +612,7 @@ async function main() {
 
     // Low 1: CommandPalette open while drawer open -> Tab does not trap inside drawer, Escape closes CommandPalette first
     await page.keyboard.press('Control+k')
-    const cmdkDialog = page.getByRole('dialog', { name: 'Command palette' })
+    const cmdkDialog = page.getByRole('dialog', { name: /Cari menu|Search menus/ })
     const cmdkInput = cmdkDialog.getByRole('combobox')
     await cmdkInput.waitFor()
     await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'combobox')

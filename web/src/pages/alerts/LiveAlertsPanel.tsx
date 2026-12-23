@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BellRing, Check, RefreshCw, ServerCog } from 'lucide-react'
+import { BellRing, Check, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
 import { acknowledgeAlert, ApiError, fetchAlerts, shortId, type ApiAlert } from '../../lib/api'
 import { formatAlertSummary, formatAlertType, formatUserError } from '../../lib/errors'
 import { fmtAgo, fmtDateTime, fmtNum } from '../../lib/format'
 import { useToast } from '../../app/toast'
+import { EmptyState } from '../../components/EmptyState'
 
 type State =
   | { k: 'loading' }
@@ -53,7 +54,7 @@ export function LiveAlertsPanel({ base }: { base: string }) {
       toast({ tone: 'ok', title: t('alerts.acked') })
       await load(status)
     } catch (e) {
-      const message = e instanceof ApiError && e.status === 409 ? t('alerts.alreadyResolved') : t('alerts.ackError')
+      const message = e instanceof ApiError && e.status === 409 ? t('alerts.alreadyResolved') : formatUserError(e, t, 'alerts.ackError')
       toast({ tone: 'info', title: message })
       if (e instanceof ApiError && e.status === 409) await load(status)
     } finally {
@@ -67,10 +68,7 @@ export function LiveAlertsPanel({ base }: { base: string }) {
   return (
     <Card className="mx-4 mb-4 overflow-hidden sm:mx-6">
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
-        <ServerCog className="size-4 text-ink-3" aria-hidden />
         <MechLabel>{t('alerts.queue')}</MechLabel>
-        <Badge tone="ok">{t('live.authenticated')}</Badge>
-        <span className="font-mono text-[12px] text-ink-3">{base}</span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {STATUSES.map((s) => {
             const on = status === s
@@ -99,11 +97,13 @@ export function LiveAlertsPanel({ base }: { base: string }) {
       {state.k === 'error' && (
         <div className="flex items-start gap-2 p-5 text-[13px] text-danger" role="alert">
           <BellRing className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>{t('alerts.liveError')} <span className="font-mono">{state.message}</span></span>
+          <span>{state.message}</span>
         </div>
       )}
       {state.k === 'ready' && alerts.length === 0 && (
-        <div className="p-10 text-center text-[13px] text-ink-3">{t('alerts.liveEmpty')}</div>
+        (status === 'all'
+        ? <EmptyState kind="alerts" to="/devices" />
+        : <div className="p-10 text-center text-[13px] text-ink-3">{t('alerts.liveEmpty')}</div>)
       )}
       {state.k === 'ready' && alerts.length > 0 && (
         <div className="divide-y divide-line">

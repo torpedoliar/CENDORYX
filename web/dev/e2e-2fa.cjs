@@ -62,7 +62,7 @@ function totp(b32) {
 
   try {
     // 1. Password-only sign-in (2FA off).
-    await page.goto(`${dashboard}/?api=${api}#/settings`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${dashboard}/?api=${api}#/organization`, { waitUntil: 'domcontentloaded' });
     await signIn();
     check('password-only sign-in reaches settings', await page.getByText('Two-factor authentication', { exact: true }).count(), 1);
     check('2FA starts disabled', await page.getByText('Disabled', { exact: true }).count(), 1);

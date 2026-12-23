@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Mail, Send, Server } from 'lucide-react'
-import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
+import { Button, Card, MechLabel, Segmented } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
 import {
   fetchInstanceNetwork, fetchInstanceSettings, resolveApiBase, saveInstanceSettings, testInstanceNotification,
@@ -84,12 +84,15 @@ function patchOf(loaded: ApiInstanceSettings, d: Draft): ApiInstanceSettingsPatc
  * and retention. They configure the server itself, so only an instance admin sees this card;
  * a change applies at once on every API process, no restart and no file to edit.
  */
-export function InstanceSettingsCard() {
+export function InstanceSettingsCard({ initialTab }: { initialTab?: 'network' | 'agent' } = {}) {
   const { t } = useTranslation()
   const { mode, admin } = useSession()
   const base = useMemo(resolveApiBase, [])
   const allowed = mode === 'api' && admin?.instance_admin === true
-  const [tab, setTab] = useState<Tab>('notify')
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'notify')
+  useEffect(() => {
+    if (initialTab) setTab(initialTab)
+  }, [initialTab])
   const [loaded, setLoaded] = useState<ApiInstanceSettings | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
@@ -108,7 +111,7 @@ export function InstanceSettingsCard() {
     const c = new AbortController()
     fetchInstanceSettings(base, { signal: c.signal, credentials: 'include' })
       .then((s) => { if (!c.signal.aborted) apply(s) })
-      .catch(() => { if (!c.signal.aborted) setFailure(t('instance.loadError')) })
+      .catch((e: unknown) => { if (!c.signal.aborted) setFailure(formatUserError(e, t, 'instance.loadError')) })
     return () => c.abort()
   }, [apply, base, allowed, t])
 
@@ -188,7 +191,6 @@ export function InstanceSettingsCard() {
         <div className="flex flex-wrap items-center gap-2">
           <Server className="size-4 text-ink-3" aria-hidden />
           <MechLabel>{t('instance.title')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
           <div className="ml-auto max-w-full overflow-x-auto">
             <Segmented label={t('instance.title')} value={tab} onChange={setTab} options={[
               { value: 'notify', label: t('instance.tab.notify') },

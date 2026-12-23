@@ -264,7 +264,7 @@ function startStaticServer(dir) {
 
     // ── 5. The web-filter empty-state CTA points at Groups ───────────────────────────────
     await open('/web-filter');
-    const wfCta = page.getByTestId('webfilter-empty-cta');
+    const wfCta = page.getByTestId('empty-webFilter').getByRole('link');
     await wfCta.waitFor({ timeout: 10000 });
     const wfHref = await wfCta.getAttribute('href');
     assert.ok(wfHref && wfHref.includes('#/groups'), `the web-filter CTA must open #/groups, got ${wfHref}`);

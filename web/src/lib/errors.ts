@@ -125,11 +125,6 @@ function clientErrorId(): string {
   return 'client-' + Math.random().toString(36).slice(2, 10)
 }
 
-function withSupportSuffix(text: string, requestId: string | undefined, t: TFunction, forceInclude: boolean): string {
-  if (!requestId || !forceInclude) return text
-  return `${text} (${t('errors.supportRef', { id: requestId })})`
-}
-
 function matchReasonKey(reason: string): string | null {
   for (const [pattern, key] of REASON_PATTERNS) {
     if (pattern.test(reason)) return key
@@ -157,52 +152,79 @@ export class LocalValidationError extends Error {
   }
 }
 
+// Messages whose own text already says what to do; a generic step would repeat or contradict it.
+const SAYS_WHAT_TO_DO = new Set([
+  'errors.network.offline',
+  'errors.network.timeout',
+  ...[
+    'invalid_request', 'unauthenticated', 'unauthorized', 'conflict', 'rate_limited', 'too_many_requests',
+    'license_server_unreachable', 'code_used', 'code_expired', 'code_revoked', 'registration_code_not_found',
+    'activation_code_not_found', 'installation_not_registered', 'customer_mismatch', 'key_mismatch',
+    'rekey_required', 'customer_inactive', 'offline_confirmation_required', 'delivery_failed', 'totp_required',
+    'unavailable', 'last_owner', 'backup_failed', 'cross_site_move_unsupported',
+  ].map((c) => `errors.codes.${c}`),
+  ...[
+    'domainNameInvalid', 'lastOwner', 'invalidPageToken', 'licenseInvalidReadOnly', 'licenseV1NotAccepted',
+    'licenseOverCapacityReadOnly', 'licenseUnknownKey', 'licenseFloorAfterRevocation', 'licenseOfflineNewRequired',
+    'licensePending',
+  ].map((r) => `errors.reasons.${r}`),
+  'errors.http.400',
+  'errors.http.401',
+  'errors.http.409',
+  'errors.http.429',
+])
+
+function actionKey(err: unknown, reasonKey: string | null): string {
+  if (reasonKey?.startsWith('license')) return 'errors.actions.checkLicense'
+  if (reasonKey === 'invalidCreds') return 'errors.actions.checkInput'
+  if (err instanceof ApiError) {
+    if (err.status === 401) return 'errors.actions.signInAgain'
+    if (err.status === 403 || err.code === 'forbidden') return 'errors.actions.askAdmin'
+    if (err.status === 400 || err.status === 413 || err.status === 422) return 'errors.actions.checkInput'
+    if (err.status === 404 || err.status === 409) return 'errors.actions.reloadAndRetry'
+    if (err.status >= 500 || err.code === 'error') return 'errors.actions.retryOrSupport'
+  }
+  return 'errors.actions.retryLater'
+}
+
+/** Status, known error code and a sanitized reference id. Never server prose or exception text. */
+function detailCode(err: unknown): string {
+  if (err instanceof DOMException && err.name === 'AbortError') return 'network:timeout'
+  if (err instanceof TypeError) return 'network:offline'
+  if (err instanceof ApiError) {
+    const parts: string[] = []
+    if (err.status > 0) parts.push(`HTTP ${err.status}`)
+    if (err.code && KNOWN_ERROR_CODES.has(err.code)) parts.push(`code=${err.code}`)
+    const ref = err.requestId?.trim()
+    if (ref && /^[A-Za-z0-9._:-]{1,64}$/.test(ref)) parts.push(`ref=${ref}`)
+    if (parts.length > 0) return parts.join(' · ')
+  }
+  return `ref=${clientErrorId()}`
+}
+
 /**
- * Formats any caught error into a translated, user-safe message.
- * Never passes raw server/JS exception strings (`err.message`) to the DOM.
+ * Formats any caught error as three lines: what happened, what to do, and "Detail: <code>".
+ * Never passes raw server/JS exception strings (`err.message`) to the DOM. The newlines are
+ * shown by the `pre-line` rule for alerts and statuses in styles/index.css.
  */
 export function formatUserError(err: unknown, t: TFunction, contextKey?: string): string {
   if (err instanceof LocalValidationError) {
     return t(err.key)
   }
-  if (err instanceof DOMException && err.name === 'AbortError') {
-    return t('errors.network.timeout')
-  }
-  if (err instanceof TypeError) {
-    return t('errors.network.offline')
-  }
-  if (err instanceof ApiError) {
-    const isServerError = err.status >= 500 || err.code === 'error' || err.code === 'unavailable'
-
-    const reasonKey = err.reason ? matchReasonKey(err.reason) : null
-    if (reasonKey) {
-      return withSupportSuffix(t(`errors.reasons.${reasonKey}`), err.requestId, t, isServerError)
-    }
-
-    if (err.code && KNOWN_ERROR_CODES.has(err.code)) {
-      const msg = t(`errors.codes.${err.code}`, { seconds: err.retryAfterSeconds ?? 60 })
-      return withSupportSuffix(msg, err.requestId, t, isServerError)
-    }
-
+  const reasonKey = err instanceof ApiError && err.reason ? matchReasonKey(err.reason) : null
+  let key = contextKey ?? 'errors.fallback'
+  if (err instanceof DOMException && err.name === 'AbortError') key = 'errors.network.timeout'
+  else if (err instanceof TypeError) key = 'errors.network.offline'
+  else if (reasonKey) key = `errors.reasons.${reasonKey}`
+  else if (err instanceof ApiError) {
     const statusKey = httpBucketKey(err.status)
-    if (statusKey) {
-      const msg = t(`errors.http.${statusKey}`)
-      return withSupportSuffix(msg, err.requestId, t, isServerError)
-    }
-
-    if (contextKey) {
-      return withSupportSuffix(t(contextKey), err.requestId, t, Boolean(err.requestId))
-    }
-
-    return err.requestId
-      ? t('errors.fallbackWithSupport', { id: err.requestId })
-      : t('errors.fallbackNoId', { id: clientErrorId() })
+    if (err.code && KNOWN_ERROR_CODES.has(err.code)) key = `errors.codes.${err.code}`
+    else if (statusKey) key = `errors.http.${statusKey}`
   }
-
-  if (contextKey) {
-    return t(contextKey)
-  }
-  return t('errors.fallbackNoId', { id: clientErrorId() })
+  const lines = [t(key, { seconds: (err instanceof ApiError && err.retryAfterSeconds) || 60 })]
+  if (!SAYS_WHAT_TO_DO.has(key)) lines.push(t(actionKey(err, reasonKey)))
+  lines.push(`${t('errors.detailLabel')}: ${detailCode(err)}`)
+  return lines.join('\n')
 }
 
 export type PreflightBlockedView = {

@@ -5,6 +5,7 @@ import { FormRow, Modal, inputCls } from '../../components/Modal'
 import { QrCode } from '../../components/QrCode'
 import { useToast } from '../../app/toast'
 import { useSession } from '../../app/AuthSession'
+import { formatUserError } from '../../lib/errors'
 import {
   ApiError, beginTwoFactor, confirmTwoFactor, disableTwoFactor, fetchTwoFactor, resolveApiBase,
 } from '../../lib/api'
@@ -23,7 +24,7 @@ export function SecurityCard() {
   const live = mode === 'api' && admin != null && base != null
 
   const [enabled, setEnabled] = useState<boolean | null>(null)
-  const [failure, setFailure] = useState(false)
+  const [failure, setFailure] = useState('')
   const [open, setOpen] = useState<'off' | 'on' | null>(null)
   const [password, setPassword] = useState('')
   const [secret, setSecret] = useState('')
@@ -37,9 +38,9 @@ export function SecurityCard() {
     const c = new AbortController()
     fetchTwoFactor(base, c.signal)
       .then((s) => { if (!c.signal.aborted) setEnabled(s.two_factor_enabled) })
-      .catch(() => { if (!c.signal.aborted) setFailure(true) })
+      .catch((e: unknown) => { if (!c.signal.aborted) setFailure(formatUserError(e, t, 'security.failed')) })
     return () => c.abort()
-  }, [live, base])
+  }, [live, base, t])
 
   if (!live) return null
 
@@ -52,7 +53,7 @@ export function SecurityCard() {
       const r = await beginTwoFactor(base, password)
       setPassword(''); setSecret(r.secret); setOtpauth(r.otpauth_uri)
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 401 ? t('security.wrongPassword') : t('security.failed'))
+      setError(err instanceof ApiError && err.status === 401 ? t('security.wrongPassword') : formatUserError(err, t, 'security.failed'))
     } finally {
       setBusy(false)
     }
@@ -65,7 +66,7 @@ export function SecurityCard() {
       toast({ tone: 'ok', title: t('security.enabled') })
       signOut()
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 400 ? t('security.badCode') : t('security.failed'))
+      setError(err instanceof ApiError && err.status === 400 ? t('security.badCode') : formatUserError(err, t, 'security.failed'))
       setBusy(false)
     }
   }
@@ -77,7 +78,7 @@ export function SecurityCard() {
       toast({ tone: 'ok', title: t('security.disabled') })
       signOut()
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 401 ? t('security.wrongPassword') : t('security.failed'))
+      setError(err instanceof ApiError && err.status === 401 ? t('security.wrongPassword') : formatUserError(err, t, 'security.failed'))
       setBusy(false)
     }
   }
@@ -93,7 +94,7 @@ export function SecurityCard() {
         {askEnabled === false && <Badge tone="neutral">{t('security.off')}</Badge>}
       </div>
       <p className="mt-1 text-[13px] text-ink-3">{t('security.hint')}</p>
-      {failure && <p role="alert" className="mt-2 text-[13px] text-danger">{t('security.failed')}</p>}
+      {failure && <p role="alert" className="mt-2 text-[13px] text-danger">{failure}</p>}
       {askEnabled !== null && (
         <div className="mt-3">
           {askEnabled

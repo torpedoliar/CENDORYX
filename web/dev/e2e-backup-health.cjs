@@ -55,7 +55,7 @@ const check = (label, actual, expected) => {
 
   let original = null;
   try {
-    await page.goto(`${dashboard}/?api=${api}#/settings`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${dashboard}/?api=${api}#/settings?tab=server`, { waitUntil: 'domcontentloaded' });
     await page.getByText('Sign in to Cendoryx', { exact: false }).first().waitFor({ timeout: 20000 });
     await page.locator('input[autocomplete="username"]').fill(email);
     await page.locator('input[autocomplete="current-password"]').fill(password);

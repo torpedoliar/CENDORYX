@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Archive, Loader2, Lock, RotateCcw, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Archive, Loader2, Lock, RotateCcw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Button, Card, MechLabel, cx } from '../../components/ui'
+import { Button, cx } from '../../components/ui'
 import { dispatchDeviceCommand, retireDevice, type ApiDeviceDetail } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
 import { useToast } from '../../app/toast'
 import { newIdempotencyKey } from './LiveCommandsPanel'
+import { Modal } from '../../components/Modal'
 
 type ReleaseOption = 'retire' | 'wipe' | 'lock'
 
@@ -76,14 +77,6 @@ export function ReleaseDeviceModal({
     return () => clearTimeout(id)
   }, [wipeCountdown])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy && wipeCountdown === null) onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [busy, wipeCountdown, onClose])
-
   const selectOption = (next: ReleaseOption) => {
     if (busy || wipeCountdown !== null) return
     setOption(next)
@@ -123,32 +116,10 @@ export function ReleaseDeviceModal({
     }
   }
 
+  // The shared Modal gives focus, Tab trapping, Esc and focus return.
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="release-device-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy && wipeCountdown === null) onClose()
-      }}
-    >
-      <Card className="w-full max-w-xl overflow-hidden shadow-lg">
-        <div className="flex items-center gap-2 border-b border-line bg-sunken px-5 py-3">
-          <Archive className="size-4 text-ink-3" aria-hidden />
-          <span id="release-device-title"><MechLabel>{t('device.releaseModal.title')}</MechLabel></span>
-          <button
-            type="button"
-            disabled={busy || wipeCountdown !== null}
-            onClick={onClose}
-            aria-label={t('confirm.cancel')}
-            className="ml-auto rounded-ctl p-1 text-ink-3 hover:bg-surface hover:text-ink"
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-
-        <div className="space-y-4 p-5 text-[13px]">
+    <Modal open onClose={onClose} closeDisabled={busy || wipeCountdown !== null} title={t('device.releaseModal.title')} width={576}>
+        <div className="space-y-4 text-[13px]">
           <p className="text-ink-2">{t('device.releaseModal.subtitle')}</p>
 
           <div role="radiogroup" aria-label={t('device.releaseModal.title')} className="space-y-2">
@@ -320,7 +291,6 @@ export function ReleaseDeviceModal({
             )}
           </div>
         </div>
-      </Card>
-    </div>
+    </Modal>
   )
 }

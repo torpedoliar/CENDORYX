@@ -186,7 +186,7 @@ export function WindowsEnrollmentTab({
         <div role="alert" data-testid="windows-readiness-error-banner" className="rounded-card border border-danger/30 bg-danger-soft p-4 text-[12px] text-danger">
           <p className="flex items-start gap-2 font-semibold">
             <AlertTriangle className="mt-[1px] size-4 shrink-0" aria-hidden />
-            <span>{t('enrollLive.windows.readinessFetchFailed')}</span>
+            <span>{enrollConfig.message}</span>
           </p>
           {admin?.instance_admin && (
             <p className="mt-2">
@@ -212,7 +212,7 @@ export function WindowsEnrollmentTab({
         </div>
         <div className="space-y-3 p-5">
           <p className="text-[12px] text-ink-2">{t('enrollLive.windows.subtitle')}</p>
-          {groups.k === 'error' && <p className="text-[12px] text-danger">{t('enrollLive.groupsError')}</p>}
+          {groups.k === 'error' && <p role="alert" className="text-[12px] text-danger">{groups.message}</p>}
           <label className="flex flex-col gap-1.5">
             <span className="label-mech">{t('enrollLive.windows.group')}</span>
             <select

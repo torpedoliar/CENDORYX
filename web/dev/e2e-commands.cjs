@@ -64,7 +64,7 @@ const check = (label, actual, expected) => {
 
   // The live device list is the way into a real UUID; fall back to the API if the panel
   // renders no link (still no server started by this script).
-  await page.getByText('Live read API', { exact: true }).first().waitFor({ timeout: 20000 });
+  await page.getByRole('button', { name: 'Reload' }).first().waitFor({ timeout: 20000 });
   let deviceId = '';
   const firstDevice = page.locator('tbody a[href*="/devices/"]').first();
   try {

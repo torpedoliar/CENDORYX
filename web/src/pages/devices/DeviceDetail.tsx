@@ -16,6 +16,7 @@ import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { dispatchDeviceCommand, fetchDevice, resolveApiBase, retireDevice, type ApiCommand, type ApiDeviceDetail } from '../../lib/api'
 import { formatRuleApplyReason, formatUserError } from '../../lib/errors'
+import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { InstalledAppsPanel } from './InstalledAppsPanel'
 import { useSession } from '../../app/AuthSession'
 import { useTaxonomy } from '../../app/Taxonomy'
@@ -129,12 +130,13 @@ function LiveDevice({ deviceId, base, source, onSource }: {
   const toast = useToast()
   const { mode, admin } = useSession()
   const { siteName, groupName } = useTaxonomy()
-  const [detail, setDetail] = useState<{ k: 'loading' } | { k: 'error' } | { k: 'ready'; device: ApiDeviceDetail }>({ k: 'loading' })
+  const [detail, setDetail] = useState<{ k: 'loading' } | { k: 'error'; message: string } | { k: 'ready'; device: ApiDeviceDetail }>({ k: 'loading' })
   const [remoteOpen, setRemoteOpen] = useState(false)
   const [moveOpen, setMoveOpen] = useState(false)
   const [releaseOpen, setReleaseOpen] = useState(false)
   const [resumingKiosk, setResumingKiosk] = useState(false)
   const [retiringNow, setRetiringNow] = useState(false)
+  const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   const [liveCommands, setLiveCommands] = useState<ApiCommand[]>([])
   const [summaryRevision, setSummaryRevision] = useState(0)
   const [commandsRevision, setCommandsRevision] = useState(0)
@@ -152,8 +154,8 @@ function LiveDevice({ deviceId, base, source, onSource }: {
     try {
       const d = await fetchDevice(base, deviceId, { credentials, signal })
       if (!signal?.aborted) setDetail({ k: 'ready', device: d })
-    } catch {
-      if (!signal?.aborted) setDetail((prev) => (prev.k === 'ready' ? prev : { k: 'error' }))
+    } catch (e) {
+      if (!signal?.aborted) setDetail((prev) => (prev.k === 'ready' ? prev : { k: 'error', message: formatUserError(e, t, 'device.liveDetailError') }))
     }
   }, [base, deviceId, credentials])
   useEffect(() => {
@@ -186,6 +188,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
 
   const handleRetireNowWithoutWipe = async () => {
     if (!base || !d || !canRetire || retiringNow) return
+    if (!(await askConfirm(t('device.retireNowConfirm', { name: d.name }), { danger: true }))) return
     setRetiringNow(true)
     try {
       const out = await retireDevice(base, d.id, { credentials })
@@ -228,7 +231,6 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <MechLabel>{t('device.liveDetailTitle')}</MechLabel>
-          {base && mode === 'api' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
           {d && <Badge tone={d.connection_state === 'online' ? 'ok' : 'neutral'}>{t('status.' + d.connection_state, { defaultValue: d.connection_state })}</Badge>}
           {d?.control_available && <Badge tone="ok">{t('device.remoteView.controlAvailable')}</Badge>}
           {kioskPaused && <Badge tone="warn">{t('device.kioskPausedBadge')}</Badge>}
@@ -267,7 +269,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           </div>
         )}
         {detail.k === 'loading' && <p className="mt-2 text-[13px] text-ink-3">{t('device.liveLoading')}</p>}
-        {detail.k === 'error' && <p role="alert" className="mt-2 text-[13px] text-danger">{t('device.liveDetailError')}</p>}
+        {detail.k === 'error' && <p role="alert" className="mt-2 text-[13px] text-danger">{detail.message}</p>}
         {d && <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-[12px] text-ink-2">
           <span>{t('device.serial')}: <span className="font-mono">{d.serial_number ?? '—'}</span></span>
           <span>{t('device.platform')}: <span className="font-mono">{d.platform}</span></span>
@@ -395,6 +397,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           </div>
         </Card>
       )}
+      {confirmDialog}
       {!base && <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}
       {remoteOpen && base && d && (
         <RemoteViewModal

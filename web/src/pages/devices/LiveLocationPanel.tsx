@@ -7,6 +7,7 @@ import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { fetchDeviceLocations, fetchMapConfig, resolveApiBase, type ApiDeviceLocation, type ApiMapConfig } from '../../lib/api'
 import { attachPackage } from '../../lib/mapPackage'
 import { fmtAgo, fmtDateTime } from '../../lib/format'
+import { formatUserError } from '../../lib/errors'
 
 // MapLibre's worker is embedded here too (this panel can render the map on a device page
 // that never mounts SiteMap). Same Blob trick as SiteMap: works from file:// and air-gapped.
@@ -46,22 +47,22 @@ export function LiveLocationPanel({ base, deviceId, credentials }: {
 }) {
   const { t } = useTranslation()
   const [fixes, setFixes] = useState<ApiDeviceLocation[] | null>(null)
-  const [failure, setFailure] = useState(false)
+  const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
   const [mapConfig, setMapConfig] = useState<ApiMapConfig | null>(null)
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setBusy(true)
-    setFailure(false)
+    setFailure('')
     try {
       const v = await fetchDeviceLocations(base, deviceId, { credentials, signal })
       if (!signal?.aborted) setFixes(v)
-    } catch {
-      if (!signal?.aborted) setFailure(true)
+    } catch (e) {
+      if (!signal?.aborted) setFailure(formatUserError(e, t, 'device.locationError'))
     } finally {
       if (!signal?.aborted) setBusy(false)
     }
-  }, [base, deviceId, credentials])
+  }, [base, deviceId, credentials, t])
 
   useEffect(() => {
     const c = new AbortController()
@@ -86,12 +87,11 @@ export function LiveLocationPanel({ base, deviceId, credentials }: {
       <Card className="p-5">
         <div className="flex flex-wrap items-center gap-2">
           <MechLabel>{t('device.locationTitle')}</MechLabel>
-          <Badge tone="ok">{t('shell.live')}</Badge>
           {fixes && fixes.length > 0 && <span className="text-[12px] text-ink-3">{t('device.locationCount', { n: fixes.length })}</span>}
           <Button size="sm" className="ml-auto" onClick={() => void load()} disabled={busy}>{t('live.reload')}</Button>
         </div>
         <p className="mt-1 text-[12px] text-ink-3">{t('device.locationHint')}</p>
-        {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{t('device.locationError')}</p>}
+        {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{failure}</p>}
         {!failure && fixes == null && <p className="mt-3 text-[13px] text-ink-3">{t('device.locationLoading')}</p>}
         {!failure && fixes != null && fixes.length === 0 && <p className="mt-3 text-[13px] text-ink-3">{t('device.locationEmpty')}</p>}
         {!failure && fixes != null && fixes.length > 0 &&
