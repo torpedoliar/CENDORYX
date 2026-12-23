@@ -60,26 +60,25 @@ Atau periksa tanda tangan manifest `r1` penuh di `50-Manifest/` (`../80-Verifika
 ## 4. Cadangan wajib sebelum mulai
 
 1. Pastikan **Paket Pemulihan Terenkripsi** License Server sudah tersimpan *offline*.
-2. Siapkan berkas frasa sandi (minimal 12 karakter) dengan izin ketat `0600` (pakai `sudo` jika akun Anda bukan `root`):
+2. Siapkan berkas frasa sandi (minimal 12 karakter) dengan izin ketat `0600` (perintah ini aman diulang dan **tidak** menimpa berkas yang sudah ada):
 
 ```bash
-sudo bash -c 'umask 077; read -r -s -p "Frasa sandi backup: " p; echo; printf "%s\n" "$p" > /root/cdx-passphrase'
-sudo chmod 600 /root/cdx-passphrase
+sudo bash -c 'f=/root/cdx-passphrase; if [ -e "$f" ]; then echo "BERKAS SUDAH ADA: $f — tidak ditimpa"; else umask 077; read -r -s -p "Frasa sandi backup (min 12 karakter): " p; echo; [ "${#p}" -ge 12 ] || { echo "Minimal 12 karakter"; exit 1; }; printf "%s\n" "$p" > "$f"; chmod 600 "$f"; fi'
 ```
 
-3. Buat cadangan terenkripsi kedua stack lalu salin ke penyimpanan di luar server:
+3. Buat cadangan terenkripsi kedua stack lalu salin ke penyimpanan di luar server (pakai `sudo` karena skrip membaca `/root/cdx-passphrase`; arsip hasil cadangan dimiliki `root` dengan izin `0600`, jadi gunakan `sudo` juga saat menyalinnya ke luar server):
 
 ```bash
 # License Server
 cd /opt/cendoryx-license/deploy
-bash backup-license-server.sh --passphrase-file /root/cdx-passphrase
+sudo bash backup-license-server.sh --passphrase-file /root/cdx-passphrase
 
 # MDM (volume peta cendoryx_maps tidak ikut backup)
 cd /opt/cendoryx/deploy
-bash backup.sh --passphrase-file /root/cdx-passphrase
+sudo bash backup.sh --passphrase-file /root/cdx-passphrase
 ```
 
-Salin folder `backups/` beserta salinan `.env` dan `.env.license-server` (berisi `CENDORYX_MASTER_KEY`) ke tempat aman di luar server.
+Catat nama persis kedua berkas cadangan pra-update di atas (jangan nanti memilih berkas "terbaru"). Salin folder `backups/` beserta salinan `.env` dan `.env.license-server` (berisi `CENDORYX_MASTER_KEY`) ke tempat aman di luar server dengan `sudo`.
 
 ## 5. Langkah pembaruan berurutan
 
@@ -185,18 +184,18 @@ Berkas `compose.prod.yml` standar tidak menyertakan layanan `updater` (dashboard
 ## 6. Rollback dan batas kembali 0.3.0 ke 0.2.9
 
 - **Otomatis:** `docker-update.sh` dan `docker-update-license-server.sh` mengembalikan image, database, dan volume bila migrasi atau pemeriksaan kesehatan gagal.
-- **Manual kembali ke 0.2.9:** migrasi database `0.3.0` bersifat menambah saja (*expand-only*), dan *check-in* pertama MDM 0.3.0 sudah mengubah status lisensi ke v3 di License Server. Untuk kembali bersih ke 0.2.9: **pasang/aktifkan kembali *image* 0.2.9 terlebih dahulu (tanpa `docker compose down -v` atau menghapus volume), lalu lakukan *restore* cadangan pra-update di kedua sisi**:
+- **Manual kembali ke 0.2.9:** migrasi database `0.3.0` bersifat menambah saja (*expand-only*), dan *check-in* pertama MDM 0.3.0 sudah mengubah status lisensi ke v3 di License Server. **Catat nama persis berkas cadangan pra-update (sebelum naik ke 0.3.0) terlebih dahulu** — jangan memilih berkas "terbaru". Untuk kembali bersih ke 0.2.9: **pasang/aktifkan kembali *image* 0.2.9 terlebih dahulu (tanpa `docker compose down -v` atau menghapus volume), lalu lakukan *restore* memakai cadangan pra-update tersebut di kedua sisi**:
 
 ```bash
 # 1. License Server: kembalikan digest image 0.2.9 di .env.license-server (atau lewat docker load 0.2.9),
-#    lalu jalankan restore cadangan pra-update
+#    lalu jalankan restore memakai nama persis cadangan SEBELUM update ke 0.3.0
 cd /opt/cendoryx-license/deploy
-bash restore-license-server.sh backups/cendoryx-license-docker-<ts>.tar.gz --passphrase-file /root/cdx-passphrase
+sudo bash restore-license-server.sh backups/cendoryx-license-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase
 
 # 2. MDM: kembalikan digest image 0.2.9 di .env (atau lewat docker load 0.2.9),
-#    lalu jalankan restore cadangan pra-update
+#    lalu jalankan restore memakai nama persis cadangan SEBELUM update ke 0.3.0
 cd /opt/cendoryx/deploy
-bash restore.sh backups/cendoryx-docker-<ts>.tar.gz --passphrase-file /root/cdx-passphrase
+sudo bash restore.sh backups/cendoryx-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase
 ```
 
 Langkah *rollback* 0.3.0 ke 0.2.9 ini **belum diuji di mesin nyata**. Lihat juga `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md). Bila volume peta sempat hilang setelah *restore*, pasang ulang peta (`../30-Peta-Indonesia/52-Peta-Docker.md`).

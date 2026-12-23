@@ -30,12 +30,13 @@ Bandingkan nilai pada kolom `Hash` (abaikan huruf besar atau kecil) dengan baris
 Sebelum menjalankan perintah, ganti `10.0.0.2` dengan alamat IP *reverse proxy* perusahaan Anda (atau ganti `18800` bila memakai port lain). Pada PowerShell Administrator yang sama, jalankan:
 
 ```powershell
-msiexec /i cendoryx-license-server-0.3.0-x64.msi PROXYIP=10.0.0.2 PORT=18800 /qn /l*v ls-install.log
+$p = Start-Process msiexec -ArgumentList '/i "cendoryx-license-server-0.3.0-x64.msi" PROXYIP=10.0.0.2 PORT=18800 /qn /l*v "ls-install.log"' -Wait -PassThru
+$p.ExitCode
 ```
 
-Perintah `/qn` memasang secara senyap tanpa jendela wizard, sedangkan `/l*v ls-install.log` menyimpan catatan pemasangan terperinci ke berkas `ls-install.log` di folder saat ini. Jika Anda memilih menjalankan berkas `.msi` dengan klik ganda, wizard hanya menanyakan nomor port (bawaan `18800`) dan alamat IP *reverse proxy*.
+Perintah `/qn` memasang secara senyap tanpa jendela wizard, sedangkan `/l*v "ls-install.log"` menyimpan catatan pemasangan terperinci ke berkas `ls-install.log` di folder saat ini. Jika Anda memilih menjalankan berkas `.msi` dengan klik ganda, wizard hanya menanyakan nomor port (bawaan `18800`) dan alamat IP *reverse proxy*.
 
-Tunggu beberapa saat sampai perintah selesai (tidak langsung muncul pesan error). Jika muncul gangguan saat pemasangan, periksa bagian akhir berkas `ls-install.log`.
+Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut** (periksa bagian akhir berkas `ls-install.log`).
 
 ## 4. Membaca kode setup awal
 

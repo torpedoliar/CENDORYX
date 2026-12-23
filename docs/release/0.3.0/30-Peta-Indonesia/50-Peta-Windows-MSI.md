@@ -26,8 +26,11 @@ Jika Anda ingin menentukan lokasi peta secara eksplisit lewat perintah senyap (g
 2. Pindah ke folder tempat berkas `cendoryx-server-0.3.0-x64.msi` disimpan, lalu jalankan:
 
 ```powershell
-msiexec /i cendoryx-server-0.3.0-x64.msi MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v install.log
+$p = Start-Process msiexec -ArgumentList '/i "cendoryx-server-0.3.0-x64.msi" MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v "install.log"' -Wait -PassThru
+$p.ExitCode
 ```
+
+Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.
 
 Wizard tampilan grafis MSI **tidak** menyediakan kolom atau tombol pilih lokasi peta. Gunakan `MAPSOURCE`, susunan folder otomatis di atas, atau skrip manual pada bagian 2.
 

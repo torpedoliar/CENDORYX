@@ -29,12 +29,14 @@ Pastikan nilai `Hash` cocok persis dengan baris pada `SHA256SUMS.txt`.
 Jalankan perintah berikut di PowerShell Administrator pada PC target (sesuaikan jalur berkas MSI):
 
 ```powershell
-msiexec /i cendoryx-agent-0.3.0-x64.msi /qn
+$p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent-0.3.0-x64.msi" /qn' -Wait -PassThru
+$p.ExitCode
+if ($p.ExitCode -notin 0, 3010) { throw "Pemasangan agen gagal: $($p.ExitCode)" }
 Get-Service CendoryxAgent
 Get-Content "$env:ProgramData\Cendoryx\agent.log" -Tail 20
 ```
 
-Layanan `CendoryxAgent` akan berhenti sejenak lalu menyala kembali dengan pendaftaran perangkat tetap utuh.
+Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**. Layanan `CendoryxAgent` akan berhenti sejenak lalu menyala kembali dengan pendaftaran perangkat tetap utuh.
 
 ## 4. Verifikasi keberhasilan
 
@@ -48,12 +50,16 @@ Untuk kembali ke versi `0.2.9` pada suatu PC, **uninstall** agen `0.3.0` terlebi
 
 ```powershell
 # 1. Uninstall Cendoryx Agent 0.3.0 (agent-state.json tetap utuh)
-msiexec /x cendoryx-agent-0.3.0-x64.msi /qn
+$p = Start-Process msiexec -ArgumentList '/x "cendoryx-agent-0.3.0-x64.msi" /qn' -Wait -PassThru
+$p.ExitCode
+if ($p.ExitCode -notin 0, 3010) { throw "Uninstall agen 0.3.0 gagal: $($p.ExitCode)" }
 # 2. Pasang MSI agen 0.2.9
-msiexec /i cendoryx-agent-0.2.9-x64.msi /qn
+$p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent-0.2.9-x64.msi" /qn' -Wait -PassThru
+$p.ExitCode
+if ($p.ExitCode -notin 0, 3010) { throw "Pasang agen 0.2.9 gagal: $($p.ExitCode)" }
 ```
 
-Langkah *downgrade* agen Windows ini **belum diuji di PC nyata**. Jika MSI lama tidak tersedia, daftarkan ulang PC tersebut menggunakan token pendaftaran baru. *Uninstall* biasa tidak menghapus `C:\ProgramData\Cendoryx\agent-state.json`; hapus berkas itu hanya jika Anda memang ingin mendaftarkan ulang PC dari nol.
+Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**. Langkah *downgrade* agen Windows ini **belum diuji di PC nyata**. Jika MSI lama tidak tersedia, daftarkan ulang PC tersebut menggunakan token pendaftaran baru. *Uninstall* biasa tidak menghapus `C:\ProgramData\Cendoryx\agent-state.json`; hapus berkas itu hanya jika Anda memang ingin mendaftarkan ulang PC dari nol.
 
 ## 6. Masalah umum
 

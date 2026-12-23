@@ -36,8 +36,11 @@ Gunakan langkah ini hanya jika *rollback* otomatis gagal atau Anda sengaja ingin
 Buka PowerShell sebagai Administrator, ganti `<versi-sebelumnya>` dengan angka versi lama (misalnya `0.2.9`), lalu jalankan:
 
 ```powershell
-msiexec /i "$env:ProgramData\Cendoryx\data\updater-cache\cendoryx-server-<versi-sebelumnya>-x64.msi" /qn /l*v rollback.log
+$p = Start-Process msiexec -ArgumentList "/i `"$env:ProgramData\Cendoryx\data\updater-cache\cendoryx-server-<versi-sebelumnya>-x64.msi`" /qn /l*v `"rollback.log`"" -Wait -PassThru
+$p.ExitCode
 ```
+
+Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.
 
 Sebagai alternatif tanpa perintah, Anda dapat mengklik tombol **Rollback ke v\<versi\>** di dashboard MDM jika tombol tersebut tersedia.
 
@@ -63,8 +66,10 @@ Masuk ke folder Docker (berisi `compose.prod.yml` dan `.env`). Catat dulu *diges
 # catat masing-masing digest image lama, lalu jalankan skrip dengan digest yang sesuai
 docker inspect --format '{{.Config.Image}}' $(docker compose --env-file .env -f compose.prod.yml ps -q api)
 docker inspect --format '{{.Config.Image}}' $(docker compose --env-file .env -f compose.prod.yml ps -q web)
-bash docker-update.sh --api-image <digest-api-lama> --web-image <digest-web-lama> --migrate-image <digest-migrate-lama> --env-file .env
+bash docker-update.sh --api-image <digest-api-lama> --web-image <digest-web-lama> --migrate-image <digest-migrate-lama> --env-file .env --skip-pull
 ```
+
+*(Opsi `--skip-pull` dipakai bila image lama berasal dari `docker load`; hapus opsi ini bila menarik dari *registry*.)*
 
 Jika Anda tidak mengetahui *digest* image lama, jangan menebak nilainya; gunakan jalur *restore* penuh pada bagian 3.
 
@@ -74,31 +79,31 @@ Peringatan: proses *restore* akan menimpa data dan database saat ini dengan isi 
 
 ### Windows
 
-Di PowerShell sebagai Administrator, ganti `<ts>` dengan stempel waktu pada nama berkas cadangan Anda. Saat diminta `Passphrase backup`, ketik frasa sandinya (karakter tidak akan tampil di layar, itu normal):
+Di PowerShell sebagai Administrator, ganti `<ts-pra-030>` dengan nama persis berkas cadangan yang dibuat **sebelum** pembaruan (catat namanya sebelum memasang ulang versi lama, jangan memilih yang "terbaru"). Saat diminta `Passphrase backup`, ketik frasa sandinya (karakter tidak akan tampil di layar, itu normal):
 
 ```powershell
 $sec = Read-Host -Prompt "Passphrase backup" -AsSecureString
 $env:CENDORYX_BACKUP_PASSPHRASE = [Net.NetworkCredential]::new('', $sec).Password
 try {
-  powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup "C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts>.zip"
+  powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup "C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts-pra-030>.zip"
 } finally { Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue }
 ```
 
 ### Linux
 
-Di terminal SSH pada folder tempat `install.sh` berada, ganti `<ts>` dengan stempel waktu berkas cadangan. Jika `cendoryx.conf` disegel dengan frasa sandi, tambahkan `--passphrase-file /root/backup-passphrase.txt`:
+Di terminal SSH pada folder tempat `install.sh` berada, ganti `<ts-pra-030>` dengan nama persis berkas cadangan **sebelum** pembaruan (jangan memilih yang "terbaru"). Jika `cendoryx.conf` disegel dengan frasa sandi, tambahkan `--passphrase-file /root/backup-passphrase.txt`:
 
 ```bash
-sudo bash install.sh restore /var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts>.tar.gz
+sudo bash install.sh restore /var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts-pra-030>.tar.gz
 # bila cendoryx.conf disegel: --passphrase-file /root/backup-passphrase.txt
 ```
 
 ### Docker
 
-Di folder Docker Anda, ganti `<ts>` dan sesuaikan lokasi `/root/cdx-passphrase` dengan berkas frasa sandi Anda:
+Di folder Docker Anda, ganti `<ts-pra-030>` dan sesuaikan lokasi `/root/cdx-passphrase` dengan berkas frasa sandi Anda (pakai `sudo` karena skrip membaca berkas di `/root`):
 
 ```bash
-bash restore.sh backups/cendoryx-docker-<ts>.tar.gz --passphrase-file /root/cdx-passphrase
+sudo bash restore.sh backups/cendoryx-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase
 ```
 
 Setelah *restore* selesai:
@@ -121,9 +126,9 @@ Di Linux atau Docker (terminal SSH):
 
 ```bash
 # Linux
-sudo bash install-license-server.sh restore /var/lib/cendoryx-license-server/snapshots/<snapshot>.local.tar.gz --use-local-conf
-# Docker
-bash restore-license-server.sh backups/cendoryx-license-docker-<ts>.tar.gz --passphrase-file /root/cdx-passphrase
+sudo bash install-license-server.sh restore /var/lib/cendoryx-license-server/snapshots/<snapshot-pra-030>.local.tar.gz --use-local-conf
+# Docker (pakai sudo karena membaca berkas di /root)
+sudo bash restore-license-server.sh backups/cendoryx-license-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase
 ```
 
 Jika kunci otoritas ikut perlu dipulihkan, siapkan Paket Pemulihan Terenkripsi (*recovery pack*) beserta frasa sandinya yang dipegang oleh operator berwenang.
@@ -147,7 +152,7 @@ Jika kunci otoritas ikut perlu dipulihkan, siapkan Paket Pemulihan Terenkripsi (
 
 ## 7. Batas rollback dari 0.3.0 ke 0.2.9 (lisensi bertumpuk)
 
-Perubahan migrasi 0.3.0 (migrasi License Server `0015` serta migrasi MDM `0067` dan `0068`) hanya menambah tabel dan kolom, dan perintah `restore` selalu menjalankan ulang migrasi milik program yang sedang terpasang. Karena itu, **jangan** langsung menjalankan `restore` saat program masih 0.3.0. Jika Anda perlu kembali ke kondisi 0.2.9 secara bersih, **pasang ulang program 0.2.9 terlebih dahulu tanpa `PURGE`/`--purge` (atau aktifkan kembali *image* Docker 0.2.9 tanpa `down -v`), baru lakukan *restore* cadangan pra-update (bagian 3 dan 4) pada keduanya**, yakni MDM dan License Server:
+Perubahan migrasi 0.3.0 (migrasi License Server `0015` serta migrasi MDM `0067` dan `0068`) hanya menambah tabel dan kolom, dan perintah `restore` selalu menjalankan ulang migrasi milik program yang sedang terpasang. Karena itu, **jangan** langsung menjalankan `restore` saat program masih 0.3.0. **Catat nama persis berkas cadangan yang dibuat sebelum naik ke 0.3.0 terlebih dahulu** (memasang ulang 0.2.9 dapat membuat *snapshot* baru yang berisi data 0.3.0 — jangan memilih berkas "terbaru"). Jika Anda perlu kembali ke kondisi 0.2.9 secara bersih, **pasang ulang program 0.2.9 terlebih dahulu tanpa `PURGE`/`--purge` (atau aktifkan kembali *image* Docker 0.2.9 tanpa `down -v`), baru lakukan *restore* memakai cadangan pra-update tersebut (bagian 3 dan 4) pada keduanya**, yakni MDM dan License Server:
 - **License Server Windows:** *uninstall* 0.3.0 dulu tanpa `PURGE=1` (MSI License Server menolak *downgrade* langsung), pasang MSI 0.2.9 tanpa `PURGE=1`, lalu jalankan `restore`.
 - **MDM Windows:** boleh langsung pasang MSI 0.2.9 tanpa `PURGE=1`, lalu jalankan `restore`.
 - **Linux & Docker:** pasang ulang paket atau aktifkan *digest* image 0.2.9 terlebih dahulu tanpa menghapus data/volume, lalu jalankan `restore`.

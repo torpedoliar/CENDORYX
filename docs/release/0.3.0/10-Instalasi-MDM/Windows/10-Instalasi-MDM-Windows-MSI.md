@@ -62,7 +62,8 @@ Anda dapat memasang melalui tampilan wizard atau lewat baris perintah senyap.
 Gunakan opsi ini jika Anda ingin menetapkan jalur peta secara eksplisit atau menyimpan log pemasangan terperinci untuk pemeriksaan. Sebelum menjalankan, ganti `D:\Peta\package` dengan folder paket peta Anda dan `10.0.0.2` dengan alamat IP *reverse proxy* Anda (atau hapus bagian `PROXYIP=10.0.0.2` bila ingin membiarkan akses jaringan lokal).
 
 ```powershell
-msiexec /i cendoryx-server-0.3.0-x64.msi MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v install.log
+$p = Start-Process msiexec -ArgumentList '/i "cendoryx-server-0.3.0-x64.msi" MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v "install.log"' -Wait -PassThru
+$p.ExitCode
 ```
 
 | Opsi | Fungsi |
@@ -72,7 +73,7 @@ msiexec /i cendoryx-server-0.3.0-x64.msi MAPSOURCE="D:\Peta\package" PROXYIP=10.
 | `DASHBOARDPORT` / `AGENTPORT` | Mengganti port bawaan 8080 atau 8443. |
 | `PURGE=1` | Khusus saat uninstall: menghapus seluruh data aplikasi beserta database. |
 
-Tunggu hingga perintah selesai, lalu periksa bahwa kode keluar tidak menunjukkan kegagalan (misalnya 1603). Jika gagal, lompat ke bagian 7 di bawah.
+Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut** (misalnya `1603`). Jika gagal, lompat ke bagian 7 di bawah.
 
 ## 4. Ambil kode setup sekali pakai
 

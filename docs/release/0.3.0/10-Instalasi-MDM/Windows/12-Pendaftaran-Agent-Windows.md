@@ -40,12 +40,16 @@ Pastikan jendela PowerShell Administrator Anda masih berada di folder yang beris
 **Cara A — Memasang dan mendaftar manual:** ganti `https://mdm-agent.perusahaan.com:8443` dengan alamat perangkat perusahaan Anda, `<TOKEN_DARI_DASHBOARD>` dengan token dari bagian 3, dan `<PIN_SPKI>` dengan kode *pin* keamanan dari dashboard (menu **Pengaturan**, lalu **Jaringan**).
 
 ```powershell
-msiexec /i cendoryx-agent-0.3.0-x64.msi /qn | Out-Null
+$p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent-0.3.0-x64.msi" /qn' -Wait -PassThru
+$p.ExitCode
+if ($p.ExitCode -notin 0, 3010) { throw "Pemasangan agen gagal: $($p.ExitCode)" }
 & "C:\Program Files\Cendoryx Agent\cendoryx-agent-windows.exe" enroll `
   -server 'https://mdm-agent.perusahaan.com:8443' `
   -token '<TOKEN_DARI_DASHBOARD>' `
   -pin '<PIN_SPKI>'
 ```
+
+Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.
 
 **Cara B — Memakai skrip dari dashboard:** jika Anda mengunduh berkas `enroll-windows-<id>.ps1` (yang sudah berisi alamat server, token, dan *pin*), pasang MSI terlebih dahulu lalu jalankan skrip tersebut dengan melewati kebijakan eksekusi PowerShell untuk satu kali proses ini saja (tanpa mengubah kebijakan komputer secara permanen; ganti nama berkas sesuai hasil unduhan Anda):
 
@@ -78,7 +82,7 @@ Arti keluaran yang benar:
 
 Agen Windows tidak menyimpan data bisnis pengguna; identitas dan kredensialnya hanya disimpan pada berkas `%ProgramData%\Cendoryx\agent-state.json`.
 - **Untuk mendaftar ulang:** hapus berkas `agent-state.json` tersebut (dalam PowerShell: `Remove-Item "$env:ProgramData\Cendoryx\agent-state.json"`), lalu jalankan ulang perintah `enroll` memakai token baru dari dashboard.
-- **Untuk menghapus agen:** jalankan `msiexec /x cendoryx-agent-0.3.0-x64.msi /qn`. Berkas status di `%ProgramData%\Cendoryx` sengaja tidak ikut terhapus otomatis; hapus manual folder tersebut jika Anda ingin membersihkan seluruh jejak agen.
+- **Untuk menghapus agen:** jalankan `$p = Start-Process msiexec -ArgumentList '/x "cendoryx-agent-0.3.0-x64.msi" /qn' -Wait -PassThru; $p.ExitCode` (`0` berhasil, `3010` berhasil tetapi perlu *restart*, selain itu berhenti). Berkas status di `C:\ProgramData\Cendoryx` sengaja tidak ikut terhapus otomatis; hapus manual folder tersebut jika Anda ingin membersihkan seluruh jejak agen.
 
 ## 7. Jika mengalami kegagalan
 

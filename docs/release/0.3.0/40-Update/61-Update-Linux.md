@@ -58,11 +58,10 @@ Keluaran yang benar menampilkan `: OK` untuk masing-masing berkas. Untuk verifik
 ### 4a. License Server
 
 1. Pastikan **Paket Pemulihan Terenkripsi** License Server beserta frasa sandinya tersimpan di luar server.
-2. Siapkan berkas frasa sandi (minimal 12 karakter) dengan izin `0600`, lalu buat cadangan terenkripsi dari folder installer License Server:
+2. Siapkan berkas frasa sandi (minimal 12 karakter) dengan izin `0600` (aman diulang dan **tidak** menimpa berkas yang sudah ada), lalu buat cadangan terenkripsi dari folder installer License Server:
 
 ```bash
-sudo bash -c 'umask 077; read -r -s -p "Frasa sandi backup LS: " p; echo; printf "%s\n" "$p" > /root/ls-passphrase.txt'
-sudo chmod 600 /root/ls-passphrase.txt
+sudo bash -c 'f=/root/ls-passphrase.txt; if [ -e "$f" ]; then echo "BERKAS SUDAH ADA: $f — tidak ditimpa"; else umask 077; read -r -s -p "Frasa sandi backup LS (min 12 karakter): " p; echo; [ "${#p}" -ge 12 ] || { echo "Minimal 12 karakter"; exit 1; }; printf "%s\n" "$p" > "$f"; chmod 600 "$f"; fi'
 sudo bash install-license-server.sh backup --passphrase-file /root/ls-passphrase.txt
 ```
 
@@ -152,19 +151,23 @@ Jika layanan `cendoryx-updater.service` aktif, Anda dapat memperbarui MDM lewat 
 ## 7. Rollback dan pemulihan
 
 - **Otomatis:** jika `/readyz` tidak siap dalam 60 detik, skrip mengembalikan biner `*.old`, tetapi migrasi database (`0015`, `0067`, `0068`) tidak ikut dibatalkan.
-- **Kembali bersih ke 0.2.9:** perintah `restore` selalu menjalankan ulang migrasi milik program yang sedang terpasang. Karena itu, **pasang ulang program 0.2.9 terlebih dahulu (tanpa `--purge`), baru jalankan `restore` cadangan pra-update di kedua sisi**:
+- **Kembali bersih ke 0.2.9:** perintah `restore` selalu menjalankan ulang migrasi milik program yang sedang terpasang, sedangkan menjalankan `install*.sh upgrade` 0.2.9 akan membuat *snapshot* baru berisi data 0.3.0. **Catat nama persis kedua berkas cadangan pra-update (sebelum naik ke 0.3.0) terlebih dahulu — jangan memilih berkas "terbaru".** Setelah itu, **pasang ulang program 0.2.9 terlebih dahulu (tanpa `--purge`), baru jalankan `restore` memakai cadangan pra-update tersebut di kedua sisi**:
 
 ```bash
+# 0. Catat nama persis berkas cadangan SEBELUM naik ke 0.3.0 (bukan yang terbaru nanti!)
+LS_BK="/var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-<ts-pra-030>.local.tar.gz"
+MDM_BK="/var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts-pra-030>.tar.gz"
+
 # 1. License Server: ekstrak paket 0.2.9, pasang ulang program 0.2.9 tanpa --purge, lalu restore
 cd /jalur/paket-license-server-0.2.9
 sudo bash install-license-server.sh upgrade --unattended
-sudo bash install-license-server.sh restore /var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-<ts>.local.tar.gz --use-local-conf
+sudo bash install-license-server.sh restore "$LS_BK" --use-local-conf
 
 # 2. MDM: ekstrak paket 0.2.9, pasang ulang program 0.2.9 tanpa --purge, lalu restore
 #    (tambahkan --passphrase-file /root/backup-passphrase.txt bila konfigurasi terenkripsi)
 cd /jalur/paket-mdm-0.2.9
 sudo bash install.sh upgrade --unattended
-sudo bash install.sh restore /var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts>.tar.gz
+sudo bash install.sh restore "$MDM_BK"
 ```
 
 Langkah *rollback* 0.3.0 ke 0.2.9 di atas **belum diuji di mesin Linux nyata**. Rincian batas rollback lisensi bertumpuk dan prosedur lengkap ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md).

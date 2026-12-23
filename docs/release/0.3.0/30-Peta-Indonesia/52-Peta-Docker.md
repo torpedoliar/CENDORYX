@@ -13,9 +13,9 @@ Panduan ini menjelaskan cara memasang atau memperbarui paket peta Indonesia pada
 **Dari Linux (terminal SSH):** masuk ke server lewat SSH (misalnya `ssh user@alamat-server`; ganti sesuai akun dan IP server Anda), pindah ke folder Docker (tempat `compose.prod.yml`, `.env`, dan `docker-install-maps.sh` berada — disalin dari `01-INSTALLER/MDM-Server/Docker/`), lalu jalankan (ganti `/media/peta/package` dengan lokasi folder paket peta Anda):
 
 ```bash
-./docker-install-maps.sh /media/peta/package
+bash docker-install-maps.sh /media/peta/package
 # atau:
-MAPS_SRC=/media/peta/package ./docker-install-maps.sh
+MAPS_SRC=/media/peta/package bash docker-install-maps.sh
 ```
 
 **Dari Windows (PowerShell Administrator pada host Docker):** buka PowerShell, pindah ke folder Docker tersebut (tempat `compose.prod.yml`, `.env`, dan `docker-install-maps.ps1` berada), lalu jalankan perintah dengan melewati kebijakan eksekusi untuk satu kali perintah saja (ganti `E:\Peta\package` sesuai lokasi Anda):

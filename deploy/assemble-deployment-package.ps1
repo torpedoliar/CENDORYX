@@ -163,16 +163,21 @@ function Assert-PublicKeyFile([string]$path) {
     }
     $lines = @($raw -split "\r?\n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
     if ($lines.Count -ne 1) {
-        throw "map-public-key.txt rejected: expected a single '<key_id>:<base64>' line, found $($lines.Count): $path"
+        throw "map-public-key.txt rejected: expected a single '<key_id>:<base64>[,<key_id>:<base64>...]' line, found $($lines.Count): $path"
     }
-    if ($lines[0] -notmatch '^[A-Za-z0-9._-]+:([A-Za-z0-9+/=]+)$') {
-        throw "map-public-key.txt rejected: invalid '<key_id>:<base64>' format: $path"
+    if ($lines[0] -notmatch '^([A-Za-z0-9._-]{1,64}):([A-Za-z0-9+/=]+)(,[A-Za-z0-9._-]{1,64}:[A-Za-z0-9+/=]+)*$') {
+        throw "map-public-key.txt rejected: invalid '<key_id>:<base64>[,...]' format: $path"
     }
-    try { $bytes = [Convert]::FromBase64String($Matches[1]) } catch {
-        throw "map-public-key.txt rejected: base64 payload is invalid: $path"
-    }
-    if ($bytes.Length -ne 32) {
-        throw "map-public-key.txt rejected: decoded Ed25519 public key must be 32 bytes, got $($bytes.Length): $path"
+    foreach ($entry in $lines[0].Split(',')) {
+        $sep = $entry.IndexOf(':')
+        $keyId = $entry.Substring(0, $sep)
+        $b64 = $entry.Substring($sep + 1)
+        try { $bytes = [Convert]::FromBase64String($b64) } catch {
+            throw "map-public-key.txt rejected: base64 payload is invalid for key '$keyId': $path"
+        }
+        if ($bytes.Length -ne 32) {
+            throw "map-public-key.txt rejected: Ed25519 public key '$keyId' must decode to 32 bytes, got $($bytes.Length): $path"
+        }
     }
 }
 
