@@ -167,6 +167,9 @@ async function readDownloadText(download) {
           },
         });
       }
+      if (p === '/v1/certificates' && m === 'GET') {
+        return route.fulfill({ json: { server_tls_not_after: '2027-06-01T00:00:00Z', device_ca_not_after: '2036-01-01T00:00:00Z', live_credentials: 4 } });
+      }
       if (p === '/v1/instance/health' && m === 'GET') {
         const cfg = state.privateCA
           ? {
@@ -414,6 +417,7 @@ async function readDownloadText(download) {
         if (!tok) {
           return route.fulfill({ status: 404, json: { status: 'not_found', reason: 'not found' } });
         }
+        if (tok.id === state.failRevokeId) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"status":"error"}' });
         tok.status = 'revoked';
         tok.revoked_at = '2026-12-03T15:05:00Z';
         return route.fulfill({ json: tok });
@@ -528,9 +532,19 @@ async function readDownloadText(download) {
     await revokeBatchBtn.click();
     await page.getByTestId('confirm-dialog-cancel').click();
     assert.equal(state.tokens.filter((t) => t.status === 'revoked').length, 0, 'cancelling batch revoke must leave all tokens active');
+    // One of the two revokes fails: a warning with the count, never the success message; retry finishes it.
+    state.failRevokeId = state.tokens[0].id; // the mock lists newest first
     await revokeBatchBtn.click();
     await page.getByTestId('confirm-dialog-proceed').click();
-    await page.getByText(/Revoked 2 batch token|2 token batch dicabut/).first().waitFor({ timeout: 10000 });
+    const failedBox = page.getByTestId('adb-script-revoke-failed');
+    await failedBox.waitFor({ timeout: 10000 });
+    assert.match(await failedBox.innerText(), /1 token\(s\) could not be revoked|1 token gagal dicabut/);
+    assert.equal(await page.getByText(/Revoked \d+ batch token|\d+ token batch dicabut/).count(), 0, 'partial failure must not report success');
+    assert.equal(state.tokens.filter((t) => t.status === 'revoked').length, 1);
+    state.failRevokeId = '';
+    await failedBox.getByRole('button').click();
+    await page.getByText(/Revoked 1 batch token|1 token batch dicabut/).first().waitFor({ timeout: 10000 });
+    assert.equal(await failedBox.count(), 0);
     assert.equal(state.tokens.filter((t) => t.status === 'revoked').length, 2);
     assert.equal(state.tokens.filter((t) => t.status === 'active').length, 3);
     console.log('ok: batch revoke requires ConfirmDialog, cancel leaves active, confirm revokes 2 tokens');
@@ -628,6 +642,18 @@ async function readDownloadText(download) {
     await healthProv.getByRole('link', { name: /Open Settings|Buka Pengaturan/ }).waitFor();
     await healthProv.getByRole('link', { name: /Add a phone|Buka Tambah HP/ }).waitFor();
     console.log('ok: health page shows Provisioning readiness card');
+
+    // Without instance admin, certificate dates and the credential count stay visible in Health.
+    state.instanceAdmin = false;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const basic = page.getByTestId('health-card-certs-basic');
+    await basic.waitFor({ timeout: 10000 });
+    assert.match(await basic.innerText(), /(Server TLS expires|TLS server berakhir).*2027[\s\S]*(Device CA expires|CA perangkat berakhir).*2036[\s\S]*4 (live device credentials|kredensial perangkat aktif)/);
+    assert.equal(await page.getByTestId('health-dashboard').count(), 0);
+    state.instanceAdmin = true;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByTestId('health-dashboard').waitFor({ timeout: 10000 });
+    console.log('ok: non-instance admin sees certificate dates and credential count in Health');
 
     // Settings -> Network tab: rejects private key PEM, uploads/saves public CA PEM, and clears CA PEM.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/settings?tab=server`, { waitUntil: 'domcontentloaded' });

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Copy } from 'lucide-react'
+import { AlertTriangle, Copy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '../../components/ui'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
@@ -24,6 +24,7 @@ export function AdbScriptInstructions({ base, credentials, script, tokens, onRev
   const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   const [revoking, setRevoking] = useState(false)
   const [revoked, setRevoked] = useState<string[]>([])
+  const [partlyFailed, setPartlyFailed] = useState(false)
 
   const activeIds = script.tokenIds.filter((id) => {
     if (revoked.includes(id)) return false
@@ -35,19 +36,20 @@ export function AdbScriptInstructions({ base, credentials, script, tokens, onRev
     ? `powershell -ExecutionPolicy Bypass -File .\\${script.filename}`
     : `chmod 600 ./${script.filename} && bash ./${script.filename}`
 
-  const revokeBatch = async () => {
+  // A retry was already confirmed, so it does not ask again.
+  const revokeBatch = async (retry = false) => {
     if (revoking || activeIds.length === 0) return
     const action = t('enrollLive.adbScript.revokeBatch', { count: activeIds.length })
-    if (!(await askConfirm(t('enrollLive.adbScript.revokeBatchConfirm', { count: activeIds.length }), { danger: true, title: action, confirmLabel: action }))) return
+    if (!retry && !(await askConfirm(t('enrollLive.adbScript.revokeBatchConfirm', { count: activeIds.length }), { danger: true, title: action, confirmLabel: action }))) return
     setRevoking(true)
     try {
       const settled = await Promise.allSettled(activeIds.map((id) => revokeEnrollmentToken(base, id, { credentials })))
       const done = activeIds.filter((_, i) => settled[i].status === 'fulfilled')
-      const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
-      if (done.length === 0 && failed) throw failed.reason
       setRevoked((prev) => [...prev, ...done])
-      toast({ tone: 'ok', title: t('enrollLive.adbScript.batchRevoked', { count: done.length }) })
-      await onRevoked?.()
+      // Any token left over is still usable: warn instead of reporting success.
+      setPartlyFailed(done.length < activeIds.length)
+      if (done.length === activeIds.length) toast({ tone: 'ok', title: t('enrollLive.adbScript.batchRevoked', { count: done.length }) })
+      if (done.length > 0) await onRevoked?.()
     } catch (e) {
       toast({ tone: 'info', title: formatUserError(e, t) })
     } finally {
@@ -83,7 +85,15 @@ export function AdbScriptInstructions({ base, credentials, script, tokens, onRev
       <p className="text-[11px] text-ink-3">{t('enrollLive.adbScript.leftoverWarning', { file: script.filename })}</p>
       {script.tokenIds.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
-          {activeIds.length > 0 ? (
+          {activeIds.length > 0 && partlyFailed ? (
+            <div role="alert" data-testid="adb-script-revoke-failed" className="flex w-full flex-wrap items-center gap-2 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-safety-ink">
+              <AlertTriangle className="size-4 shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1 font-semibold">{t('enrollLive.adbScript.revokeFailed', { count: activeIds.length })}</span>
+              <Button size="sm" variant="danger" disabled={revoking} onClick={() => void revokeBatch(true)}>
+                {revoking ? t('enrollLive.adbScript.revokingBatch') : t('enrollLive.adbScript.revokeRetry')}
+              </Button>
+            </div>
+          ) : activeIds.length > 0 ? (
             <Button size="sm" variant="danger" data-testid="adb-script-revoke-batch" disabled={revoking} onClick={() => void revokeBatch()}>
               {revoking ? t('enrollLive.adbScript.revokingBatch') : t('enrollLive.adbScript.revokeBatch', { count: activeIds.length })}
             </Button>

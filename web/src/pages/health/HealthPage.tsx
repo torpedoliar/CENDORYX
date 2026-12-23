@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Activity, AlertTriangle, Bell, Check, CheckCircle2, Copy, Database, HardDrive, HardDriveDownload, KeyRound, RefreshCw, ServerCog, ShieldCheck, Smartphone, Wrench } from 'lucide-react'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
-import { fetchCertificates, fetchInstanceHealth, resolveApiBase, type ApiInstanceHealth } from '../../lib/api'
+import { fetchCertificates, fetchInstanceHealth, resolveApiBase, type ApiCertificates, type ApiInstanceHealth } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
 import { enrollmentFixSearch } from '../../lib/enrollmentIssues'
 import { fmtDateTime } from '../../lib/format'
@@ -48,6 +48,18 @@ export function HealthPage() {
   const [error, setError] = useState('')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [liveCredentials, setLiveCredentials] = useState<number | null>(null)
+  const [certs, setCerts] = useState<ApiCertificates | null>(null)
+
+  // Certificate dates and the credential count are open to every role that may read devices
+  // (the server enforces it), not only to instance admins.
+  useEffect(() => {
+    if (mode !== 'api' || !base || live) return
+    const c = new AbortController()
+    fetchCertificates(base, { signal: c.signal, credentials: 'include' })
+      .then((v) => { if (!c.signal.aborted) setCerts(v) })
+      .catch(() => { /* no right to read it: nothing to show */ })
+    return () => c.abort()
+  }, [mode, base, live])
 
   const copyValue = (key: string, value: string) => {
     void navigator.clipboard?.writeText(value)
@@ -103,6 +115,16 @@ export function HealthPage() {
                 <MechLabel>{t('health.identity.serverAddress')}</MechLabel>
                 <span className="break-all font-mono text-ink-2">{base}</span>
                 <Badge tone="ok">{t('live.authenticated')}</Badge>
+              </div>
+            </Card>
+          )}
+          {!live && certs && (certs.server_tls_not_after || certs.device_ca_not_after || typeof certs.live_credentials === 'number') && (
+            <Card className="p-4 text-[12px]" data-testid="health-card-certs-basic">
+              <MechLabel>{t('health.certs.title')}</MechLabel>
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-ink-2">
+                {certs.server_tls_not_after && <span>{t('live.certsTls')}: <span className="font-mono">{fmtDateTime(Date.parse(certs.server_tls_not_after))}</span></span>}
+                {certs.device_ca_not_after && <span>{t('live.certsDeviceCa')}: <span className="font-mono">{fmtDateTime(Date.parse(certs.device_ca_not_after))}</span></span>}
+                {typeof certs.live_credentials === 'number' && <span>{t('live.certsLive', { count: certs.live_credentials })}</span>}
               </div>
             </Card>
           )}

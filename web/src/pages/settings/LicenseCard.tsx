@@ -146,7 +146,7 @@ export function LicenseCard() {
       } else if (error instanceof ApiError && error.code === 'untrusted_authority') {
         setMessage(t('settings.license.registerUntrustedAuthority'))
       } else {
-        setMessage(formatUserError(error, t, 'settings.license.unavailable'))
+        setMessage(formatUserError(error, t, 'settings.license.applyFailed'))
       }
       return false
     } finally { setBusy(false) }
