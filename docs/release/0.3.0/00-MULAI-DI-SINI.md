@@ -2,7 +2,7 @@
 
 Panduan ini disusun untuk administrator IT yang baru pertama kali memasang atau memperbarui Cendoryx versi 0.3.0. Setelah membacanya, Anda dapat memilih berkas installer yang tepat, mengikuti urutan pemasangan, dan membuka panduan lanjutan sesuai platform server. Sebelum memulai, ekstrak seluruh isi paket rilis ini ke penyimpanan lokal yang dapat diakses oleh server tujuan.
 
-Paket 0.3.0 hadir sebagai satu paket standar tanpa pemisahan berkas produksi dan uji coba. Di dalamnya terdapat installer Linux online dan offline (`amd64` dan `arm64`), installer Windows (MSI), installer agen Windows, APK agen Android, arsip image Docker khusus `amd64`, serta paket peta Indonesia `2026.12.16-z15` (`id-basemap-indonesia`) yang sama dengan rilis 0.2.9 dan tetap valid dengan kunci peta `m1`. Pemasangan baru maupun pembaruan dari 0.2.9 ke 0.3.0 lewat installer belum diuji di mesin atau mesin virtual nyata, jadi pastikan Anda menjalankan langkah verifikasi di tiap panduan setelah memasang.
+Paket 0.3.0 hadir sebagai satu paket standar tanpa pemisahan berkas produksi dan uji coba. Di dalamnya terdapat installer Linux online dan offline (`amd64` dan `arm64`), installer Windows (MSI, yaitu berkas pemasangan seperti program Windows biasa), installer agen Windows, APK agen Android (berkas pemasangan untuk ponsel Android), arsip image Docker khusus `amd64` (wadah aplikasi siap pakai untuk server Linux ber-Docker), serta paket peta Indonesia `2026.12.16-z15` (`id-basemap-indonesia`) yang sama dengan rilis 0.2.9 dan tetap valid dengan kunci peta `m1`. Pemasangan baru maupun pembaruan dari 0.2.9 ke 0.3.0 lewat installer belum diuji di mesin atau mesin virtual nyata, jadi jalankan langkah verifikasi di tiap panduan setelah memasang.
 
 ## Panduan berdasarkan tugas
 
@@ -24,7 +24,7 @@ Paket 0.3.0 hadir sebagai satu paket standar tanpa pemisahan berkas produksi dan
 
 ## Lokasi berkas installer
 
-Seluruh installer berada di dalam folder `01-INSTALLER/`. Untuk Linux, pilih arsitektur `<arch>` (`amd64` untuk x86-64 umum atau `arm64`), lalu pilih `online` bila server terhubung ke internet atau `offline` bila server terisolasi dan memerlukan paket PostgreSQL bawaan.
+Seluruh installer berada di dalam folder `01-INSTALLER/`. Untuk Linux (berkas `.tar.gz`, yaitu arsip terkompresi mirip `.zip`), pilih arsitektur `<arch>`: `amd64` untuk prosesor server umum Intel atau AMD, atau `arm64` untuk server berbasis ARM. Lalu pilih `online` bila server bisa mengakses internet saat pemasangan, atau `offline` bila server tidak terhubung ke internet sehingga membutuhkan paket PostgreSQL bawaan. Ganti teks `<arch>` dan `<online|offline>` pada nama berkas sesuai pilihan Anda.
 
 | Komponen | Jalur berkas dari akar paket | Panduan terkait |
 |---|---|---|
@@ -42,7 +42,7 @@ Ukuran dan hash SHA-256 tiap installer tercantum di `01-INSTALLER/RINGKASAN-ARTE
 
 ## Urutan pemasangan yang disarankan
 
-1. **Siapkan data dan jaringan.** Buka `00-Panduan/01-Persiapan-Server-dan-Jaringan.md`, lalu catat daftar port, alamat IP, dan kebutuhan server yang akan dipakai pada wizard installer. Jika port bawaan sudah terpakai, tentukan port pengganti sebelum memasang.
+1. **Siapkan data dan jaringan.** Buka `00-Panduan/01-Persiapan-Server-dan-Jaringan.md`, lalu catat daftar port (nomor pintu koneksi di server), alamat IP, dan kebutuhan server yang akan dipakai pada wizard installer. Jika Anda tidak mengelola DNS, sertifikat HTTPS, router, atau *reverse proxy* (server perantara HTTPS di depan MDM), minta bantuan tim jaringan sejak tahap ini dan siapkan pertanyaan tentang nama domain, alamat IP *reverse proxy*, serta port yang boleh dibuka.
 2. **Pasang License Server terlebih dahulu bila Anda operator penerbit lisensi.** Gunakan panduan di `20-License-Server/` sesuai platform Anda. Jika Anda hanya memasang MDM dengan lisensi dari vendor, lanjutkan ke langkah berikutnya.
 3. **Pasang server MDM.** Buka panduan di `10-Instalasi-MDM/` sesuai platform Anda hingga layanan MDM berjalan pada port dashboard yang ditentukan.
 4. **Selesaikan wizard pengaturan awal dan autentikasi dua faktor (2FA).** 2FA menambahkan verifikasi kode enam digit dari aplikasi autentikator saat masuk. Buka panduan wizard sesuai platform: `10-Instalasi-MDM/Windows/11-Wizard-Setup-dan-2FA-MDM.md`, `10-Instalasi-MDM/Linux/21-Wizard-Setup-dan-2FA-MDM.md`, `10-Instalasi-MDM/Docker/31-Wizard-Setup-dan-2FA-MDM.md`, atau `20-License-Server/2FA-License-Server.md` untuk License Server.

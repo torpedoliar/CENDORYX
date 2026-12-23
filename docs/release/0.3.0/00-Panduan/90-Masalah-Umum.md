@@ -1,8 +1,6 @@
 # Menelusuri masalah umum (semua jenis installer)
 
-Panduan ini membantu administrator IT mendiagnosis gangguan yang paling sering ditemui pada server Cendoryx versi 0.3.0, baik di Windows, Linux, maupun Docker. Tujuannya agar Anda dapat menemukan penyebab masalah dengan aman tanpa mengubah database atau hak akses terlebih dahulu. Sebelum mulai mengubah konfigurasi, siapkan akses administrator ke server (PowerShell, SSH, atau terminal Docker) serta lokasi log instalasi.
-
-Saat menyelidiki gangguan, lakukan pemeriksaan berurutan: pastikan layanan berjalan, uji endpoint `/readyz`, periksa versi yang terpasang, lalu baca log terbaru. Langkah perbaikan di bawah baru dilakukan setelah penyebabnya terlihat.
+Panduan ini membantu administrator IT mendiagnosis gangguan yang paling sering ditemui pada server Cendoryx versi 0.3.0, baik di Windows, Linux, maupun Docker. Tujuannya agar Anda dapat menemukan penyebab masalah dengan aman tanpa mengubah database atau hak akses terlebih dahulu. Sebelum mulai mengubah konfigurasi, siapkan akses administrator ke server. Di Windows, klik Start, ketik `PowerShell`, klik kanan **Windows PowerShell**, lalu pilih **Run as administrator**. Di Linux atau Docker, masuk ke server lewat SSH (program terminal dari komputer Anda, misalnya dengan mengetik `ssh user@alamat-server` lalu mengganti `user` dan `alamat-server` dengan akun serta IP server Anda). Saat menyelidiki gangguan, lakukan pemeriksaan berurutan: pastikan layanan berjalan, uji endpoint `/readyz` (alamat pengecekan kesiapan server), periksa versi yang terpasang, lalu baca log terbaru. Langkah perbaikan di bawah baru dilakukan setelah penyebabnya terlihat.
 
 ## A. Dashboard tidak bisa dibuka
 
@@ -13,7 +11,7 @@ Saat menyelidiki gangguan, lakukan pemeriksaan berurutan: pastikan layanan berja
 | Sesi login langsung keluar berulang kali | Periksa pengaturan cookie aman dan kepercayaan proxy. | Isi alamat IP atau subnet di bagian **Proxy tepercaya** dan pastikan *reverse proxy* melayani akses melalui HTTPS. |
 | Fitur lihat layar gagal terhubung (WebSocket) | Periksa apakah *reverse proxy* meneruskan koneksi WebSocket. | Aktifkan dukungan WebSocket pada konfigurasi *reverse proxy*. |
 
-Perintah untuk membaca 50 sampai 80 baris log terbaru sesuai platform:
+Perintah untuk membaca 50 sampai 80 baris log terbaru sesuai platform (untuk Docker, pindah dulu ke folder yang berisi berkas `.env` dan `compose.prod.yml`). Keluaran normal hanya menampilkan catatan aktivitas rutin; jika ada masalah, cari kata seperti `error`, `failed`, atau `denied` di baris paling bawah:
 
 Windows PowerShell:
 
@@ -30,11 +28,13 @@ docker compose --env-file .env -f compose.prod.yml logs --tail 50 api
 
 ## B. Pemeriksaan `/readyz` tidak mengembalikan 200
 
-Jalankan perintah berikut dari server untuk memeriksa apakah proses MDM siap menerima permintaan:
+Jalankan perintah berikut dari terminal server (ganti `8080` bila Anda memakai port dashboard lain) untuk memeriksa apakah proses MDM siap menerima permintaan:
 
 ```bash
 curl -i http://127.0.0.1:8080/readyz
 ```
+
+Keluaran yang benar dimulai dengan `HTTP/1.1 200 OK`. Jika muncul pesan tidak bisa terhubung atau `503`, lihat tabel berikut:
 
 | Respons | Arti | Tindakan |
 |---|---|---|
@@ -78,8 +78,8 @@ Anda dapat memeriksa identitas kunci tanpa membuka berkas rahasia dengan melihat
 
 Skrip `Cek-Peta.ps1` hanya membaca status sistem, tidak mengubah konfigurasi, dan tidak mencetak rahasia.
 
-1. Buka Windows PowerShell sebagai Administrator.
-2. Pindah ke folder `30-Peta-Indonesia` di dalam paket rilis (ganti huruf drive sesuai lokasi Anda):
+1. Klik Start, ketik `PowerShell`, klik kanan **Windows PowerShell**, lalu pilih **Run as administrator**.
+2. Pindah ke folder `30-Peta-Indonesia` di dalam paket rilis (ganti `D:\` dengan huruf drive atau lokasi folder tempat Anda mengekstrak paket):
 
 ```powershell
 cd "D:\Cendoryx-Deployment-0.3.0\30-Peta-Indonesia"
@@ -111,8 +111,8 @@ Jika vendor meminta data tambahan secara manual, lampirkan hal berikut tanpa men
 
 | Gejala | Tindakan |
 |---|---|
-| Perangkat tidak dapat menjangkau port `8443` | Periksa aturan firewall dan alamat bind pada `CENDORYX_AGENT_BIND`, lalu uji dari jaringan klien dengan `Test-NetConnection host -Port 8443`. |
-| Sertifikat perangkat ditolak | *Reverse proxy* kemungkinan memutus TLS di port `8443`. Ubah mode port tersebut menjadi *passthrough* L4 agar sertifikat mTLS perangkat diteruskan langsung ke proses MDM. |
+| Perangkat tidak dapat menjangkau port `8443` | Minta tim jaringan memeriksa firewall dan router agar port `8443` dibuka ke server. Di sisi server, periksa `CENDORYX_AGENT_BIND`, lalu uji dari komputer lain dengan `Test-NetConnection host -Port 8443` (ganti `host` dengan nama domain atau IP server; keluaran benar menampilkan `TcpTestSucceeded : True`, keluaran salah `False`). |
+| Sertifikat perangkat ditolak | *Reverse proxy* kemungkinan membuka dan memutus enkripsi TLS di port `8443`. Minta tim jaringan mengubah port `8443` ke mode *passthrough* L4 (meneruskan trafik terenkripsi apa adanya) agar sertifikat keamanan perangkat (*mTLS*) sampai utuh ke proses MDM. |
 | Token pendaftaran ditolak | Terbitkan token baru di dashboard karena token bersifat sekali pakai dan memiliki batas kedaluwarsa. |
 | Muncul `401/403` setelah perangkat sempat terdaftar | Daftarkan ulang perangkat menggunakan token baru. |
 
@@ -128,8 +128,8 @@ Jika vendor meminta data tambahan secara manual, lampirkan hal berikut tanpa men
 
 Periksa port yang dicadangkan atau sedang dipakai sebelum mengganti konfigurasi:
 
-- Windows: jalankan `netsh int ipv4 show excludedportrange protocol=tcp`.
-- Linux: jalankan `ss -ltnp | grep :8080`.
+- Windows (di PowerShell Administrator): jalankan `netsh int ipv4 show excludedportrange protocol=tcp`. Jika port pilihan Anda masuk dalam rentang `Start Port` sampai `End Port` yang muncul, port itu sedang dicadangkan Windows dan tidak dapat dipakai.
+- Linux (di terminal SSH): jalankan `ss -ltnp | grep :8080`. Jika tidak ada baris yang muncul, port `8080` kosong. Jika ada baris yang muncul, program pada kolom paling kanan sedang memakai port tersebut.
 
 Pilih port yang bebas di wizard atau opsi instalasi, lalu perbarui port tujuan di *reverse proxy* Anda.
 
