@@ -58,7 +58,7 @@ export const en = {
           "revoked": { "title": "License revoked", "desc": "The License Server operator revoked this license. Existing devices keep working; management is read-only and new devices cannot be added until a new license is installed.", "descWithDate": "The License Server operator revoked this license on {{date}}. Existing devices keep working; management is read-only and new devices cannot be added until a new license is installed." },
           "expired": { "title": "License expired", "desc": "The license term has ended. Existing devices keep working; management is read-only and new devices cannot be added until a new license is installed." },
           "invalid": { "title": "License invalid", "desc": "The installed license failed verification. Management is read-only until a valid license is installed." },
-          "none": { "title": "Connect to the License Server", "desc": "Connect this installation to get a license automatically. Have a registration code from your License Server operator ready." },
+          "none": { "title": "Connect to the License Server", "desc": "Connect this installation to get a license automatically." },
           "noneReadOnly": { "title": "No license installed", "desc": "Ask an instance administrator to connect this installation to a License Server." },
           "error": { "title": "License status unavailable", "desc": "The license state could not be read from the server." }
         },
@@ -98,6 +98,7 @@ export const en = {
           "unreachable": "License Server unreachable"
         },
         "checkNowBtn": "Check now",
+        "checkAgainBtn": "Check again",
         "checking": "Checking…",
         "checkWait": "Please wait {{seconds}} s before checking again.",
         "checkNotConnected": "This installation is not connected to a License Server (offline mode).",
@@ -110,6 +111,36 @@ export const en = {
         "connectBtn": "Connect to License Server",
         "activateWithCodeLink": "Have an activation code? Activate with code",
         "noNetwork": "No network? Use offline mode (upload a file)",
+        "otherWays": "Other options",
+        "addFirstDevice": "Add first phone",
+        "activeNextHint": "Your license is active. Next, add your first phone.",
+        "connectedPendingHint": "Connected to the License Server. Your vendor needs to issue a license for this installation, then click Check again.",
+        "connectionCode": {
+          "prompt": "Ask your license vendor for a Connection Code, then paste it here.",
+          "label": "Connection Code",
+          "placeholder": "CDX1.…",
+          "checkBtn": "Check code",
+          "reviewTitle": "Review before connecting",
+          "reviewHint": "Make sure this address belongs to your license vendor.",
+          "serverLabel": "License Server address",
+          "fingerprintLabel": "Fingerprint",
+          "detailSummary": "Details",
+          "fullFingerprintLabel": "Full fingerprint",
+          "unrecognizedWarning": "Do not recognize this address? Do not connect; confirm with your vendor by phone.",
+          "confirmBtn": "Yes, connect",
+          "cancelBtn": "No, cancel",
+          "errors": {
+            "empty": "Paste a Connection Code first.",
+            "too_long": "The Connection Code is too long. Copy it again from your vendor message.",
+            "bad_prefix": "Wrong prefix. A Connection Code must start with CDX1.",
+            "bad_encoding": "The code is damaged or truncated. Copy the entire code from CDX1 to the last character.",
+            "bad_json": "The code content could not be read. Ask your vendor for a new Connection Code.",
+            "missing_fields": "The code is incomplete. Copy the entire code from your vendor.",
+            "bad_url": "The License Server address inside the code is invalid or does not use HTTPS.",
+            "bad_code": "The registration code inside the Connection Code is invalid.",
+            "bad_fingerprint": "The authority fingerprint inside the code must be exactly 64 hexadecimal characters."
+          }
+        },
         "revokedReasonLabel": "Operator reason",
         "revokedReasonEmpty": "This license was revoked by the License Server operator.",
         "revokedReasonHint": "Contact the License Server operator for a new license; once issued, click Check now. If this MDM needs reconnecting, use Reconnect / Change server… or Activate with code.",
@@ -1263,7 +1294,7 @@ export const en = {
       "raised": "raised",
       "viewAlerts": "View all alerts"
     },
-    "title": "Overview",
+    "title": "Home",
     "subtitle": "{{tenant}} · device summary for your organization",
     "subtitleSample": "{{tenant}} · sample fleet (demo data, not a real fleet)",
     "online": "Devices online",
@@ -2406,6 +2437,96 @@ export const en = {
       "generic": "The command failed on the device."
     }
   },
+  "enrollWizard": {
+    "steps": {
+      "check": "Check readiness",
+      "choose": "Choose device",
+      "connect": "Connect",
+      "done": "Done"
+    },
+    "checkTitle": "Check requirements first",
+    "checkHint": "Make sure all requirements are ready before adding a device.",
+    "recheck": "Check again",
+    "status": {
+      "ready": "Ready",
+      "warn": "Partial",
+      "missing": "Missing"
+    },
+    "checks": {
+      "groups": {
+        "title": "Device group",
+        "ok": "{{count}} group(s) available",
+        "missing": "Every device must belong to at least one group.",
+        "fix": "Create group",
+        "contact": "Ask an owner or admin to create a group first."
+      },
+      "seats": {
+        "title": "Device quota",
+        "ok": "{{free}} of {{total}} free",
+        "okUnlicensed": "Not limited (unlicensed mode)",
+        "missingNoLicense": "License is not active yet.",
+        "missingFull": "Device quota is full ({{used}} of {{total}}).",
+        "missingState": "License is inactive or read-only.",
+        "missingUnknown": "License status could not be confirmed.",
+        "fixConnect": "Connect license",
+        "fixManage": "Manage license",
+        "contact": "Ask your instance administrator to manage the license."
+      },
+      "server": {
+        "title": "Server address and certificate fingerprint",
+        "ok": "{{url}} · fingerprint ready",
+        "missingUrl": "Device-facing server address is not configured safely.",
+        "missingPins": "Server certificate fingerprint is not configured yet.",
+        "fix": "Configure server",
+        "contact": "Ask your instance administrator to configure the server address in Settings."
+      },
+      "agent": {
+        "title": "Agent APK",
+        "ok": "Ready (version {{version}})",
+        "okNoVersion": "Ready to install on devices",
+        "warnAdbOnly": "Ready for USB cable / Windows. Factory QR requires public HTTPS.",
+        "missing": "The agent app is not ready on the server yet.",
+        "fix": "Set up APK",
+        "fixNetwork": "Configure APK address",
+        "contact": "Ask your instance administrator to set up the agent APK in Settings."
+      }
+    },
+    "fixBlockedHint": "Fix rows marked Missing to continue.",
+    "next": "Next",
+    "back": "Back",
+    "returnToWizard": "Back to Add Device guide",
+    "chooseTitle": "Choose the device to add",
+    "platformLabel": "Device type",
+    "android": "Android",
+    "windows": "Windows",
+    "groupLabel": "Assign to group",
+    "wifiOptional": "Office Wi-Fi name (optional, Android)",
+    "wifiPassword": "Wi-Fi password",
+    "advanced": "Advanced",
+    "showInstructions": "Show instructions",
+    "connectAndroidTitle": "Connect Android phone",
+    "connectWindowsTitle": "Connect Windows computer",
+    "androidSteps": {
+      "1": "Factory reset the phone until the Welcome screen appears.",
+      "2": "Tap the same spot on the screen 6 times.",
+      "3": "Point the camera at the QR code beside these steps.",
+      "4": "Wait for the phone to finish installing the app."
+    },
+    "waitingTitle": "Waiting for device to connect to the server…",
+    "waitingHint": "This page checks the server automatically. Done unlocks only after the server confirms registration.",
+    "checkStatus": "Check status",
+    "checkingStatus": "Checking…",
+    "printQr": "Print QR sheet",
+    "addAnother": "Change device / options",
+    "advancedTools": "Advanced: USB script, token, export, and progress",
+    "advancedFromStart": "Advanced: tokens, ADB script, & code list",
+    "doneTitle": "Device connected",
+    "doneBody": "{{serial}} is registered in group {{group}}.",
+    "doneSeats": "Device quota used: {{used}} of {{total}}.",
+    "viewDevice": "View device",
+    "configureGroup": "Configure group rules",
+    "addMore": "Add another device"
+  },
   "enrollLive": {
     "listTitle": "Enrollment tokens",
     "note": "Issued by the real server. The raw token is stored only as a hash and appears exactly once, in the response that creates it.",
@@ -2477,8 +2598,8 @@ export const en = {
     "payloadLabel": "QR payload (JSON)",
     "configIssues": {
       "title": "Provisioning configuration needs attention",
-      "openSettings": "Open Settings → Network & Agent APK",
-      "contactAdmin": "Ask an instance administrator to configure Network & Agent APK in Settings.",
+      "openSettings": "Open Settings → Server",
+      "contactAdmin": "Ask an instance administrator to configure Server in Settings.",
       "codes": {
         "agent_public_url_missing": "Agent public URL is not configured yet.",
         "agent_public_url_not_https": "Agent public URL must use https://.",
@@ -3210,9 +3331,9 @@ export const en = {
       "site": "Site",
       "group": "Group"
     },
-    "showing": "{{n}} rows from {{from}}",
+    "showing": "{{n}} devices",
     "more": "More pages available",
-    "end": "End of results",
+    "end": "",
     "unknown": "unknown",
     "failed": "Request failed:",
     "timeout": "Request timed out",
@@ -3224,7 +3345,7 @@ export const en = {
     "certsLive": "{{count}} live device credentials",
     "certsExpiring": "{{count}} expiring in 30 days",
     "certsExpired": "{{count}} already expired",
-    "subtitle": "Connected · organization set by the server"
+    "subtitle": "Devices in your organization"
   },
   "confirm": {
     "title": "Confirm action",

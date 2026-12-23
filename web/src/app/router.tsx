@@ -47,7 +47,13 @@ const enrollRoute = createRoute({ getParentRoute: () => root, path: '/enrollment
 export const policiesRoute = createRoute({ getParentRoute: () => root, path: '/policies', component: PoliciesPage, validateSearch: (search: Record<string, unknown>): Partial<InventoryAppIntent> => parseInventoryIntent(search) ?? {} })
 const operatorsRoute = createRoute({ getParentRoute: () => root, path: '/operators', component: OperatorsPage })
 const appsRoute = createRoute({ getParentRoute: () => root, path: '/apps', component: AppsPage })
-const groupsRoute = createRoute({ getParentRoute: () => root, path: '/groups', component: GroupsPage })
+const groupsRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/groups',
+  component: GroupsPage,
+  validateSearch: (s: Record<string, unknown>): { returnTo?: 'enrollment' } =>
+    s.returnTo === 'enrollment' ? { returnTo: 'enrollment' } : {},
+})
 const groupDetailRoute = createRoute({
   getParentRoute: () => root,
   path: '/groups/$groupId',
@@ -68,13 +74,20 @@ const webFilterRoute = createRoute({ getParentRoute: () => root, path: '/web-fil
 const alertsRoute = createRoute({ getParentRoute: () => root, path: '/alerts', component: AlertsPage })
 const SETTINGS_TABS = ['license', 'server'] as const
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
+const SETTINGS_PANELS = ['network', 'agent'] as const
+export type SettingsPanel = (typeof SETTINGS_PANELS)[number]
 const settingsRoute = createRoute({
   getParentRoute: () => root,
   path: '/settings',
   component: SettingsPage,
-  validateSearch: (s: Record<string, unknown>): { tab?: SettingsTab } => {
+  validateSearch: (s: Record<string, unknown>): { tab?: SettingsTab; panel?: SettingsPanel; returnTo?: 'enrollment' } => {
     const raw = typeof s.tab === 'string' ? s.tab.replace(/\?api=.*$/, '') : ''
-    return SETTINGS_TABS.includes(raw as SettingsTab) ? { tab: raw as SettingsTab } : {}
+    const panel = typeof s.panel === 'string' ? s.panel : ''
+    return {
+      ...(SETTINGS_TABS.includes(raw as SettingsTab) ? { tab: raw as SettingsTab } : {}),
+      ...(SETTINGS_PANELS.includes(panel as SettingsPanel) ? { panel: panel as SettingsPanel } : {}),
+      ...(s.returnTo === 'enrollment' ? { returnTo: 'enrollment' as const } : {}),
+    }
   },
 })
 const healthRoute = createRoute({ getParentRoute: () => root, path: '/health', component: HealthPage })

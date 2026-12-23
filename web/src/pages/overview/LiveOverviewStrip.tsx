@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button, Card, Led, MechLabel } from '../../components/ui'
+import { Button, Card, Led } from '../../components/ui'
 import { fetchOverview, resolveApiBase, type ApiOverview } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
 
@@ -42,9 +42,8 @@ export function LiveOverviewStrip() {
   return (
     <div className="px-4 sm:px-6">
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5 sm:px-5">
-          <MechLabel>{t('overview.live.title')}</MechLabel>
-          <Button size="sm" className="ml-auto" onClick={() => void load()}>{t('live.reload')}</Button>
+        <div className="flex flex-wrap items-center justify-end gap-2 border-b border-line px-4 py-2 sm:px-5">
+          <Button size="sm" onClick={() => void load()}>{t('live.reload')}</Button>
         </div>
         {failure && <p role="alert" className="px-4 py-2 text-[13px] text-danger sm:px-5">{t('overview.live.error')}</p>}
         {counts && (

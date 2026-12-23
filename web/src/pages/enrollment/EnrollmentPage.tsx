@@ -18,6 +18,7 @@ import { useSession } from '../../app/AuthSession'
 import { latestAgent, useReleases } from '../../app/releases'
 import { resolveApiBase } from '../../lib/api'
 import { LiveEnrollmentPanel } from './LiveEnrollmentPanel'
+import { EnrollmentWizard } from './EnrollmentWizard'
 
 const TONE: Record<TokenStatus, 'online' | 'offline' | 'warning' | 'danger'> = { active: 'online', expired: 'offline', exhausted: 'warning', revoked: 'danger' }
 
@@ -37,7 +38,7 @@ function LiveEnrollmentOnlyPage() {
       </div>
       <PageHeader title={t('enroll.title')} subtitle={t('enroll.subtitle')} />
       {apiBase
-        ? <LiveEnrollmentPanel base={apiBase} />
+        ? <EnrollmentWizard base={apiBase} />
         : <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}
     </div>
   )

@@ -425,8 +425,14 @@ async function readDownloadText(download) {
     });
 
     // 1. Misconfigured state: warning banner + disabled button + 409 check.
+    const openAdvanced = async () => {
+      const d = page.getByTestId('enroll-advanced-from-start');
+      await d.waitFor({ timeout: 20000 });
+      if ((await d.getAttribute('open')) === null) await d.locator('summary').click();
+    };
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/enrollment`, { waitUntil: 'domcontentloaded' });
-    const banner = page.getByTestId('provisioning-config-banner');
+    await openAdvanced();
+    const banner = page.getByTestId('provisioning-config-banner').first();
     await banner.waitFor({ timeout: 20000 });
     await banner.getByText(/localhost:9443/).waitFor();
     await banner.getByRole('link', { name: /Settings|Pengaturan/ }).waitFor();
@@ -461,6 +467,7 @@ async function readDownloadText(download) {
     // Non-instance admin sees contact-admin note instead of Settings link.
     state.instanceAdmin = false;
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await openAdvanced();
     await banner.waitFor({ timeout: 10000 });
     assert.equal(await banner.getByRole('link').count(), 0);
     await banner.getByText(/instance administrator|administrator instansi/i).waitFor();
@@ -470,6 +477,7 @@ async function readDownloadText(download) {
     // 2. Configured state: banner gone, download .ps1 and .sh, tokens and audit updated.
     state.configured = true;
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await openAdvanced();
     await page.locator('[data-testid="adb-script-download"]:not([disabled])').waitFor({ timeout: 10000 });
     assert.equal(await page.getByTestId('provisioning-config-banner').count(), 0);
     assert.equal(await page.getByTestId('adb-script-download').isDisabled(), false);
@@ -537,6 +545,7 @@ async function readDownloadText(download) {
 
     // Configured QR issuance shows unblocked QR, 3 operator steps, Wi-Fi notes without plaintext password, and print sheet.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/enrollment`, { waitUntil: 'domcontentloaded' });
+    await openAdvanced();
     await page.locator('[data-testid="adb-script-download"]:not([disabled])').waitFor({ timeout: 10000 });
     await page.getByText(/Wi-Fi for a factory-reset device|Wi-Fi untuk perangkat yang di-reset pabrik/).click();
     await page.getByLabel(/Network name \(SSID\)|Nama jaringan \(SSID\)/).fill('Gudang-WiFi');
@@ -569,6 +578,7 @@ async function readDownloadText(download) {
     // Re-open page while configured, then flip to not-ready before clicking Issue token (stale mount state -> fresh re-fetch blocks QR).
     state.configured = true;
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await openAdvanced();
     await page.locator('[data-testid="adb-script-download"]:not([disabled])').waitFor({ timeout: 10000 });
     state.configured = false;
     await page.getByRole('button', { name: /Issue token|Terbitkan token/ }).click();
@@ -590,8 +600,9 @@ async function readDownloadText(download) {
     // and Health page must NOT show green "All ready" message.
     state.privateCA = true;
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await openAdvanced();
     await page.locator('[data-testid="adb-script-download"]:not([disabled])').waitFor({ timeout: 10000 });
-    await page.getByTestId('provisioning-config-banner').getByText(/publicly trusted|dipercaya publik/i).waitFor({ timeout: 5000 });
+    await page.getByTestId('provisioning-config-banner').first().getByText(/publicly trusted|dipercaya publik/i).waitFor({ timeout: 5000 });
     await page.getByRole('button', { name: /Issue token|Terbitkan token/ }).click();
     await page.getByTestId('qr-not-ready-badge').waitFor({ timeout: 10000 });
     await page.getByTestId('qr-not-ready-warning').getByText(/publicly trusted|dipercaya publik/i).waitFor({ timeout: 5000 });

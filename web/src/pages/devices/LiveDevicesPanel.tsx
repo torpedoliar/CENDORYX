@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, Play, RefreshCw, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
+import { Badge, Button, Card, Led, MechLabel } from '../../components/ui'
 import { ApiError, dispatchDeviceCommand, fetchCertificates, fetchDevices, shortId, type ApiCertificates, type ApiDevice, type ApiDevicesPage } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
 import { useSession } from '../../app/AuthSession'
@@ -245,8 +245,8 @@ export function LiveDevicesPanel({ base }: { base: string }) {
       )}
       {state.k === 'ready' && (
         <div className="flex items-center gap-3 border-t border-line px-5 py-2.5 text-[12px] text-ink-3">
-          <span className="font-mono">{t('live.showing', { n: fmtNum(state.page.devices.length), from: state.offset + 1 })}</span>
-          <span className={cx('ml-auto', state.page.next_page_token ? '' : 'text-ok')}>{state.page.next_page_token ? t('live.more') : t('live.end')}</span>
+          <span className="font-mono">{t('live.showing', { n: fmtNum(state.page.devices.length) })}</span>
+          {state.page.next_page_token && <span className="ml-auto">{t('live.more')}</span>}
         </div>
       )}
     </Card>

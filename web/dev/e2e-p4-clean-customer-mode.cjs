@@ -384,6 +384,9 @@ function startStaticServer(dir) {
     assert.equal(cmdText.includes('The command failed on the device.'), true, 'LiveCommandsPanel shows safe localized fallback');
 
     await go('#/enrollment');
+    const advEnroll = page.getByTestId('enroll-advanced-from-start');
+    await advEnroll.waitFor({ timeout: 10000 });
+    await advEnroll.locator('summary').click();
     await page.getByText('Enrollment tokens').waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('radiogroup', { name: 'Data source' }).count(), 0, 'EnrollmentPage must hide Sample/Live toggle');
     assert.equal(await page.getByRole('button', { name: /StageNow|EZConfig/ }).count(), 0, 'EnrollmentPage must not render mock vendor buttons');

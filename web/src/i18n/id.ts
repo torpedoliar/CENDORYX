@@ -61,7 +61,7 @@ export const id: Shape<typeof en> = {
           "revoked": { "title": "Lisensi dicabut", "desc": "Operator Server Lisensi mencabut lisensi ini. Perangkat yang ada tetap berjalan; pengelolaan hanya-baca dan perangkat baru tidak dapat ditambahkan sampai lisensi baru terpasang.", "descWithDate": "Lisensi dicabut oleh operator Server Lisensi pada {{date}}. Perangkat yang ada tetap berjalan; pengelolaan hanya-baca dan perangkat baru tidak dapat ditambahkan sampai lisensi baru terpasang." },
           "expired": { "title": "Lisensi kedaluwarsa", "desc": "Masa berlaku lisensi telah berakhir. Perangkat yang ada tetap berjalan; pengelolaan hanya-baca dan perangkat baru tidak dapat ditambahkan sampai lisensi baru terpasang." },
           "invalid": { "title": "Lisensi tidak valid", "desc": "Lisensi yang terpasang gagal diverifikasi. Pengelolaan hanya-baca sampai lisensi yang valid terpasang." },
-          "none": { "title": "Hubungkan ke License Server", "desc": "Hubungkan instalasi ini untuk mendapat lisensi otomatis. Siapkan kode registrasi dari operator License Server Anda." },
+          "none": { "title": "Hubungkan ke License Server", "desc": "Hubungkan instalasi ini untuk mendapat lisensi otomatis." },
           "noneReadOnly": { "title": "Belum ada lisensi terpasang", "desc": "Minta admin instansi menghubungkan instalasi ini ke License Server." },
           "error": { "title": "Status lisensi tidak tersedia", "desc": "Status lisensi tidak dapat dibaca dari server." }
         },
@@ -101,6 +101,7 @@ export const id: Shape<typeof en> = {
           "unreachable": "License Server tidak terjangkau"
         },
         "checkNowBtn": "Periksa sekarang",
+        "checkAgainBtn": "Periksa lagi",
         "checking": "Memeriksa…",
         "checkWait": "Tunggu {{seconds}} dtk sebelum memeriksa lagi.",
         "checkNotConnected": "Instalasi ini tidak terhubung ke License Server (mode offline).",
@@ -113,6 +114,36 @@ export const id: Shape<typeof en> = {
         "connectBtn": "Hubungkan ke License Server",
         "activateWithCodeLink": "Punya kode aktivasi? Aktifkan dengan kode",
         "noNetwork": "Tidak ada jaringan? Gunakan mode offline (unggah berkas)",
+        "otherWays": "Cara lain",
+        "addFirstDevice": "Tambah HP pertama",
+        "activeNextHint": "Lisensi sudah aktif. Berikutnya, tambahkan HP pertama Anda.",
+        "connectedPendingHint": "Sudah tersambung ke License Server. Penjual perlu memberi lisensi untuk instalasi ini, lalu tekan Periksa lagi.",
+        "connectionCode": {
+          "prompt": "Minta Kode Koneksi dari penjual lisensi, lalu tempel di sini.",
+          "label": "Kode Koneksi",
+          "placeholder": "CDX1.…",
+          "checkBtn": "Periksa kode",
+          "reviewTitle": "Cek dulu sebelum tersambung",
+          "reviewHint": "Pastikan alamat ini milik penjual lisensi Anda.",
+          "serverLabel": "Alamat License Server",
+          "fingerprintLabel": "Sidik jari",
+          "detailSummary": "Detail",
+          "fullFingerprintLabel": "Sidik jari lengkap",
+          "unrecognizedWarning": "Tidak kenal alamat ini? Jangan sambungkan, tanyakan ke penjual lewat telepon.",
+          "confirmBtn": "Ya, sambungkan",
+          "cancelBtn": "Bukan, batal",
+          "errors": {
+            "empty": "Tempel Kode Koneksi terlebih dahulu.",
+            "too_long": "Kode Koneksi terlalu panjang. Salin ulang dari pesan penjual.",
+            "bad_prefix": "Awalan kode salah. Kode Koneksi harus diawali CDX1.",
+            "bad_encoding": "Isi kode rusak atau terpotong. Salin ulang seluruh kode dari CDX1 sampai huruf terakhir.",
+            "bad_json": "Isi kode tidak dapat dibaca. Minta penjual membuat Kode Koneksi baru.",
+            "missing_fields": "Isi kode tidak lengkap. Salin ulang seluruh kode dari penjual.",
+            "bad_url": "Alamat License Server di dalam kode tidak valid atau tidak memakai HTTPS.",
+            "bad_code": "Kode registrasi di dalam Kode Koneksi tidak valid.",
+            "bad_fingerprint": "Sidik jari otoritas di dalam kode harus tepat 64 karakter heksadesimal."
+          }
+        },
         "revokedReasonLabel": "Alasan dari operator",
         "revokedReasonEmpty": "Lisensi ini dicabut oleh operator License Server.",
         "revokedReasonHint": "Hubungi operator License Server untuk lisensi baru; setelah terbit, klik Periksa sekarang. Jika MDM perlu dihubungkan ulang, gunakan Hubungkan ulang / Ganti server… atau Aktifkan dengan kode.",
@@ -1266,7 +1297,7 @@ export const id: Shape<typeof en> = {
       "raised": "muncul",
       "viewAlerts": "Lihat semua peringatan"
     },
-    "title": "Ringkasan",
+    "title": "Beranda",
     "subtitle": "{{tenant}} · ringkasan perangkat organisasi Anda",
     "subtitleSample": "{{tenant}} · armada contoh (data demo, bukan armada nyata)",
     "online": "Perangkat online",
@@ -2409,6 +2440,96 @@ export const id: Shape<typeof en> = {
       "generic": "Perintah gagal dijalankan di perangkat."
     }
   },
+  "enrollWizard": {
+    "steps": {
+      "check": "Cek syarat",
+      "choose": "Pilih HP",
+      "connect": "Sambungkan",
+      "done": "Selesai"
+    },
+    "checkTitle": "Cek syarat dulu",
+    "checkHint": "Pastikan semua syarat siap sebelum menambahkan HP.",
+    "recheck": "Periksa ulang",
+    "status": {
+      "ready": "Siap",
+      "warn": "Sebagian",
+      "missing": "Kurang"
+    },
+    "checks": {
+      "groups": {
+        "title": "Grup perangkat",
+        "ok": "{{count}} grup tersedia",
+        "missing": "HP harus masuk ke minimal satu grup.",
+        "fix": "Buat grup",
+        "contact": "Minta pemilik atau admin membuat grup terlebih dahulu."
+      },
+      "seats": {
+        "title": "Jatah perangkat",
+        "ok": "{{free}} dari {{total}} masih kosong",
+        "okUnlicensed": "Belum dibatasi (mode tanpa lisensi)",
+        "missingNoLicense": "Lisensi belum aktif.",
+        "missingFull": "Jatah perangkat sudah penuh ({{used}} dari {{total}}).",
+        "missingState": "Lisensi tidak aktif atau hanya bisa dilihat.",
+        "missingUnknown": "Status lisensi belum dapat dipastikan.",
+        "fixConnect": "Sambungkan lisensi",
+        "fixManage": "Atur lisensi",
+        "contact": "Minta administrator instansi mengatur lisensi."
+      },
+      "server": {
+        "title": "Alamat server dan sidik jari sertifikat",
+        "ok": "{{url}} · sidik jari siap",
+        "missingUrl": "Alamat server untuk HP belum diatur dengan aman.",
+        "missingPins": "Sidik jari sertifikat server belum tersedia.",
+        "fix": "Atur server",
+        "contact": "Minta administrator instansi mengatur alamat server di Pengaturan."
+      },
+      "agent": {
+        "title": "APK agent",
+        "ok": "Siap (versi {{version}})",
+        "okNoVersion": "Siap dipasang di HP",
+        "warnAdbOnly": "Siap untuk kabel USB / Windows. QR pabrik butuh HTTPS publik.",
+        "missing": "Aplikasi agent untuk HP belum siap di server.",
+        "fix": "Siapkan APK",
+        "fixNetwork": "Atur alamat APK",
+        "contact": "Minta administrator instansi menyiapkan APK agent di Pengaturan."
+      }
+    },
+    "fixBlockedHint": "Perbaiki baris bertanda Kurang untuk lanjut.",
+    "next": "Lanjut",
+    "back": "Kembali",
+    "returnToWizard": "Kembali ke panduan Tambah HP",
+    "chooseTitle": "Pilih HP yang akan ditambah",
+    "platformLabel": "Jenis perangkat",
+    "android": "Android",
+    "windows": "Windows",
+    "groupLabel": "Masuk ke grup",
+    "wifiOptional": "Nama Wi-Fi kantor (opsional, untuk Android)",
+    "wifiPassword": "Kata sandi Wi-Fi",
+    "advanced": "Lanjutan",
+    "showInstructions": "Tampilkan petunjuk",
+    "connectAndroidTitle": "Sambungkan HP Android",
+    "connectWindowsTitle": "Sambungkan komputer Windows",
+    "androidSteps": {
+      "1": "Reset pabrik HP sampai muncul layar Selamat datang.",
+      "2": "Ketuk layar itu 6 kali di tempat yang sama.",
+      "3": "Arahkan kamera ke kode QR di samping.",
+      "4": "Tunggu sampai HP selesai memasang aplikasi."
+    },
+    "waitingTitle": "Menunggu HP tersambung ke server…",
+    "waitingHint": "Halaman ini memeriksa server otomatis. Langkah Selesai hanya terbuka setelah HP benar-benar terdaftar.",
+    "checkStatus": "Periksa status",
+    "checkingStatus": "Memeriksa…",
+    "printQr": "Cetak lembar QR",
+    "addAnother": "Ganti HP / pengaturan",
+    "advancedTools": "Lanjutan: skrip USB, token, ekspor, dan progres",
+    "advancedFromStart": "Lanjutan: token, skrip ADB, & daftar kode",
+    "doneTitle": "HP tersambung",
+    "doneBody": "{{serial}} sudah terdaftar di grup {{group}}.",
+    "doneSeats": "Jatah perangkat terpakai: {{used}} dari {{total}}.",
+    "viewDevice": "Lihat HP",
+    "configureGroup": "Atur aturan grup",
+    "addMore": "Tambah HP lagi"
+  },
   "enrollLive": {
     "listTitle": "Token pendaftaran",
     "note": "Diterbitkan oleh server. Kode pendaftaran hanya ditampilkan satu kali saat dibuat dan tidak disimpan dalam bentuk teks asli.",
@@ -2480,8 +2601,8 @@ export const id: Shape<typeof en> = {
     "payloadLabel": "Data konfigurasi QR (JSON)",
     "configIssues": {
       "title": "Konfigurasi penyiapan perangkat perlu dilengkapi",
-      "openSettings": "Buka Pengaturan → Jaringan & APK Agent",
-      "contactAdmin": "Hubungi administrator instansi untuk mengatur Jaringan & APK Agent di Pengaturan.",
+      "openSettings": "Buka Pengaturan → Server",
+      "contactAdmin": "Hubungi administrator instansi untuk mengatur Server di Pengaturan.",
       "codes": {
         "agent_public_url_missing": "URL publik agent belum dikonfigurasi.",
         "agent_public_url_not_https": "URL publik agent harus menggunakan https://.",
@@ -3213,9 +3334,9 @@ export const id: Shape<typeof en> = {
       "site": "Lokasi",
       "group": "Grup"
     },
-    "showing": "{{n}} baris mulai {{from}}",
+    "showing": "{{n}} HP",
     "more": "Masih ada halaman",
-    "end": "Akhir hasil",
+    "end": "",
     "unknown": "tidak diketahui",
     "failed": "Permintaan gagal:",
     "timeout": "Permintaan melewati batas waktu",
@@ -3227,7 +3348,7 @@ export const id: Shape<typeof en> = {
     "certsLive": "{{count}} kredensial perangkat aktif",
     "certsExpiring": "{{count}} berakhir dalam 30 hari",
     "certsExpired": "{{count}} sudah kedaluwarsa",
-    "subtitle": "Terhubung · organisasi ditentukan server"
+    "subtitle": "Perangkat organisasi Anda"
   },
   "confirm": {
     "title": "Konfirmasi tindakan",

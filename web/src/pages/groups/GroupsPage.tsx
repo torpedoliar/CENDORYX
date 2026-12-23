@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { ArrowRight, Check, Layers, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
@@ -36,6 +36,7 @@ function LiveGroupsPage() {
   const { t } = useTranslation()
   const toast = useToast()
   const navigate = useNavigate()
+  const search = useSearch({ from: '/groups' })
   const { admin } = useSession()
   const { reload: reloadTaxonomy } = useTaxonomy()
   const isMobile = useMediaQuery('(max-width: 639px)')
@@ -165,6 +166,13 @@ function LiveGroupsPage() {
 
   return (
     <div className="pb-10">
+      {search.returnTo === 'enrollment' && (
+        <div className="px-4 pt-4 sm:px-6">
+          <Link to="/enrollment" data-testid="return-to-enrollment" className="text-[13px] font-semibold text-info hover:underline">
+            ← {t('enrollWizard.returnToWizard')}
+          </Link>
+        </div>
+      )}
       <PageHeader
         title={t('groups.title')}
         subtitle={t('groups.subtitle')}

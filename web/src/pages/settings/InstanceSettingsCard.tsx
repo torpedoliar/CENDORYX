@@ -84,12 +84,15 @@ function patchOf(loaded: ApiInstanceSettings, d: Draft): ApiInstanceSettingsPatc
  * and retention. They configure the server itself, so only an instance admin sees this card;
  * a change applies at once on every API process, no restart and no file to edit.
  */
-export function InstanceSettingsCard() {
+export function InstanceSettingsCard({ initialTab }: { initialTab?: 'network' | 'agent' } = {}) {
   const { t } = useTranslation()
   const { mode, admin } = useSession()
   const base = useMemo(resolveApiBase, [])
   const allowed = mode === 'api' && admin?.instance_admin === true
-  const [tab, setTab] = useState<Tab>('notify')
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'notify')
+  useEffect(() => {
+    if (initialTab) setTab(initialTab)
+  }, [initialTab])
   const [loaded, setLoaded] = useState<ApiInstanceSettings | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)

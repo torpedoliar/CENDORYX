@@ -112,6 +112,10 @@ async function mount(browser, dashboard, lang, state) {
       if (tc.pill) assert.equal(await page.getByTestId('license-pill').innerText(), tc.pill, tc.name);
       const card = page.locator('main').first();
       await page.waitForLoadState("networkidle");
+      for (const tid of ['license-other-ways', 'license-other-ways-connected']) {
+        const d = page.getByTestId(tid);
+        if ((await d.count()) > 0 && (await d.getAttribute('open')) === null) await d.locator('summary').click();
+      }
       const bodyText = (await page.locator("body").innerText()).toLowerCase();
       for (const x of tc.text ?? []) assert.ok(bodyText.includes(x.toLowerCase()), `${tc.name}: missing "${x}"`);
       for (const x of tc.noText ?? []) assert.ok(!bodyText.includes(x.toLowerCase()), `${tc.name}: unexpected "${x}"`);
@@ -191,6 +195,7 @@ async function mount(browser, dashboard, lang, state) {
     {
       const state = { body: cases.find((c) => c.name === 'belum-terhubung').body };
       const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-other-ways').locator('summary').click();
       await page.getByRole('button', { name: 'Hubungkan ke License Server' }).click();
       const dlg = page.getByRole('dialog');
       await dlg.getByRole('button', { name: 'Lanjut' }).waitFor();
@@ -233,6 +238,7 @@ async function mount(browser, dashboard, lang, state) {
       const state = { body: cases.find((c) => c.name === 'belum-terhubung').body };
       state.update = (route) => { state.body = lic('valid', { ...full }); return route.fulfill({ status: 204 }); };
       const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-other-ways').locator('summary').click();
       await page.getByRole('button', { name: 'Punya kode aktivasi? Aktifkan dengan kode' }).click();
       const dlg = page.getByRole('dialog');
       await dlg.getByLabel('URL Server Lisensi').fill(SERVER);
@@ -252,6 +258,7 @@ async function mount(browser, dashboard, lang, state) {
       const nextUrl = 'https://dr.cendoryx.example';
       state.update = (route) => { state.body = lic('valid', { ...full, server_url: nextUrl }); return route.fulfill({ status: 204 }); };
       const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-other-ways-connected').locator('summary').click();
       await page.getByRole('button', { name: 'Ganti server…' }).click();
       const dlg = page.getByRole('dialog');
       const urlInput = dlg.getByLabel('URL Server Lisensi');
@@ -271,6 +278,7 @@ async function mount(browser, dashboard, lang, state) {
     {
       const state = { body: cases[0].body };
       const { context, page } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-other-ways-connected').locator('summary').click();
       await page.getByRole('button', { name: 'Mode offline…' }).click();
       const dlg = page.getByRole('dialog');
       await dlg.getByRole('link', { name: 'Unduh permintaan offline' }).waitFor();
@@ -288,6 +296,7 @@ async function mount(browser, dashboard, lang, state) {
     {
       const state = { body: cases.find((c) => c.name === 'dicabut').body };
       const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-other-ways-connected').locator('summary').click();
       await page.getByRole('button', { name: 'Hubungkan ulang / Ganti server…' }).click();
       const dlg = page.getByRole('dialog');
       const urlInput = dlg.getByLabel('URL Server Lisensi (HTTPS)');

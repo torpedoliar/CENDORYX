@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { useSearch } from '@tanstack/react-router'
+import { Link, useSearch } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Bell, Building2, Check, Cloud, HardDrive, Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
@@ -88,6 +88,13 @@ export function SettingsPage() {
   if (mode === 'api') {
     return (
       <div className="pb-10">
+        {search.returnTo === 'enrollment' && (
+          <div className="px-4 pt-4 sm:px-6">
+            <Link to="/enrollment" data-testid="return-to-enrollment" className="text-[13px] font-semibold text-info hover:underline">
+              ← {t('enrollWizard.returnToWizard')}
+            </Link>
+          </div>
+        )}
         <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
         <div className="mb-4"><SettingsTabs settingsTab={tab} /></div>
         {tab === 'license' && <>
@@ -95,7 +102,7 @@ export function SettingsPage() {
           <LicenseCard />
         </>}
         {tab === 'server' && <>
-          <InstanceSettingsCard />
+          <InstanceSettingsCard initialTab={search.panel} />
           <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6">
             {admin?.instance_admin === true && <CentralTasksPanel base={resolveApiBase() ?? ''} />}
           </div>
