@@ -970,7 +970,7 @@
                     <textarea id="offline-req-json" rows="6" maxlength="131072"></textarea>
                   </div>
                 </details>
-                <p class="muted field-help" id="offline-total-help">Jika server ini belum dikenal di sini (misalnya setelah database dipulihkan), isi TOTAL batas perangkat dan edisi tertinggi yang dimiliki pelanggan. Paket lamanya tidak diketahui, jadi file baru menggantikan semuanya.</p>
+                <p class="muted field-help" id="offline-total-help">Klik <strong>Periksa isian</strong> dulu. Layar akan menyebut apakah server ini sudah tercatat, dan hasil akhirnya, sebelum file ditandatangani.</p>
                 <div class="form-grid-2">
                   <div class="field">
                     <label for="offline-seats">Batas perangkat</label>
@@ -1005,12 +1005,13 @@
                     <input id="offline-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
                   </div>
                 </div>
+                <div id="offline-preview" class="notice hidden" role="status"></div>
                 <label class="checkbox-row">
                   <input id="offline-ack-downgrade" type="checkbox" />
                   <span>Saya menyetujui penurunan kapasitas seat atau edisi bila server meminta konfirmasi.</span>
                 </label>
                 <div>
-                  <button type="submit" class="btn primary">Verifikasi &amp; Terbitkan Lisensi Offline</button>
+                  <button type="submit" class="btn primary" id="offline-submit">Periksa isian</button>
                 </div>
               </form>
               <div id="offline-result" class="notice hidden">

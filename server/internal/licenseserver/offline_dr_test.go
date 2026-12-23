@@ -342,3 +342,127 @@ func TestOfflineDRPG(t *testing.T) {
 		return NewPGStore(pool)
 	})
 }
+
+// issue is an online issue by an operator, as recorded before the data was restored.
+func (e *drEnv) issue(body map[string]any) {
+	e.t.Helper()
+	if r := e.h.do(http.MethodPost, "/v1/installations/"+e.id.ID+"/licenses", e.h.withOpStepUp(body), e.op); r.Code != http.StatusCreated {
+		e.t.Fatalf("issue %v = %d %s", body, r.Code, r.Body.String())
+	}
+}
+
+type offlinePreviewResult struct {
+	Known         bool         `json:"known"`
+	FormatVersion int          `json:"format_version"`
+	Plan          *LicensePlan `json:"plan"`
+}
+
+// preview asks what a signature would produce: no password, no TOTP.
+func (e *drEnv) preview(req OfflineLicenseRequest, extra map[string]any) *httptest.ResponseRecorder {
+	body := map[string]any{"customer_id": e.cust, "request": req, "seats": 50, "edition": "professional", "term": "annual", "months": 12, "preview": true}
+	for k, v := range extra {
+		body[k] = v
+	}
+	return e.h.do(http.MethodPost, "/v1/offline/sign", body, e.op)
+}
+
+func (e *drEnv) previewed(req OfflineLicenseRequest, extra map[string]any) offlinePreviewResult {
+	e.t.Helper()
+	rec := e.preview(req, extra)
+	var out offlinePreviewResult
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+		e.t.Fatalf("preview = %d %s", rec.Code, rec.Body.String())
+	}
+	return out
+}
+
+func (e *drEnv) totalSeats() (seats int) {
+	e.t.Helper()
+	pkgs, err := e.st.ListLicensePackages(context.Background(), e.id.ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, p := range pkgs {
+		if p.EndedAt == nil && p.Kind != license.PackageKindEdition {
+			seats += p.Seats
+		}
+	}
+	return seats
+}
+
+func runOfflineKnownServerSuite(t *testing.T, newStore func(t *testing.T) Store) {
+	t.Run("pre-release 0.3.0 gets v3", func(t *testing.T) {
+		e := newDREnv(t, newStore(t))
+		e.install(e.signedSet(7))
+		for _, version := range []string{"0.3.0-rc.1", "0.3.0-alpha"} {
+			e.install(e.signed(e.request(e.id, version)))
+			if format, _ := e.installed(); format != 3 {
+				t.Fatalf("%s: format %d", version, format)
+			}
+		}
+	})
+
+	t.Run("40 base plus 10 extra", func(t *testing.T) {
+		e := newDREnv(t, newStore(t))
+		e.register(true)
+		e.issue(map[string]any{"action": "new", "seats": 40, "edition": "professional", "term": "annual", "months": 12})
+		e.issue(map[string]any{"action": "seats", "seats": 10, "term": "annual", "months": 12})
+		req := e.request(e.id, "0.3.0")
+
+		// The form changes the base package only, so typing the total over-licenses.
+		wrong := e.previewed(req, map[string]any{"seats": 60})
+		if !wrong.Known || wrong.FormatVersion != 3 || wrong.Plan.Action != "renew" || len(wrong.Plan.PackagesBefore) != 2 || wrong.Plan.After.SeatsTotal != 70 {
+			t.Fatalf("preview = %+v", wrong.Plan)
+		}
+		if e.totalSeats() != 50 {
+			t.Fatalf("preview changed the stored packages: %d seats", e.totalSeats())
+		}
+
+		right := e.previewed(req, map[string]any{"seats": 40})
+		rec := e.sign(req, map[string]any{"seats": 40, "expected_plan_hash": right.Plan.PlanHash})
+		if rec.Code != http.StatusCreated || right.Plan.After.SeatsTotal != 50 || e.totalSeats() != 50 {
+			t.Fatalf("sign = %d %s, preview total %d, stored %d", rec.Code, rec.Body.String(), right.Plan.After.SeatsTotal, e.totalSeats())
+		}
+	})
+
+	t.Run("edition package conflict", func(t *testing.T) {
+		e := newDREnv(t, newStore(t))
+		e.register(true)
+		e.issue(map[string]any{"action": "new", "seats": 40, "edition": "essential", "term": "annual", "months": 12})
+		e.issue(map[string]any{"action": "edition", "edition": "professional", "term": "annual", "months": 12})
+		req := e.request(e.id, "0.3.0")
+		before, _ := e.st.LatestLicenseSet(context.Background(), e.id.ID)
+		for _, rec := range []*httptest.ResponseRecorder{e.preview(req, map[string]any{"seats": 40}), e.sign(req, map[string]any{"seats": 40})} {
+			e.refused(rec, http.StatusConflict, "edition_package_conflict")
+		}
+		if after, _ := e.st.LatestLicenseSet(context.Background(), e.id.ID); after.Sequence != before.Sequence {
+			t.Fatalf("refused request changed the set: %d -> %d", before.Sequence, after.Sequence)
+		}
+	})
+
+	t.Run("preview of an unknown server writes nothing", func(t *testing.T) {
+		e := newDREnv(t, newStore(t))
+		req := e.request(e.id, "0.3.0")
+		if out := e.previewed(req, nil); out.Known || out.FormatVersion != 3 || out.Plan.After.SeatsTotal != 50 {
+			t.Fatalf("preview = %+v", out)
+		}
+		e.noInstallation(e.id.ID)
+		if out := e.previewed(e.request(e.id, "0.2.9"), nil); out.Known || out.FormatVersion != 2 {
+			t.Fatalf("v2 preview = %+v", out)
+		}
+		e.noInstallation(e.id.ID)
+	})
+}
+
+func TestOfflineKnownServerMem(t *testing.T) {
+	runOfflineKnownServerSuite(t, func(*testing.T) Store { return NewMemStore() })
+}
+
+func TestOfflineKnownServerPG(t *testing.T) {
+	runOfflineKnownServerSuite(t, func(t *testing.T) Store {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		t.Cleanup(cancel)
+		_, pool := testpg.CentralDB(t, ctx, true)
+		return NewPGStore(pool)
+	})
+}

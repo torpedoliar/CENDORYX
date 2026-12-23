@@ -62,7 +62,10 @@ Langkah:
 1. Jalankan perintah `restore-recovery-pack` dengan variabel lingkungan `CENDORYX_RECOVERY_PASSPHRASE` sebelum menyalakan layanan LS.
 2. Jika kunci otoritas `k1` tetap sama, seluruh MDM yang sudah terhubung tetap mempercayai LS dan lanjut melakukan *check-in* otomatis tanpa registrasi ulang.
 3. Jika LS dipasang ulang dengan kunci baru (`k1` berbeda tanpa Paket Pemulihan), MDM akan menolak dengan pesan otoritas tidak dipercaya (*untrusted authority*). Jangan memakai LS berkunci baru untuk instalasi lama tanpa membangun ulang biner MDM.
-4. MDM yang **tidak bisa online** dan tidak ada di database hasil pemulihan (atau datanya lebih lama) tetap dapat diberi lisensi: minta file permintaan offline baru (lihat bagian G), lalu isi **total** *seat* dan edisi tertinggi yang berhak dimiliki pelanggan, karena paket lamanya tidak diketahui LS dan file baru menggantikan semuanya. Pastikan jam server LS benar.
+4. MDM yang **tidak bisa online** tetap dapat diberi lisensi lewat file permintaan offline (bagian G). Pastikan jam server LS benar, isi formulir, klik **Periksa isian**, lalu baca kalimat pertama di layar:
+   - **"Server ini BELUM tercatat"** (biasanya database kosong): isi **total** *seat* semua paket dan edisi tertinggi yang berhak dimiliki pelanggan. File baru menggantikan semua paket di MDM.
+   - **"Server ini sudah tercatat"** (biasanya database dari cadangan lama): **jangan isi total**. Isi *seat* **paket dasar** saja (total kontrak dikurangi tambahan yang tercantum). Bulan yang diisi **ditambahkan** ke sisa masa paket dasar. Contoh: dasar 40 + tambahan 10, isi 40 menghasilkan 50; isi 60 menghasilkan 70 (berlebih). Bila MDM punya paket yang tidak tercantum di layar, terbitkan ulang paket itu dulu sebelum menandatangani.
+   - Cocokkan **Setelah ditandatangani** dengan kontrak sebelum klik **Tanda tangani file**. Bila pelanggan tidak butuh perubahan, jangan tanda tangani apa pun: lisensi yang terpasang tetap berlaku.
 
 ### F. Rekey (mengganti kunci identitas MDM atau pindah pelanggan)
 
@@ -81,7 +84,7 @@ Artinya: MDM tidak dapat menjangkau LS (`unreachable`, mencoba ulang setiap 1 ja
 - **Jika permanen offline:**
   1. Di MDM, buka **Pengaturan**, lalu **Lisensi**, klik **Mode offline…**, lalu unduh berkas permintaan offline.
   2. Pindahkan berkas itu ke komputer yang bisa mengakses LS. Di LS, buka halaman **Aktivasi lewat kode atau file offline**, klik **File offline**, lalu unggah berkas permintaan tersebut.
-  3. Masukkan **kata sandi** dan **kode TOTP** operator. Centang **konfirmasi penurunan** jika lisensi baru menurunkan jumlah *seat*, edisi, atau saat mengganti periode.
+  3. Klik **Periksa isian** dan baca ringkasannya (belum ada yang ditandatangani). Masukkan **kata sandi** dan **kode TOTP** operator, lalu klik **Tanda tangani file**. Centang **konfirmasi penurunan** jika lisensi baru menurunkan jumlah *seat*, edisi, atau saat mengganti periode.
   4. Unduh berkas `.json` lisensi bertanda tangan, lalu impor ke dashboard MDM. Jika MDM sebelumnya terhubung online ke LS, centang konfirmasi pindah ke mode offline.
 
 ## 3. Aturan lisensi bertumpuk di 0.3.0 (format v3)

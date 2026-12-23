@@ -2976,14 +2976,14 @@ func (m *MemStore) ExecuteLicenseChange(_ context.Context, instID string, req Li
 	st.SupportsV3 = true
 	m.setInstStateLockedSet(instID, st)
 	res, err := m.executeLicenseChangeLocked(instID, req, signerV3, signerV2, actorID, actorLabel, now)
-	if err != nil {
+	if err != nil || o.preview {
 		m.setInstStateLockedSet(instID, prevState)
 		if existed {
 			m.installations[instID] = prev
 		} else {
 			delete(m.installations, instID)
 		}
-		return LicenseChangeResult{}, err
+		return res, err
 	}
 	m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.offline_sign", "installation", instID, offlineSignAudit(o, res.Plan))
 	return res, nil
@@ -3000,6 +3000,9 @@ func (m *MemStore) executeLicenseChangeLocked(instID string, req LicenseChangeEx
 	plan, err := PlanChange(in, req.PlanRequest)
 	if err != nil {
 		return LicenseChangeResult{}, err
+	}
+	if req.offline != nil && req.offline.preview {
+		return LicenseChangeResult{Plan: plan}, nil
 	}
 	if err := checkPlanPreconditions(plan, req.ExpectedPlanHash, req.AcknowledgeDowngrade, req.ConfirmConversion); err != nil {
 		return LicenseChangeResult{}, err

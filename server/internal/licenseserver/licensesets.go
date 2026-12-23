@@ -587,6 +587,7 @@ type LicenseChangeExecRequest struct {
 type offlineSignRequest struct {
 	customerID string
 	request    OfflineLicenseRequest
+	preview    bool // plan only: the transaction is rolled back
 }
 
 // offlineSequence: the MDM only needs a higher sequence than the one it holds, and an empty or
@@ -887,6 +888,9 @@ func (s *PGStore) ExecuteLicenseChange(ctx context.Context, instID string, req L
 	plan, err := PlanChange(in, req.PlanRequest)
 	if err != nil {
 		return LicenseChangeResult{}, err
+	}
+	if req.offline != nil && req.offline.preview {
+		return LicenseChangeResult{Plan: plan}, nil // the deferred rollback discards the upsert
 	}
 	if err := checkPlanPreconditions(plan, req.ExpectedPlanHash, req.AcknowledgeDowngrade, req.ConfirmConversion); err != nil {
 		return LicenseChangeResult{}, err

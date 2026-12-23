@@ -1138,6 +1138,8 @@ func NewHandler(opts Options) http.Handler {
 			Password             string                `json:"password"`
 			TOTPCode             string                `json:"totp_code"`
 			Request              OfflineLicenseRequest `json:"request"`
+			// Preview answers what signing would produce; it writes nothing and needs no step-up.
+			Preview bool `json:"preview"`
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -1171,7 +1173,7 @@ func NewHandler(opts Options) http.Handler {
 			}
 			// Step-up only after the cheap request checks: it consumes the TOTP step, so a
 			// rejected request must not burn the operator's code.
-			if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "license.offline_sign_denied", "installation", req.Request.InstanceID, now) {
+			if !req.Preview && !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "license.offline_sign_denied", "installation", req.Request.InstanceID, now) {
 				return
 			}
 			pkgs, lErr := opts.Store.ListLicensePackages(r.Context(), req.Request.InstanceID)
@@ -1219,10 +1221,14 @@ func NewHandler(opts Options) http.Handler {
 				}
 			}
 			planReq.ExpectedPlanHash = req.ExpectedPlanHash
-			exec := LicenseChangeExecRequest{PlanRequest: planReq, offline: &offlineSignRequest{customerID: custID, request: req.Request}}
+			exec := LicenseChangeExecRequest{PlanRequest: planReq, offline: &offlineSignRequest{customerID: custID, request: req.Request, preview: req.Preview}}
 			res, execErr := opts.Store.ExecuteLicenseChange(r.Context(), req.Request.InstanceID, exec, opts.Authority.SignLicenseV3, opts.Authority.SignLicenseV2Payload, actor.ID, actor.Email, now)
 			if execErr != nil {
 				writeOfflineSignError(w, execErr)
+				return
+			}
+			if req.Preview {
+				writeJSON(w, http.StatusOK, map[string]any{"known": gErr == nil, "format_version": license.SetFormatVersion, "plan": res.Plan})
 				return
 			}
 			updatedInst, _ := opts.Store.GetInstallation(r.Context(), req.Request.InstanceID, now)
@@ -1240,6 +1246,10 @@ func NewHandler(opts Options) http.Handler {
 		// Validate before step-up so a 400 does not consume the operator's TOTP step.
 		if err := ValidateV2LicenseParams(req.Seats, req.Edition, req.Term, req.Months, req.MaintenanceMonths); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		if req.Preview {
+			writeJSON(w, http.StatusOK, map[string]any{"known": gErr == nil, "format_version": 2})
 			return
 		}
 		if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "license.offline_sign_denied", "installation", req.Request.InstanceID, now) {

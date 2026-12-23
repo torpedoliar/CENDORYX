@@ -105,5 +105,5 @@ Arti nilai hasil pemeriksaan (`last_result`): `ok` (lisensi terbaru terpasang), 
 1. Di dashboard MDM, buka **Pengaturan**, lalu **Lisensi**, klik **Mode offline…**, lalu pilih **Unduh permintaan offline**.
 2. Pindahkan berkas permintaan itu ke komputer yang dapat membuka License Server.
 3. Di License Server, buka halaman **Aktivasi lewat kode atau file offline**, klik **File offline**, lalu unggah berkas permintaan tersebut. Jangan memakai kode aktivasi untuk jalur ini.
-4. Masukkan **kata sandi** dan **kode TOTP** operator. Jika lisensi baru menurunkan jumlah *seat* atau edisi, centang kotak **konfirmasi penurunan**.
+4. Klik **Periksa isian** dan baca ringkasannya: untuk server yang sudah tercatat, isian hanya untuk paket dasar dan bulan ditambahkan ke sisa masa berlaku. Lalu masukkan **kata sandi** dan **kode TOTP** operator dan klik **Tanda tangani file**. Jika lisensi baru menurunkan jumlah *seat* atau edisi, centang kotak **konfirmasi penurunan**.
 5. Unduh berkas lisensi bertanda tangan, lalu kembali ke dashboard MDM dan unggah pada bagian **Atau unggah berkas lisensi bertanda tangan**.
