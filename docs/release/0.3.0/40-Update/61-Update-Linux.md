@@ -96,7 +96,7 @@ Skrip membuat snapshot lokal `/var/lib/cendoryx-license-server/snapshots/cendory
 Tepat setelah pembaruan 0.3.0 selesai, catat nama persis snapshot pra-upgrade yang baru dibuat itu (akan dibutuhkan bila kelak harus *rollback*):
 
 ```bash
-sudo ls -1t /var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-*.local.tar.gz | head -n 1
+sudo sh -c 'ls -1t /var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-*.local.tar.gz | head -n 1'
 ```
 
 Verifikasi License Server:
@@ -125,7 +125,7 @@ Skrip membuat cadangan pra-upgrade `/var/lib/cendoryx/backups/cendoryx-pre-upgra
 Tepat setelah pembaruan 0.3.0 selesai, catat nama persis cadangan pra-upgrade yang baru dibuat itu (akan dibutuhkan bila kelak harus *rollback*):
 
 ```bash
-sudo ls -1t /var/lib/cendoryx/backups/cendoryx-pre-upgrade-*.tar.gz | head -n 1
+sudo sh -c 'ls -1t /var/lib/cendoryx/backups/cendoryx-pre-upgrade-*.tar.gz | head -n 1'
 ```
 
 Verifikasi MDM:

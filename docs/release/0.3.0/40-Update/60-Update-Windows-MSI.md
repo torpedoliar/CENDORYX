@@ -123,8 +123,10 @@ Installer secara otomatis membuat snapshot lokal `C:\ProgramData\CendoryxLicense
 Tepat setelah pembaruan 0.3.0 selesai, catat nama persis snapshot pra-upgrade yang baru dibuat itu (akan dibutuhkan bila kelak harus *rollback*):
 
 ```powershell
-Get-ChildItem "$env:ProgramData\CendoryxLicenseServer\snapshots\cendoryx-license-pre-upgrade-*.local.zip" | Sort-Object LastWriteTime -Descending | Select-Object -First 1 FullName
+Get-ChildItem "$env:ProgramData\CendoryxLicenseServer\snapshots\cendoryx-license-pre-upgrade-*.local.zip" | Sort-Object LastWriteTime -Descending | Select-Object -First 1 LastWriteTime, FullName | Format-List
 ```
+
+Pastikan `LastWriteTime` sama dengan waktu pembaruan barusan. Jika waktunya lebih lama, cadangan otomatis gagal dibuat; jangan pakai berkas itu untuk *rollback*, gunakan cadangan manual yang Anda buat sebelum pembaruan.
 
 Verifikasi License Server:
 
@@ -154,8 +156,10 @@ Installer secara otomatis membuat cadangan `C:\ProgramData\Cendoryx\backups\cend
 Tepat setelah pembaruan 0.3.0 selesai, catat nama persis cadangan pra-upgrade yang baru dibuat itu (akan dibutuhkan bila kelak harus *rollback*):
 
 ```powershell
-Get-ChildItem "$env:ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-*.zip" | Sort-Object LastWriteTime -Descending | Select-Object -First 1 FullName
+Get-ChildItem "$env:ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-*.zip" | Sort-Object LastWriteTime -Descending | Select-Object -First 1 LastWriteTime, FullName | Format-List
 ```
+
+Pastikan `LastWriteTime` sama dengan waktu pembaruan barusan. Jika waktunya lebih lama, cadangan otomatis gagal dibuat; jangan pakai berkas itu untuk *rollback*, gunakan cadangan manual yang Anda buat sebelum pembaruan.
 
 Verifikasi MDM:
 
