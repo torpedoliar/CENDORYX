@@ -228,21 +228,19 @@ if (-not $SkipCopy) {
     foreach ($rel in 'compose.license-server.yml', '.env.license-server.example', 'backup-license-server.sh', 'restore-license-server.sh', 'docker-update-license-server.sh', 'lib/docker-common.sh') {
         Copy-TextLF (Join-Path $PSScriptRoot $rel) (Join-Path $lsDocker $rel)
     }
-    # Optional public map signing key (trust anchor, never a private key).
+    # Required public map signing key (trust anchor for docker-install-maps, never a private key).
     $mapKeySrc = if ($MapPublicKeyFile) { $MapPublicKeyFile } else { Join-Path $Source 'map-public-key.txt' }
-    if (Test-Path -LiteralPath $mapKeySrc -PathType Leaf) {
-        Copy-TextLF $mapKeySrc (Join-Path $mdmDocker 'map-public-key.txt')
-    } else {
-        $script:skipped.Add('map-public-key.txt (optional public map key; pass -MapPublicKeyFile or place in <Source>/map-public-key.txt)')
+    if (-not (Test-Path -LiteralPath $mapKeySrc -PathType Leaf)) {
+        throw "missing required map-public-key.txt (public map key needed by docker-install-maps; pass -MapPublicKeyFile or place in <Source>/map-public-key.txt)"
     }
-    # Optional pinned PostgreSQL 16 OCI archive (exact digest used by compose.prod.yml and compose.license-server.yml).
+    Copy-TextLF $mapKeySrc (Join-Path $mdmDocker 'map-public-key.txt')
+    # Required pinned PostgreSQL 16 OCI archive (exact digest used by compose.prod.yml and compose.license-server.yml).
     $pgSrc = if ($PostgresArchive) { $PostgresArchive } else { Join-Path $docker 'postgres-16-linux-amd64.tar.gz' }
-    if (Test-Path -LiteralPath $pgSrc -PathType Leaf) {
-        Copy-Verified $pgSrc (Join-Path $mdmDocker 'postgres-16-linux-amd64.tar.gz')
-        Copy-Verified $pgSrc (Join-Path $lsDocker 'postgres-16-linux-amd64.tar.gz')
-    } else {
-        $script:skipped.Add('postgres-16-linux-amd64.tar.gz (pass -PostgresArchive or place in <Source>/docker/)')
+    if (-not (Test-Path -LiteralPath $pgSrc -PathType Leaf)) {
+        throw "missing required postgres-16-linux-amd64.tar.gz (save with 'docker save postgres:16' without --platform; pass -PostgresArchive or place in <Source>/docker/)"
     }
+    Copy-Verified $pgSrc (Join-Path $mdmDocker 'postgres-16-linux-amd64.tar.gz')
+    Copy-Verified $pgSrc (Join-Path $lsDocker 'postgres-16-linux-amd64.tar.gz')
     Write-Summary $art
 } else {
     Notice '-SkipCopy: reusing the assembled tree'
