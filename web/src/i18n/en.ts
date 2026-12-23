@@ -1,5 +1,6 @@
 export const en = {
   inventoryPolicy: {
+    "discardAction": "Discard changes",
     snapshot: 'Last inventory time unavailable. Labels reflect published policy, not device enforcement.',
     readError: 'Could not load installed apps.', loading: 'Loading apps…', empty: 'No app inventory data.', search: 'Search package ID', noMatch: 'No matching apps.',
     unknown: 'Published policy unknown', conflict: 'Conflicting rules', blocked: 'Blocked by policy', allowed: 'Allowed in kiosk', none: 'No specific rule',
@@ -194,6 +195,7 @@ export const en = {
           "checkinNever": "No successful License Server check recorded yet."
         },
         "connect": {
+          "urlInvalid": "Enter the License Server address as https://host (no path or password). http:// is only accepted for this computer.",
           "title": "Connect to License Server",
           "subtitle": "Done once. After connecting, the License card shows the status automatically.",
           "modeRegister": "Registration code",
@@ -2704,6 +2706,8 @@ export const en = {
     }
   },
   "org": {
+    "reset2faAction": "Reset two-factor",
+    "deleteGroupAction": "Delete group",
     "title": "Organization",
     "subtitle": "Sites, device groups and administrators",
     "liveOnly": "Connect to a Cendoryx server to manage the organization.",

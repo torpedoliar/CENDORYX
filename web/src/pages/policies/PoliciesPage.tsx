@@ -355,7 +355,7 @@ function LivePoliciesPanel() {
     if (deviceId && packageId && appAction) {
       let cancelled = false
       void (async () => {
-        if (dirtyRef.current && !(await askConfirm(t('inventoryPolicy.discard')))) return
+        if (dirtyRef.current && !(await askConfirm(t('inventoryPolicy.discard'), { title: t('inventoryPolicy.discardAction'), confirmLabel: t('inventoryPolicy.discardAction') }))) return
         if (cancelled || c.signal.aborted) return
         ++detailRequest.current
         setDetail(null)

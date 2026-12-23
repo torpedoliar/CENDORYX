@@ -55,6 +55,9 @@ export function LicenseConnectDialog({
 
   const normalized = normalizeAuthorityFingerprint(fingerprint)
   const validUrl = validateLicenseServerUrl(url) !== null
+  // The submit button stays disabled for a bad address, so say why instead of doing nothing.
+  const urlProblem = url.trim() !== '' && !validUrl
+    && <p role="alert" className="text-[13px] text-danger">{t('settings.license.ui.connect.urlInvalid')}</p>
   const registerStepOk = step === 1 ? validUrl : step === 2 ? code.trim() !== '' : normalized !== '' && consent
   const directOk = mode === 'activate'
     ? validUrl && code.trim() !== ''
@@ -140,6 +143,7 @@ export function LicenseConnectDialog({
                   value={url} onChange={(e) => setUrl(e.currentTarget.value)} />
               </FormRow>
             )}
+            {step === 1 && urlProblem}
             {step === 2 && (
               <FormRow label={t('settings.license.registerCode')} hint={t('settings.license.ui.connect.registerCodeHint')}>
                 <input className={inputCls + ' font-mono'} type="password" required autoComplete="off" maxLength={64} autoFocus
@@ -178,6 +182,7 @@ export function LicenseConnectDialog({
               <input className={inputCls} type="url" required placeholder="https://" autoComplete="off" autoFocus
                 value={url} onChange={(e) => setUrl(e.currentTarget.value)} />
             </FormRow>
+            {urlProblem}
             <FormRow label={t('settings.license.code')} hint={mode === 'switch' ? t('settings.license.ui.connect.switchCodeHint') : t('settings.license.ui.connect.activateCodeHint')}>
               <input className={inputCls + ' font-mono'} type="password" required={mode === 'activate'} autoComplete="off" maxLength={256}
                 value={code} onChange={(e) => setCode(e.currentTarget.value)} />

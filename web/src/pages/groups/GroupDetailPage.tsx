@@ -210,7 +210,7 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
 
   const handleDeleteGroup = async () => {
     if (!base || !group || !canManage || busyGroup) return
-    const ok = await askConfirm(t('org.deleteGroupConfirm', { name: group.name }), { danger: true })
+    const ok = await askConfirm(t('org.deleteGroupConfirm', { name: group.name }), { danger: true, title: t('org.deleteGroup', { name: group.name }), confirmLabel: t('org.deleteGroupAction') })
     if (!ok) return
     setBusyGroup(true)
     setGroupErr('')

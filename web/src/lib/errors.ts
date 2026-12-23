@@ -212,17 +212,22 @@ export function formatUserError(err: unknown, t: TFunction, contextKey?: string)
     return t(err.key)
   }
   const reasonKey = err instanceof ApiError && err.reason ? matchReasonKey(err.reason) : null
-  let key = contextKey ?? 'errors.fallback'
-  if (err instanceof DOMException && err.name === 'AbortError') key = 'errors.network.timeout'
-  else if (err instanceof TypeError) key = 'errors.network.offline'
-  else if (reasonKey) key = `errors.reasons.${reasonKey}`
-  else if (err instanceof ApiError) {
+  // A cause precise enough to show next to the caller's own "what failed" line.
+  let cause: string | null = null
+  if (err instanceof DOMException && err.name === 'AbortError') cause = 'errors.network.timeout'
+  else if (err instanceof TypeError) cause = 'errors.network.offline'
+  else if (reasonKey) cause = `errors.reasons.${reasonKey}`
+  else if (err instanceof ApiError && err.code && err.code !== 'error' && KNOWN_ERROR_CODES.has(err.code)) cause = `errors.codes.${err.code}`
+  // Without a caller message, fall back to the status or the server's catch-all code.
+  if (!cause && !contextKey && err instanceof ApiError) {
     const statusKey = httpBucketKey(err.status)
-    if (err.code && KNOWN_ERROR_CODES.has(err.code)) key = `errors.codes.${err.code}`
-    else if (statusKey) key = `errors.http.${statusKey}`
+    if (err.code === 'error') cause = 'errors.codes.error'
+    else if (statusKey) cause = `errors.http.${statusKey}`
   }
-  const lines = [t(key, { seconds: (err instanceof ApiError && err.retryAfterSeconds) || 60 })]
-  if (!SAYS_WHAT_TO_DO.has(key)) lines.push(t(actionKey(err, reasonKey)))
+  const keys = [contextKey, cause].filter((k): k is string => Boolean(k))
+  if (keys.length === 0) keys.push('errors.fallback')
+  const lines = keys.map((key) => t(key, { seconds: (err instanceof ApiError && err.retryAfterSeconds) || 60 }))
+  if (!keys.some((key) => SAYS_WHAT_TO_DO.has(key))) lines.push(t(actionKey(err, reasonKey)))
   lines.push(`${t('errors.detailLabel')}: ${detailCode(err)}`)
   return lines.join('\n')
 }

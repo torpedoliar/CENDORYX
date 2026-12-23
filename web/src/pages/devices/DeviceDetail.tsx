@@ -188,7 +188,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
 
   const handleRetireNowWithoutWipe = async () => {
     if (!base || !d || !canRetire || retiringNow) return
-    if (!(await askConfirm(t('device.retireNowConfirm', { name: d.name }), { danger: true }))) return
+    if (!(await askConfirm(t('device.retireNowConfirm', { name: d.name }), { danger: true, title: t('device.releaseBtn'), confirmLabel: t('device.releaseBtn') }))) return
     setRetiringNow(true)
     try {
       const out = await retireDevice(base, d.id, { credentials })

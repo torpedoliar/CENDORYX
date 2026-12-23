@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next'
 import { Activity, AlertTriangle, Bell, Check, CheckCircle2, Copy, Database, HardDrive, HardDriveDownload, KeyRound, RefreshCw, ServerCog, ShieldCheck, Smartphone, Wrench } from 'lucide-react'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
-import { fetchInstanceHealth, resolveApiBase, type ApiInstanceHealth } from '../../lib/api'
+import { fetchCertificates, fetchInstanceHealth, resolveApiBase, type ApiInstanceHealth } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
+import { enrollmentFixSearch } from '../../lib/enrollmentIssues'
 import { fmtDateTime } from '../../lib/format'
 import { useSession } from '../../app/AuthSession'
 import { SettingsTabs } from '../../app/AppTabs'
@@ -46,6 +47,7 @@ export function HealthPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [liveCredentials, setLiveCredentials] = useState<number | null>(null)
 
   const copyValue = (key: string, value: string) => {
     void navigator.clipboard?.writeText(value)
@@ -59,6 +61,10 @@ export function HealthPage() {
     try {
       const data = await fetchInstanceHealth(base, { signal, credentials: 'include' })
       if (!signal?.aborted) setHealth(data)
+      // Extra detail only: the page stays usable when this read fails.
+      fetchCertificates(base, { signal, credentials: 'include' })
+        .then((v) => { if (!signal?.aborted) setLiveCredentials(v.live_credentials ?? null) })
+        .catch(() => { if (!signal?.aborted) setLiveCredentials(null) })
     } catch (e) {
       if (!signal?.aborted) setError(formatUserError(e, t, 'health.loadError'))
     } finally {
@@ -170,7 +176,7 @@ export function HealthPage() {
                 </ul>
               )}
               <div className="flex flex-wrap gap-3 text-[12px] font-medium">
-                <Link to="/settings" className="underline underline-offset-2 hover:opacity-80">{t('health.provisioning.openSettings')} →</Link>
+                <Link to="/settings" search={enrollmentFixSearch(health.provisioning.issues)} className="underline underline-offset-2 hover:opacity-80">{t('health.provisioning.openSettings')} →</Link>
                 <Link to="/enrollment" className="underline underline-offset-2 hover:opacity-80">{t('health.provisioning.openEnrollment')} →</Link>
               </div>
             </Card>
@@ -356,6 +362,7 @@ export function HealthPage() {
                   )
                 })}
               </dl>
+              {liveCredentials != null && <p className="text-[12px] text-ink-2" data-testid="health-live-credentials">{t('live.certsLive', { count: liveCredentials })}</p>}
             </Card>
 
             {/* Notification queue */}

@@ -61,7 +61,7 @@ function SampleEnrollmentPage() {
   )
   const tk = list.find((x) => x.id === sel)
   const revoke = async () => {
-    if (!tk || !(await askConfirm(t('enroll.revokeConfirm'), { danger: true }))) return
+    if (!tk || !(await askConfirm(t('enroll.revokeConfirm'), { danger: true, title: t('enroll.revoke'), confirmLabel: t('enroll.revoke') }))) return
     setList((s) => s.map((x) => (x.id === tk.id ? { ...x, revoked: true } : x)))
     toast({ tone: 'ok', title: t('enroll.revoked') })
   }

@@ -280,7 +280,7 @@ function LiveGroupsPage() {
                                 disabled={busy}
                                 aria-label={t('org.deleteGroup', { name: g.name })}
                                 onClick={() => {
-                                  void askConfirm(t('org.deleteGroupConfirm', { name: g.name }), { danger: true }).then((ok) => {
+                                  void askConfirm(t('org.deleteGroupConfirm', { name: g.name }), { danger: true, title: t('org.deleteGroup', { name: g.name }), confirmLabel: t('org.deleteGroupAction') }).then((ok) => {
                                     if (ok) void mutate(() => deleteGroup(base, g.id), t('org.deleted', { name: g.name }))
                                   })
                                 }}
@@ -429,7 +429,7 @@ function LiveGroupsPage() {
                                     disabled={busy}
                                     aria-label={t('org.deleteGroup', { name: g.name })}
                                     onClick={() => {
-                                      void askConfirm(t('org.deleteGroupConfirm', { name: g.name }), { danger: true }).then((ok) => {
+                                      void askConfirm(t('org.deleteGroupConfirm', { name: g.name }), { danger: true, title: t('org.deleteGroup', { name: g.name }), confirmLabel: t('org.deleteGroupAction') }).then((ok) => {
                                         if (ok) void mutate(() => deleteGroup(base, g.id), t('org.deleted', { name: g.name }))
                                       })
                                     }}
