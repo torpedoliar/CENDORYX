@@ -67,6 +67,7 @@ func resolveActivateKeyRing(pubSpec, envOverride string) (license.KeyRing, error
 type licenseActivateDB interface {
 	QueryPublicIdentity(ctx context.Context) (identity.Public, error)
 	ListInstanceSettings(ctx context.Context) (map[string][]byte, error)
+	GetInstalledLicenseSet(ctx context.Context) (*store.InstalledLicenseSet, error)
 	GetLicenseReplacementFloor(ctx context.Context) (*store.LicenseReplacementFloor, error)
 	PutInstanceSettings(ctx context.Context, values map[string][]byte, updatedBy string, audit store.SettingsAudit, onlyIfAbsent bool, now time.Time) (int, error)
 	ActivateInstanceLicense(ctx context.Context, lp license.Payload, payload []byte, signature string, now time.Time) (store.LicenseRecord, error)
@@ -82,6 +83,10 @@ func (p pgLicenseActivateDB) QueryPublicIdentity(ctx context.Context) (identity.
 
 func (p pgLicenseActivateDB) ListInstanceSettings(ctx context.Context) (map[string][]byte, error) {
 	return p.db.ListInstanceSettings(ctx)
+}
+
+func (p pgLicenseActivateDB) GetInstalledLicenseSet(ctx context.Context) (*store.InstalledLicenseSet, error) {
+	return p.db.GetInstalledLicenseSet(ctx)
 }
 
 func (p pgLicenseActivateDB) GetLicenseReplacementFloor(ctx context.Context) (*store.LicenseReplacementFloor, error) {
@@ -116,6 +121,15 @@ func activateLicenseWithDB(ctx context.Context, db licenseActivateDB, data []byt
 	settings, err := db.ListInstanceSettings(ctx)
 	if err != nil {
 		return store.LicenseRecord{}, "", fmt.Errorf("read instance settings: %w", err)
+	}
+	// This command only takes v2 files. Over a v3 set it would leave the server with a license it
+	// refuses to honour, and -replace-managed would also drop the License Server connection.
+	curSet, err := db.GetInstalledLicenseSet(ctx)
+	if err != nil {
+		return store.LicenseRecord{}, "", fmt.Errorf("read installed license set: %w", err)
+	}
+	if curSet != nil && curSet.FormatVersion >= license.SetFormatVersion {
+		return store.LicenseRecord{}, "", fmt.Errorf("%w: nothing was changed. Get a new license file from the License Server and import it in the dashboard (Settings > License)", license.ErrDowngradeV2)
 	}
 	_, hasManaged := settings["license.signed_file"]
 	var conn licenseserver.Connection

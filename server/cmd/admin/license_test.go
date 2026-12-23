@@ -102,6 +102,7 @@ type fakeAdminLicenseDB struct {
 	pub              identity.Public
 	settings         map[string][]byte
 	floor            *store.LicenseReplacementFloor
+	curSet           *store.InstalledLicenseSet
 	putCalled        bool
 	putUpdatedBy     string
 	activateCalled   bool
@@ -117,6 +118,9 @@ func (f *fakeAdminLicenseDB) ListInstanceSettings(context.Context) (map[string][
 		out[k] = v
 	}
 	return out, nil
+}
+func (f *fakeAdminLicenseDB) GetInstalledLicenseSet(context.Context) (*store.InstalledLicenseSet, error) {
+	return f.curSet, nil
 }
 func (f *fakeAdminLicenseDB) GetLicenseReplacementFloor(context.Context) (*store.LicenseReplacementFloor, error) {
 	return f.floor, nil
@@ -220,6 +224,22 @@ func TestActivateLicenseWithDBManagedPrecedenceAndReplace(t *testing.T) {
 	var gotConn licenseserver.Connection
 	if err := json.Unmarshal(db.settings["license.connection"], &gotConn); err != nil || gotConn.URL != "" || gotConn.Revoked {
 		t.Fatalf("expected reset license.connection, got %s (%v)", string(db.settings["license.connection"]), err)
+	}
+
+	// A v2 file never replaces an installed v3 set, with or without -replace-managed.
+	v3 := &fakeAdminLicenseDB{
+		pub:      pub,
+		settings: map[string][]byte{"license.signed_file": []byte(`{}`), "license.connection": connRaw},
+		curSet:   &store.InstalledLicenseSet{FormatVersion: license.SetFormatVersion, Sequence: 5},
+	}
+	for _, replace := range []bool{false, true} {
+		_, _, err := activateLicenseWithDB(context.Background(), v3, newLicense, ring, replace, t1)
+		if !errors.Is(err, license.ErrDowngradeV2) || !strings.Contains(err.Error(), "nothing was changed") {
+			t.Fatalf("replace=%v: v2 over an installed v3 = %v", replace, err)
+		}
+		if v3.putCalled || v3.activateCalled {
+			t.Fatalf("replace=%v: the database was modified", replace)
+		}
 	}
 
 	// 4. Without license.signed_file, writes instance_license, advances HWM, and reports authoritative_source=instance_license.
@@ -366,5 +386,25 @@ func TestPGActivateLicenseReplaceManaged(t *testing.T) {
 	st, err := lc.Status(ctx)
 	if err != nil || st.URL != "" || st.Revoked {
 		t.Fatalf("expected cleared connection after -replace-managed, got %+v (%v)", st, err)
+	}
+
+	// Once a v3 set is installed, the same command refuses v2 files and leaves it in place.
+	exp := t1.Add(365 * 24 * time.Hour)
+	set := license.Set{
+		FormatVersion: license.SetFormatVersion, SetID: id.ID, InstanceKeyFingerprint: id.Fingerprint, KeyID: "vendor-1", Sequence: 5, IssuedAt: t1,
+		Packages: []license.Package{{PackageID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", Kind: license.PackageKindBase, Seats: 40, Edition: "enterprise", Term: "annual", IssuedAt: t1, ExpiresAt: &exp}},
+	}
+	setRaw, _ := json.Marshal(license.SetFile{Set: set, Signature: "test"})
+	if verdict, err := pApp.InstallLicenseSet(ctx, setRaw, set, true, nil, t1); err != nil || verdict != license.SetVerdictAccept {
+		t.Fatalf("install v3 set = %v %v", verdict, err)
+	}
+	later := sign(authPriv, "vendor-1", 5, t1.Add(time.Hour))
+	if _, _, err := activateLicenseWithDB(ctx, pgLicenseActivateDB{db: pMig}, later, ring, true, t1.Add(time.Hour)); !errors.Is(err, license.ErrDowngradeV2) {
+		t.Fatalf("v2 over an installed v3 = %v", err)
+	}
+	cur, err := pApp.GetInstalledLicenseSet(ctx)
+	settings, serr := pApp.ListInstanceSettings(ctx)
+	if err != nil || serr != nil || cur == nil || cur.Sequence != 5 || !strings.Contains(string(settings["license.signed_file"]), `"sequence"`) {
+		t.Fatalf("v3 set did not stay: %+v %v %v", cur, err, serr)
 	}
 }
