@@ -1,52 +1,56 @@
 # Instalasi MDM dengan Docker Compose
 
-Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.3.0 di dalam kontainer Docker (wadah aplikasi siap pakai yang terisolasi dari program lain). Berkas arsip image tersedia di folder `01-INSTALLER/MDM-Server/Docker/`, sedangkan berkas `compose.prod.yml`, `.env.example`, dan skrip pendukung diminta dari tim atau paket deployment karena tidak disertakan di dalam folder arsip image tersebut.
+Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.3.0 di dalam kontainer Docker (wadah aplikasi siap pakai yang terisolasi dari program lain). Mulai revisi perakit paket 0.3.0, berkas arsip image, `postgres-16-linux-amd64.tar.gz`, `compose.prod.yml`, `.env.example`, `map-public-key.txt`, skrip operasi (`backup.sh`, `restore.sh`, `docker-update.sh`, `docker-install-maps.sh`, `docker-install-maps.ps1`), folder `lib/`, `linux/`, `windows/`, dan `caddy/Caddyfile.example` seluruhnya disatukan di dalam `01-INSTALLER/MDM-Server/Docker/` sehingga pemasangan bisa dilakukan tanpa internet. (Folder `release/Cendoryx-Deployment-0.3.0` sendiri baru memuat susunan ini setelah perakitan akhir.)
 
-Instalasi stack Docker 0.3.0 belum dijalankan langsung di server nyata pada tahap perakitan, jadi pastikan Anda memeriksa setiap hasil perintah pada bagian 6.
+Status uji: pemasangan *offline* dengan `--pull never` sudah diuji dari salinan paket sementara di Windows dengan Docker 29.8.0 (`containerd image store`): seluruh kontainer sehat (`postgres`, `migrate` selesai 0, `api`, `web`), `/readyz` HTTP 200, `/nginx-health` HTTP 200, dan `/v1/version` mengembalikan `{"version":"0.3.0"}`. Uji penuh di server Linux bersih tanpa internet belum dijalankan.
 
 ## 1. Prasyarat
 
-- Server Linux dengan Docker Engine dan plugin `docker compose` v2.
-- Tiga berkas arsip image utama dari folder `01-INSTALLER/MDM-Server/Docker/` di paket rilis ini:
+- Server Linux dengan Docker Engine dan plugin `docker compose` v2. Untuk memuat referensi *digest* (`repo@sha256:...`) langsung dari arsip lokal tanpa *registry*, gunakan Docker dengan *containerd image store* (bawaan Docker 29+).
+- Isi folder `01-INSTALLER/MDM-Server/Docker/` di paket rilis (setelah perakitan akhir):
   - `cendoryx-docker-api-0.3.0-linux-amd64.tar.gz`
   - `cendoryx-docker-web-0.3.0-linux-amd64.tar.gz`
   - `cendoryx-docker-migrate-0.3.0-linux-amd64.tar.gz`
+  - `postgres-16-linux-amd64.tar.gz` (image PostgreSQL 16 `amd64`, ~152 MB terkompresi, *digest* sama persis dengan `compose.prod.yml`)
+  - `compose.prod.yml`, `.env.example`, `map-public-key.txt` (opsional bila kunci publik peta disertakan saat merakit)
+  - `backup.sh`, `restore.sh`, `docker-update.sh`, `docker-install-maps.sh`, `docker-install-maps.ps1`, `lib/docker-common.sh`, `linux/map-package.sh`, `windows/map-package.ps1`, `caddy/Caddyfile.example`
   *(Arsip `cendoryx-docker-updater-0.3.0-linux-amd64.tar.gz` juga tersedia di folder yang sama bila pembaru mandiri dipakai.)*
-- Berkas `compose.prod.yml`, `.env.example`, skrip `backup.sh`, `restore.sh`, `docker-update.sh`, folder `lib/`, dan `caddy/` dari tim deployment.
-- Akses internet ke Docker Hub saat pertama kali menyalakan stack untuk mengunduh image database `postgres:16` (atau muat `postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c` secara manual bila server offline, karena image ini tidak disertakan di arsip rilis).
 - Ruang disk mencukupi untuk database, cadangan (*backup*), dan paket peta Indonesia (sekitar **2,4 GB**).
 - Jika Anda tidak mengelola DNS, *reverse proxy*, atau sertifikat HTTPS, minta tim jaringan menyiapkan domain dashboard menuju port `8902` dan domain perangkat TCP *passthrough* menuju port `8443` (lihat `../33-Reverse-Proxy.md`).
 
 ## 2. Memuat image dari arsip paket rilis
 
 1. Masuk ke server Linux melalui SSH (misalnya `ssh user@alamat-server`; ganti `user` dan `alamat-server` dengan akun serta IP server Anda).
-2. Salin ketiga berkas `.tar.gz` dari `01-INSTALLER/MDM-Server/Docker/` ke server (misalnya memakai WinSCP atau `scp`), pindah ke folder tempat Anda menyimpan berkas itu, lalu muat ke Docker:
+2. Salin seluruh isi folder `01-INSTALLER/MDM-Server/Docker/` ke server (misalnya ke `/opt/cendoryx`), pindah ke folder itu, lalu muat keempat arsip image ke Docker:
 
 ```bash
+cd /opt/cendoryx
+docker load -i postgres-16-linux-amd64.tar.gz
 docker load -i cendoryx-docker-api-0.3.0-linux-amd64.tar.gz
 docker load -i cendoryx-docker-web-0.3.0-linux-amd64.tar.gz
 docker load -i cendoryx-docker-migrate-0.3.0-linux-amd64.tar.gz
-docker images | grep cendoryx
+docker images | grep -E 'cendoryx|postgres'
 ```
 
-Keluaran yang benar menampilkan `Loaded image: cendoryx-api:0.3.0-amd64`, `cendoryx-web:0.3.0-amd64`, dan `cendoryx-migrate:0.3.0-amd64`.
+Keluaran yang benar menampilkan `Loaded image: postgres:16`, `Loaded image: cendoryx-api:0.3.0-amd64`, `Loaded image: cendoryx-web:0.3.0-amd64`, dan `Loaded image: cendoryx-migrate:0.3.0-amd64`. Arsip PostgreSQL menyertakan *index digest* `sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c` agar cocok dengan `compose.prod.yml` tanpa mengunduh dari internet.
 
-3. Ambil nilai *digest* tetap (`repo@sha256:...`) yang diwajibkan oleh `compose.prod.yml` dan skrip pembaruan:
+3. Pastikan *digest* PostgreSQL terbaca dan ambil *digest* tetap (`repo@sha256:...`) ketiga image Cendoryx yang diwajibkan oleh `compose.prod.yml` serta skrip pembaruan:
 
 ```bash
+docker image inspect postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c --format '{{.Id}}'
 docker image inspect cendoryx-api:0.3.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
 docker image inspect cendoryx-web:0.3.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
 docker image inspect cendoryx-migrate:0.3.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
 ```
 
-Keluaran yang benar berupa satu baris masing-masing berformat `cendoryx-api@sha256:<64-huruf-dan-angka>`, `cendoryx-web@sha256:<64-huruf-dan-angka>`, dan `cendoryx-migrate@sha256:<64-huruf-dan-angka>` (pada Docker dengan *containerd image store*, seperti Docker 29.8.0, *digest* ini tersedia langsung tanpa *registry* luar). Jika tidak ada baris yang keluar, mesin Docker Anda belum menyimpan *RepoDigests* dari arsip lokal; gunakan versi Docker yang lebih baru atau dorong image ke *registry* internal terlebih dahulu. Catat ketiga baris tersebut untuk langkah berikutnya.
+Keluaran yang benar menampilkan ID image PostgreSQL serta satu baris masing-masing berformat `cendoryx-api@sha256:<64-huruf-dan-angka>`, `cendoryx-web@sha256:<64-huruf-dan-angka>`, dan `cendoryx-migrate@sha256:<64-huruf-dan-angka>` (teruji pada Docker 29.8.0 dengan *containerd image store*, tanpa *registry* luar). Pada Docker lama dengan penyimpanan klasik (*overlay2* tanpa *containerd image store*), `docker load` tidak menyimpan *RepoDigests*; jika itu terjadi, gunakan Docker 29+ (atau aktifkan *containerd-snapshotter*), pakai *registry* lokal, atau minta persetujuan tim deployment untuk *override* lokal tanpa *digest*. Catat ketiga baris tersebut untuk langkah berikutnya.
 
-## 3. Menyiapkan folder deployment dan berkas `.env`
+## 3. Menyiapkan berkas `.env`
 
-Buat folder kerja (ganti `/opt/cendoryx` bila Anda memilih lokasi lain), salin berkas `compose.prod.yml`, `.env.example`, serta skrip pendukung dari tim deployment ke folder tersebut, lalu salin dan kunci izin berkas `.env`:
+Di dalam `/opt/cendoryx` (tempat `compose.prod.yml`, `.env.example`, dan skrip sudah disalin), salin dan kunci izin berkas `.env`:
 
 ```bash
-mkdir -p /opt/cendoryx && cd /opt/cendoryx
+cd /opt/cendoryx
 cp .env.example .env
 chmod 600 .env
 ```
@@ -69,12 +73,12 @@ Variabel `CENDORYX_MAP_PUBLIC_KEY` boleh dibiarkan kosong saat pertama kali meny
 Dari dalam folder `/opt/cendoryx`, jalankan ketiga perintah berikut secara berurutan:
 
 ```bash
-docker compose --env-file .env -f compose.prod.yml up -d postgres
-docker compose --env-file .env -f compose.prod.yml run --rm migrate
-docker compose --env-file .env -f compose.prod.yml up -d
+docker compose --env-file .env -f compose.prod.yml up -d --pull never postgres
+docker compose --env-file .env -f compose.prod.yml run --rm --pull never migrate
+docker compose --env-file .env -f compose.prod.yml up -d --pull never
 ```
 
-Perintah pertama menyalakan database PostgreSQL, perintah kedua menjalankan migrasi skema database, dan perintah ketiga menyalakan layanan dashboard web serta API. Kontainer `api` menunggu `migrate` selesai sukses sebelum mulai melayani.
+Opsi `--pull never` memastikan Docker memakai image yang sudah dimuat dari paket rilis tanpa mencoba mengunduh dari internet. Perintah pertama menyalakan database PostgreSQL, perintah kedua menjalankan migrasi skema database, dan perintah ketiga menyalakan layanan dashboard web serta API. Kontainer `api` menunggu `migrate` selesai sukses sebelum mulai melayani.
 
 ## 5. Membaca kode setup awal
 

@@ -2,41 +2,44 @@
 
 Panduan ini **khusus untuk vendor atau operator penerbit lisensi** yang menjalankan License Server di dalam kontainer Docker (wadah aplikasi siap pakai yang terisolasi dari program lain di server). Konfigurasi ini memakai berkas `compose.license-server.yml` yang terpisah dari server MDM.
 
-Langkah di bawah diturunkan dari skrip dan berkas konfigurasi Docker, dan belum diuji langsung di server Docker nyata untuk rilis 0.3.0.
+Status uji: pemasangan *offline* dengan `--pull never` sudah diuji dari salinan paket sementara di Windows dengan Docker 29.8.0 (`containerd image store`): `postgres` sehat, `migrate-central` selesai 0, `central` sehat, `/readyz` HTTP 200 `{"status":"ready"}`, dan log awal mencatat `version=0.3.0`. Uji penuh di server Linux bersih tanpa internet belum dijalankan. (Folder `release/Cendoryx-Deployment-0.3.0` sendiri baru memuat seluruh berkas pendukung dan arsip PostgreSQL setelah perakitan akhir.)
 
 Peringatan wajib tentang kunci License Server: saat pertama kali menyala di database kosong, License Server membuat kunci otoritas acak. Padahal MDM hanya mempercayai kunci yang tertanam saat program dibuat (sidik jari paket ini `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`). Segera setelah setup selesai, ekspor **Paket Pemulihan Terenkripsi** dan simpan secara *offline* (terpisah dari frasa sandinya); **kehilangan Paket Pemulihan berarti semua MDM harus dibangun ulang**. Untuk server cadangan atau pengganti, pilih **Opsi B: Pulihkan dari Paket Pemulihan Lama (DR)** sebelum setup selesai. **Jangan menghapus bersih (*wipe* atau `down -v`) License Server produksi** karena kunci baru membuat semua MDM tidak cocok. Baca rinciannya di `../../00-Panduan/Memahami-Kunci.md`.
 
 ## 1. Prasyarat
 
-- Server Linux yang sudah terpasang Docker dan plugin `docker compose` v2.
-- Dua berkas arsip image dari folder `01-INSTALLER/License-Server/Docker/` di paket rilis ini:
+- Server Linux yang sudah terpasang Docker dan plugin `docker compose` v2. Untuk memuat referensi *digest* (`repo@sha256:...`) langsung dari arsip lokal tanpa *registry*, gunakan Docker dengan *containerd image store* (bawaan Docker 29+).
+- Isi folder `01-INSTALLER/License-Server/Docker/` di paket rilis (setelah perakitan akhir):
   - `cendoryx-docker-license-server-0.3.0-linux-amd64.tar.gz`
   - `cendoryx-docker-migrate-central-0.3.0-linux-amd64.tar.gz`
-- Berkas konfigurasi `compose.license-server.yml`, `.env.license-server.example`, dan skrip `backup-license-server.sh`, `docker-update-license-server.sh`, serta `restore-license-server.sh` dari tim/operator deployment (berkas-berkas tersebut tidak ikut di dalam folder `01-INSTALLER/License-Server/Docker/`).
-- Akses internet ke Docker Hub saat pertama kali menyalakan stack untuk mengunduh image database `postgres:16` (atau muat image `postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c` secara manual bila server offline, karena image ini tidak disertakan di arsip rilis).
+  - `postgres-16-linux-amd64.tar.gz` (image PostgreSQL 16 `amd64`, ~152 MB terkompresi, *digest* sama persis dengan `compose.license-server.yml`)
+  - `compose.license-server.yml`, `.env.license-server.example`, `backup-license-server.sh`, `restore-license-server.sh`, `docker-update-license-server.sh`, dan `lib/docker-common.sh`
 - Port `18800` kosong untuk antarmuka web License Server.
 - Jika Anda tidak mengelola *reverse proxy*, DNS, atau sertifikat HTTPS, minta tim jaringan meneruskan alamat HTTPS menuju port `18800` server Docker ini.
 
 ## 2. Memuat image dari arsip paket rilis dan menyiapkan `.env.license-server`
 
 1. Masuk ke server Linux melalui SSH (misalnya `ssh user@alamat-server`; ganti `user` dan `alamat-server` dengan akun serta IP server Anda).
-2. Salin kedua arsip `.tar.gz` dari `01-INSTALLER/License-Server/Docker/` ke server (misalnya memakai WinSCP atau `scp`), pindah ke folder tempat Anda menyimpan kedua arsip itu, lalu muat ke Docker:
+2. Salin seluruh isi folder `01-INSTALLER/License-Server/Docker/` ke server (misalnya ke `/opt/cendoryx-license/deploy`), pindah ke folder itu, lalu muat ketiga arsip image ke Docker:
 
 ```bash
+cd /opt/cendoryx-license/deploy
+docker load -i postgres-16-linux-amd64.tar.gz
 docker load -i cendoryx-docker-license-server-0.3.0-linux-amd64.tar.gz
 docker load -i cendoryx-docker-migrate-central-0.3.0-linux-amd64.tar.gz
 ```
 
-Keluaran yang benar menampilkan baris `Loaded image: cendoryx-license-server:0.3.0-amd64` dan `Loaded image: cendoryx-migrate-central:0.3.0-amd64`.
+Keluaran yang benar menampilkan baris `Loaded image: postgres:16`, `Loaded image: cendoryx-license-server:0.3.0-amd64`, dan `Loaded image: cendoryx-migrate-central:0.3.0-amd64`. Arsip PostgreSQL menyertakan *index digest* `sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c` agar cocok dengan `compose.license-server.yml` tanpa mengunduh dari internet.
 
-3. Ambil nilai *digest* tetap (`repo@sha256:...`) yang dibutuhkan berkas `compose.license-server.yml` dan skrip pembaruan:
+3. Pastikan *digest* PostgreSQL terbaca dan ambil nilai *digest* tetap (`repo@sha256:...`) yang dibutuhkan berkas `compose.license-server.yml` serta skrip pembaruan:
 
 ```bash
+docker image inspect postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c --format '{{.Id}}'
 docker image inspect cendoryx-license-server:0.3.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
 docker image inspect cendoryx-migrate-central:0.3.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
 ```
 
-Keluaran yang benar berupa satu baris masing-masing berformat `cendoryx-license-server@sha256:<64-huruf-dan-angka>` dan `cendoryx-migrate-central@sha256:<64-huruf-dan-angka>` (teruji pada Docker 29.8.0 dengan *containerd image store*, tanpa perlu *registry* luar). Jika perintah tidak mencetak baris apa pun, artinya mesin Docker Anda belum menyimpan *RepoDigests* dari arsip lokal; Anda perlu memakai Docker yang lebih baru atau mendorong image ke *registry* internal dan memakai referensi `repo@sha256:...` dari *registry* tersebut.
+Keluaran yang benar menampilkan ID image PostgreSQL serta satu baris masing-masing berformat `cendoryx-license-server@sha256:<64-huruf-dan-angka>` dan `cendoryx-migrate-central@sha256:<64-huruf-dan-angka>` (teruji pada Docker 29.8.0 dengan *containerd image store*, tanpa perlu *registry* luar). Pada Docker lama dengan penyimpanan klasik (*overlay2* tanpa *containerd image store*), `docker load` tidak menyimpan *RepoDigests*; jika itu terjadi, gunakan Docker 29+ (atau aktifkan *containerd-snapshotter*), pakai *registry* lokal, atau minta persetujuan tim deployment untuk *override* lokal tanpa *digest*.
 
 4. Pindah ke folder deployment Docker (tempat `compose.license-server.yml` dan `.env.license-server.example` disimpan), lalu salin contoh pengaturan:
 
@@ -60,11 +63,11 @@ Ganti `/opt/cendoryx-license/deploy` bila Anda menaruh berkas deployment di fold
 Dari dalam folder yang sama (`/opt/cendoryx-license/deploy`), jalankan:
 
 ```bash
-docker compose --env-file .env.license-server -f compose.license-server.yml up -d
+docker compose --env-file .env.license-server -f compose.license-server.yml up -d --pull never
 curl -fsS http://127.0.0.1:18800/readyz
 ```
 
-Perintah pertama mengunduh dan menyalakan kontainer di latar belakang (`-d`). Perintah kedua memeriksa apakah layanan sudah siap; jika berhasil, perintah selesai tanpa pesan kesalahan (bila baru menyala dan masih muncul galat koneksi, tunggu sekitar 15 detik lalu ulangi perintah `curl`).
+Opsi `--pull never` memastikan Docker memakai image yang sudah dimuat dari paket rilis tanpa mencoba mengunduh dari internet. Perintah pertama menyalakan kontainer di latar belakang (`-d`). Perintah kedua memeriksa apakah layanan sudah siap; jika berhasil, perintah menampilkan `{"status":"ready"}` tanpa pesan kesalahan (bila baru menyala dan masih muncul galat koneksi, tunggu sekitar 15 detik lalu ulangi perintah `curl`).
 
 ## 4. Membaca kode setup awal
 
@@ -89,14 +92,12 @@ Dari dalam folder Docker yang sama, jalankan:
 
 ```bash
 docker compose --env-file .env.license-server -f compose.license-server.yml ps
-curl -fsS http://127.0.0.1:18800/v1/version
 docker compose --env-file .env.license-server -f compose.license-server.yml logs --tail 50 central
 ```
 
 Arti hasil yang benar:
 - Perintah `ps` menampilkan kontainer berstatus `running` atau `healthy` (bukan `Restarting` atau `Exited`).
-- Perintah `curl` menampilkan versi `0.3.0`.
-- Perintah `logs` menampilkan 50 baris catatan terbaru tanpa pesan `error` atau `fatal` berulang di akhir.
+- Perintah `logs` menampilkan baris `Cendoryx License Server listening version=0.3.0` tanpa pesan `error` atau `fatal` berulang di akhir.
 
 ## 7. Cadangan (backup), pembaruan, dan pemulihan
 
