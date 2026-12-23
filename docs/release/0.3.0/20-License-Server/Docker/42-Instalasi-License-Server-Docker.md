@@ -1,27 +1,22 @@
 # Instalasi License Server dengan Docker
 
-**Khusus vendor/operator penerbit lisensi.** Stack `compose.license-server.yml` (terpisah dari MDM).
-Sumber: `deploy/compose.license-server.yml`, `deploy/.env.license-server.example`,
-`deploy/docker-update-license-server.sh`, `deploy/backup-license-server.sh`,
-`deploy/restore-license-server.sh`.
+Panduan ini **khusus untuk vendor atau operator penerbit lisensi** yang menjalankan License Server di dalam kontainer Docker (wadah aplikasi siap pakai yang terisolasi dari program lain di server). Konfigurasi ini memakai berkas `compose.license-server.yml` yang terpisah dari server MDM.
 
-> Status: `[Dari skrip]`.
+Langkah di bawah diturunkan dari skrip dan berkas konfigurasi Docker, dan belum diuji langsung di server Docker nyata untuk rilis 0.3.0.
 
-> **Kunci License Server (wajib dipahami):** License Server baru membuat kunci otoritas acak saat start
-> pertama di database kosong; MDM hanya mempercayai kunci yang tertanam saat build (fingerprint paket ini
-> `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`). Segera setelah setup, ekspor
-> **Paket Pemulihan** (Pengaturan -> Paket Pemulihan Terenkripsi) dan simpan offline; kehilangannya = semua
-> MDM harus dibangun ulang. Server cadangan/pengganti: wizard **Opsi B: Pulihkan Paket Pemulihan** (hanya
-> sebelum setup selesai). **Jangan wipe/Purge** License Server produksi (kunci baru = MDM tidak cocok).
-> Rincian dan langkah bila registrasi ditolak: `../00-Panduan/Memahami-Kunci.md`.
+Peringatan wajib tentang kunci License Server: saat pertama kali menyala di database kosong, License Server membuat kunci otoritas acak. Padahal MDM hanya mempercayai kunci yang tertanam saat program dibuat (sidik jari paket ini `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`). Segera setelah setup selesai, ekspor **Paket Pemulihan Terenkripsi** dan simpan secara *offline* (terpisah dari frasa sandinya); **kehilangan Paket Pemulihan berarti semua MDM harus dibangun ulang**. Untuk server cadangan atau pengganti, pilih **Opsi B: Pulihkan dari Paket Pemulihan Lama (DR)** sebelum setup selesai. **Jangan menghapus bersih (*wipe* atau `down -v`) License Server produksi** karena kunci baru membuat semua MDM tidak cocok. Baca rinciannya di `../../00-Panduan/Memahami-Kunci.md`.
 
 ## 1. Prasyarat
 
-- Host Docker Linux dengan `docker compose` v2.
-- Image `cendoryx-license-server` dan `cendoryx-migrate-central` (`repo@sha256:...`).
-- Port 18800 untuk UI.
+- Server Linux yang sudah terpasang Docker dan plugin `docker compose` v2.
+- Image `cendoryx-license-server` dan `cendoryx-migrate-central` sudah tersedia beserta alamat *digest* tetapnya (`repo@sha256:...`, yaitu pengenal versi image yang tidak dapat berubah).
+- Port `18800` kosong untuk antarmuka web License Server.
+- Jika Anda tidak mengelola *reverse proxy*, DNS, atau sertifikat HTTPS, minta tim jaringan meneruskan alamat HTTPS menuju port `18800` server Docker ini.
 
-## 2. Siapkan env
+## 2. Menyiapkan berkas pengaturan (`.env.license-server`)
+
+1. Masuk ke server Linux melalui SSH (misalnya `ssh user@alamat-server`; ganti `user` dan `alamat-server` dengan akun serta IP server Anda).
+2. Pindah ke folder deployment Docker lalu salin contoh pengaturan:
 
 ```bash
 cd /opt/cendoryx-license/deploy
@@ -29,30 +24,40 @@ cp .env.license-server.example .env.license-server
 chmod 600 .env.license-server
 ```
 
-Isi: `CENDORYX_CENTRAL_IMAGE`, `CENDORYX_CENTRAL_MIGRATE_IMAGE` (immutable digest),
-kata sandi database, dan master key.
+Ganti `/opt/cendoryx-license/deploy` bila Anda menaruh berkas deployment di folder lain. Perintah `chmod 600` mengunci izin berkas agar hanya pemiliknya yang bisa membaca kata sandi di dalamnya.
+3. Buka `.env.license-server` dengan penyunting teks (misalnya `nano .env.license-server`), lalu isi nilai `CENDORYX_CENTRAL_IMAGE` dan `CENDORYX_CENTRAL_MIGRATE_IMAGE` (menggunakan *digest* tetap), kata sandi database, serta *master key*. Simpan dan tutup berkas.
 
-## 3. Jalankan stack
+## 3. Menjalankan kontainer License Server
+
+Dari dalam folder yang sama (`/opt/cendoryx-license/deploy`), jalankan:
 
 ```bash
 docker compose --env-file .env.license-server -f compose.license-server.yml up -d
 curl -fsS http://127.0.0.1:18800/readyz
 ```
 
-## 4. Kode setup
+Perintah pertama mengunduh dan menyalakan kontainer di latar belakang (`-d`). Perintah kedua memeriksa apakah layanan sudah siap; jika berhasil, perintah selesai tanpa pesan kesalahan (bila baru menyala dan masih muncul galat koneksi, tunggu sekitar 15 detik lalu ulangi perintah `curl`).
+
+## 4. Membaca kode setup awal
+
+Kode setup adalah kode sekali pakai untuk membuka wizard awal. Jalankan dari folder yang sama:
 
 ```bash
 docker compose --env-file .env.license-server -f compose.license-server.yml exec central cat /var/lib/cendoryx-license-server/setup-code.txt
 ```
 
-(`/var/lib/cendoryx-license-server` adalah `CENDORYX_CENTRAL_DATA_DIR` di `compose.license-server.yml`.)
+Catatan: `/var/lib/cendoryx-license-server` adalah nilai `CENDORYX_CENTRAL_DATA_DIR` di dalam `compose.license-server.yml`. Salin kode yang tampil di layar.
 
-## 5. Wizard + 2FA + Paket Pemulihan
+## 5. Menjalankan wizard pertama, 2FA, dan Paket Pemulihan
 
-Buka UI di balik proxy HTTPS dan ikuti `2FA-License-Server.md` (2FA boleh dilewati saat setup,
-tapi operasi sensitif tetap tertutup sampai 2FA aktif). Langkah kunci: server baru = **Opsi A** (unduh Paket Pemulihan, simpan offline); server pengganti = **Opsi B: Pulihkan Paket Pemulihan** (hanya sebelum wizard selesai). Jangan menghapus volume/database License Server produksi (`down -v`): kunci baru = MDM tidak cocok.
+Buka antarmuka web License Server melalui alamat HTTPS di balik *reverse proxy*, lalu ikuti `../2FA-License-Server.md`:
+1. Buat akun pemilik (*owner*) dan aktifkan 2FA dengan memindai kode QR (opsi melewati 2FA tersedia, tetapi seluruh operasi sensitif tetap terkunci sampai 2FA diaktifkan).
+2. Pada tahap kunci otoritas: untuk **server baru**, pilih **Opsi A: Unduh Paket Pemulihan Baru** dan simpan berkasnya secara *offline*; untuk **server pengganti atau DR**, pilih **Opsi B: Pulihkan dari Paket Pemulihan Lama (DR)** sebelum wizard selesai.
+3. Peringatan: **jangan pernah menjalankan `docker compose down -v` atau menghapus volume database License Server produksi**, karena database kosong akan membuat kunci baru sehingga semua MDM tidak cocok lagi.
 
-## 6. Verifikasi
+## 6. Memastikan pemasangan berhasil
+
+Dari dalam folder Docker yang sama, jalankan:
 
 ```bash
 docker compose --env-file .env.license-server -f compose.license-server.yml ps
@@ -60,7 +65,14 @@ curl -fsS http://127.0.0.1:18800/v1/version
 docker compose --env-file .env.license-server -f compose.license-server.yml logs --tail 50 central
 ```
 
-## 7. Backup, update, rollback
+Arti hasil yang benar:
+- Perintah `ps` menampilkan kontainer berstatus `running` atau `healthy` (bukan `Restarting` atau `Exited`).
+- Perintah `curl` menampilkan versi `0.3.0`.
+- Perintah `logs` menampilkan 50 baris catatan terbaru tanpa pesan `error` atau `fatal` berulang di akhir.
+
+## 7. Cadangan (backup), pembaruan, dan pemulihan
+
+Ganti `<ref>` dengan *digest* image tujuan, `<ts>` dengan stempel waktu berkas cadangan, dan sesuaikan jalur `/root/cdx-passphrase` dengan lokasi berkas frasa sandi Anda:
 
 ```bash
 bash backup-license-server.sh --passphrase-file /root/cdx-passphrase
@@ -68,14 +80,14 @@ bash docker-update-license-server.sh --image <ref> --migrate-image <ref> --env-f
 bash restore-license-server.sh backups/cendoryx-license-docker-<ts>.tar.gz --passphrase-file /root/cdx-passphrase
 ```
 
-Rollback otomatis terjadi bila health check gagal setelah update.
+Skrip pembaruan otomatis mengembalikan versi sebelumnya (*rollback*) jika pemeriksaan kesehatan layanan gagal setelah pembaruan.
 
-## 8. Kalau gagal
+## 8. Jika mengalami kegagalan
 
-| Gejala | Solusi |
+| Gejala | Tindakan |
 |---|---|
-| `set CENDORYX_CENTRAL_IMAGE ... in deploy/.env.license-server` | isi variabel wajib |
-| `.env` terlalu terbuka | `chmod 600` |
-| UI kosong/502 | cek `logs central`; arahkan proxy ke 18800 |
-| 2FA hilang | operator lain reset dari menu **Keamanan** (Operator), atau Paket Pemulihan |
-| Kunci otoritas tidak cocok dengan MDM | pulihkan Paket Pemulihan yang benar (Opsi B, hanya sebelum setup selesai); jangan `down -v`/wipe server produksi |
+| Muncul `set CENDORYX_CENTRAL_IMAGE ... in deploy/.env.license-server` | Isi variabel wajib yang disebutkan pada pesan galat di dalam berkas `.env.license-server`. |
+| Pesan berkas `.env` terlalu terbuka | Jalankan `chmod 600 .env.license-server` dari folder deployment Docker. |
+| Halaman web kosong atau kode `502` | Jalankan perintah `logs` untuk layanan `central`, dan minta tim jaringan memastikan *reverse proxy* diarahkan ke port `18800`. |
+| Akses 2FA hilang | Minta operator atau pemilik lain mereset 2FA dari menu **Keamanan** (Operator), atau pulihkan memakai Paket Pemulihan. |
+| Kunci otoritas tidak cocok dengan MDM | Pulihkan Paket Pemulihan yang benar lewat **Opsi B: Pulihkan dari Paket Pemulihan Lama (DR)** sebelum wizard setup selesai. Jangan menjalankan `down -v` atau menghapus bersih server produksi. |
