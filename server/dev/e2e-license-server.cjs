@@ -574,6 +574,51 @@ async function post(path, body, headers = {}) {
       check(`${who}: empty page button`, await rp.locator('#installations-by-customer .empty-action').count(), who === 'operator' ? 1 : 0);
       await roleCtx.close();
     }
+
+    // Operator bergantian di tab yang sama, tanpa memuat ulang
+    const filledSecrets = () => page.evaluate(() => [...document.querySelectorAll('input[type="password"], input[maxlength="6"]')].filter((i) => i.value).map((i) => i.id).join(','));
+    const logout = async () => {
+      await page.locator('#logout-btn').click();
+      await page.locator('#login-email').waitFor({ state: 'visible', timeout: 10000 });
+    };
+    const login = async (who, pass, code) => {
+      await page.locator('#login-email').fill(who);
+      await page.locator('#login-password').fill(pass);
+      await page.locator('#login-totp').fill(code);
+      await page.locator('#login-form button[type="submit"]').click();
+      await page.locator('#console-view').waitFor({ state: 'visible', timeout: 15000 });
+      await page.waitForLoadState('networkidle');
+    };
+    await page.goto(api + '/#customers');
+    await openRow();
+    await page.locator('#lw-password').fill(password);
+    await page.locator('#lw-totp').fill('123456');
+    await page.locator('#global-search').fill('bandung');
+    await logout();
+    check('logout leaves no password or code behind', await filledSecrets(), '');
+    // Kode Operator sudah dipakai di atas; tunggu kode berikutnya.
+    await page.waitForTimeout(30500 - (Date.now() % 30000));
+    await login(op.email, op.password, totp(opMade.totp_secret));
+    check('next operator: every secret field is empty', await filledSecrets(), '');
+    check('next operator: search is empty', await page.locator('#global-search').inputValue(), '');
+    await page.goto(api + '/#issue');
+    await page.locator('#tab-wizard').waitFor({ state: 'visible' });
+    check('next operator: the previous form is gone', await page.locator('#lw-body input[name="lw-kind"]:checked').count(), 0);
+    await logout();
+
+    await login(email, password, await freshTotp());
+    const reset = await page.evaluate(async ([id, body]) => (await fetch('/v1/operators/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status,
+      [opMade.operator.id, { reset_2fa: true, password, totp_code: await freshTotp() }]);
+    check('owner resets the operator 2FA', reset, 200);
+    await logout();
+    await login(op.email, op.password, '');
+    const enrolling = async (label) => check(label, (await page.locator('#section-title').innerText()) + '|' + (await page.locator('#self-enroll-2fa-panel').isVisible()) + '|' + (await page.locator('.tab-panel:visible:not(#self-enroll-2fa-panel)').count()), 'Pasang kode pengaman (wajib)|true|0');
+    await enrolling('enrollment screen is forced');
+    for (const tab of await page.locator('#nav-tabs [data-tab]:visible').all()) await tab.click();
+    await enrolling('side menu opens no page before enrollment');
+    for (const hash of ['customers', 'issue', 'security']) await page.evaluate((h) => { location.hash = h; }, hash);
+    await page.waitForTimeout(300);
+    await enrolling('address opens no page before enrollment');
   } finally {
     await browser.close();
   }

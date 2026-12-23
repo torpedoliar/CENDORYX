@@ -157,7 +157,29 @@
     return err;
   }
 
+  // Every password, key, and 6-digit code field; emptied on every way out of its form.
+  const SECRET_INPUTS = [
+    'login-password', 'login-totp', 'lw-password', 'lw-totp', 'void-password', 'void-totp', 'rekey-password', 'rekey-totp',
+    'offline-password', 'offline-totp', 'op-password', 'op-stepup-password', 'op-stepup-totp', 'op-2fa-password', 'op-2fa-code',
+    'op-2fa-current-code', 'prep-password', 'prep-totp', 'key-action-password', 'key-action-totp', 'self-enroll-password',
+    'self-enroll-code', 'settings-2fa-password', 'settings-2fa-code', 'settings-recovery-pass', 'settings-recovery-actor-pass',
+    'settings-recovery-actor-totp', 'set-smtp-pass', 'set-tg-token', 'set-backup-pass', 'wiz-password', 'wiz-totp-code',
+    'wiz-recovery-pass', 'wiz-restore-pass'
+  ];
+
+  function clearSecrets() {
+    for (const id of SECRET_INPUTS) if ($(id)) $(id).value = '';
+  }
+
   async function api(method, path, body) {
+    // A re-verification request uses its secrets once, whether it succeeds or fails.
+    // Login keeps them for a retry; setup reuses them across steps.
+    const stepUp = body && !(body instanceof FormData) && path !== '/v1/auth/login' && !path.startsWith('/v1/setup') &&
+      (body.password !== undefined || body.totp_code !== undefined);
+    try { return await request(method, path, body); } finally { if (stepUp) clearSecrets(); }
+  }
+
+  async function request(method, path, body) {
     const opts = {
       method,
       credentials: 'include',
@@ -1795,7 +1817,7 @@
       const parts = src.split(/[\s@._-]+/).filter(Boolean);
       $('operator-initials').textContent = (parts.slice(0, 2).map((p) => p[0]).join('') || 'OP').toUpperCase();
     }
-    const needs2FAEnroll = op.role !== 'viewer' && !op.totp_enabled && !op.totp_deferred;
+    const needs2FAEnroll = mustEnroll(op);
     const isOwner = op.role === 'owner' && !needs2FAEnroll;
     const isViewer = op.role === 'viewer';
     document.querySelectorAll('.owner-only').forEach((el) => el.classList.toggle('hidden', !isOwner));
@@ -1902,13 +1924,24 @@
   function signOutToLogin(notice) {
     const prevEmail = state.operator && state.operator.email;
     state.operator = null;
+    state.wiz = null;
+    state.pending2FASecret = '';
+    state.settings2FASecret = '';
+    consoleStatus = 'loading';
     chooseMethod('');
     closeKoneksi();
+    state.voidOpener = null;
+    closeVoidDialog();
+    if ($('yank-dialog').open) $('yank-dialog').close();
+    for (const id of ['rekey-panel', 'key-action-form', 'pin-panel', 'op-stepup-panel', 'op-2fa-panel', 'operator-totp-box', 'settings-2fa-panel']) $(id)?.classList.add('hidden');
+    for (const id of ['self-enroll-secret', 'settings-2fa-secret', 'op-2fa-secret', 'new-operator-totp', 'generated-release-token', 'wiz-totp-secret']) if ($(id)) $(id).textContent = '';
+    for (const id of ['self-enroll-qr', 'settings-2fa-qr', 'op-2fa-qr', 'new-operator-totp-qr', 'wiz-totp-qr']) if ($(id)) clearEl($(id));
+    for (const id of ['offline-ack-downgrade', 'void-confirm', 'rekey-ack', 'key-action-ack', 'yank-ack']) if ($(id)) $(id).checked = false;
+    $('global-search').value = '';
+    closeSearch();
     if (prevEmail && !$('login-email').value) {
       $('login-email').value = prevEmail;
     }
-    $('login-password').value = '';
-    $('login-totp').value = '';
     showLoginView(notice);
   }
 
@@ -2024,6 +2057,7 @@
         trusted_proxies: $('wiz-trusted-proxies').value
       };
       await api('POST', '/v1/setup/complete', payload);
+      clearSecrets();
       $('login-email').value = $('wiz-email').value;
       showLoginView();
     } catch (e) {
@@ -2049,6 +2083,7 @@
   });
 
   $('logout-btn').addEventListener('click', async () => {
+    clearSecrets();
     await api('POST', '/v1/auth/logout');
     signOutToLogin('');
   });
@@ -2317,6 +2352,7 @@
   }
 
   function chooseMethod(next) {
+    clearSecrets();
     clearIssueResults();
     clearAlert();
     method = next;
@@ -2741,6 +2777,7 @@
     const modal = $('void-modal');
     if (!modal) return;
     modal.classList.add('hidden');
+    clearSecrets();
     state.voidTarget = null;
     state.voidOpener?.focus?.();
   }
@@ -3164,7 +3201,7 @@
     const keepFrom = baseEnd > now ? baseEnd : now;
     let seats = Number(w.seats); let edition = w.edition; let term = 'annual'; let months = 12; let maint = 0;
     let end = addMonths(now, 12);
-    if (w.kind === 'trial') { term = 'monthly'; months = 1; end = addMonths(now, 1); }
+    if (w.kind === 'trial') { edition = 'essential'; term = 'monthly'; months = 1; end = addMonths(now, 1); }
     else if (w.kind === 'new' || w.kind === 'replace') {
       if (w.period === 'perpetual') { term = 'perpetual'; months = 0; maint = 12; end = addMonths(now, 12); }
       else { months = Number(w.period); term = months < 12 ? 'monthly' : 'annual'; end = addMonths(now, months); }
@@ -3371,9 +3408,15 @@
       g.appendChild(fld('Tambah masa berlaku', sel(PERIODS.slice(0, 6).map(([v, t]) => [v, '+ ' + t]), w.addMonths, (v) => { w.addMonths = v; wizChanged(); }), target && target.term === 'perpetual' ? 'Menambah masa pemeliharaan' : 'Disambung dari akhir lisensi (jika masih aktif)'));
     } else {
       g.appendChild(fld('Jatah perangkat', num(w.seats, 1, 1000000, (v) => { w.seats = v; wizChanged(); }), l ? 'Jatah sekarang ' + l.seats + ' · terpakai ' + (inst.seats_used || 0) : ''));
-      g.appendChild(fld('Edisi', sel(EDITIONS.map((e) => [e, cap(e)]), w.edition, (v) => { w.edition = v; wizChanged(); })));
-      if (kind === 'trial') g.appendChild(fld('Masa berlaku', sel([['1', '1 bulan']], '1', () => {})));
-      else g.appendChild(fld('Masa berlaku', sel(PERIODS, w.period, (v) => { w.period = v; wizChanged(); })));
+      if (kind === 'trial') {
+        const trialEdition = sel([['essential', cap('essential')]], 'essential', () => {});
+        trialEdition.disabled = true;
+        g.appendChild(fld('Edisi', trialEdition, 'Uji coba selalu memakai edisi Essential.'));
+        g.appendChild(fld('Masa berlaku', sel([['1', '1 bulan']], '1', () => {})));
+      } else {
+        g.appendChild(fld('Edisi', sel(EDITIONS.map((e) => [e, cap(e)]), w.edition, (v) => { w.edition = v; wizChanged(); })));
+        g.appendChild(fld('Masa berlaku', sel(PERIODS, w.period, (v) => { w.period = v; wizChanged(); })));
+      }
     }
       body.appendChild(g);
   }
@@ -3405,6 +3448,7 @@
     if (state.wiz !== w || key !== wizKey()) return;
     clearTimeout(w.timer);
     w.plan = plan; w.planError = error; w.planKey = key;
+    w.ackDowngrade = false; w.confirmConversion = false; w._ackEl = null; w._convEl = null;
     const box = $('lw-summary');
     clearEl(box);
     wizSummary(box);
@@ -3695,7 +3739,10 @@
     if (c) for (const selId of ['code-customer', 'reg-code-customer']) if ([...$(selId).options].some((o) => o.value === c.id)) $(selId).value = c.id;
   }
 
+  function mustEnroll(op) { return op.role !== 'viewer' && !op.totp_enabled && !op.totp_deferred; }
+
   function navigate(path, focus = true) {
+    if (state.operator && mustEnroll(state.operator)) return;
     const [name0, arg] = String(path).split('/');
     let name = ROUTES[name0] ? name0 : 'overview';
     const buttons = [...document.querySelectorAll('#nav-tabs [data-tab]')];
@@ -3804,7 +3851,7 @@
   for (const btn of document.querySelectorAll('[data-inst-tab]')) {
     btn.addEventListener('click', () => switchInstallTab(btn.dataset.instTab));
   }
-  $('installation-detail-close').addEventListener('click', () => selectInstallation(''));
+  $('installation-detail-close').addEventListener('click', () => { clearSecrets(); selectInstallation(''); });
   $('copy-authority-fingerprint').addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(state.authorityFingerprint || '');
@@ -4168,6 +4215,7 @@
     });
     $('op-stepup-cancel-btn').addEventListener('click', () => {
       $('op-stepup-panel').classList.add('hidden');
+      clearSecrets();
     });
   }
 
@@ -4202,6 +4250,7 @@
   $('op-2fa-cancel-btn').addEventListener('click', () => {
     $('op-2fa-panel').classList.add('hidden');
     state.pending2FASecret = '';
+    clearSecrets();
   });
 
   $('release-upload-form').addEventListener('submit', async (ev) => {
@@ -4268,6 +4317,7 @@
   if ($('key-action-cancel')) {
     $('key-action-cancel').addEventListener('click', () => {
       $('key-action-form').classList.add('hidden');
+      clearSecrets();
     });
   }
 

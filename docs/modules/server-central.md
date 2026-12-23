@@ -31,6 +31,7 @@ Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-serve
 - Pencarian kepala halaman: pelanggan, server, nomor lisensi (`GET /v1/licenses?q=`, Operator ke atas), dan `MENU_INDEX` per peran.
 - Pesan gagal lewat `showFail`: apa yang terjadi, apa yang harus dilakukan, "Detail" berisi kode dan status HTTP saja.
 - Setelan email/Telegram disimpan tetapi belum dipakai mengirim apa pun.
+- Isian rahasia baru wajib masuk `SECRET_INPUTS` (dikosongkan saat ganti halaman, batal, keluar, dan setelah verifikasi ulang). Selama pemasangan 2FA wajib, `navigate` tidak membuka halaman.
 - Tes UI Go menjalankan `app.js` di DOM palsu; skripnya wajib diakhiri `registrationPanelScript` (pemanggil `main()`), tanpa itu tes lulus tanpa menjalankan apa pun.
 
 ## Perintah tes
