@@ -1,57 +1,68 @@
 # Memahami manifest dan tanda tangan rilis
 
-Sumber: `server/cmd/release/main.go`, `server/internal/release/`, `deploy/build-signed-release.ps1`,
-`docs/runbooks/release-and-update.md`, `docs/runbooks/release-keys.md`.
+**Bagaimana saya tahu berkas rilis ini asli dari vendor dan tidak rusak saat disalin?**
+
+Cendoryx menyediakan dua lapisan pemeriksaan:
+- **Pemeriksaan cepat (cukup untuk kebanyakan orang):** cocokkan nilai *hash* SHA-256 berkas installer dengan baris di `01-INSTALLER/SHA256SUMS.txt` (lihat `../80-Verifikasi/71-Memverifikasi-Paket.md`). Hash adalah deretan 64 huruf dan angka unik; satu byte saja berubah atau terpotong saat disalin, hash-nya langsung berbeda.
+- **Pemeriksaan penuh (bukti keaslian dari vendor):** verifikasi berkas *manifest* bertanda tangan digital (`cendoryx-0.3.0.manifest.json` dan `cendoryx-license-server-0.3.0.manifest.json`) memakai alat `release-cli.exe` dan kunci publik `release-signing.pub` di folder ini.
 
 ## 1. Tiga kunci berbeda
 
-| Kunci | ID | Dipakai untuk | Dipegang |
+Cendoryx memisahkan tiga kunci keamanan untuk tiga tugas berbeda. Jangan menukarnya.
+
+| Kunci | ID | Fungsi | Pihak yang memegang kunci privat |
 |---|---|---|---|
-| Rilis | `r1` | menandatangani manifest rilis (bundle) | vendor |
-| Lisensi/otoritas | `k1` | menandatangani lisensi pelanggan | License Server (+ recovery pack) |
-| Peta | `m1` | menandatangani paket peta Indonesia | vendor (kunci privat tidak pernah dikirim) |
+| Rilis | `r1` | Menandatangani daftar isi paket rilis (*manifest*) | Vendor |
+| Otoritas lisensi | `k1` | Menandatangani lisensi pelanggan | License Server (beserta Paket Pemulihan) |
+| Peta | `m1` | Menandatangani paket peta Indonesia | Vendor (kunci privat tidak pernah dikirim) |
 
-Menandatangani manifest rilis dengan `r1` tidak membuat lisensi diterima: lisensi diperiksa dengan `k1`
-yang tertanam di MDM. Peta diperiksa server dengan `CENDORYX_MAP_PUBLIC_KEY` (`m1`).
+Menandatangani manifest rilis dengan kunci `r1` tidak membuat lisensi diterima: lisensi tetap diperiksa memakai kunci `k1` yang tertanam di dalam program MDM. Peta diperiksa server memakai `CENDORYX_MAP_PUBLIC_KEY` (`m1`).
 
-## 2. Isi manifest
+## 2. Isi berkas manifest
 
-`cendoryx-0.3.0.manifest.json` (dan versi license-server) memuat metadata rilis dan daftar artifact:
-nama berkas, ukuran, SHA-256, jenis (`msi`, `linux`, `android`, `docker`, ...), serta info Android
-(`version_code`, `version_name`, `signature_checksum`). Manifest ditandatangani Ed25519; kunci publik
-`r1` ada di `release-signing.pub`.
+Berkas `cendoryx-0.3.0.manifest.json` (untuk MDM dan agen) serta `cendoryx-license-server-0.3.0.manifest.json` (untuk License Server) memuat informasi rilis dan daftar seluruh berkas artefak: nama berkas, ukuran dalam byte, hash SHA-256, jenis (`msi`, `linux`, `android`, `docker`), serta rincian APK Android (`version_code`, `version_name`, `signature_checksum`). Manifest ditandatangani dengan algoritma Ed25519; kunci publik `r1` untuk memeriksanya tersimpan di `release-signing.pub`.
 
-## 3. Memverifikasi secara offline
+## 3. Memverifikasi manifest secara offline memakai `release-cli.exe`
 
-Dengan `release-cli.exe` (folder `50-Manifest/`) atau dari source:
+Alat `release-cli.exe verify -dir` mensyaratkan seluruh berkas artefak berada di dalam **satu folder datar** (tanpa subfolder). Padahal paket rilis ini menyimpannya di dalam subfolder `01-INSTALLER/MDM-Server/`, `01-INSTALLER/License-Server/`, dan `01-INSTALLER/Agent/`. Karena itu, salin sementara berkas installer ke satu folder datar terlebih dahulu, jalankan pemeriksaan, lalu hapus folder sementara tersebut.
+
+1. Klik tombol Start Windows, ketik `PowerShell`, klik kanan **Windows PowerShell**, lalu pilih **Run as administrator**.
+2. Jalankan perintah berikut (ganti `D:\Cendoryx-Deployment-0.3.0` dengan lokasi folder paket rilis Anda):
 
 ```powershell
-.\release-cli.exe verify -manifest .\cendoryx-0.3.0.manifest.json -dir .\bundle-cendoryx-0.3.0 -pub .\release-signing.pub
+$rel = "D:\Cendoryx-Deployment-0.3.0"
+$tmp = Join-Path $env:TEMP "cdx-verify-030"
+if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+New-Item -ItemType Directory -Path $tmp | Out-Null
+Get-ChildItem "$rel\01-INSTALLER" -Recurse -File | Where-Object { $_.Extension -in '.msi','.gz','.apk' } | ForEach-Object { Copy-Item $_.FullName -Destination (Join-Path $tmp $_.Name) }
+& "$rel\50-Manifest\release-cli.exe" verify -manifest "$rel\50-Manifest\cendoryx-0.3.0.manifest.json" -dir $tmp -pub "$rel\50-Manifest\release-signing.pub"
+& "$rel\50-Manifest\release-cli.exe" verify -manifest "$rel\50-Manifest\cendoryx-license-server-0.3.0.manifest.json" -dir $tmp -pub "$rel\50-Manifest\release-signing.pub"
+Remove-Item -Recurse -Force $tmp
 ```
 
-```bash
-cd server
-go run ./cmd/release verify -manifest ../cendoryx-0.3.0.manifest.json -dir ../bundle-cendoryx-0.3.0 -pub ../release-signing.pub
+Parameter `-pub` menerima format `<key_id>:<base64>` atau jalur ke berkas `.pub`.
+
+**Keluaran yang benar** (teruji langsung terhadap paket rilis 0.3.0):
+
+```text
+VERIFIED product=cendoryx version=0.3.0 artifacts=15 key_id=r1
+VERIFIED product=cendoryx-license-server version=0.3.0 artifacts=9 key_id=r1
 ```
 
-`-pub` menerima `<key_id>:<base64>` atau path berkas `.pub`. Hasil yang benar: setiap artifact cocok
-ukuran dan SHA-256, tanda tangan valid.
+Baris pertama memastikan keaslian tanda tangan dan keutuhan seluruh 15 artefak MDM beserta agen, sedangkan baris kedua memastikan seluruh 9 artefak License Server. Folder sementara `$tmp` otomatis dihapus oleh baris terakhir.
 
-## 4. Dipakai untuk apa
+## 4. Fungsi manifest dalam operasional
 
-- Updater (dari web) mengunduh bundle dari License Server lalu memverifikasi tanda tangan dan SHA-256
-  setiap artifact sebelum menerapkan.
-- Arsip Docker offline belum bisa dipakai jalur web updater karena manifest memakai referensi
-  `repo@sha256`, bukan tag image lokal hasil `docker load`.
-- `SHA256SUMS.txt` per folder adalah pemeriksaan cepat untuk salinan media; manifest bertanda tangan
-  adalah bukti asal. Keduanya bisa berbeda setelah folder disalin ulang - manifest adalah acuan.
+- Pembaru otomatis (*web updater*) mengunduh paket dari License Server lalu memeriksa tanda tangan `r1` dan hash SHA-256 setiap berkas sebelum memasangnya.
+- Arsip Docker offline belum dapat dipakai lewat jalur *web updater*, karena manifest Docker memakai referensi `repo@sha256`, bukan tag image lokal hasil `docker load`.
+- Berkas `SHA256SUMS.txt` di tiap folder adalah alat pemeriksaan cepat untuk salinan media, sedangkan manifest bertanda tangan adalah bukti asal resmi dari vendor. Jika keduanya pernah berbeda setelah berkas disalin ulang, jadikan manifest bertanda tangan sebagai acuan.
 
-## 5. Kalau verifikasi gagal
+## 5. Jika verifikasi gagal
 
-| Pesan | Arti | Solusi |
+| Pesan atau gejala | Arti | Tindakan |
 |---|---|---|
-| `signature` tidak valid | manifest bukan dari vendor atau rusak | unduh ulang dari sumber resmi |
-| `checksum mismatch` | berkas berbeda dari manifest | salin ulang berkas; jangan pakai |
-| `missing artifact` | folder tidak lengkap | ambil dari paket resmi |
+| Pesan `signature` tidak valid | Manifest bukan dari vendor atau berkas rusak | Jangan gunakan paket ini; unduh ulang dari sumber resmi vendor. |
+| `checksum mismatch` | Isi berkas berbeda dari catatan di manifest | Jangan dipasang; salin ulang berkas dari media rilis asli. |
+| `missing artifact` | Ada berkas yang belum tersalin ke folder datar sementara | Pastikan langkah penyalinan di bagian 3 selesai tanpa galat dan paket rilis utuh. |
 
-Jangan pernah mengedit manifest atau `SHA256SUMS.txt` agar cocok.
+Peringatan: jangan pernah mengedit isi berkas manifest atau `SHA256SUMS.txt` hanya agar pemeriksaan terlihat lolos.
