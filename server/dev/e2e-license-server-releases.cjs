@@ -125,7 +125,7 @@ function totp(secret, at = Date.now()) {
     await page.locator('#settings-subtabs [data-go="security"]').click();
     const ownerRow = page.locator('#operators-table tbody tr', { hasText: ownerEmail });
     await ownerRow.waitFor({ state: 'visible', timeout: 10000 });
-    check('owner row hides Nonaktifkan 2FA button', await ownerRow.getByRole('button', { name: 'Nonaktifkan 2FA' }).count(), 0);
+    check('owner row hides Matikan kode pengaman button', await ownerRow.getByRole('button', { name: 'Matikan kode pengaman' }).count(), 0);
 
     await page.locator('#op-role').selectOption('viewer');
     await page.locator('#op-enable-2fa').uncheck();
@@ -136,14 +136,14 @@ function totp(secret, at = Date.now()) {
 
     const viewerRow = page.locator('#operators-table tbody tr', { hasText: 'viewer-rel@cendoryx.example' });
     await viewerRow.waitFor({ state: 'visible', timeout: 10000 });
-    await viewerRow.getByRole('button', { name: 'Aktifkan 2FA' }).click();
+    await viewerRow.getByRole('button', { name: 'Pasang kode pengaman' }).click();
     await page.locator('#op-2fa-panel').waitFor({ state: 'visible', timeout: 10000 });
     const raw2FASecret = (await page.locator('#op-2fa-secret').innerText()).split(' ')[0].trim();
     await page.locator('#op-2fa-password').fill(ownerPass);
     await page.locator('#op-2fa-current-code').fill(totp(ownerTotpSecret));
     await page.locator('#op-2fa-code').fill(totp(raw2FASecret));
     await page.locator('#op-2fa-confirm-btn').click();
-    await viewerRow.getByRole('button', { name: 'Nonaktifkan 2FA' }).waitFor({ timeout: 10000 });
+    await viewerRow.getByRole('button', { name: 'Matikan kode pengaman' }).waitFor({ timeout: 10000 });
     check('owner enabled 2FA for viewer with step-up in UI', true, true);
   } finally {
     await browser.close();

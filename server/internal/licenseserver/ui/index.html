@@ -20,10 +20,9 @@
               </svg>
               <span class="logo-wordmark">CENDORYX</span>
             </span>
-            <h1>Setup Awal Server Lisensi</h1>
-            <p class="muted">Konfigurasi pertama kali — kunci otoritas &amp; paket pemulihan terenkripsi wajib disiapkan sebelum selesai.</p>
+            <h1>Setup awal License Server</h1>
+            <p class="muted">Hanya yang wajib: akun, kode 6 angka dari aplikasi pengaman, dan paket pemulihan. Email, Telegram, dan jadwal backup bisa diisi nanti dari Beranda.</p>
           </div>
-          <span class="label-mech">LICENSE AUTHORITY</span>
         </div>
 
         <div id="wiz-error" class="alert error hidden" role="alert"></div>
@@ -44,7 +43,7 @@
             <div class="settings-group">
               <div class="settings-group-head">
                 <span class="label-mech">Langkah 1</span>
-                <h3>Operator Pertama &amp; Jaringan</h3>
+                <h3>Akun Pemilik</h3>
               </div>
               <div class="form-grid-3">
                 <div class="field">
@@ -52,133 +51,86 @@
                   <input id="wiz-email" type="email" required />
                 </div>
                 <div class="field">
-                  <label for="wiz-name">Nama Tampilan</label>
+                  <label for="wiz-name">Nama Anda</label>
                   <input id="wiz-name" type="text" required />
                 </div>
                 <div class="field">
-                  <label for="wiz-password">Kata Sandi (min 12 karakter)</label>
+                  <label for="wiz-password">Kata sandi (min 12 karakter)</label>
                   <input id="wiz-password" type="password" minlength="12" required />
                 </div>
               </div>
               <label class="checkbox-row">
                 <input id="wiz-enable-2fa" type="checkbox" checked disabled />
-                <span>2FA TOTP Wajib untuk akun Pemilik (daftarkan ke aplikasi authenticator)</span>
+                <span>Akun Pemilik wajib memakai kode 6 angka dari aplikasi pengaman</span>
               </label>
               <div id="wiz-totp-box" class="notice">
-                <div><strong>Rahasia 2FA TOTP (daftarkan ke aplikasi authenticator):</strong></div>
+                <div><strong>Pindai dengan aplikasi pengaman di ponsel, atau ketik rahasia ini:</strong></div>
                 <div class="totp-qr-box">
                   <div id="wiz-totp-qr" class="totp-qr hidden"></div>
                   <code id="wiz-totp-secret" data-testid="wiz-totp-secret"></code>
                 </div>
                 <div class="field mt-sm">
-                  <label for="wiz-totp-code">Kode 6-digit saat ini dari Authenticator</label>
+                  <label for="wiz-totp-code">Kode 6 angka yang tampil sekarang</label>
                   <input id="wiz-totp-code" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
                 </div>
                 <label class="checkbox-row">
                   <input id="wiz-skip-2fa" type="checkbox" />
-                  <span>Lewati untuk sekarang <span class="muted">(tidak disarankan — Anda dapat mengaktifkannya nanti dari Pengaturan → Keamanan 2FA saya, atau bagian Operator)</span></span>
+                  <span>Lewati untuk sekarang <span class="muted">(tidak disarankan — bisa diaktifkan nanti di Pengaturan → Keamanan)</span></span>
                 </label>
-                <p class="muted mt-sm">Kode setup dan paket pemulihan tetap wajib pada kedua jalur. Selama 2FA belum aktif, operasi sensitif (ekspor paket pemulihan, rotasi kunci, ganti identitas server, dan pengelolaan 2FA akun lain) tetap tertutup.</p>
+                <p class="muted mt-sm">Kode setup dan paket pemulihan tetap wajib pada kedua jalur. Selama kode pengaman belum aktif, tindakan sensitif (paket pemulihan, ganti kunci, ganti identitas server, mengatur kode pengaman akun lain) tetap tertutup.</p>
               </div>
-              <div class="form-grid-2 mt-md">
+              <div class="field mt-md">
+                <label for="wiz-public-url">Alamat publik License Server (dipakai di Kode Koneksi)</label>
+                <input id="wiz-public-url" class="input-mono" type="url" placeholder="https://lisensi.perusahaan.id" />
+              </div>
+              <details class="adv">
+                <summary>Lanjutan</summary>
                 <div class="field">
-                  <label for="wiz-public-url">URL Publik Server Lisensi</label>
-                  <input id="wiz-public-url" class="input-mono" type="url" placeholder="https://license.perusahaan.id" />
-                </div>
-                <div class="field">
-                  <label for="wiz-trusted-proxies">Proxy Tepercaya (IP/CIDR, pisah koma)</label>
+                  <label for="wiz-trusted-proxies">Perantara tepercaya (alamat IP, pisah koma)</label>
                   <input id="wiz-trusted-proxies" class="input-mono" type="text" placeholder="10.0.0.2/32" />
                 </div>
-              </div>
+              </details>
             </div>
 
             <div class="settings-group">
               <div class="settings-group-head">
                 <span class="label-mech">Langkah 2</span>
-                <h3>Kunci Otoritas &amp; Paket Pemulihan Terenkripsi (Wajib)</h3>
-                <p>Simpan paket pemulihan terenkripsi ini di tempat aman di luar server. Wizard tidak dapat diselesaikan sebelum Anda mengunduh atau memulihkan paket pemulihan.</p>
+                <h3>Paket pemulihan (wajib)</h3>
+                <p>Satu-satunya cara memulihkan server bila komputer rusak. Simpan di tempat aman di luar server.</p>
               </div>
               <div class="pill-row mb-sm">
                 <span id="wiz-pack-status" class="pill warn" data-testid="wiz-pack-status">Belum diunduh</span>
               </div>
-
-              <div class="grid-equal">
-                <div class="card subcard">
-                  <h3>Opsi A: Unduh Paket Pemulihan Baru</h3>
-                  <div class="stack mt-sm">
-                    <div class="field">
-                      <label for="wiz-recovery-pass">Frasa Sandi Paket Pemulihan (min 12 karakter)</label>
-                      <input id="wiz-recovery-pass" type="password" minlength="12" placeholder="frasa sandi kuat" />
-                    </div>
-                    <div>
-                      <button type="button" id="wiz-download-pack-btn" class="btn primary">Unduh Paket Pemulihan</button>
-                    </div>
+              <div class="stack mt-sm">
+                <div class="field">
+                  <label for="wiz-recovery-pass">Frasa sandi paket pemulihan (min 12 karakter)</label>
+                  <input id="wiz-recovery-pass" type="password" minlength="12" />
+                </div>
+                <div>
+                  <button type="button" id="wiz-download-pack-btn" class="btn primary">Unduh paket pemulihan</button>
+                </div>
+              </div>
+              <details id="wiz-restore" class="adv">
+                <summary>Sudah punya paket pemulihan lama? Pulihkan di sini</summary>
+                <div class="stack mt-sm">
+                  <div class="field">
+                    <label for="wiz-restore-json">Tempel isi paket pemulihan</label>
+                    <textarea id="wiz-restore-json" rows="3" placeholder='{"v":1,"kind":"cendoryx-license-recovery-pack",...}'></textarea>
+                  </div>
+                  <div class="field">
+                    <label for="wiz-restore-pass">Frasa sandi paket</label>
+                    <input id="wiz-restore-pass" type="password" />
+                  </div>
+                  <div>
+                    <button type="button" id="wiz-restore-pack-btn" class="btn">Pulihkan kunci</button>
                   </div>
                 </div>
-
-                <div class="card subcard">
-                  <h3>Opsi B: Pulihkan dari Paket Pemulihan Lama (DR)</h3>
-                  <div class="stack mt-sm">
-                    <div class="field">
-                      <label for="wiz-restore-json">Tempel JSON Paket Pemulihan</label>
-                      <textarea id="wiz-restore-json" rows="3" placeholder='{"v":1,"kind":"cendoryx-license-recovery-pack",...}'></textarea>
-                    </div>
-                    <div class="field">
-                      <label for="wiz-restore-pass">Frasa Sandi Paket Pemulihan</label>
-                      <input id="wiz-restore-pass" type="password" />
-                    </div>
-                    <div>
-                      <button type="button" id="wiz-restore-pack-btn" class="btn">Pulihkan Kunci Otoritas</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="settings-group">
-              <div class="settings-group-head">
-                <span class="label-mech">Langkah 3</span>
-                <h3>Notifikasi &amp; Jadwal Backup (Opsional)</h3>
-              </div>
-              <div class="form-grid-3">
-                <div class="field">
-                  <label for="wiz-smtp-addr">SMTP Server (host:port)</label>
-                  <input id="wiz-smtp-addr" class="input-mono" type="text" placeholder="smtp.example.com:587" />
-                </div>
-                <div class="field">
-                  <label for="wiz-smtp-from">Email Pengirim</label>
-                  <input id="wiz-smtp-from" type="email" />
-                </div>
-                <div class="field">
-                  <label for="wiz-alert-email">Email Penerima Alert</label>
-                  <input id="wiz-alert-email" type="email" />
-                </div>
-                <div class="field">
-                  <label for="wiz-backup-time">Jam Backup Harian (HH:MM)</label>
-                  <input id="wiz-backup-time" class="input-mono" type="text" value="02:30" />
-                </div>
-                <div class="field">
-                  <label for="wiz-backup-dir">Folder Backup (opsional)</label>
-                  <input id="wiz-backup-dir" class="input-mono" type="text" />
-                </div>
-                <div class="field">
-                  <label for="wiz-backup-retention">Simpan Backup (jumlah)</label>
-                  <input id="wiz-backup-retention" class="tnum" type="number" min="1" max="365" value="7" />
-                </div>
-                <div class="field span-2">
-                  <label for="wiz-backup-pass">Frasa Sandi Enkripsi Backup (opsional saat setup, min 12 karakter untuk mengaktifkan backup otomatis)</label>
-                  <input id="wiz-backup-pass" type="password" minlength="12" placeholder="Min 12 karakter untuk mengaktifkan backup otomatis" />
-                </div>
-              </div>
-              <label class="checkbox-row">
-                <input id="wiz-backup-enabled" type="checkbox" disabled />
-                <span>Aktifkan backup harian otomatis (memerlukan frasa sandi min 12 karakter)</span>
-              </label>
+              </details>
             </div>
 
             <div class="form-actions">
-              <span class="muted">Pastikan paket pemulihan sudah diunduh atau dipulihkan sebelum melanjutkan.</span>
-              <button type="submit" id="wiz-complete-btn" class="btn primary">Selesaikan Setup Server Lisensi</button>
+              <span class="muted">Unduh atau pulihkan paket pemulihan dulu.</span>
+              <button type="submit" id="wiz-complete-btn" class="btn primary">Selesaikan setup</button>
             </div>
           </form>
         </div>
@@ -198,9 +150,8 @@
               <span class="logo-wordmark">CENDORYX</span>
             </span>
             <h1>License Server</h1>
-            <p class="muted">Konsol Otoritas Lisensi &amp; Pelanggan</p>
+            <p class="muted">Masuk untuk mengelola lisensi pelanggan.</p>
           </div>
-          <span class="label-mech">CONSOLE</span>
         </div>
         <div id="login-error" class="alert error hidden" role="alert"></div>
         <div id="login-notice" class="alert ok hidden" role="status"></div>
@@ -214,7 +165,7 @@
             <input id="login-password" type="password" autocomplete="current-password" required />
           </div>
           <div class="field">
-            <label for="login-totp">Kode Authenticator (opsional — wajib jika 2FA aktif; jika setup awal memakai "Lewati untuk sekarang", aktifkan nanti dari Pengaturan → Keamanan 2FA saya)</label>
+            <label for="login-totp">Kode 6 angka dari aplikasi pengaman (wajib bila sudah diaktifkan di akun Anda)</label>
             <input id="login-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
           </div>
           <button type="submit" class="btn primary mt-xs">Masuk</button>
@@ -296,6 +247,7 @@
               <p id="section-sub" class="page-sub"></p>
             </div>
             <div class="page-actions">
+              <button type="button" id="header-koneksi" class="btn hidden">Buat Kode Koneksi</button>
               <button type="button" id="header-issue" class="btn safety hidden" data-go="issue">Beri lisensi</button>
             </div>
           </div>
@@ -303,10 +255,10 @@
           <div id="global-alert" class="alert hidden" role="alert"></div>
 
           <section id="self-enroll-2fa-panel" class="card hidden">
-            <h2>Pendaftaran 2FA TOTP Wajib</h2>
-            <p class="muted mb-sm">Akun ini dibuat sebelum kebijakan 2FA wajib aktif. Daftarkan 2FA TOTP sekarang untuk membuka akses konsol.</p>
+            <h2>Pasang kode pengaman (wajib)</h2>
+            <p class="muted mb-sm">Akun ini belum memakai kode 6 angka dari aplikasi pengaman. Pasang sekarang untuk membuka License Server.</p>
             <div class="notice mb-sm">
-              <div><strong>Rahasia 2FA TOTP Anda:</strong></div>
+              <div><strong>Pindai dengan aplikasi pengaman, atau ketik rahasia ini:</strong></div>
               <div class="totp-qr-box">
                 <div id="self-enroll-qr" class="totp-qr hidden"></div>
                 <code id="self-enroll-secret" data-testid="self-enroll-secret"></code>
@@ -318,11 +270,11 @@
                 <input id="self-enroll-password" type="password" autocomplete="current-password" required />
               </div>
               <div class="field">
-                <label for="self-enroll-code">Kode 6-digit dari Authenticator</label>
+                <label for="self-enroll-code">Kode 6 angka dari aplikasi pengaman</label>
                 <input id="self-enroll-code" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
               </div>
               <div>
-                <button type="submit" id="self-enroll-submit-btn" class="btn primary">Verifikasi &amp; Aktifkan 2FA</button>
+                <button type="submit" id="self-enroll-submit-btn" class="btn primary">Verifikasi &amp; aktifkan</button>
               </div>
             </form>
           </section>
@@ -347,7 +299,7 @@
               <p class="muted mb-sm">Buat kode baru dari halaman pelanggan.</p>
               <div class="table-wrap">
                 <table id="all-reg-codes-table">
-                  <thead><tr><th>Label record</th><th>Pelanggan</th><th>Berlaku sampai</th><th>Status</th><th>Aksi</th></tr></thead>
+                  <thead><tr><th>Nomor catatan</th><th>Pelanggan</th><th>Berlaku sampai</th><th>Status</th><th>Aksi</th></tr></thead>
                   <tbody></tbody>
                 </table>
               </div>
@@ -373,6 +325,10 @@
                   <h2>Perlu tindakan <span id="attention-count" class="muted"></span></h2>
                   <ul id="attention-list" class="attention-list"></ul>
                 </div>
+              <div class="card hidden" id="later-card">
+                <h2>Lengkapi nanti</h2>
+                <ul id="later-list" class="attention-list"></ul>
+              </div>
               <div class="kpi-grid kpi-grid-5" id="overview-kpis">
                 <div class="kpi-card"><span class="label-mech">Pelanggan</span><span id="kpi-customers" class="kpi-val">—</span><span id="kpi-customers-sub" class="kpi-sub">Aktif</span></div>
                 <div class="kpi-card"><span class="label-mech">Server MDM</span><span id="kpi-installations" class="kpi-val">—</span><span id="kpi-installations-sub" class="kpi-sub">Terhubung ≤ 24 jam</span></div>
@@ -386,7 +342,7 @@
                   <h2>Mulai dari sini</h2>
                   <ol class="steps" id="overview-steps">
                     <li class="step active"><span class="step-n">1</span><div><strong>Tambah pelanggan</strong><p>Catat organisasi yang akan memakai Cendoryx.</p></div><button type="button" class="btn primary write-op" data-go="customers" id="step-customer">Tambah pelanggan</button></li>
-                    <li class="step locked"><span class="step-n">2</span><div><strong>Hubungkan server MDM</strong><p>Buat kode registrasi di halaman pelanggan, lalu masukkan di MDM pelanggan.</p></div></li>
+                    <li class="step locked"><span class="step-n">2</span><div><strong>Hubungkan server MDM</strong><p>Buat Kode Koneksi di halaman pelanggan, lalu admin menempelkannya di MDM.</p></div></li>
                     <li class="step locked"><span class="step-n">3</span><div><strong>Beri lisensi</strong><p>Pilih server, tentukan jatah perangkat dan masa berlaku. MDM mengambilnya saat terhubung.</p></div></li>
                   </ol>
                 </div>
@@ -491,29 +447,23 @@
           <!-- TAB: WIZARD TERBITKAN LISENSI -->
           <section id="tab-wizard" class="tab-panel hidden">
             <div id="lw-flow">
-              <ol class="stepper" id="lw-stepper" aria-label="Langkah penerbitan lisensi">
-                <li class="stepper-item" data-step="1"><span class="stepper-n">1</span><span>Pelanggan &amp; server</span></li>
-                <li class="stepper-item" data-step="2"><span class="stepper-n">2</span><span>Jenis lisensi</span></li>
-                <li class="stepper-item" data-step="3"><span class="stepper-n">3</span><span>Jatah, edisi &amp; masa berlaku</span></li>
-                <li class="stepper-item" data-step="4"><span class="stepper-n">4</span><span>Ringkasan &amp; kirim</span></li>
-              </ol>
               <div class="card wiz-card">
-                <h2 id="lw-title">Pelanggan &amp; server</h2>
-                <div id="lw-error" class="alert error hidden" role="alert"></div>
                 <div id="lw-body"></div>
+                <div id="lw-summary" class="stack mt-md" aria-live="polite"></div>
                 <div id="lw-stepup" class="form-grid-2 mt-sm hidden">
                   <div class="field">
                     <label for="lw-password">Kata sandi Anda</label>
                     <input id="lw-password" type="password" autocomplete="current-password" />
                   </div>
                   <div class="field">
-                    <label for="lw-totp">Kode TOTP (6 digit)</label>
+                    <label for="lw-totp">Kode 6 angka dari aplikasi pengaman</label>
                     <input id="lw-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
                   </div>
                 </div>
+                <div id="lw-error" class="alert error hidden" role="alert"></div>
                 <div class="wiz-foot">
                   <button type="button" id="lw-back" class="btn">Batal</button>
-                  <span class="wiz-foot-r"><span id="lw-count" class="muted">Langkah 1 dari 4</span><button type="button" id="lw-next" class="btn primary">Lanjut</button></span>
+                  <button type="button" id="lw-next" class="btn primary">Beri lisensi</button>
                 </div>
               </div>
             </div>
@@ -577,7 +527,7 @@
               <div class="card">
                 <div class="row-between">
                   <h2>Server MDM <span id="ctab-n-installs" class="ctab-n">0</span></h2>
-                  <button type="button" class="btn small write-op" data-ctab-go="codes">Hubungkan server baru</button>
+                  <button type="button" id="koneksi-open" class="btn small write-op">Buat Kode Koneksi</button>
                 </div>
                 <div id="installations-by-customer" class="customer-groups"></div>
                 <div class="notice info mt-sm"><strong>Arti status penyaluran.</strong> <b>Belum terbit:</b> belum ada lisensi. <b>Belum diambil:</b> lisensi sudah dibuat, server MDM belum terhubung untuk mengambilnya. <b>Terpasang di MDM:</b> MDM sudah memakai lisensi. <b>Dibatalkan:</b> lisensi tidak berlaku lagi.</div>
@@ -771,7 +721,7 @@
                       <input id="rekey-password" type="password" autocomplete="current-password" required />
                     </div>
                     <div class="field">
-                      <label for="rekey-totp">Kode Authenticator 6-digit Anda</label>
+                      <label for="rekey-totp">Kode 6 angka dari aplikasi pengaman</label>
                       <input id="rekey-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
                     </div>
                   </div>
@@ -824,64 +774,19 @@
             </div>
 
             <div id="cpane-codes" class="cpane">
-              <h2>Kode <span id="ctab-n-codes" class="ctab-n">0</span></h2>
-              <div class="card write-op" id="authority-fingerprint-display">
-              <div class="row-between">
-                <h2>Sidik jari server lisensi</h2>
-                <button type="button" id="copy-authority-fingerprint" class="btn small">Salin</button>
-              </div>
-              <p class="muted mt-xs">Bacakan nilai ini ke admin MDM pelanggan melalui kanal tepercaya (bukan email biasa). Admin MDM memasukkannya saat mendaftar agar server mereka hanya mempercayai server lisensi ini.</p>
-              <code id="authority-fingerprint-value" class="input-mono" data-testid="authority-fingerprint">—</code>
-            </div>
-              <div class="grid-equal">
-                <div class="card write-op" id="registration-code-card">
-              <h2>Kode registrasi</h2>
-              <p class="muted mt-xs">Kode sekali pakai berumur pendek; setelah dipakai, server MDM terhubung ke pelanggan yang dipilih. Riwayat hanya menyimpan label record, bukan karakter rahasia kode.</p>
-              <form id="reg-code-form" class="grid-form mt-sm">
-                <div class="field">
-                  <label for="reg-code-customer">Pelanggan</label>
-                  <select id="reg-code-customer" required></select>
-                </div>
-                <div class="field">
-                  <label for="reg-code-valid-minutes">Masa berlaku (menit, 5–1440)</label>
-                  <input id="reg-code-valid-minutes" class="tnum" type="number" min="5" max="1440" value="30" required />
-                </div>
-                <div class="field">
-                  <label for="reg-code-label">Label (opsional)</label>
-                  <input id="reg-code-label" type="text" maxlength="120" placeholder="mis. Pabrik Cikarang" />
-                </div>
-                <div class="row-actions">
-                  <button type="submit" class="btn primary">Buat Kode Registrasi</button>
-                </div>
-              </form>
-              <div id="reg-code-result" class="notice hidden">
-                <div><strong>Kode registrasi (tampil sekali):</strong></div>
-                <code id="reg-code-value" data-testid="generated-registration-code"></code>
-                <p class="mt-xs">Berikan kepada admin MDM bersama URL konsol dan fingerprint otoritas di atas. Kode tidak akan ditampilkan lagi.</p>
-                <button id="copy-registration-code" type="button" class="btn small mt-xs">Salin kode</button>
-              </div>
-            </div>
-                <div class="card write-op" id="activation-code-card">
-                  <h2>Kode aktivasi</h2>
-                  <p class="muted mt-xs">Dipakai untuk memasang lisensi ke server yang tidak bisa terhubung langsung (tanpa internet) atau yang belum terdaftar. Sekali pakai.</p>
-                  <div class="row-actions mt-sm">
-                    <button type="button" class="btn" data-go="activate">Buat kode aktivasi…</button>
-                  </div>
-                </div>
-              </div>
               <div class="card">
-              <div class="row-between">
-                <h2>Riwayat kode registrasi</h2>
-              </div>
-              <div class="table-wrap">
-                <table id="reg-codes-table">
-                  <thead><tr><th>Label record</th><th>Pelanggan</th><th>Kedaluwarsa</th><th>Status</th><th>Aksi</th></tr></thead>
-                  <tbody></tbody>
-                </table>
-              </div>
-            </div>
-              <div class="card">
-                <div class="row-between"><h2>Riwayat kode aktivasi</h2></div>
+                <div class="row-between">
+                  <h2>Kode <span id="ctab-n-codes" class="ctab-n">0</span></h2>
+                  <button type="button" class="btn small write-op" data-go="activate">Buat kode aktivasi…</button>
+                </div>
+                <h4 class="subhead">Riwayat kode registrasi (Kode Koneksi)</h4>
+                <div class="table-wrap">
+                  <table id="reg-codes-table">
+                    <thead><tr><th>Nomor catatan</th><th>Pelanggan</th><th>Berlaku sampai</th><th>Status</th><th>Aksi</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+                <h4 class="subhead">Riwayat kode aktivasi</h4>
                 <p id="cust-act-empty" class="empty-state hidden">Belum ada kode aktivasi untuk pelanggan ini.</p>
                 <div class="table-wrap" id="cust-act-wrap">
                   <table id="cust-act-table">
@@ -890,6 +795,55 @@
                   </table>
                 </div>
               </div>
+
+              <dialog id="koneksi-dialog" class="koneksi-dialog write-op" aria-labelledby="koneksi-title">
+                <div class="row-between">
+                  <h2 id="koneksi-title">Buat Kode Koneksi</h2>
+                  <button type="button" id="koneksi-close" class="btn small">Tutup</button>
+                </div>
+                <div id="koneksi-warning" class="notice warn hidden" role="alert">
+                  <span id="koneksi-warning-text"></span>
+                  <button type="button" id="koneksi-settings" class="btn small hidden">Buka Pengaturan</button>
+                </div>
+                <form id="reg-code-form" class="stack">
+                  <p class="muted">Satu kode berisi alamat server lisensi, kode sekali pakai, dan sidik jari. Admin pelanggan menempelkannya di MDM.</p>
+                  <select id="reg-code-customer" class="hidden" aria-label="Pelanggan"></select>
+                  <div class="field">
+                    <label for="reg-code-label">Nama server MDM (opsional)</label>
+                    <input id="reg-code-label" type="text" maxlength="120" placeholder="mis. Pabrik Cikarang" />
+                  </div>
+                  <details class="adv">
+                    <summary>Lanjutan</summary>
+                    <div class="field">
+                      <label for="reg-code-valid-minutes">Berlaku (menit, 5–1440)</label>
+                      <input id="reg-code-valid-minutes" class="tnum" type="number" min="5" max="1440" value="30" required />
+                    </div>
+                  </details>
+                  <div id="reg-code-error" class="alert error hidden" role="alert"></div>
+                  <button type="submit" id="koneksi-submit" class="btn primary">Buat Kode Koneksi</button>
+                </form>
+                <div id="reg-code-result" class="stack hidden">
+                  <div id="koneksi-box" class="stack">
+                    <div class="notice warn"><strong>Kirim lewat jalur tepercaya</strong>, misalnya telepon atau chat yang sudah Anda kenal. Siapa pun yang memegang kode ini bisa menyambungkan server atas nama pelanggan ini.</div>
+                    <code id="koneksi-code" class="koneksi-code" data-testid="koneksi-code"></code>
+                    <button type="button" id="copy-koneksi" class="btn primary">Salin Kode Koneksi</button>
+                  </div>
+                  <p class="muted">Sekali pakai, berlaku <span id="koneksi-ttl">30</span> menit. Tidak ditampilkan lagi setelah jendela ini ditutup.</p>
+                  <details id="koneksi-detail" class="adv">
+                    <summary>Lanjutan: isi manual di MDM</summary>
+                    <p class="label-mech">Alamat</p>
+                    <code id="koneksi-url" class="koneksi-code"></code>
+                    <p class="label-mech">Kode registrasi</p>
+                    <code id="reg-code-value" class="koneksi-code" data-testid="generated-registration-code"></code>
+                    <button id="copy-registration-code" type="button" class="btn small">Salin kode</button>
+                    <div id="authority-fingerprint-display">
+                      <p class="label-mech">Sidik jari server lisensi</p>
+                      <code id="authority-fingerprint-value" class="koneksi-code" data-testid="authority-fingerprint">—</code>
+                      <button type="button" id="copy-authority-fingerprint" class="btn small">Salin</button>
+                    </div>
+                  </details>
+                </div>
+              </dialog>
             </div>
           </section>
 
@@ -1010,7 +964,7 @@
                     <input id="offline-password" type="password" autocomplete="current-password" />
                   </div>
                   <div class="field">
-                    <label for="offline-totp">Kode TOTP (6 digit)</label>
+                    <label for="offline-totp">Kode 6 angka dari aplikasi pengaman</label>
                     <input id="offline-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
                   </div>
                 </div>
@@ -1059,19 +1013,19 @@
                   </div>
                   <label class="checkbox-row">
                     <input id="op-enable-2fa" type="checkbox" checked disabled />
-                    <span>Aktifkan 2FA TOTP (wajib untuk Pemilik &amp; Operator)</span>
+                    <span>Pakai kode 6 angka dari aplikasi pengaman (wajib untuk Pemilik &amp; Operator)</span>
                   </label>
                   <button type="submit" class="btn primary">Buat Operator</button>
                 </form>
                 <div id="operator-totp-box" class="notice hidden">
-                  <div><strong>Rahasia 2FA TOTP (tampil sekali):</strong></div>
+                  <div><strong>Rahasia kode pengaman (tampil sekali):</strong></div>
                   <div class="totp-qr-box">
                     <div id="new-operator-totp-qr" class="totp-qr hidden"></div>
                     <code id="new-operator-totp" data-testid="new-operator-totp"></code>
                   </div>
                 </div>
                 <div id="op-2fa-panel" class="notice hidden">
-                  <div><strong>Aktivasi 2FA TOTP — <span id="op-2fa-email"></span></strong></div>
+                  <div><strong>Pasang kode pengaman — <span id="op-2fa-email"></span></strong></div>
                   <div class="totp-qr-box">
                     <div id="op-2fa-qr" class="totp-qr hidden"></div>
                     <code id="op-2fa-secret" data-testid="op-2fa-secret"></code>
@@ -1083,7 +1037,7 @@
                       <input id="op-2fa-password" type="password" autocomplete="current-password" required />
                     </div>
                     <div class="field">
-                      <label for="op-2fa-current-code">Kode Authenticator Anda saat ini (wajib saat ganti faktor atau mengatur operator lain)</label>
+                      <label for="op-2fa-current-code">Kode 6 angka Anda sekarang (wajib saat ganti kode pengaman atau mengatur operator lain)</label>
                       <input id="op-2fa-current-code" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
                     </div>
                     <div class="field">
@@ -1091,7 +1045,7 @@
                       <input id="op-2fa-code" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
                     </div>
                     <div class="row-actions">
-                      <button type="submit" id="op-2fa-confirm-btn" class="btn primary">Verifikasi &amp; Aktifkan 2FA</button>
+                      <button type="submit" id="op-2fa-confirm-btn" class="btn primary">Verifikasi &amp; aktifkan</button>
                       <button type="button" id="op-2fa-cancel-btn" class="btn">Batal</button>
                     </div>
                   </form>
@@ -1108,7 +1062,7 @@
                       <input id="op-stepup-password" type="password" autocomplete="current-password" required />
                     </div>
                     <div class="field">
-                      <label for="op-stepup-totp">Kode Authenticator 6-digit Anda</label>
+                      <label for="op-stepup-totp">Kode 6 angka dari aplikasi pengaman</label>
                       <input id="op-stepup-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
                     </div>
                     <div class="row-actions">
@@ -1124,7 +1078,7 @@
                 </div>
                 <div class="table-wrap">
                   <table id="operators-table">
-                    <thead><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Status</th><th>2FA</th><th>Aksi</th></tr></thead>
+                    <thead><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Status</th><th>Kode pengaman</th><th>Aksi</th></tr></thead>
                     <tbody></tbody>
                   </table>
                 </div>
@@ -1169,8 +1123,8 @@
               </div>
             <div class="grid-2 owner-only hidden" id="keys-owner-controls">
               <div class="card">
-                <h2>Tahap 1: Siapkan Kunci Staged</h2>
-                <p class="muted mb-sm">Membuat kunci baru berstatus <code>staged</code> (tidak menandatangani lisensi) agar dapat ditanam ke rilis MDM terlebih dahulu.</p>
+                <h2>Siapkan kunci pengganti</h2>
+                <p class="muted mb-sm">Membuat kunci pengganti yang belum dipakai menandatangani lisensi, agar dapat ditanam ke rilis MDM terlebih dahulu.</p>
                 <form id="prepare-key-form" class="stack">
                   <div class="field">
                     <label for="prep-min-mdm">Versi MDM minimum (opsional SemVer, mis. 0.3.0)</label>
@@ -1181,10 +1135,10 @@
                     <input id="prep-password" type="password" autocomplete="current-password" required />
                   </div>
                   <div class="field">
-                    <label for="prep-totp">Kode Authenticator 6-digit Anda</label>
+                    <label for="prep-totp">Kode 6 angka dari aplikasi pengaman</label>
                     <input id="prep-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
                   </div>
-                  <button type="submit" id="prepare-key-btn" class="btn primary">Siapkan Kunci Staged</button>
+                  <button type="submit" id="prepare-key-btn" class="btn primary">Siapkan kunci pengganti</button>
                 </form>
               </div>
               <div class="card">
@@ -1204,7 +1158,7 @@
                     <input id="key-action-password" type="password" autocomplete="current-password" required />
                   </div>
                   <div class="field">
-                    <label for="key-action-totp">Kode Authenticator 6-digit Anda</label>
+                    <label for="key-action-totp">Kode 6 angka dari aplikasi pengaman</label>
                     <input id="key-action-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
                   </div>
                   <div id="key-force-wrap" class="stack hidden">
@@ -1322,10 +1276,13 @@
                       <label for="set-public-url">URL Publik Server Lisensi</label>
                       <input id="set-public-url" class="input-mono" type="url" placeholder="https://license.perusahaan.id" />
                     </div>
+                    <details class="adv span-2">
+                      <summary>Lanjutan</summary>
                     <div class="field">
                       <label for="set-trusted-proxies">Perantara tepercaya (alamat IP, pisah koma)</label>
                       <input id="set-trusted-proxies" class="input-mono" type="text" placeholder="10.0.0.2/32" />
                     </div>
+                    </details>
                     <div class="field span-2">
                       <label for="set-release-dir">Direktori Penyimpanan Rilis</label>
                       <input id="set-release-dir" class="input-mono" type="text" />
@@ -1434,10 +1391,10 @@
             </div>
 
             <div class="card hidden" id="settings-2fa-panel" data-sub="security">
-              <h2>Keamanan 2FA saya</h2>
-              <p class="muted mb-sm">Akun ini dibuat pada setup awal tanpa 2FA TOTP ("Lewati untuk sekarang"). Disarankan mengaktifkannya sekarang: daftarkan rahasia berikut ke aplikasi authenticator lalu konfirmasi dengan kode 6-digit. Setelah aktif, sesi saat ini dicabut dan Anda masuk kembali dengan kode authenticator.</p>
+              <h2>Kode pengaman saya</h2>
+              <p class="muted mb-sm">Akun ini dibuat pada setup awal tanpa kode pengaman ("Lewati untuk sekarang"). Disarankan mengaktifkannya sekarang: daftarkan rahasia berikut ke aplikasi pengaman lalu konfirmasi dengan kode 6 angka. Setelah aktif, sesi saat ini dicabut dan Anda masuk kembali dengan kode pengaman.</p>
               <div class="notice mb-sm">
-                <div><strong>Rahasia 2FA TOTP Anda:</strong></div>
+                <div><strong>Pindai dengan aplikasi pengaman, atau ketik rahasia ini:</strong></div>
                 <div class="totp-qr-box">
                   <div id="settings-2fa-qr" class="totp-qr hidden"></div>
                   <code id="settings-2fa-secret" data-testid="settings-2fa-secret"></code>
@@ -1449,11 +1406,11 @@
                   <input id="settings-2fa-password" type="password" autocomplete="current-password" required />
                 </div>
                 <div class="field">
-                  <label for="settings-2fa-code">Kode 6-digit dari Authenticator</label>
+                  <label for="settings-2fa-code">Kode 6 angka dari aplikasi pengaman</label>
                   <input id="settings-2fa-code" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
                 </div>
                 <div>
-                  <button type="submit" id="settings-2fa-submit-btn" class="btn primary">Verifikasi &amp; Aktifkan 2FA</button>
+                  <button type="submit" id="settings-2fa-submit-btn" class="btn primary">Verifikasi &amp; aktifkan</button>
                 </div>
               </form>
             </div>
@@ -1474,7 +1431,7 @@
                     <input id="settings-recovery-actor-pass" type="password" autocomplete="current-password" required />
                   </div>
                   <div class="field">
-                    <label for="settings-recovery-actor-totp">Kode Authenticator 6-digit Anda</label>
+                    <label for="settings-recovery-actor-totp">Kode 6 angka dari aplikasi pengaman</label>
                     <input id="settings-recovery-actor-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
                   </div>
                   <div>
@@ -1585,7 +1542,7 @@
               <input id="void-password" type="password" autocomplete="current-password" required />
             </div>
             <div class="field">
-              <label for="void-totp">Kode TOTP (6 digit)</label>
+              <label for="void-totp">Kode 6 angka dari aplikasi pengaman</label>
               <input id="void-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
             </div>
           </div>

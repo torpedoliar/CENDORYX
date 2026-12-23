@@ -72,7 +72,7 @@
     const raw = String(reason || '').trim();
     const low = raw.toLowerCase();
     if (low.includes('recovery pack')) return 'Unduh paket pemulihan (recovery pack) terenkripsi terlebih dahulu sebelum menyelesaikan penyiapan.';
-    if (low.includes('valid authenticator code is required') || low.includes('current authenticator code')) return 'Kode autentikator (TOTP) 6 digit wajib diisi dan sesuai.';
+    if (low.includes('valid authenticator code is required') || low.includes('current authenticator code')) return 'Kode 6 angka dari aplikasi pengaman wajib diisi dan sesuai.';
     if (low.includes('current password is required')) return 'Kata sandi saat ini wajib diisi.';
     if (low.includes('invalid credentials')) return 'Email, kata sandi, atau kode autentikator salah.';
     if (low.includes('license already revoked') || code === 'already_revoked') return 'Lisensi ini sudah dibatalkan sebelumnya.';
@@ -80,7 +80,7 @@
     if (low.includes('cannot deactivate your own')) return 'Anda tidak dapat menonaktifkan akun operator Anda sendiri.';
     if (low.includes('last owner') || low.includes('last active owner') || code === 'last_owner') return 'Ini pemilik aktif terakhir. Jadikan operator lain sebagai pemilik terlebih dahulu.';
     if (low.includes('operator email already exists') || code === 'duplicate') return 'Email operator sudah terdaftar.';
-    if (low.includes('2fa totp is mandatory')) return 'Autentikasi dua faktor (TOTP) wajib aktif untuk peran Pemilik dan Operator.';
+    if (low.includes('2fa totp is mandatory')) return 'Peran Pemilik dan Operator wajib memakai kode 6 angka dari aplikasi pengaman.';
     if (low.includes('setup code') || low.includes('invalid setup')) return 'Kode penyiapan tidak valid atau sudah digunakan.';
     if (low.includes('passphrase')) return 'Frasa sandi pemulihan tidak memenuhi syarat atau tidak cocok.';
     if (code === 'trial_not_allowed' || low.includes('trial')) return 'Uji coba hanya untuk server tanpa lisensi dan hanya sekali per server.';
@@ -107,7 +107,7 @@
     if (code === 'customer_mismatch') return 'Server terdaftar pada pelanggan yang berbeda.';
     if (code === 'key_mismatch') return 'Kunci identitas server tidak cocok. Pemilik perlu mengganti identitas server.';
     if (code === 'rekey_required') return 'Server sudah terdaftar dengan kunci atau pelanggan berbeda. Pemilik perlu mengganti identitas server terlebih dahulu.';
-    if (code === 'totp_required') return 'Kode autentikator (TOTP) wajib diisi.';
+    if (code === 'totp_required') return 'Kode 6 angka dari aplikasi pengaman wajib diisi.';
     if (code === 'rate_limited' || code === 'too_many_requests' || status === 429) return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';
     if (code === 'setup_required') return 'Penyiapan awal License Server belum selesai.';
     if (code === 'setup_complete') return 'Penyiapan awal License Server sudah selesai.';
@@ -164,9 +164,11 @@
     URL.revokeObjectURL(url);
   }
 
+  const STATE_LABELS = { valid: 'Aktif', grace: 'Masa tenggang', expired: 'Habis', revoked: 'Dicabut', unlicensed: 'Belum berlisensi' };
+
   function fmtDate(iso) {
     if (!iso) return '—';
-    return new Date(iso).toLocaleString();
+    return new Date(iso).toLocaleString('id-ID');
   }
 
   function clearEl(el) {
@@ -188,7 +190,7 @@
       qr.make();
       const svg = document.createElement('div');
       // margin 4 modules = the quiet zone the spec requires for scanners to lock on.
-      svg.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true, alt: 'QR 2FA' });
+      svg.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true, alt: 'QR kode pengaman' });
       container.appendChild(svg.firstChild);
       container.classList.remove('hidden');
     } catch (e) {
@@ -341,7 +343,7 @@
     const table = el('table');
     const thead = el('thead');
     const hr = el('tr');
-    for (const label of ['Server', 'Lisensi saat ini', 'Status', 'Terakhir terhubung', '']) hr.appendChild(cell(label));
+    for (const label of ['Server', 'Lisensi saat ini', 'Status', 'Terakhir terhubung', '']) hr.appendChild(el('th', '', label));
     thead.appendChild(hr);
     table.appendChild(thead);
     const tbody = el('tbody');
@@ -358,7 +360,7 @@
       const tdLic = el('td');
       if (agg) {
         tdLic.appendChild(el('div', '', `${cap(agg.edition)} · ${agg.seats_total} jatah`));
-        tdLic.appendChild(el('div', 'muted', agg.state === 'revoked' ? 'dicabut / kosong' : agg.expires_at ? 'berakhir ' + fmtDay(agg.expires_at) : agg.maintenance_until ? 'pemeliharaan ' + fmtDay(agg.maintenance_until) : agg.state));
+        tdLic.appendChild(el('div', 'muted', agg.state === 'revoked' ? 'dicabut / kosong' : agg.expires_at ? 'berakhir ' + fmtDay(agg.expires_at) : agg.maintenance_until ? 'pemeliharaan ' + fmtDay(agg.maintenance_until) : STATE_LABELS[agg.state] || agg.state));
       } else if (l) {
         tdLic.appendChild(el('div', '', `${cap(l.edition)} · ${l.seats} jatah`));
         tdLic.appendChild(el('div', 'muted', l.revoked_at ? 'dicabut ' + fmtDay(l.revoked_at) : l.expires_at ? 'berakhir ' + fmtDay(l.expires_at) : 'permanen'));
@@ -385,7 +387,7 @@
       const tdAct = el('td', 'row-actions end');
       if (canWrite) {
         const hasLic = agg ? (agg.state === 'valid' || agg.state === 'expired') : (l && !l.revoked_at);
-        const b = el('button', 'btn small', hasLic ? 'Perpanjang' : 'Beri lisensi');
+        const b = el('button', 'btn small', 'Beri lisensi');
         b.type = 'button';
         b.onclick = (ev) => { ev.stopPropagation(); openWizard({ customerId: inst.customer_id, instId: inst.id, kind: hasLic ? 'renew' : 'new' }); };
         tdAct.appendChild(b);
@@ -605,7 +607,7 @@
       const rows = [
         ['Edisi efektif', cap(agg.edition)],
         ['Total jatah aktif', String(agg.seats_total)],
-        ['Status agregat', agg.state],
+        ['Status agregat', STATE_LABELS[agg.state] || agg.state],
         ['Format set', 'v' + (inst.latest_set_format || 3) + ' (sequence ' + String(inst.last_sequence || 0) + ')'],
         ['MDM terpasang', inst.mdm_installed_sequence != null ? 'sequence ' + String(inst.mdm_installed_sequence) : 'Belum dilaporkan'],
         ['Berakhir / pemeliharaan', fmtDate(agg.expires_at || agg.maintenance_until)]
@@ -617,7 +619,7 @@
       }
       if (canIssue()) {
         const actRow = el('div', 'row-actions mt-sm');
-        const addBtn = el('button', 'btn small primary', 'Kelola / tambah paket…');
+        const addBtn = el('button', 'btn small primary', 'Beri lisensi');
         addBtn.type = 'button';
         addBtn.onclick = () => openWizard({ customerId: inst.customer_id, instId: inst.id });
         actRow.appendChild(addBtn);
@@ -626,9 +628,9 @@
     } else if (inst.latest_license) {
       const l = inst.latest_license;
       const rows = [
-        ['Edisi', l.edition],
+        ['Edisi', cap(l.edition)],
         ['Jatah', String(l.seats)],
-        ['Jangka', l.term],
+        ['Jangka', TERM_LABELS[l.term] || l.term],
         ['Berakhir', fmtDate(l.expires_at)],
         ['Dibatalkan', l.revoked_at ? fmtDate(l.revoked_at) + (l.revoked_reason ? ' · ' + l.revoked_reason : '') : 'Tidak']
       ];
@@ -969,7 +971,7 @@
       const tr = document.createElement('tr');
       tr.appendChild(cell(rc.code_prefix || rc.id.slice(0, 8), 'mono'));
       tr.appendChild(cell((rc.customer_name || rc.customer_id) + (rc.label ? ' · ' + rc.label : '')));
-      tr.appendChild(cell(new Date(rc.expires_at).toLocaleString()));
+      tr.appendChild(cell(fmtDayTime(rc.expires_at)));
       const [label, tone] = registrationCodeStatus(rc);
       const tdSt = document.createElement('td');
       tdSt.appendChild(pill(label, tone));
@@ -1154,7 +1156,7 @@
       if (op.totp_enabled) {
         td2fa.appendChild(pill('Aktif', 'ok'));
       } else if (op.role !== 'viewer') {
-        td2fa.appendChild(pill('Wajib daftar 2FA saat login', 'warn'));
+        td2fa.appendChild(pill('Wajib pasang kode pengaman saat masuk', 'warn'));
       } else {
         td2fa.appendChild(pill('Belum aktif', 'warn'));
       }
@@ -1166,7 +1168,7 @@
         const b2 = document.createElement('button');
         b2.type = 'button';
         b2.className = 'btn small primary';
-        b2.textContent = 'Aktifkan 2FA';
+        b2.textContent = 'Pasang kode pengaman';
         b2.onclick = async () => {
           clearAlert();
           try {
@@ -1190,13 +1192,13 @@
           const b2 = document.createElement('button');
           b2.type = 'button';
           b2.className = 'btn small danger';
-          b2.textContent = 'Nonaktifkan 2FA';
+          b2.textContent = 'Matikan kode pengaman';
           b2.onclick = () => {
             openOperatorStepUp({
               id: op.id,
               action: 'disable_2fa',
-              title: 'Nonaktifkan 2FA Viewer — ' + op.email,
-              desc: 'Masukkan kata sandi dan kode Authenticator Anda untuk menonaktifkan 2FA akun Hanya lihat ini.',
+              title: 'Matikan kode pengaman — ' + op.email,
+              desc: 'Masukkan kata sandi dan kode 6 angka Anda untuk mematikan kode pengaman akun Hanya lihat ini.',
               requireTotp: Boolean(state.operator && state.operator.totp_enabled)
             });
           };
@@ -1205,13 +1207,13 @@
         const bReset = document.createElement('button');
         bReset.type = 'button';
         bReset.className = 'btn small danger';
-        bReset.textContent = 'Reset 2FA';
+        bReset.textContent = 'Reset kode pengaman';
         bReset.onclick = () => {
           openOperatorStepUp({
             id: op.id,
             action: 'reset_2fa',
-            title: 'Reset 2FA — ' + op.email,
-            desc: 'Setelah 2FA direset, semua sesi ' + op.email + ' dicabut dan operator target harus mendaftarkan QR/secret 2FA baru saat login berikutnya.',
+            title: 'Reset kode pengaman — ' + op.email,
+            desc: 'Setelah kode pengaman direset, semua sesi ' + op.email + ' dicabut dan operator itu harus memasang kode pengaman baru saat masuk berikutnya.',
             requireTotp: Boolean(state.operator && state.operator.totp_enabled)
           });
         };
@@ -1231,7 +1233,7 @@
               action: 'toggle_active',
               nextActive: !op.active,
               title: (op.active ? 'Nonaktifkan Pemilik — ' : 'Aktifkan Pemilik — ') + op.email,
-              desc: 'Perubahan status akun Pemilik memerlukan verifikasi ulang kata sandi dan kode Authenticator Anda.',
+              desc: 'Perubahan status akun Pemilik memerlukan kata sandi dan kode 6 angka Anda lagi.',
               requireTotp: Boolean(state.operator && state.operator.totp_enabled)
             });
             return;
@@ -1568,6 +1570,26 @@
     }
   }
 
+  // Baris hilang hanya bila server menyatakan sudah terisi. Setelan hanya terbaca oleh Pemilik.
+  function renderLater() {
+    const s = state.operator?.role === 'owner' ? state.settings : null;
+    const rows = !s ? [] : [
+      [s.smtp_addr && s.smtp_from && s.alert_email_to, 'Email pemberitahuan', 'Server email, pengirim, dan penerima belum lengkap.', 'settings'],
+      [s.telegram_bot_token_set && s.telegram_chat_id, 'Telegram', 'Kunci bot dan ID grup belum diisi.', 'settings'],
+      [s.backup_enabled, 'Jadwal backup', 'Tanpa backup terjadwal, data bisa hilang bila disk rusak.', 'backup']
+    ].filter((r) => !r[0]);
+    $('later-card').classList.toggle('hidden', !rows.length);
+    const list = $('later-list');
+    clearEl(list);
+    for (const [, title, why, route] of rows) {
+      const li = el('li', 'row-between');
+      const text = el('div');
+      text.append(el('strong', '', title), el('div', 'muted', why));
+      li.append(text, actionButton('Atur', 'small', () => navigate(route)));
+      list.appendChild(li);
+    }
+  }
+
   async function loadAll() {
     const op = state.operator;
     try {
@@ -1602,6 +1624,7 @@
     state.installations = inst.data.installations || [];
     state.codes = codes.data.activation_codes || [];
     state.registrationCodes = regCodes.data.registration_codes || [];
+    state.publicUrl = regCodes.data.public_url || '';
     state.authorityFingerprint = (authorityInfo.data && authorityInfo.data.authority_fingerprint) || keys.data.authority_fingerprint || '';
     state.keys = keys.data.keys || [];
     state.embeddedLicenseKeys = keys.data.embedded_license_keys || '';
@@ -1634,6 +1657,7 @@
       renderOperators();
       renderSettingsAndBackups();
     }
+    renderLater();
     renderCustomers();
     syncCustomerDetail();
     renderInstallationsByCustomer();
@@ -1663,6 +1687,7 @@
     state.installations = inst.data.installations || [];
     state.codes = codes.data.activation_codes || [];
     state.registrationCodes = regCodes.data.registration_codes || [];
+    state.publicUrl = regCodes.data.public_url || '';
     if (ov) state.overview = ov.data;
     if (['owner', 'operator'].includes(op.role)) {
       const glSummary = await api('GET', '/v1/licenses?limit=1').catch(() => null);
@@ -1686,7 +1711,7 @@
         if ($('section-sub')) $('section-sub').textContent = [activeCust.contact_name, activeCust.contact_email, activeCust.notes].filter(Boolean).join(' · ') || ROUTES.customer.sub || '';
       }
     }
-    if (state.wiz && $('tab-wizard') && !$('tab-wizard').classList.contains('hidden') && !state.wiz.result && state.wiz.step === 1 && !state.wiz.busy) {
+    if (state.wiz && $('tab-wizard') && !$('tab-wizard').classList.contains('hidden') && !state.wiz.result && !state.wiz.instId && !state.wiz.busy) {
       if (state.wiz.pendingInstId && state.wiz.pendingKind) {
         const found = state.installations.find((x) => x.id === state.wiz.pendingInstId);
         if (found) {
@@ -1694,7 +1719,6 @@
           state.wiz.kind = state.wiz.pendingKind;
           state.wiz.pendingInstId = '';
           state.wiz.pendingKind = '';
-          state.wiz.step = 2;
           seedWizard(found);
         }
       }
@@ -1729,7 +1753,7 @@
     if (needs2FAEnroll) {
       document.querySelectorAll('.tab-panel').forEach((p) => p.classList.add('hidden'));
       if ($('self-enroll-2fa-panel')) $('self-enroll-2fa-panel').classList.remove('hidden');
-      $('section-title').textContent = 'Pendaftaran 2FA TOTP Wajib';
+      $('section-title').textContent = 'Pasang kode pengaman (wajib)';
       try {
         const res = await api('POST', '/v1/operators/' + op.id + '/2fa/setup', {});
         state.pending2FASecret = res.data.totp_secret;
@@ -1785,7 +1809,7 @@
         state.settings2FASecret = '';
         $('settings-2fa-password').value = '';
         $('settings-2fa-code').value = '';
-        signOutToLogin('2FA berhasil diaktifkan. Silakan masuk kembali dengan kode Authenticator Anda.');
+        signOutToLogin('Kode pengaman aktif. Silakan masuk lagi dengan kode 6 angka.');
       } catch (e) {
         showAlert(e.message, true);
       }
@@ -1825,6 +1849,7 @@
     const prevEmail = state.operator && state.operator.email;
     state.operator = null;
     chooseMethod('');
+    closeKoneksi();
     if (prevEmail && !$('login-email').value) {
       $('login-email').value = prevEmail;
     }
@@ -1843,9 +1868,6 @@
       state.setupTotpSecret = '';
       $('wiz-verify-form').classList.add('hidden');
       $('wiz-steps').classList.remove('hidden');
-      if (!$('wiz-public-url').value) {
-        $('wiz-public-url').value = window.location.origin;
-      }
       $('wiz-enable-2fa').checked = true;
       $('wiz-totp-box').classList.remove('hidden');
       $('wiz-totp-code').required = true;
@@ -1854,7 +1876,7 @@
       state.setupTotpSecret = totpRes.data.totp_secret;
       $('wiz-totp-secret').textContent = totpRes.data.totp_secret + ' (' + totpRes.data.otpauth_uri + ')';
       renderQr($('wiz-totp-qr'), totpRes.data.otpauth_uri);
-      showWizMsg('Kode setup valid. Lanjutkan konfigurasi awal dan daftarkan 2FA TOTP Owner di bawah ini.', false);
+      showWizMsg('Kode setup benar. Lengkapi akun Pemilik di bawah ini.', false);
     } catch (e) {
       showWizMsg(e.message, true);
     }
@@ -1897,14 +1919,6 @@
     }
   });
 
-  function syncWizardBackupToggle() {
-    const passEl = $('wiz-backup-pass');
-    const toggleEl = $('wiz-backup-enabled');
-    if (!toggleEl) return;
-    const ok = Boolean(passEl && passEl.value.trim().length >= 12);
-    toggleEl.disabled = !ok;
-    if (!ok) toggleEl.checked = false;
-  }
   function syncBackupToggleState() {
     const passEl = $('set-backup-pass');
     const toggleEl = $('set-backup-enabled');
@@ -1913,10 +1927,6 @@
     const ok = Boolean(s.backup_enabled || s.backup_passphrase_set || (passEl && passEl.value.trim().length >= 12));
     toggleEl.disabled = !ok;
     if (!ok) toggleEl.checked = false;
-  }
-  if ($('wiz-backup-pass')) {
-    $('wiz-backup-pass').addEventListener('input', syncWizardBackupToggle);
-    syncWizardBackupToggle();
   }
   if ($('set-backup-pass')) {
     $('set-backup-pass').addEventListener('input', syncBackupToggleState);
@@ -1944,17 +1954,7 @@
     const skip2FA = Boolean($('wiz-skip-2fa') && $('wiz-skip-2fa').checked);
     const totpCode = ($('wiz-totp-code').value || '').trim();
     if (!skip2FA && (!state.setupTotpSecret || !/^\d{6}$/.test(totpCode))) {
-      showWizMsg('Kode 6-digit TOTP dari aplikasi authenticator wajib diisi untuk akun Owner.', true);
-      return;
-    }
-    const bkInput = $('wiz-backup-pass');
-    const bkTrimmed = bkInput ? bkInput.value.trim() : '';
-    if (bkTrimmed && bkTrimmed.length < 12) {
-      showWizMsg('Frasa sandi backup minimal 12 karakter.', true);
-      return;
-    }
-    if ($('wiz-backup-enabled').checked && bkTrimmed.length < 12) {
-      showWizMsg('Frasa sandi backup minimal 12 karakter wajib diisi sebelum mengaktifkan backup otomatis.', true);
+      showWizMsg('Isi kode 6 angka dari aplikasi pengaman untuk akun Pemilik.', true);
       return;
     }
     try {
@@ -1967,18 +1967,8 @@
         totp_code: skip2FA ? '' : totpCode,
         skip_totp_enrollment: skip2FA,
         public_url: $('wiz-public-url').value,
-        trusted_proxies: $('wiz-trusted-proxies').value,
-        smtp_addr: $('wiz-smtp-addr').value,
-        smtp_from: $('wiz-smtp-from').value,
-        alert_email_to: $('wiz-alert-email').value,
-        backup_enabled: $('wiz-backup-enabled').checked,
-        backup_time: $('wiz-backup-time').value,
-        backup_dir: $('wiz-backup-dir').value,
-        backup_retention_count: Number($('wiz-backup-retention').value || 7)
+        trusted_proxies: $('wiz-trusted-proxies').value
       };
-      if (bkTrimmed.length >= 12) {
-        payload.backup_passphrase = $('wiz-backup-pass').value;
-      }
       await api('POST', '/v1/setup/complete', payload);
       $('login-email').value = $('wiz-email').value;
       showLoginView();
@@ -2150,7 +2140,7 @@
     clearEl(list);
     const rows = [
       ['Kunci otoritas', state.authorityFingerprint ? 'Aktif' : 'Belum ada', state.authorityFingerprint ? 'ok' : 'bad'],
-      ['2FA akun Anda', state.operator && state.operator.totp_enabled ? 'Aktif' : 'Belum aktif', state.operator && state.operator.totp_enabled ? 'ok' : 'warn'],
+      ['Kode pengaman akun Anda', state.operator && state.operator.totp_enabled ? 'Aktif' : 'Belum aktif', state.operator && state.operator.totp_enabled ? 'ok' : 'warn'],
       ['Paket pemulihan', state.recoveryPackStale ? 'Perlu diperbarui' : 'Terkini', state.recoveryPackStale ? 'warn' : 'ok']
     ];
     for (const [label, val, tone] of rows) {
@@ -2297,6 +2287,51 @@
     for (let m = 1; m <= 120; m++) if (addMonths(now, m) >= target) return m;
     return 120;
   }
+  // ---- Kode Koneksi ------------------------------------------------------------------------
+  // Isinya hanya ada di DOM dialog dan dikosongkan saat ditutup: tidak ke log, URL, atau storage.
+  function isHttps(u) { try { return new URL(u).protocol === 'https:'; } catch { return false; } }
+
+  function encodeKoneksi(u, k, f) {
+    const bin = String.fromCharCode(...new TextEncoder().encode(JSON.stringify({ u, k, f })));
+    return 'CDX1.' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  const koneksiReady = () => isHttps(state.publicUrl) && /^[0-9a-f]{64}$/.test(state.authorityFingerprint || '');
+
+  function clearKoneksi() {
+    for (const id of ['koneksi-code', 'koneksi-url', 'reg-code-value']) $(id).textContent = '';
+    $('reg-code-result').classList.add('hidden');
+    $('reg-code-error').classList.add('hidden');
+    $('reg-code-form').classList.remove('hidden');
+    $('koneksi-detail').open = false;
+    $('copy-koneksi').textContent = 'Salin Kode Koneksi';
+  }
+
+  function closeKoneksi() {
+    clearKoneksi();
+    if ($('koneksi-dialog').open) $('koneksi-dialog').close();
+  }
+
+  function showKoneksiWarning() {
+    const owner = state.operator?.role === 'owner';
+    const missing = !isHttps(state.publicUrl);
+    $('koneksi-warning').classList.toggle('hidden', !missing);
+    $('koneksi-warning-text').textContent = !missing ? '' : 'Alamat publik License Server belum diisi atau bukan https, jadi Kode Koneksi belum bisa dibuat. ' +
+      (owner ? 'Isi di Pengaturan → Server & pemberitahuan.' : 'Hubungi Pemilik untuk mengisinya.');
+    $('koneksi-settings').classList.toggle('hidden', !(missing && owner));
+    $('koneksi-submit').textContent = koneksiReady() ? 'Buat Kode Koneksi' : 'Buat kode registrasi saja (isi manual)';
+  }
+
+  function openKoneksi(customerId) {
+    if (!canIssue() || !customerId) return;
+    if (state.customerFilter !== customerId) navigate('customer/' + customerId);
+    clearKoneksi();
+    $('reg-code-customer').value = customerId;
+    showKoneksiWarning();
+    const dlg = $('koneksi-dialog');
+    if (!dlg.open) dlg.showModal?.();
+  }
+
   async function copyText(text, okMsg) {
     try { await navigator.clipboard.writeText(text); showAlert(okMsg, false); } catch { showAlert('Clipboard tidak tersedia. Pilih teks dan salin manual.', true); }
   }
@@ -2786,21 +2821,26 @@
 
   // ---- Wizard "Terbitkan Lisensi" ---------------------------------------------------------
   const KINDS = [
-    { id: 'new', label: 'Baru', desc: 'Paket dasar (base) untuk server tanpa paket dasar aktif (belum ada, dicabut, atau kedaluwarsa).' },
-    { id: 'renew', label: 'Perpanjang', desc: 'Perpanjang paket aktif (dasar, jatah, edisi, atau konversi uji coba) dan sesuaikan jatah/edisi per aturan §5.1.' },
-    { id: 'seats', label: 'Tambah paket jatah', desc: 'Tambah paket jatah bertumpuk (+kuota perangkat). Untuk MDM < 0.3.0 tidak tersedia.' },
-    { id: 'edition', label: 'Tambah paket edisi', desc: 'Tambah paket edisi di atas paket dasar (jatah penanda = 1, tidak menambah kuota). Untuk MDM >= 0.3.0.' },
-    { id: 'trial', label: 'Uji coba 1 bulan', trial: true, desc: 'Hanya untuk server tanpa lisensi dan hanya sekali per server. Berlaku 1 bulan, diberi label uji coba.' }
+    { id: 'new', label: 'Baru', desc: 'Lisensi pertama, atau setelah lisensi lama dibatalkan atau habis.' },
+    { id: 'renew', label: 'Perpanjang', desc: 'Memperlama masa berlaku lisensi yang ada; jatah dan edisi bisa disesuaikan.' },
+    { id: 'seats', label: 'Tambah jatah perangkat', desc: 'Menambah jumlah HP di atas lisensi yang ada (MDM 0.3.0 ke atas).' },
+    { id: 'edition', label: 'Tambah edisi', desc: 'Menaikkan edisi tanpa menambah jatah (MDM 0.3.0 ke atas).' },
+    { id: 'replace', label: 'Ganti', desc: 'Mengganti lisensi yang sekarang dengan jatah, edisi, dan masa berlaku baru (MDM di bawah 0.3.0).' },
+    { id: 'trial', label: 'Uji coba 1 bulan', trial: true, desc: 'Hanya untuk server yang belum pernah berlisensi, sekali per server.' }
   ];
   const PERIODS = [['1', '1 bulan'], ['3', '3 bulan'], ['6', '6 bulan'], ['12', '12 bulan'], ['24', '24 bulan'], ['36', '36 bulan'], ['perpetual', 'Tanpa batas waktu (pemeliharaan 12 bulan)']];
 
   function wizInst() { return state.installations.find((i) => i.id === (state.wiz && state.wiz.instId)) || null; }
 
   function wizActivePackages(inst) {
-    if (!inst) return [];
-    const view = state.wizPackages[inst.id];
-    if (view && Array.isArray(view.packages)) return view.packages.filter((p) => !p.ended_at);
-    return [];
+    const view = inst && state.wizPackages[inst.id];
+    if (!view || !Array.isArray(view.packages)) return [];
+    const open = view.packages.filter((p) => !p.ended_at);
+    // Lisensi dari kode aktivasi belum punya baris paket, tetapi server memperlakukannya sebagai
+    // paket dasar (planner evaluateBeforeState), jadi Perpanjang tetap boleh.
+    const l = inst.latest_license;
+    if (open.length || !l || l.revoked_at || inst.latest_set_format >= 3) return open;
+    return [{ package_id: '', kind: l.kind === 'trial' ? 'trial' : 'base', seats: l.seats, edition: l.edition, term: l.term, expires_at: l.expires_at, maintenance_until: l.maintenance_until }];
   }
 
   function loadWizardPackages(instId) {
@@ -2831,18 +2871,21 @@
 
     switch (kind) {
       case 'new':
-        if (hasLoadedPkgs && activeBase) return [false, name + ' sudah punya paket dasar (base). Pakai Perpanjang atau Tambah paket.'];
+        if (hasLoadedPkgs && activeBase) return [false, name + ' sudah punya lisensi. Pakai Perpanjang, ' + (supportsV3 ? 'atau Tambah.' : 'atau Ganti.')];
         if (!hasLoadedPkgs && isLive(inst)) return [false, name + ' sudah berlisensi aktif. Pakai Perpanjang atau Tambah paket.'];
         return [true, ''];
+      case 'replace':
+        if (supportsV3) return [false, 'MDM 0.3.0 ke atas: pakai Perpanjang atau Tambah, atau batalkan lisensi lama lalu pilih Baru.'];
+        return hasAnyActive ? [true, ''] : [false, name + ' belum punya lisensi untuk diganti.'];
       case 'renew':
         if (hasLoadedPkgs) return pkgs.length ? [true, ''] : [false, name + ' belum punya paket aktif untuk diperpanjang.'];
         return !l ? [false, name + ' belum punya lisensi.'] : l.revoked_at ? [false, 'Lisensi ' + name + ' sudah dicabut. Pakai Baru.'] : [true, ''];
       case 'seats':
-        if (!supportsV3 && hasAnyActive) return [false, 'MDM server ini < 0.3.0; hanya satu paket diizinkan.'];
+        if (!supportsV3 && hasAnyActive) return [false, 'MDM server ini di bawah 0.3.0 dan hanya memakai satu lisensi. Pakai Ganti, atau perbarui MDM dulu.'];
         if (hasLoadedPkgs) return activeBase ? [true, ''] : [false, name + ' belum punya paket dasar (base) aktif.'];
         return isLive(inst) ? [true, ''] : [false, name + ' tidak punya lisensi aktif.'];
       case 'edition':
-        if (!supportsV3 && hasAnyActive) return [false, 'MDM server ini < 0.3.0; hanya satu paket diizinkan.'];
+        if (!supportsV3 && hasAnyActive) return [false, 'MDM server ini di bawah 0.3.0 dan hanya memakai satu lisensi. Pakai Ganti, atau perbarui MDM dulu.'];
         if (hasLoadedPkgs) {
           if (!activeBase) return [false, name + ' belum punya paket dasar (base) aktif.'];
           if (activeEd) return [false, 'Paket edisi tambahan sudah aktif; gunakan Perpanjang atau Batalkan.'];
@@ -2861,7 +2904,7 @@
     const inst = init && init.instId ? state.installations.find((i) => i.id === init.instId) : null;
     const customerId = (init && init.customerId) || (inst && inst.customer_id) || state.customerFilter || '';
     state.wiz = {
-      step: 1, customerId, instId: inst ? inst.id : '',
+      customerId, instId: inst ? inst.id : '',
       kind: (init && init.kind) || '', packageId: (init && init.packageId) || '',
       pendingInstId: !inst && init && init.instId ? init.instId : '',
       pendingKind: !inst && init && init.kind ? init.kind : '',
@@ -2871,10 +2914,7 @@
       _ackEl: null, _convEl: null,
       result: null, busy: false
     };
-    if (inst && init.kind) {
-      state.wiz.step = 2;
-      seedWizard(inst);
-    }
+    if (inst && init.kind) seedWizard(inst);
     navigate('issue');
     if (inst) loadWizardPackages(inst.id);
   }
@@ -2934,7 +2974,9 @@
       body.months = 1;
       return body;
     }
-    if (action === 'new') {
+    if (action === 'new' || action === 'replace') {
+      // Ganti = tanpa action: server mengganti satu-satunya lisensi MDM lama.
+      if (action === 'replace') delete body.action;
       body.seats = Number(w.seats);
       body.edition = w.edition;
       if (w.period === 'perpetual') {
@@ -2972,7 +3014,7 @@
       return body;
     }
     const target = wizSelectedRenewPackage(inst);
-    if (target) body.package_id = target.package_id;
+    if (target && target.package_id) body.package_id = target.package_id;
     const isPerp = target && target.term === 'perpetual';
     const isTrial = target && target.kind === 'trial';
     if (isTrial) {
@@ -2996,29 +3038,6 @@
     return body;
   }
 
-  async function wizRefreshServerPlan() {
-    const w = state.wiz;
-    if (!w || !w.instId) return null;
-    w.planLoading = true;
-    w.planError = '';
-    try {
-      const res = await api('POST', '/v1/installations/' + encodeURIComponent(w.instId) + '/license-plan', buildPlanBody());
-      w.plan = res.data || null;
-      w.planError = '';
-      if (w.plan && Array.isArray(w.plan.requires)) {
-        if (!w.plan.requires.includes('acknowledge_downgrade')) w.ackDowngrade = false;
-        if (!w.plan.requires.includes('confirm_conversion')) w.confirmConversion = false;
-      }
-      return w.plan;
-    } catch (e) {
-      w.plan = (e.data && e.data.plan) || null;
-      w.planError = e.message || 'Gagal menghitung pratinjau rencana.';
-      return null;
-    } finally {
-      w.planLoading = false;
-    }
-  }
-
   function wizPlan() {
     const w = state.wiz;
     const inst = wizInst();
@@ -3030,7 +3049,7 @@
     let seats = Number(w.seats); let edition = w.edition; let term = 'annual'; let months = 12; let maint = 0;
     let end = addMonths(now, 12);
     if (w.kind === 'trial') { term = 'monthly'; months = 1; end = addMonths(now, 1); }
-    else if (w.kind === 'new') {
+    else if (w.kind === 'new' || w.kind === 'replace') {
       if (w.period === 'perpetual') { term = 'perpetual'; months = 0; maint = 12; end = addMonths(now, 12); }
       else { months = Number(w.period); term = months < 12 ? 'monthly' : 'annual'; end = addMonths(now, months); }
     } else if (w.kind === 'seats') {
@@ -3059,133 +3078,198 @@
     return { seats, edition, term, months, maint, end, kind: w.kind };
   }
 
+  // ---- Beri lisensi: satu formulir ---------------------------------------------------------
+  function deliveryNote(inst) {
+    if (inst.connection_state === 'connected') return 'Server tersambung, jadi lisensi terkirim otomatis saat ia terhubung berikutnya.';
+    if (inst.connection_state === 'disconnected') return 'Server sedang tidak tersambung. Lisensi diambil otomatis saat tersambung lagi.';
+    return 'Server ini belum pernah tersambung. Lisensi menunggu sampai ia tersambung.';
+  }
+
+  function openMethod(next, customerId) {
+    navigate('activate');
+    chooseMethod(next);
+    const sel = $(next + '-customer');
+    if (customerId && [...(sel.options || [])].some((o) => o.value === customerId)) sel.value = customerId;
+  }
+
+  function actionButton(text, cls, fn) {
+    const b = el('button', 'btn ' + cls, text);
+    b.type = 'button';
+    b.onclick = fn;
+    return b;
+  }
+
+  // Jalan bagi server yang belum tersambung, dan "Cara lain" bagi yang sudah.
+  function wizOtherWays(body, connected) {
+    const cid = state.wiz.customerId;
+    const offline = actionButton('Tanpa internet (pakai file)', 'small', () => openMethod('offline', cid));
+    const code = actionButton('Buat kode aktivasi', 'small', () => openMethod('code', cid));
+    const row = el('div', 'row-actions');
+    if (!connected) {
+      row.appendChild(actionButton('Hubungkan dulu', 'primary small', () => openKoneksi(cid)));
+      row.appendChild(offline);
+      body.appendChild(row);
+    }
+    const more = el('details', 'adv');
+    const inner = el('div', 'row-actions');
+    if (connected) inner.appendChild(offline);
+    inner.appendChild(code);
+    more.append(el('summary', '', 'Cara lain'), inner);
+    body.appendChild(more);
+  }
+
   function wizBody() {
     const w = state.wiz;
     const body = $('lw-body');
     clearEl(body);
-    if ($('lw-stepup')) $('lw-stepup').classList.toggle('hidden', w.step !== 4);
     const fld = (label, node, help) => h('div', 'field', [h('label', '', label), node, help ? el('span', 'muted', help) : null]);
     const sel = (opts, val, onch) => { const s = el('select'); for (const [v, t] of opts) { const o = el('option', '', t); o.value = v; s.appendChild(o); } s.value = val; s.onchange = () => onch(s.value); return s; };
     const num = (val, min, max, onch) => { const i = el('input', 'tnum'); i.type = 'number'; i.min = min; i.max = max; i.value = val; i.oninput = () => onch(i.value); return i; };
-    if (w.step === 1) {
-      const actives = state.customers.filter((c) => c.active);
-      if (!w.customerId && actives[0]) w.customerId = actives[0].id;
-      const csel = sel(actives.map((c) => [c.id, c.name]), w.customerId, (v) => { w.customerId = v; w.instId = ''; w.kind = ''; w.packageId = ''; wizBody(); });
-      const insts = state.installations.filter((i) => i.customer_id === w.customerId);
-      const list = el('div', 'opt-list');
-      for (const i of insts) {
-        const l = i.latest_license;
-        const agg = i.aggregate && i.latest_set_format >= 3 ? i.aggregate : null;
-        const row = el('label', 'opt inst-opt' + (w.instId === i.id ? ' on' : ''));
-        const r = el('input'); r.type = 'radio'; r.name = 'lw-inst'; r.value = i.id; r.checked = w.instId === i.id;
-        r.onchange = () => { w.instId = i.id; w.kind = ''; w.packageId = ''; seedWizard(i); loadWizardPackages(i.id); wizBody(); };
-        const desc = agg
-          ? `Paket aktif: ${cap(agg.edition)} · ${agg.seats_total} jatah · ${agg.state}`
-          : l ? `Lisensi saat ini: ${licCode(l.id)} ${cap(l.edition)} · ${l.seats} jatah · ${l.revoked_at ? 'dicabut' : l.expires_at ? 'berakhir ' + fmtDay(l.expires_at) : 'permanen'}` : 'Belum ada lisensi';
-        const t = h('div', 'opt-t', [
-          h('div', '', [el('strong', '', instLabel(i.name, i.id)), el('span', 'mono muted', ' ' + shortId(i.id))]),
-          el('div', 'muted', desc)
-        ]);
-        row.appendChild(r); row.appendChild(t); row.appendChild(deliveryPill(i));
-        list.appendChild(row);
-      }
-      if (!insts.length) list.appendChild(el('p', 'empty-state', actives.length ? 'Pelanggan ini belum punya server. Buat kode registrasi di halaman pelanggan, atau pakai kode aktivasi / file offline.' : 'Belum ada pelanggan aktif. Tambahkan pelanggan dari menu Pelanggan.'));
-      const top = el('div', 'form-grid-2');
-      top.appendChild(fld('Pelanggan', csel));
-      top.appendChild(h('div', 'field', [h('label', '', 'Server'), el('span', 'muted', insts.length ? insts.length + ' server — pilih satu' : '—')]));
-      body.appendChild(top);
-      body.appendChild(list);
-      const alt = el('p', 'muted mt-sm');
-      alt.appendChild(el('span', '', 'Server yang belum terdaftar? Gunakan '));
-      const a = el('button', 'btn small link-btn', 'kode aktivasi atau file offline');
-      a.type = 'button'; a.onclick = () => navigate('activate');
-      alt.appendChild(a);
-      body.appendChild(alt);
-    } else if (w.step === 2) {
-      const inst = wizInst();
-      if (inst && !state.wizPackages[inst.id]) loadWizardPackages(inst.id);
-      const list = el('div', 'opt-grid');
-      for (const k of KINDS) {
-        const [ok, why] = kindAvailability(k.id, inst);
-        const row = el('label', 'opt' + (ok ? '' : ' dim') + (w.kind === k.id ? ' on' : ''));
-        const r = el('input'); r.type = 'radio'; r.name = 'lw-kind'; r.disabled = !ok; r.checked = w.kind === k.id;
-        r.onchange = () => { w.kind = k.id; seedWizard(inst); wizBody(); };
-        const t = el('div', 'opt-t');
-        t.appendChild(el('strong', '', k.label));
-        if (k.trial) t.appendChild(el('span', 'tag-trial', 'TRIAL'));
-        t.appendChild(el('div', 'muted', k.desc));
-        if (!ok) t.appendChild(el('div', 'muted why', 'Tidak tersedia: ' + why));
-        row.appendChild(r); row.appendChild(t);
-        list.appendChild(row);
-      }
-      body.appendChild(list);
-    } else if (w.step === 3) {
-      const inst = wizInst();
-      const l = inst && inst.latest_license;
-      const pkgs = wizActivePackages(inst);
-      const activeBase = pkgs.find((p) => p.kind === 'base');
-      const g = el('div', 'form-grid-3');
-      const kind = w.kind;
-      if (kind === 'seats') {
-        g.appendChild(fld('Jatah paket tambahan', num(w.delta, 1, 1000000, (v) => { w.delta = v; wizPreview(); }), 'Ditumpuk di atas base (' + (activeBase ? activeBase.seats : (l ? l.seats : 0)) + ' jatah) · terpakai ' + (inst ? inst.seats_used || 0 : 0)));
-        g.appendChild(fld('Masa berlaku paket', sel(PERIODS, w.period, (v) => { w.period = v; wizPreview(); })));
-      } else if (kind === 'edition') {
-        const baseEd = (activeBase && activeBase.edition) || (l && l.edition) || 'essential';
-        const higher = EDITIONS.slice(EDITIONS.indexOf(baseEd) + 1);
-        if (!higher.includes(w.edition) && higher[0]) w.edition = higher[0];
-        g.appendChild(fld('Edisi baru', sel(higher.map((e) => [e, cap(e)]), w.edition, (v) => { w.edition = v; wizPreview(); }), 'Jatah penanda = 1 (tidak menambah kuota). Base: ' + cap(baseEd)));
-        g.appendChild(fld('Masa berlaku paket', sel(PERIODS, w.period, (v) => { w.period = v; wizPreview(); })));
-      } else if (kind === 'renew') {
-        const target = wizSelectedRenewPackage(inst);
-        if (pkgs.length > 0) {
-          const pkgOpts = pkgs.map((p) => [p.package_id, `${p.kind.toUpperCase()} · ${cap(p.edition)} · ${p.seats} jatah`]);
-          const psel = sel(pkgOpts, target ? target.package_id : '', (v) => {
-            w.packageId = v;
-            seedWizard(inst);
-            wizBody();
-          });
-          psel.id = 'lw-package-id';
-          g.appendChild(fld('Paket yang diperpanjang', psel));
-        }
-        const curSeats = target ? target.seats : (l ? l.seats : 0);
-        const curEd = target ? target.edition : (l ? l.edition : 'essential');
-        if (!target || target.kind !== 'edition') {
-          g.appendChild(fld('Jatah perangkat', num(w.seats, 1, 1000000, (v) => { w.seats = v; wizPreview(); }), 'Sekarang ' + curSeats + ' · terpakai ' + (inst ? inst.seats_used || 0 : 0)));
-        }
-        if (!target || target.kind !== 'seats') {
-          g.appendChild(fld('Edisi', sel(EDITIONS.map((e) => [e, cap(e)]), w.edition || curEd, (v) => { w.edition = v; wizPreview(); })));
-        }
-        if (target && target.kind === 'trial') {
-          g.appendChild(fld('Tipe jangka', sel([['annual', 'Berlangganan'], ['perpetual', 'Tanpa batas waktu']], w.period === 'perpetual' ? 'perpetual' : 'annual', (v) => { w.period = v; wizPreview(); })));
-        }
-        g.appendChild(fld('Tambah masa berlaku', sel(PERIODS.slice(0, 6).map(([v, t]) => [v, '+ ' + t]), w.addMonths, (v) => { w.addMonths = v; wizPreview(); }), target && target.term === 'perpetual' ? 'Menambah masa pemeliharaan' : 'Disambung dari akhir paket (jika masih aktif)'));
-      } else {
-        g.appendChild(fld('Jatah perangkat', num(w.seats, 1, 1000000, (v) => { w.seats = v; wizPreview(); }), l ? 'Jatah sekarang ' + l.seats + ' · terpakai ' + (inst.seats_used || 0) : ''));
-        g.appendChild(fld('Edisi', sel(EDITIONS.map((e) => [e, cap(e)]), w.edition, (v) => { w.edition = v; wizPreview(); })));
-        if (kind === 'trial') g.appendChild(fld('Masa berlaku', sel([['1', '1 bulan (Trial)']], '1', () => {})));
-        else g.appendChild(fld('Masa berlaku', sel(PERIODS, w.period, (v) => { w.period = v; wizPreview(); })));
-      }
-      body.appendChild(g);
-      if (kind !== 'new' && kind !== 'trial') body.appendChild(el('div', 'notice info mt-sm', 'Pratinjau akhir dihitung oleh server via /license-plan sebelum penerbitan.'));
-      const pv = el('div', 'notice mt-sm');
-      pv.id = 'lw-preview';
-      body.appendChild(pv);
-      wizPreview();
-    } else {
-      wizSummary(body);
+
+    const actives = state.customers.filter((c) => c.active);
+    if (!w.customerId && actives[0]) w.customerId = actives[0].id;
+    const insts = state.installations.filter((i) => i.customer_id === w.customerId);
+    if (!w.instId && insts.length === 1) { w.instId = insts[0].id; w.kind = ''; }
+    const csel = sel(actives.map((c) => [c.id, c.name]), w.customerId, (v) => { w.customerId = v; w.instId = ''; w.kind = ''; w.packageId = ''; wizBody(); });
+    body.appendChild(fld('Pelanggan', csel));
+    const list = el('div', 'opt-list');
+    for (const i of insts) {
+      const l = i.latest_license;
+      const agg = i.aggregate && i.latest_set_format >= 3 ? i.aggregate : null;
+      const row = el('label', 'opt inst-opt' + (w.instId === i.id ? ' on' : ''));
+      const r = el('input'); r.type = 'radio'; r.name = 'lw-inst'; r.value = i.id; r.checked = w.instId === i.id;
+      r.onchange = () => { w.instId = i.id; w.kind = ''; w.packageId = ''; wizBody(); };
+      const desc = agg
+        ? `${cap(agg.edition)} · ${agg.seats_total} jatah${agg.state === 'valid' ? '' : ' · tidak berlaku'}`
+        : l ? `${cap(l.edition)} · ${l.seats} jatah · ${l.revoked_at ? 'dicabut' : l.expires_at ? 'berakhir ' + fmtDay(l.expires_at) : 'tanpa batas waktu'}` : 'Belum ada lisensi';
+      const t = h('div', 'opt-t', [
+        h('div', '', [el('strong', '', instLabel(i.name, i.id)), el('span', 'mono muted', ' ' + shortId(i.id))]),
+        el('div', 'muted', desc)
+      ]);
+      row.appendChild(r); row.appendChild(t); row.appendChild(deliveryPill(i));
+      list.appendChild(row);
     }
+    body.appendChild(list);
+
+    const inst = wizInst();
+    $('lw-next').classList.toggle('hidden', !inst);
+    $('lw-stepup').classList.toggle('hidden', !inst);
+    if (!inst) {
+      if (!actives.length) body.appendChild(el('p', 'empty-state', 'Belum ada pelanggan aktif. Tambahkan pelanggan dari menu Pelanggan.'));
+      else {
+        if (!insts.length) body.appendChild(el('p', 'notice', 'Pelanggan ini belum punya server MDM yang tersambung.'));
+        else body.appendChild(el('p', 'muted', 'Pilih server MDM.'));
+        wizOtherWays(body, false);
+      }
+      wizChanged();
+      return;
+    }
+    if (!state.wizPackages[inst.id]) loadWizardPackages(inst.id);
+
+    if (!w.kind || !kindAvailability(w.kind, inst)[0]) {
+      const want = [w.kind, inst.latest_license ? 'renew' : 'new', 'new', 'replace', 'renew', 'trial'];
+      w.kind = want.find((k) => k && kindAvailability(k, inst)[0]) || '';
+      if (w.kind) seedWizard(inst);
+    }
+    const kinds = el('div', 'opt-grid');
+    for (const k of KINDS) {
+      const [ok, why] = kindAvailability(k.id, inst);
+      const row = el('label', 'opt' + (ok ? '' : ' dim') + (w.kind === k.id ? ' on' : ''));
+      const r = el('input'); r.type = 'radio'; r.name = 'lw-kind'; r.value = k.id; r.disabled = !ok; r.checked = w.kind === k.id;
+      r.onchange = () => { w.kind = k.id; seedWizard(inst); wizBody(); };
+      const t = el('div', 'opt-t');
+      t.appendChild(el('strong', '', k.label));
+      t.appendChild(el('div', 'muted', k.desc));
+      if (!ok) t.appendChild(el('div', 'muted why', 'Tidak tersedia: ' + why));
+      row.appendChild(r); row.appendChild(t);
+      kinds.appendChild(row);
+    }
+    body.appendChild(kinds);
+    if (w.kind) wizFields(body, fld, sel, num);
+    wizOtherWays(body, inst.connection_state !== 'never_connected');
+    wizChanged();
   }
 
-  function wizPreview() {
-    const pv = $('lw-preview');
-    if (!pv) return;
-    const p = wizPlan();
+  function wizFields(body, fld, sel, num) {
+    const w = state.wiz;
     const inst = wizInst();
-    const bad = !(Number(p.seats) >= 1 && Number(p.seats) <= 1000000);
-    pv.className = 'notice mt-sm' + (!bad && p.kind !== 'seats' && p.kind !== 'edition' && p.seats < (inst ? inst.seats_used || 0 : 0) ? ' warn' : ' info');
-    pv.textContent = bad ? 'Jatah perangkat harus 1 sampai 1.000.000.' :
-      (p.term === 'perpetual' ? 'Pemeliharaan sampai ' : 'Berakhir ') + fmtDay(p.end.toISOString()) +
-      (p.kind === 'seats' ? ` · Tambahan +${p.seats} jatah.` : p.kind === 'edition' ? ` · Edisi ${cap(p.edition)} (1 penanda).` : ` · Jatah paket: ${p.seats}.`);
+    const l = inst && inst.latest_license;
+    const pkgs = wizActivePackages(inst);
+    const activeBase = pkgs.find((p) => p.kind === 'base');
+    const g = el('div', 'form-grid-3');
+    const kind = w.kind;
+    if (kind === 'seats') {
+      g.appendChild(fld('Jatah paket tambahan', num(w.delta, 1, 1000000, (v) => { w.delta = v; wizChanged(); }), 'Ditumpuk di atas base (' + (activeBase ? activeBase.seats : (l ? l.seats : 0)) + ' jatah) · terpakai ' + (inst ? inst.seats_used || 0 : 0)));
+      g.appendChild(fld('Masa berlaku paket', sel(PERIODS, w.period, (v) => { w.period = v; wizChanged(); })));
+    } else if (kind === 'edition') {
+      const baseEd = (activeBase && activeBase.edition) || (l && l.edition) || 'essential';
+      const higher = EDITIONS.slice(EDITIONS.indexOf(baseEd) + 1);
+      if (!higher.includes(w.edition) && higher[0]) w.edition = higher[0];
+      g.appendChild(fld('Edisi baru', sel(higher.map((e) => [e, cap(e)]), w.edition, (v) => { w.edition = v; wizChanged(); }), 'Jatah penanda = 1 (tidak menambah kuota). Base: ' + cap(baseEd)));
+      g.appendChild(fld('Masa berlaku paket', sel(PERIODS, w.period, (v) => { w.period = v; wizChanged(); })));
+    } else if (kind === 'renew') {
+      const target = wizSelectedRenewPackage(inst);
+      if (pkgs.length > 0) {
+        const pkgOpts = pkgs.map((p) => [p.package_id, `${p.kind.toUpperCase()} · ${cap(p.edition)} · ${p.seats} jatah`]);
+        const psel = sel(pkgOpts, target ? target.package_id : '', (v) => {
+          w.packageId = v;
+          seedWizard(inst);
+          wizBody();
+        });
+        psel.id = 'lw-package-id';
+        g.appendChild(fld('Paket yang diperpanjang', psel));
+      }
+      const curSeats = target ? target.seats : (l ? l.seats : 0);
+      const curEd = target ? target.edition : (l ? l.edition : 'essential');
+      if (!target || target.kind !== 'edition') {
+        g.appendChild(fld('Jatah perangkat', num(w.seats, 1, 1000000, (v) => { w.seats = v; wizChanged(); }), 'Sekarang ' + curSeats + ' · terpakai ' + (inst ? inst.seats_used || 0 : 0)));
+      }
+      if (!target || target.kind !== 'seats') {
+        g.appendChild(fld('Edisi', sel(EDITIONS.map((e) => [e, cap(e)]), w.edition || curEd, (v) => { w.edition = v; wizChanged(); })));
+      }
+      if (target && target.kind === 'trial') {
+        g.appendChild(fld('Tipe jangka', sel([['annual', 'Berlangganan'], ['perpetual', 'Tanpa batas waktu']], w.period === 'perpetual' ? 'perpetual' : 'annual', (v) => { w.period = v; wizChanged(); })));
+      }
+      g.appendChild(fld('Tambah masa berlaku', sel(PERIODS.slice(0, 6).map(([v, t]) => [v, '+ ' + t]), w.addMonths, (v) => { w.addMonths = v; wizChanged(); }), target && target.term === 'perpetual' ? 'Menambah masa pemeliharaan' : 'Disambung dari akhir paket (jika masih aktif)'));
+    } else {
+      g.appendChild(fld('Jatah perangkat', num(w.seats, 1, 1000000, (v) => { w.seats = v; wizChanged(); }), l ? 'Jatah sekarang ' + l.seats + ' · terpakai ' + (inst.seats_used || 0) : ''));
+      g.appendChild(fld('Edisi', sel(EDITIONS.map((e) => [e, cap(e)]), w.edition, (v) => { w.edition = v; wizChanged(); })));
+      if (kind === 'trial') g.appendChild(fld('Masa berlaku', sel([['1', '1 bulan']], '1', () => {})));
+      else g.appendChild(fld('Masa berlaku', sel(PERIODS, w.period, (v) => { w.period = v; wizChanged(); })));
+    }
+      body.appendChild(g);
+  }
+
+  // Ringkasan akibat dihitung server. Isian berubah -> ringkasan lama dan persetujuannya gugur.
+  function wizKey() { return JSON.stringify([state.wiz.instId, buildPlanBody()]); }
+
+  function wizChanged() {
+    const w = state.wiz;
+    w.plan = null; w.planError = ''; w.planKey = '';
+    w.ackDowngrade = false; w.confirmConversion = false; w._ackEl = null; w._convEl = null;
+    clearEl($('lw-summary'));
+    clearTimeout(w.timer);
+    if (w.instId && w.kind && !wizFieldError()) w.timer = setTimeout(() => { void wizShowSummary(); }, 300);
+  }
+
+  async function wizShowSummary() {
+    const w = state.wiz;
+    if (!w || w.result || !wizInst() || !w.kind || wizFieldError()) return;
+    const key = wizKey();
+    let plan = null; let error = '';
+    try {
+      const res = await api('POST', '/v1/installations/' + encodeURIComponent(w.instId) + '/license-plan', buildPlanBody());
+      plan = res.data || null;
+    } catch (e) {
+      plan = (e.data && e.data.plan) || null;
+      error = e.message || 'Gagal menghitung ringkasan.';
+    }
+    if (state.wiz !== w || key !== wizKey()) return;
+    clearTimeout(w.timer);
+    w.plan = plan; w.planError = error; w.planKey = key;
+    const box = $('lw-summary');
+    clearEl(box);
+    wizSummary(box);
   }
 
   function wizSummary(body) {
@@ -3194,7 +3278,7 @@
     const plan = w.plan;
     const cust = state.customers.find((c) => c.id === w.customerId);
     const k = KINDS.find((x) => x.id === w.kind) || { label: w.kind };
-    body.appendChild(el('p', '', 'Periksa pratinjau dampak di bawah sebelum memasukkan kredensial step-up.'));
+    body.appendChild(el('h3', '', 'Yang akan terjadi'));
 
     if (w.planError) {
       body.appendChild(el('div', 'alert error', w.planError));
@@ -3203,15 +3287,15 @@
     if (plan) {
       const t = el('table', 'diff-table');
       const thead = el('thead'); const hr = el('tr');
-      for (const x of ['Item', 'Sebelum (v' + plan.format_before + ' · seq ' + plan.sequence_before + ')', '', 'Sesudah (v' + plan.format_after + ' · seq ' + plan.sequence_after + ')']) hr.appendChild(el('th', '', x));
+      for (const x of ['', 'Sekarang', '', 'Sesudah']) hr.appendChild(el('th', '', x));
       thead.appendChild(hr); t.appendChild(thead);
       const tb = el('tbody');
-      const fmtState = (s) => (s.state || 'unlicensed') + (s.grace ? ' (grace)' : '');
+      const fmtState = (s) => STATE_LABELS[s.state || 'unlicensed'] || s.state;
       const fmtEnd = (s) => fmtDay(s.expires_at || s.maintenance_until);
       const rows = [
         ['Pelanggan', cust ? cust.name : '—', cust ? cust.name : '—'],
         ['Server', instLabel(inst.name, inst.id), instLabel(inst.name, inst.id)],
-        ['Aksi', '—', k.label + (plan.legacy_mdm ? ' (MDM legacy v2)' : '')],
+        ['Jenis', '—', k.label],
         ['Edisi efektif', cap(plan.before.edition), cap(plan.after.edition)],
         ['Total jatah aktif', String(plan.before.seats_total), String(plan.after.seats_total)],
         ['Status lisensi', fmtState(plan.before), fmtState(plan.after)],
@@ -3220,7 +3304,7 @@
       for (const [item, a, b] of rows) {
         const tr = el('tr');
         tr.appendChild(el('td', 'muted', item));
-        tr.appendChild(el('td', a !== b && a !== '—' && item !== 'Aksi' ? 'was' : '', a));
+        tr.appendChild(el('td', a !== b && a !== '—' && item !== 'Jenis' ? 'was' : '', a));
         tr.appendChild(el('td', 'arrow', '→'));
         tr.appendChild(el('td', 'now', b));
         tb.appendChild(tr);
@@ -3231,7 +3315,7 @@
       body.appendChild(wrap);
 
       if (plan.grace_forfeited && plan.grace_forfeited.applies) {
-        body.appendChild(el('div', 'notice warn mt-sm', 'Konversi v2 → v3 menghanguskan sisa masa tenggang v2 (sampai ' + fmtDT(plan.grace_forfeited.until) + ').'));
+        body.appendChild(el('div', 'notice warn mt-sm', 'Masa tenggang lisensi lama (sampai ' + fmtDT(plan.grace_forfeited.until) + ') hangus.'));
       }
       for (const warn of (plan.warnings || [])) {
         body.appendChild(el('div', 'notice warn mt-sm', warn.message));
@@ -3255,7 +3339,7 @@
           cb.onchange = () => { w.confirmConversion = cb.checked; };
           w._convEl = cb;
           row.appendChild(cb);
-          row.appendChild(el('span', '', 'Saya mengerti konversi ke v3 menghanguskan sisa masa tenggang v2 sekarang (confirm_conversion).'));
+          row.appendChild(el('span', '', 'Saya mengerti sisa masa tenggang lisensi lama hangus sekarang.'));
           cbox.appendChild(row);
         }
         body.appendChild(cbox);
@@ -3264,38 +3348,35 @@
       const p = wizPlan();
       body.appendChild(el('div', 'notice mt-sm', `${k.label}: ${cap(p.edition)} · ${p.seats} jatah · ${p.term === 'perpetual' ? 'permanen' : fmtDay(p.end.toISOString())}`));
     }
-    body.appendChild(el('div', 'notice mt-sm', 'Setelah terbit, set bertanda tangan akan diambil MDM saat terhubung berikutnya.'));
+    body.appendChild(el('div', 'notice mt-sm', deliveryNote(inst)));
   }
 
-  function wizValidate() {
+  function wizFieldError() {
     const w = state.wiz;
     const inst = wizInst();
-    if (w.step === 1) return !w.customerId ? 'Pilih pelanggan.' : !inst ? 'Pilih satu server.' : '';
-    if (w.step === 2) {
-      if (!w.kind) return 'Pilih jenis lisensi.';
-      const [ok, why] = kindAvailability(w.kind, inst);
-      return ok ? '' : why;
+    if (!w.customerId) return 'Pilih pelanggan.';
+    if (!inst) return 'Pilih satu server.';
+    if (!w.kind) return 'Pilih jenis lisensi.';
+    const [ok, why] = kindAvailability(w.kind, inst);
+    if (!ok) return why;
+    const p = wizPlan();
+    if (!Number.isInteger(Number(p.seats)) || p.seats < 1 || p.seats > 1000000) return 'Jatah perangkat harus bilangan bulat 1 sampai 1.000.000.';
+    if (w.kind === 'seats' && !(Number.isInteger(Number(w.delta)) && Number(w.delta) >= 1)) return 'Tambahan jatah minimal 1.';
+    if (w.kind === 'edition') {
+      const activeBase = wizActivePackages(inst).find((x) => x.kind === 'base');
+      const baseEd = (activeBase && activeBase.edition) || (inst.latest_license && inst.latest_license.edition) || 'essential';
+      if (EDITIONS.indexOf(w.edition) <= EDITIONS.indexOf(baseEd)) return 'Pilih edisi yang lebih tinggi dari paket dasar.';
     }
-    if (w.step === 3) {
-      const p = wizPlan();
-      if (!Number.isInteger(Number(p.seats)) || p.seats < 1 || p.seats > 1000000) return 'Jatah perangkat harus bilangan bulat 1 sampai 1.000.000.';
-      if (w.kind === 'seats' && !(Number.isInteger(Number(w.delta)) && Number(w.delta) >= 1)) return 'Tambahan jatah minimal 1.';
-      if (w.kind === 'edition') {
-        const pkgs = wizActivePackages(inst);
-        const activeBase = pkgs.find((x) => x.kind === 'base');
-        const baseEd = (activeBase && activeBase.edition) || (inst.latest_license && inst.latest_license.edition) || 'essential';
-        if (EDITIONS.indexOf(w.edition) <= EDITIONS.indexOf(baseEd)) return 'Pilih edisi yang lebih tinggi dari paket dasar.';
-      }
-    }
-    if (w.step === 4) {
-      const reqs = (w.plan && Array.isArray(w.plan.requires)) ? w.plan.requires : [];
-      if (reqs.includes('acknowledge_downgrade') && !(w.ackDowngrade || (w._ackEl && w._ackEl.checked))) return 'Centang konfirmasi penurunan kapasitas/edisi sebelum menerbitkan.';
-      if (reqs.includes('confirm_conversion') && !(w.confirmConversion || (w._convEl && w._convEl.checked))) return 'Centang konfirmasi konversi v3 sebelum menerbitkan.';
-      const pwd = $('lw-password') ? $('lw-password').value : '';
-      const totp = $('lw-totp') ? $('lw-totp').value.replace(/\D/g, '') : '';
-      if (!pwd) return 'Kata sandi operator wajib diisi untuk menerbitkan lisensi.';
-      if (!/^\d{6}$/.test(totp)) return 'Kode TOTP harus 6 digit angka.';
-    }
+    return '';
+  }
+
+  function wizConfirmError() {
+    const w = state.wiz;
+    const reqs = (w.plan && Array.isArray(w.plan.requires)) ? w.plan.requires : [];
+    if (reqs.includes('acknowledge_downgrade') && !(w.ackDowngrade || (w._ackEl && w._ackEl.checked))) return 'Centang persetujuan penurunan jatah atau edisi dulu.';
+    if (reqs.includes('confirm_conversion') && !(w.confirmConversion || (w._convEl && w._convEl.checked))) return 'Centang persetujuan masa tenggang dulu.';
+    if (!$('lw-password').value) return 'Isi kata sandi Anda.';
+    if (!/^\d{6}$/.test($('lw-totp').value.replace(/\D/g, ''))) return 'Isi kode 6 angka dari aplikasi pengaman.';
     return '';
   }
 
@@ -3305,21 +3386,9 @@
     const done = Boolean(w.result);
     $('lw-flow').classList.toggle('hidden', done);
     $('lw-done').classList.toggle('hidden', !done);
-    if ($('lw-stepup')) $('lw-stepup').classList.toggle('hidden', done || w.step !== 4);
     if (done) { renderWizardDone(); return; }
-    document.querySelectorAll('#lw-stepper [data-step]').forEach((li) => {
-      const n = Number(li.dataset.step);
-      li.classList.toggle('active', n === w.step);
-      li.classList.toggle('done', n < w.step);
-      li.firstElementChild.textContent = n < w.step ? '✓' : String(n);
-    });
-    $('lw-title').textContent = ['Pelanggan & server', 'Jenis lisensi', 'Jatah, edisi & masa berlaku', 'Ringkasan & kirim'][w.step - 1];
     wizError('');
-    $('lw-count').textContent = 'Langkah ' + w.step + ' dari 4';
-    $('lw-back').textContent = w.step === 1 ? 'Batal' : '‹ Kembali';
-    const next = $('lw-next');
-    next.textContent = w.step === 4 ? '✓ Beri lisensi' : 'Lanjut';
-    next.disabled = w.busy;
+    $('lw-next').disabled = w.busy;
     wizBody();
   }
 
@@ -3327,51 +3396,47 @@
 
   function wizBack() {
     const w = state.wiz;
-    if (w.step > 1) { w.step--; renderWizard(); return; }
     navigate(w.customerId ? 'customer/' + w.customerId : 'overview');
   }
 
   async function wizNext() {
     const w = state.wiz;
-    const err = wizValidate();
-    if (err) { wizError(err); return; }
+    if (!w || w.busy) return;
+    const fieldError = wizFieldError();
+    if (fieldError) { wizError(fieldError); return; }
     wizError('');
-    if (w.step === 3) {
-      w.busy = true; $('lw-next').disabled = true;
-      await wizRefreshServerPlan();
-      w.busy = false; $('lw-next').disabled = false;
-      w.step = 4;
-      if ($('lw-password')) $('lw-password').value = '';
-      if ($('lw-totp')) $('lw-totp').value = '';
-      renderWizard();
-      return;
-    }
-    if (w.step < 4) { w.step++; renderWizard(); return; }
-    if (w.busy) return;
     w.busy = true; $('lw-next').disabled = true;
     try {
+      if (w.planKey !== wizKey()) {
+        // Ringkasan selalu tampil dulu; baru tekanan berikutnya yang mengirim.
+        await wizShowSummary();
+        wizError(w.planError || 'Periksa ringkasan di atas, lalu tekan Beri lisensi sekali lagi.');
+        return;
+      }
+      if (w.planError) { wizError(w.planError); return; }
+      const confirmError = wizConfirmError();
+      if (confirmError) { wizError(confirmError); return; }
       const body = buildPlanBody();
       if (w.plan && w.plan.plan_hash) body.expected_plan_hash = w.plan.plan_hash;
       if (w.plan && w.plan.sequence_before != null) body.expected_sequence = Number(w.plan.sequence_before);
       body.acknowledge_downgrade = Boolean(w.ackDowngrade || (w._ackEl && w._ackEl.checked));
       body.confirm_conversion = Boolean(w.confirmConversion || (w._convEl && w._convEl.checked));
-      body.password = $('lw-password') ? $('lw-password').value : '';
-      body.totp_code = $('lw-totp') ? $('lw-totp').value.replace(/\D/g, '') : '';
+      body.password = $('lw-password').value;
+      body.totp_code = $('lw-totp').value.replace(/\D/g, '');
       const res = await api('POST', '/v1/installations/' + encodeURIComponent(w.instId) + '/licenses', body);
       w.result = res.data;
       state.licHist = {};
       delete state.wizPackages[w.instId];
       if (state.voidBanner && state.voidBanner.instId === w.instId) state.voidBanner = null;
+      $('lw-password').value = '';
+      $('lw-totp').value = '';
       await loadAll().catch(() => {});
-      if ($('lw-password')) $('lw-password').value = '';
-      if ($('lw-totp')) $('lw-totp').value = '';
       renderWizard();
     } catch (e) {
       if (e.code === 'sequence_conflict' || e.code === 'plan_changed') {
         await loadAll().catch(() => {});
-        await wizRefreshServerPlan();
-        if ($('lw-totp')) $('lw-totp').value = '';
-        renderWizard();
+        await wizShowSummary();
+        $('lw-totp').value = '';
       }
       wizError(e.message);
     } finally {
@@ -3457,7 +3522,7 @@
     overview: { nav: 'overview', panels: ['tab-overview'], title: 'Beranda', sub: 'Yang perlu ditindak hari ini.', issue: true },
     customers: { nav: 'customers', panels: ['tab-customers'], title: 'Pelanggan', sub: 'Buka nama pelanggan untuk melihat server, lisensi, dan kodenya.', issue: true },
     customer: { nav: 'customers', panels: ['tab-installations'], title: 'Detail Pelanggan', sub: 'Server MDM, lisensi, dan kode pelanggan ini.', crumbs: [['Pelanggan', 'customers']], issue: true },
-    issue: { nav: 'customers', panels: ['tab-wizard'], title: 'Beri lisensi', sub: 'Empat langkah: server, jenis lisensi, jatah dan masa berlaku, lalu ringkasan.' },
+    issue: { nav: 'customers', panels: ['tab-wizard'], title: 'Beri lisensi', sub: 'Pilih server, isi lisensi, periksa ringkasan, lalu kirim.' },
     licenses: { nav: 'licenses', panels: ['tab-licenses-global'], title: 'Lisensi', sub: 'Semua lisensi semua pelanggan.', issue: true },
     expiring: { nav: 'licenses', panels: ['tab-licenses-global'], title: 'Lisensi', sub: 'Lisensi yang habis dalam 30 hari.', issue: true },
     codes: { nav: 'licenses', panels: ['tab-codes-all'], title: 'Lisensi', sub: 'Kode registrasi dan kode aktivasi semua pelanggan.' },
@@ -3512,8 +3577,9 @@
     chooseMethod('');
     const prevCustomer = state.customerFilter;
     state.customerFilter = name === 'customer' && arg ? arg : '';
+    if (prevCustomer !== state.customerFilter) closeKoneksi();
     if (name === 'customer' && prevCustomer !== state.customerFilter) { state.licDetailId = ''; if (state.voidBanner && state.voidBanner.customerId !== state.customerFilter) state.voidBanner = null; $('license-detail').classList.add('hidden'); selectInstallation(''); }
-    if (name === 'issue') { if (!state.wiz) state.wiz = { step: 1, customerId: '', instId: '', kind: '', seats: 10, edition: 'professional', period: '12', addMonths: '12', delta: 10, result: null, busy: false }; renderWizard(); }
+    if (name === 'issue') { if (!state.wiz) state.wiz = { customerId: '', instId: '', kind: '', seats: 10, edition: 'professional', period: '12', addMonths: '12', delta: 10, result: null, busy: false }; renderWizard(); }
     if (name === 'customer') { renderInstallationsByCustomer(); renderRegistrationCodes(); syncCustomerDetail(); renderCustomerDetail(); showCustomerSection(); }
     if (name === 'licenses' || name === 'expiring') { renderGlobalLicenses(); void loadGlobalLicenses(); }
     if (consoleStatus === 'ready' && state.operator && ['overview', 'customers', 'customer', 'issue'].includes(name)) {
@@ -3553,6 +3619,7 @@
       crumb.appendChild(el('span', 'crumb-sep', '›'));
       crumb.appendChild(el('span', 'crumb-current', cust ? cust.name : route.title));
     }
+    $('header-koneksi').classList.toggle('hidden', !(name === 'customer' && canIssue()));
     $('header-issue').classList.toggle('hidden', !(route.issue && ['owner', 'operator'].includes(state.operator?.role)));
     const hash = '#' + (name === 'customer' && arg ? 'customer/' + arg : name);
     if (window.location && window.location.hash !== hash) {
@@ -3626,26 +3693,43 @@
     const submit = ev.currentTarget.querySelector('button[type="submit"]');
     if (submit.disabled) return;
     submit.disabled = true;
-    clearAlert();
-    $('reg-code-result').classList.add('hidden');
-    $('reg-code-value').textContent = '';
+    clearKoneksi();
     try {
+      const minutes = Number($('reg-code-valid-minutes').value);
       const res = await api('POST', '/v1/registration-codes', {
         customer_id: $('reg-code-customer').value,
         label: $('reg-code-label').value,
-        valid_minutes: Number($('reg-code-valid-minutes').value)
+        valid_minutes: minutes
       });
+      const ready = koneksiReady();
       $('reg-code-value').textContent = res.data.code;
+      $('koneksi-url').textContent = state.publicUrl || '(belum diisi)';
+      $('koneksi-code').textContent = ready ? encodeKoneksi(state.publicUrl, res.data.code, state.authorityFingerprint) : '';
+      $('koneksi-box').classList.toggle('hidden', !ready);
+      $('koneksi-detail').open = !ready;
+      $('koneksi-ttl').textContent = String(minutes);
+      $('reg-code-form').classList.add('hidden');
       $('reg-code-result').classList.remove('hidden');
-      showAlert('Kode registrasi dibuat. Salin sekarang; kode tidak ditampilkan lagi.', false);
       $('reg-code-label').value = '';
       await loadAll().catch(() => {});
     } catch (e) {
-      showAlert(e.message, true);
+      $('reg-code-error').textContent = e.message;
+      $('reg-code-error').classList.remove('hidden');
     } finally {
       submit.disabled = false;
     }
   });
+  $('copy-koneksi').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('koneksi-code').textContent);
+      $('copy-koneksi').textContent = 'Tersalin';
+    } catch { $('copy-koneksi').textContent = 'Pilih teks kode lalu salin manual'; }
+  });
+  $('koneksi-open').addEventListener('click', () => openKoneksi(state.customerFilter));
+  $('header-koneksi').addEventListener('click', () => openKoneksi(state.customerFilter));
+  $('koneksi-close').addEventListener('click', closeKoneksi);
+  $('koneksi-settings').addEventListener('click', () => { closeKoneksi(); navigate('settings'); });
+  $('koneksi-dialog').addEventListener('close', clearKoneksi);
   $('download-offline-license').addEventListener('click', () => {
     const json = $('offline-license-json').textContent;
     if (json) triggerDownload('cendoryx-license.json', JSON.parse(json));
@@ -3787,7 +3871,7 @@
       const password = $('offline-password').value;
       const totp = $('offline-totp').value.replace(/\D/g, '');
       if (!password) throw new Error('Kata sandi operator wajib diisi untuk menerbitkan lisensi.');
-      if (!/^\d{6}$/.test(totp)) throw new Error('Kode TOTP harus 6 digit angka.');
+      if (!/^\d{6}$/.test(totp)) throw new Error('Kode dari aplikasi pengaman harus 6 angka.');
       const res = await api('POST', '/v1/offline/sign', {
         customer_id: $('offline-customer').value,
         seats: Number($('offline-seats').value),
@@ -3864,7 +3948,7 @@
         $('self-enroll-password').value = '';
         $('self-enroll-code').value = '';
         state.pending2FASecret = '';
-        signOutToLogin('2FA berhasil diaktifkan. Silakan masuk kembali dengan kode Authenticator Anda.');
+        signOutToLogin('Kode pengaman aktif. Silakan masuk lagi dengan kode 6 angka.');
       } catch (e) {
         showAlert(e.message, true);
       }
@@ -3916,10 +4000,10 @@
           });
           $('op-stepup-panel').classList.add('hidden');
           if (isSelf) {
-            signOutToLogin('2FA Anda direset. Silakan masuk kembali untuk mendaftarkan 2FA baru.');
+            signOutToLogin('Kode pengaman Anda direset. Masuk lagi untuk memasang yang baru.');
             return;
           }
-          showAlert('2FA direset. Sesi target dicabut dan target harus mendaftarkan 2FA baru saat login berikutnya.', false);
+          showAlert('Kode pengaman direset. Operator itu harus memasang yang baru saat masuk berikutnya.', false);
           await loadAll();
         } else if (action === 'disable_2fa') {
           await api('POST', '/v1/operators/' + targetId + '/2fa/disable', {
@@ -3927,7 +4011,7 @@
             totp_code: totpCode
           });
           $('op-stepup-panel').classList.add('hidden');
-          showAlert('2FA dinonaktifkan untuk akun Hanya lihat.', false);
+          showAlert('Kode pengaman dimatikan untuk akun Hanya lihat.', false);
           await loadAll();
         } else if (action === 'toggle_active') {
           const nextActive = $('op-stepup-next-active').value === '1';
@@ -3967,10 +4051,10 @@
       $('op-2fa-code').value = '';
       state.pending2FASecret = '';
       if (isSelf) {
-        signOutToLogin('2FA berhasil diaktifkan. Sesi Anda dicabut; silakan masuk kembali.');
+        signOutToLogin('Kode pengaman aktif. Silakan masuk lagi.');
         return;
       }
-      showAlert('2FA berhasil diaktifkan.', false);
+      showAlert('Kode pengaman aktif.', false);
       await loadAll();
     } catch (e) {
       showAlert(e.message, true);
@@ -4035,7 +4119,7 @@
           totp_code: $('prep-totp').value.trim()
         });
         $('prepare-key-form').reset();
-        showAlert('Kunci staged ' + res.data.key_id + ' disiapkan. Tanam CENDORYX_EMBEDDED_LICENSE_KEYS ke rilis MDM sebelum aktivasi.', false);
+        showAlert('Kunci pengganti ' + res.data.key_id + ' disiapkan. Tanam CENDORYX_EMBEDDED_LICENSE_KEYS ke rilis MDM sebelum aktivasi.', false);
         await loadAll();
       } catch (e) {
         showAlert(e.message, true);
@@ -4285,7 +4369,7 @@
       const totpCode = ($('void-totp').value || '').replace(/\D/g, '');
       if (!reason) { setModalErr('Alasan void wajib diisi.'); $('void-reason').focus(); return; }
       if (!password) { setModalErr('Kata sandi Anda wajib diisi.'); $('void-password').focus(); return; }
-      if (!/^\d{6}$/.test(totpCode)) { setModalErr('Kode TOTP harus 6 digit angka.'); $('void-totp').focus(); return; }
+      if (!/^\d{6}$/.test(totpCode)) { setModalErr('Kode dari aplikasi pengaman harus 6 angka.'); $('void-totp').focus(); return; }
       if (!$('void-confirm').checked) { setModalErr('Centang kotak konfirmasi sebelum melanjutkan.'); $('void-confirm').focus(); return; }
 
       $('void-submit').disabled = true;
@@ -4341,6 +4425,17 @@
         $('void-submit').disabled = false;
       }
     });
+  }
+
+  if (typeof MutationObserver === 'function') {
+    const labelCells = () => {
+      for (const table of document.querySelectorAll('#app table')) {
+        const heads = [...table.querySelectorAll('thead tr > *')].map((c) => c.textContent.trim());
+        for (const tr of table.querySelectorAll('tbody tr')) [...tr.children].forEach((td, i) => { if (heads[i]) td.dataset.label = heads[i]; });
+      }
+    };
+    new MutationObserver(labelCells).observe($('app'), { childList: true, subtree: true });
+    labelCells();
   }
 
   (async () => {

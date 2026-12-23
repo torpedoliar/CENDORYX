@@ -22,6 +22,10 @@ Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-serve
 - **Tabel utama (`migrations-central/`):** `central_instance`, `central_telemetry`, `license_authority_key`, `license_operator`, `license_operator_session`, `license_login_throttle`, `license_customer`, `license_installation`, `license_activation_code`, `license_issued`, `license_license_set`, `license_package`, `license_audit_log`, `license_setup_state`, `license_server_settings`, `license_backup_run`, `license_release_token`, `license_release`, `license_update_run`, `license_registration_code`, `license_installation_activity`, `license_remote_task`.
 - **Kontrak bersama:** JSON API di atas HTTPS (panduan: `docs/license-server.md`); MDM meng-embed `LicenseKeys` (`license.KeyRing`) dan `release` keyring terpisah.
 
+## Kode Koneksi
+- UI License Server menyusun `CDX1.` + base64url (tanpa padding) dari JSON `{"u","k","f"}`: alamat publik, kode registrasi, sidik jari otoritas. Contoh palsu untuk klien: `server/internal/licenseserver/testdata/kode-koneksi-contoh.json`.
+- `GET /v1/registration-codes` (peran Hanya lihat ke atas) menyertakan `public_url` hanya-baca; `/v1/settings` tetap khusus Pemilik.
+
 ## Perintah tes
 - `cd server && go vet ./cmd/central ./internal/licenseserver ./internal/central ./internal/license ./internal/release`
 - `cd server && go test ./cmd/central ./internal/licenseserver ./internal/central ./internal/license ./internal/release -count=1`

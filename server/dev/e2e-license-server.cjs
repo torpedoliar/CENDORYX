@@ -53,6 +53,25 @@ function signCanonical(obj, privateKey) {
   return crypto.sign(null, canonical, privateKey).toString('base64');
 }
 
+// Kode TOTP tidak boleh dipakai ulang: tiap verifikasi memakai jendela waktu yang belum terpakai.
+let lastStep = 0;
+async function freshTotp() {
+  while (Math.floor(Date.now() / 30000) + 1 <= lastStep) await new Promise((r) => setTimeout(r, 500));
+  lastStep = Math.max(Math.floor(Date.now() / 30000), lastStep + 1);
+  return totp(totpSecret, lastStep * 30000);
+}
+
+let lastTs = 0;
+function nowStamp() {
+  lastTs = Math.max(Math.floor(Date.now() / 1000), lastTs + 1);
+  return new Date(lastTs * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+async function post(path, body, headers = {}) {
+  const res = await fetch(api + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+}
+
 (async () => {
   const hz = await fetch(api + '/healthz');
   check('GET /healthz', hz.status, 200);
@@ -81,10 +100,13 @@ function signCanonical(obj, privateKey) {
     check('wrong 2FA rejected in UI', await page.locator('#login-error').isVisible(), true);
 
     // 2. Valid login with 2FA
-    await page.locator('#login-totp').fill(totp(totpSecret));
+    await page.locator('#login-totp').fill(await freshTotp());
     await page.locator('#login-form button[type="submit"]').click();
     await page.locator('#console-view').waitFor({ state: 'visible', timeout: 15000 });
     check('signed in to License Server console', await page.locator('#operator-badge').innerText(), `${email} (Pemilik)`);
+
+    await page.locator('#later-card').waitFor({ state: 'visible', timeout: 10000 });
+    check('Lengkapi nanti lists unfinished settings', (await page.locator('#later-list strong').allInnerTexts()).join('|'), 'Email pemberitahuan|Telegram|Jadwal backup');
 
     // 3. Demo: Create customer "PT X"
     await page.locator('button.tab[data-tab="customers"]').click();
@@ -97,7 +119,85 @@ function signCanonical(obj, privateKey) {
     await page.locator('#customers-table').getByText('PT X', { exact: true }).waitFor({ timeout: 10000 });
     check('customer PT X visible in table', true, true);
 
+    // 3b. Pelanggan tanpa server: Beri lisensi menawarkan hubungkan, file, atau kode aktivasi
+    await page.locator('#customers-table').getByText('PT X', { exact: true }).click();
+    const openIssue = async () => {
+      await page.locator('#header-issue').click();
+      await page.locator('#lw-body .opt-list').waitFor({ state: 'attached', timeout: 10000 });
+    };
+    await openIssue();
+    check('no server: explains it', (await page.locator('#lw-body').innerText()).includes('belum punya server MDM'), true);
+    check('no server: no send button', await page.locator('#lw-next').isVisible(), false);
+    await page.locator('#lw-body').getByRole('button', { name: 'Hubungkan dulu' }).click();
+    await page.locator('#koneksi-dialog').waitFor({ state: 'visible' });
+
+    // 3c. Alamat publik kosong: dijelaskan, tidak ditebak dari alamat browser
+    check('empty public URL is explained to owner', (await page.locator('#koneksi-warning-text').innerText()).includes('Isi di Pengaturan'), true);
+    check('empty public URL: owner gets a settings button', await page.locator('#koneksi-settings').isVisible(), true);
+    check('empty public URL: no Kode Koneksi button', await page.locator('#koneksi-submit').innerText(), 'Buat kode registrasi saja (isi manual)');
+    await page.locator('#reg-code-form button[type="submit"]').click();
+    await page.locator('#reg-code-result').waitFor({ state: 'visible' });
+    check('empty public URL: no Kode Koneksi formed', (await page.locator('#koneksi-code').textContent()) + '|' + (await page.locator('#koneksi-box').isVisible()), '|false');
+    check('empty public URL: address shown as missing', await page.locator('#koneksi-url').textContent(), '(belum diisi)');
+    await page.locator('#koneksi-close').click();
+
+    const asOperator = async (route) => {
+      const res = await route.fetch();
+      const json = await res.json();
+      if (json.operator) json.operator.role = 'operator';
+      await route.fulfill({ response: res, json });
+    };
+    await page.route('**/v1/auth/me', asOperator);
+    await page.reload();
+    await page.locator('#koneksi-open').click();
+    check('empty public URL tells Operator to contact owner', (await page.locator('#koneksi-warning-text').innerText()).includes('Hubungi Pemilik'), true);
+    check('Operator gets no settings button', await page.locator('#koneksi-settings').isVisible(), false);
+    await page.locator('#koneksi-close').click();
+    await page.unroute('**/v1/auth/me', asOperator);
+    await page.reload();
+    await page.locator('#header-issue').waitFor({ state: 'visible' });
+
+    await openIssue();
+    await page.locator('#lw-body').getByRole('button', { name: 'Tanpa internet (pakai file)' }).click();
+    await page.locator('#tab-offline').waitFor({ state: 'visible' });
+    check('offline path opens with the customer chosen', await page.locator('#offline-customer option:checked').innerText(), 'PT X');
+    await page.goBack();
+    await page.locator('#lw-body .opt-list').waitFor({ state: 'attached' });
+    await page.locator('#lw-body details summary').click();
+    await page.locator('#lw-body').getByRole('button', { name: 'Buat kode aktivasi' }).click();
+    await page.locator('#code-customer').waitFor({ state: 'visible' });
+    check('activation code path opens with the customer chosen', await page.locator('#code-customer option:checked').innerText(), 'PT X');
+
+    // 3d. Kode Koneksi sesuai kontrak; kode registrasinya diterima endpoint registrasi asli
+    const publicURL = 'https://lisensi.contoh.example';
+    const saved = await page.evaluate(async (url) => (await fetch('/v1/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ public_url: url }) })).status, publicURL);
+    check('public URL saved', saved, 200);
+    await page.locator('button.tab[data-tab="customers"]').click();
+    await page.locator('#customers-table').getByText('PT X', { exact: true }).click();
+    await page.reload();
+    await page.locator('#koneksi-open').click();
+    check('public URL set: no warning', await page.locator('#koneksi-warning').isVisible(), false);
+    await page.locator('#reg-code-label').fill('Site 2 Bandung');
+    await page.locator('#koneksi-submit').click();
+    await page.locator('#koneksi-code').waitFor({ state: 'visible' });
+    const koneksi = await page.locator('#koneksi-code').textContent();
+    check('Kode Koneksi shape', /^CDX1\.[A-Za-z0-9_-]+$/.test(koneksi), true);
+    const decoded = JSON.parse(Buffer.from(koneksi.slice(5), 'base64url').toString('utf8'));
+    check('Kode Koneksi fields', Object.keys(decoded).join(','), 'u,k,f');
+    check('Kode Koneksi address is the public URL', decoded.u, publicURL);
+    check('Kode Koneksi registration code', /^CDX-REG-[A-Z0-9]{5}-[A-Z0-9]{5}$/.test(decoded.k), true);
+    check('Kode Koneksi fingerprint', decoded.f, await page.locator('#authority-fingerprint-value').textContent());
+    const stored = await page.evaluate(() => JSON.stringify([location.href, { ...localStorage }, { ...sessionStorage }, document.cookie]));
+    check('Kode Koneksi is not in URL or storage', stored.includes(koneksi) || stored.includes(decoded.k), false);
+    const reg = generateEd25519Keypair();
+    const regPayload = { registration_code: decoded.k, instance_id: crypto.randomUUID(), public_key: reg.pubB64, key_fingerprint: reg.fp, name: 'PT X Bandung', platform: 'linux', server_version: '0.3.0', timestamp: nowStamp() };
+    const regRes = await post('/v1/installations/register', { ...regPayload, signature: signCanonical(regPayload, reg.privateKey) });
+    check('registration code from Kode Koneksi accepted', regRes.status, 201);
+    await page.locator('#koneksi-close').click();
+    check('Kode Koneksi is gone after closing', await page.locator('#koneksi-code').textContent(), '');
+
     // 4. Generate one-time activation code for PT X
+    await page.locator('button.tab[data-tab="customers"]').click();
     await page.locator('#customers-table').getByText('PT X', { exact: true }).click();
     await page.locator('#cpane-codes button[data-go="activate"]').click();
     await page.locator('button[data-method="code"]').click();
@@ -106,7 +206,7 @@ function signCanonical(obj, privateKey) {
     await page.locator('#code-customer').selectOption(ptXVal);
     await page.locator('#code-label').fill('Site 1 Jakarta');
     await page.locator('#code-seats').fill('100');
-    await page.locator('#code-edition').selectOption('enterprise');
+    await page.locator('#code-edition').selectOption('professional');
     await page.locator('#code-term').selectOption('annual');
     await page.locator('#code-form button[type="submit"]').click();
 
@@ -125,8 +225,8 @@ function signCanonical(obj, privateKey) {
       name: 'PT X Primary',
       platform: 'linux',
       region: 'id-jkt',
-      server_version: '0.3.0',
-      timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      server_version: '0.2.9',
+      timestamp: nowStamp(),
     };
     const actSig = signCanonical(actPayload, privateKey);
     const actRes = await fetch(api + '/v1/installations/activate', {
@@ -159,12 +259,12 @@ function signCanonical(obj, privateKey) {
     const ciPayload = {
       instance_id: instanceID,
       key_fingerprint: fp,
-      server_version: '0.3.0',
+      server_version: '0.2.9',
       agent_version: '0.2.0-agent',
       device_count: 15,
       seats_used: 15,
       license_state: 'valid',
-      timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      timestamp: nowStamp(),
     };
     const ciRes = await fetch(api + '/v1/installations/checkin', {
       method: 'POST',
@@ -176,47 +276,77 @@ function signCanonical(obj, privateKey) {
     check('check-in not revoked initially', ciBody.revoked, false);
     check('check-in returns active license', Boolean(ciBody.license?.license?.seats === 100), true);
 
-    // Check-in kedua melaporkan dukungan paket (MDM 0.3.0), supaya lisensi bisa diperpanjang.
-    const capsPayload = { ...ciPayload, timestamp: new Date(Date.now() + 1000).toISOString().replace(/\.\d{3}Z$/, 'Z') };
-    const capsRes = await fetch(api + '/v1/installations/checkin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...licenseCaps(capsPayload.timestamp) },
-      body: JSON.stringify({ ...capsPayload, signature: signCanonical(capsPayload, privateKey) }),
-    });
-    check('check-in with package support', capsRes.status, 200);
+    // 8. MDM lama dengan lisensi dari kode aktivasi: Ganti dan Perpanjang, terkirim lewat check-in
+    const checkin = async (extra = {}, caps = false) => {
+      const p = { ...ciPayload, ...extra, timestamp: nowStamp() };
+      return post('/v1/installations/checkin', { ...p, signature: signCanonical(p, privateKey) }, caps ? licenseCaps(p.timestamp) : {});
+    };
+    const openRow = async () => {
+      await page.locator('button.tab[data-tab="customers"]').click();
+      await page.locator('#customers-table').getByText('PT X', { exact: true }).click();
+      const row = page.locator('#installations-by-customer tbody tr', { hasText: 'PT X Primary' });
+      await row.getByRole('button', { name: 'Beri lisensi' }).click();
+      await page.locator('#lw-body input[name="lw-kind"]').first().waitFor({ state: 'attached', timeout: 10000 });
+      await page.waitForLoadState('networkidle');
+    };
+    const kind = (id) => page.locator(`#lw-body input[name="lw-kind"][value="${id}"]`);
+    const seatsInput = () => page.locator('#lw-body input[type="number"]').first();
+    const send = async (label) => {
+      await page.locator('#lw-summary h3').waitFor({ timeout: 10000 });
+      for (const box of await page.locator('#lw-summary input[type="checkbox"]').all()) await box.check();
+      await page.locator('#lw-password').fill(password);
+      await page.locator('#lw-totp').fill(await freshTotp());
+      await page.locator('#lw-next').click();
+      const outcome = await Promise.race([
+        page.locator('#lw-done').waitFor({ state: 'visible', timeout: 15000 }).then(() => 'sent'),
+        page.locator('#lw-error').waitFor({ state: 'visible', timeout: 15000 }).then(() => page.locator('#lw-error').innerText()),
+      ]);
+      check(label, outcome, 'sent');
+    };
 
-    // 8. Halaman pelanggan: server terlihat, jatah dinaikkan -> 150, lalu lisensi dibatalkan
-    await page.locator('button.tab[data-tab="customers"]').click();
-    await page.locator('#customers-table').getByText('PT X', { exact: true }).click();
-    const row = page.locator('#installations-by-customer tbody tr', { hasText: 'PT X Primary' });
-    await row.waitFor({ timeout: 10000 });
-    check('installation row shows license 100', (await row.innerText()).includes('100 jatah'), true);
+    await openRow();
+    check('old MDM: Perpanjang allowed for activation-code license', await kind('renew').isDisabled(), false);
+    check('old MDM: Ganti allowed', await kind('replace').isDisabled(), false);
+    check('old MDM: Tambah jatah not allowed', await kind('seats').isDisabled(), true);
+    check('old MDM: reason shown', (await page.locator('#lw-body').innerText()).includes('perbarui MDM dulu'), true);
+    await kind('replace').check();
+    await seatsInput().fill('120');
+    await page.locator('#lw-summary', { hasText: '120' }).waitFor({ timeout: 10000 });
+    await send('old MDM: Ganti sent');
+    const afterReplace = await checkin();
+    check('old MDM receives the replaced license', afterReplace.body.license?.license?.seats, 120);
+    const replacedEnd = afterReplace.body.license?.license?.expires_at;
 
-    await row.getByRole('button', { name: 'Perpanjang' }).click();
-    await page.locator('#lw-body').waitFor({ state: 'visible', timeout: 10000 });
-    await page.waitForLoadState('networkidle');
-    const seats = page.locator('#lw-body input[type="number"]').first();
-    await page.locator('#lw-next').click();
-    await seats.fill('150');
-    await seats.press('Tab');
-    await page.locator('#lw-next').click();
-    await page.locator('#lw-password').fill(password);
-    await page.locator('#lw-totp').fill(totp(totpSecret, Date.now() + 30000));
-    await page.locator('#lw-next').click();
-    await page.locator('#lw-done').waitFor({ state: 'visible', timeout: 15000 });
-    check('new license issued from wizard', true, true);
+    await openRow();
+    await kind('renew').check();
+    await send('old MDM: Perpanjang sent');
+    const afterRenew = await checkin();
+    check('old MDM receives the extended license', new Date(afterRenew.body.license?.license?.expires_at) > new Date(replacedEnd), true);
 
+    // 9. MDM 0.3.0 (melaporkan dukungan paket): Tambah jatah, Tambah edisi, Perpanjang
+    check('check-in with package support', (await checkin({ server_version: '0.3.0' }, true)).status, 200);
+    await openRow();
+    check('new MDM: Ganti not offered', await kind('replace').isDisabled(), true);
+    await kind('seats').check();
+    await seatsInput().fill('30');
+    await page.locator('#lw-summary', { hasText: '150' }).waitFor({ timeout: 10000 });
+    await send('new MDM: Tambah jatah sent');
+    await openRow();
+    await kind('edition').check();
+    await send('new MDM: Tambah edisi sent');
+    await openRow();
+    await kind('renew').check();
+    await send('new MDM: Perpanjang sent');
     await page.locator('button.tab[data-tab="customers"]').click();
     await page.locator('#customers-table').getByText('PT X', { exact: true }).click();
     await page.locator('#installations-by-customer tbody tr', { hasText: '150 jatah' }).waitFor({ timeout: 10000 });
     check('upgraded seat count visible in UI', true, true);
 
+    await page.locator('#installations-by-customer tbody tr', { hasText: 'PT X Primary' }).getByRole('button', { name: 'Riwayat' }).click();
     await page.locator('#lic-hist-table').getByRole('button', { name: 'Batalkan' }).first().click();
     await page.locator('#void-reason').fill('E2E pembatalan');
-    // Kode TOTP tidak boleh dipakai ulang: tunggu jendela waktu berikutnya.
-    await page.waitForTimeout(30000 - (Date.now() % 30000) + 500);
     await page.locator('#void-password').fill(password);
-    await page.locator('#void-totp').fill(totp(totpSecret, Date.now() + 30000));
+    await page.locator('#void-totp').fill(await freshTotp());
     await page.locator('#void-confirm').check();
     await page.locator('#void-submit').click();
     await page.locator('#lic-hist-table').getByText('Dibatalkan').first().waitFor({ timeout: 15000 });

@@ -98,11 +98,15 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     const rawTotpTextA = await page.locator('#wiz-totp-secret').innerText();
     const secretA = rawTotpTextA.split(' ')[0].trim();
 
+    check('setup asks no email, Telegram, or backup schedule', await page.locator('#wiz-smtp-addr, #wiz-alert-email, #wiz-backup-enabled, #wiz-telegram-token').count(), 0);
+    check('public address is not guessed from the browser', await page.locator('#wiz-public-url').inputValue(), '');
+    check('restore-from-old-pack is visible in setup', await page.locator('#wiz-restore > summary').isVisible(), true);
     await page.locator('#wiz-email').fill(ownerEmail);
     await page.locator('#wiz-name').fill('Founder A');
     await page.locator('#wiz-password').fill(ownerPass);
     await page.locator('#wiz-totp-code').fill(totp(secretA));
     await page.locator('#wiz-public-url').fill('https://license-a.cendoryx.example');
+    await page.locator('#wiz-trusted-proxies').locator('xpath=ancestor::details').locator('summary').click();
     await page.locator('#wiz-trusted-proxies').fill('10.0.0.2/32');
 
     // Attempt finish BEFORE downloading recovery pack -> refused!
@@ -140,6 +144,10 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     origK1PubB64 = keysA.keys.find((k) => k.key_id === 'k1').public_key;
     check('Server A has active k1 key', Boolean(origK1PubB64), true);
 
+    const later = () => page.locator('#later-list strong').allInnerTexts().then((t) => t.join('|'));
+    await page.locator('#later-card').waitFor({ state: 'visible', timeout: 10000 });
+    check('after setup without email: Lengkapi nanti lists three rows', await later(), 'Email pemberitahuan|Telegram|Jadwal backup');
+
     // Settings tab: wait for initial settings load, then update settings
     await page.locator('button.tab[data-tab="settings"]').click();
     await page.waitForFunction(() => Boolean(document.getElementById('set-backup-time')?.value));
@@ -148,6 +156,15 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     await page.locator('#settings-save-btn').click();
     await page.locator('#global-alert').waitFor({ state: 'visible', timeout: 10000 });
     check('Settings saved via UI', (await page.locator('#global-alert').innerText()).includes('disimpan'), true);
+    await page.locator('button.tab[data-tab="overview"]').click();
+    check('email row stays while the recipient is empty', await later(), 'Email pemberitahuan|Telegram|Jadwal backup');
+    await page.locator('button.tab[data-tab="settings"]').click();
+    await page.locator('#set-alert-email').fill('alerts@cendoryx.example');
+    await page.locator('#settings-save-btn').click();
+    await page.locator('button.tab[data-tab="overview"]').click();
+    await page.waitForFunction(() => !document.getElementById('later-list').textContent.includes('Email'));
+    check('email row disappears once the server has it', await later(), 'Telegram|Jadwal backup');
+    await page.locator('button.tab[data-tab="settings"]').click();
 
     // Rotate key -> stale banner in Keys tab (requires owner step-up)
     await page.locator('#settings-subtabs [data-go="security"]').click();
@@ -175,6 +192,7 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     const rawTotpTextB = await pageB.locator('#wiz-totp-secret').innerText();
     const secretB = rawTotpTextB.split(' ')[0].trim();
 
+    await pageB.locator('#wiz-restore > summary').click();
     await pageB.locator('#wiz-restore-json').fill(recoveryPackJsonText);
     await pageB.locator('#wiz-restore-pass').fill(recoveryPass);
     await pageB.locator('#wiz-restore-pack-btn').click();

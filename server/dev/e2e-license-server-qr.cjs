@@ -114,7 +114,7 @@ const decodeInPage = async (locator) => locator.evaluate((el) => {
     await page.locator('#op-password').fill('qr-e2e-password-1234');
     await page.locator('#operator-form button[type="submit"]').click();
     const row = page.locator('#operators-table tbody tr', { hasText: vEmail });
-    await row.getByRole('button', { name: 'Aktifkan 2FA' }).click();
+    await row.getByRole('button', { name: 'Pasang kode pengaman' }).click();
     await page.locator('#op-2fa-panel:not(.hidden)').waitFor({ timeout: 10000 });
     const opUri = (await page.locator('#op-2fa-secret').innerText()).match(/otpauth:\/\/[^\s)]+/)[0];
     const opQr = await decodeInPage(page.locator('#op-2fa-qr'));
