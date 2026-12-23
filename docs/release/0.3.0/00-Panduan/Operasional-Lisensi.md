@@ -1,65 +1,108 @@
-# Panduan Operasional Lisensi (0.3.0)
+# Panduan operasional lisensi (0.3.0)
 
-Runbook ringkas untuk operator **License Server (LS)** dan administrator **Cendoryx MDM** setelah perbaikan integrasi pada `0.3.0`.
+Panduan ini disusun untuk operator **License Server (LS)** dan administrator **Cendoryx MDM** dalam menangani kegiatan lisensi sehari-hari pada rilis 0.3.0. Anda akan menemukan jadwal sinkronisasi otomatis, cara menangani pencabutan lisensi, pemasangan ulang, pemulihan database, serta aturan lisensi bertumpuk (*v3*).
 
-> **Catatan keamanan:** Jangan pernah membagikan frasa sandi Paket Pemulihan, kunci privat otoritas, atau berkas lisensi secara terbuka. Verifikasi selalu *fingerprint* otoritas (SHA-256) melalui kanal terpisah yang tepercaya.
+Peringatan keamanan: jangan pernah membagikan frasa sandi Paket Pemulihan, kunci privat otoritas, atau berkas lisensi secara terbuka. Selalu periksa sidik jari (*fingerprint*) otoritas SHA-256 melalui jalur komunikasi terpisah yang terpercaya (bukan email biasa).
 
----
+## 1. Jadwal sinkronisasi dan aturan dasar
 
-## Ringkasan Mekanisme Sinkronisasi
+- **Pemeriksaan otomatis (*check-in*) dari MDM ke LS:**
+  - Status aktif atau normal: setiap **24 jam**.
+  - Status **Menunggu lisensi** atau **Dicabut (void)**: mencoba ulang setiap **15 menit**. Membuka halaman **Pengaturan**, lalu **Lisensi** di MDM juga langsung memicu *check-in* jika percobaan terakhir sudah lewat **1 menit**.
+  - Status tidak terjangkau (`unreachable`) atau ditolak: mencoba ulang setiap **1 jam**.
+- **Pemeriksaan manual:** klik tombol **Periksa sekarang** di kartu **Lisensi** pada dashboard MDM (dibatasi jeda minimal 10 detik antar-klik).
+- **Masa tenggang (*grace period*):**
+  - Hanya berlaku untuk **lisensi v2 (MDM sebelum 0.3.0)** selama **14 hari** setelah tanggal kedaluwarsa (`expires_at`). Selama masa tenggang, pengaturan MDM masih berjalan; setelah 14 hari, MDM berubah menjadi **hanya-baca**.
+  - **Tidak ada masa tenggang untuk paket v3 (MDM 0.3.0).** Begitu paket melewati `expires_at`, paket langsung tidak dihitung.
+- **Aturan waktu penerbitan (*replacement floor*):** MDM menolak berkas lisensi yang nilai `issued_at`-nya lebih lama daripada lisensi yang sedang terpasang. Setelah **Void**, MDM hanya menerima lisensi baru yang diterbitkan setelah waktu pencabutan atau *check-in* terakhir.
 
-- **Check-in otomatis MDM ke LS:**
-  - Status aktif/normal: setiap **24 jam**.
-  - Status **Menunggu lisensi** atau **Dicabut (void)**: otomatis mencoba ulang setiap **15 menit**, serta langsung memicu check-in saat halaman Pengaturan Lisensi dibuka bila percobaan terakhir sudah lewat **1 menit**.
-  - Status tidak terjangkau (*unreachable*) / ditolak: mencoba ulang setiap **1 jam**.
-- **Check-in manual:** Tombol **Periksa sekarang** di kartu Lisensi MDM (jeda minimum antar-klik 10 detik).
-- **Masa tenggang (Grace Period):** **14 hari** setelah tanggal kedaluwarsa. Selama masa tenggang, tulis/kelola MDM masih berjalan; lewat 14 hari, MDM masuk mode **hanya-baca** (perangkat yang sudah terdaftar tetap sinkron, tetapi perubahan kebijakan/penambahan perangkat ditolak sampai lisensi diperpanjang).
-- **Aturan lantai penggantian (*replacement floor*):** MDM menolak berkas lisensi yang `issued_at`-nya lebih lama daripada lisensi yang sedang terpasang, dan setelah **Void** hanya menerima lisensi baru yang diterbitkan **setelah** waktu pencabutan/check-in terakhir.
+## 2. Prosedur penanganan berdasarkan kondisi
 
----
+### A. Lisensi dicabut (Void)
 
-## Runbook: Kondisi → Artinya → Yang Dilakukan
+Gejala: dashboard MDM menampilkan status **Dicabut**, perubahan pengaturan ditolak dengan status hanya-baca (`403`), atau LS menampilkan status **Dicabut** beserta peringatan *Void*.
 
-| Kondisi yang Terlihat | Artinya | Yang Harus Dilakukan |
-| --- | --- | --- |
-| **Void (Dicabut):** MDM menampilkan status **Lisensi dicabut** / pill **Dicabut**, mutasi MDM mengembalikan hanya-baca (`403`), atau LS menampilkan status **Dicabut** + banner *Void*. | Operator LS mencabut (*void*) lisensi terbaru/aktif (memerlukan alasan + *step-up* kata sandi & TOTP). Pada v3, LS menerbitkan set kosong bernomor urut `sequence+1` (`reason: "revoke"`). Perangkat terdaftar tetap sinkron, tetapi penambahan perangkat & perubahan manajemen diblokir. Pencabutan **tidak dapat dibatalkan**; mencabut lisensi lama di riwayat tidak mengubah set aktif. | **Opsi tercepat (pemulihan otomatis):**<br>1. Di LS, buka halaman pelanggan terkait → klik **Terbitkan Lisensi** untuk instalasi yang sama → pilih **Baru**.<br>2. MDM akan pulih **otomatis** pada check-in berikutnya (≤ 15 menit, atau ≤ 1 menit saat kartu Lisensi dibuka), atau klik **Periksa sekarang** di MDM.<br>**Catatan:** Status **Dicabut** bertahan pada check-in MDM lama maupun v3 sampai paket/lisensi baru diterbitkan. Membuat kode registrasi baru dan memakai **Hubungkan ulang** diperbolehkan selama pelanggan & kunci sama, tetapi tidak menghapus status **Dicabut**. |
-| **Pasang ulang MDM / Server MDM baru** | Biner MDM dipasang ulang pada mesin baru atau dengan data direktori/kunci identitas (`m1`) baru. | 1. Jika kode registrasi lama sudah dipakai (`code_used`), buat kode registrasi baru di LS (**Pelanggan → Buat kode registrasi**).<br>2. Jika `instance_id` tetap sama namun pasangan kunci identitas (`m1`) berubah atau pindah pelanggan, **Owner** di LS harus melakukan **Rekey** (memerlukan konfirmasi kata sandi + TOTP) pada detail instalasi sebelum MDM dapat check-in.<br>3. Terbitkan lisensi baru untuk instalasi tersebut jika belum ada lisensi aktif yang sesuai dengan kunci baru. |
-| **Kunci tidak cocok (*untrusted_authority* / *key_mismatch*)** | **Kasus A (`untrusted_authority` / *Kunci otoritas tidak dipercaya*):** Biner MDM membawa kunci publik otoritas (`k1`) yang berbeda dengan LS tujuan (mis. biner salah atau LS dipasang ulang tanpa *Recovery Pack*).<br>**Kasus B (`key_mismatch` / Rekey required):** Kunci identitas MDM (`m1`) berbeda dari yang tercatat di LS untuk `instance_id` tersebut. | **Kasus A:** Pastikan memakai paket/biner Cendoryx resmi yang dibangun dengan kunci publik otoritas yang cocok, ATAU pulihkan LS dari DB backup + **Paket Pemulihan** yang sesuai (`restore-recovery-pack`).<br>**Kasus B:** Owner LS melakukan **Rekey** pada halaman instalasi di LS (input kata sandi + TOTP, pilih pelanggan tujuan + konfirmasi *fingerprint* kunci baru MDM), lalu klik **Periksa sekarang** di MDM. |
-| **Kedaluwarsa (`kedaluwarsa` / Masa tenggang)** | Tanggal `expires_at` telah lewat. Dalam **≤ 14 hari** statusnya **Masa tenggang**; lewat **14 hari** statusnya **Kedaluwarsa** dan MDM masuk mode **hanya-baca** (di LS, status & penyaluran tercatat `kedaluwarsa`). | 1. Di LS, buka wizard **Terbitkan Lisensi** → pilih **Perpanjang** (atau terbitkan lisensi reguler baru; tidak bisa memakai **Trial** lagi karena Trial hanya sekali per instalasi tanpa lisensi).<br>2. Klik **Periksa sekarang** di MDM (atau tunggu check-in otomatis).<br>3. Mode hanya-baca otomatis terangkat segera setelah lisensi baru diverifikasi. |
-| **Restore / Pemulihan DB License Server** | DB LS dipulihkan (mis. migrasi server atau pemulihan bencana) dengan DB dump + Paket Pemulihan terenkripsi. | 1. Jalankan `restore-recovery-pack` dengan `CENDORYX_RECOVERY_PASSPHRASE` sebelum menjalankan layanan LS.<br>2. **Kunci sama (`k1` tetap sama):** MDM yang sudah terhubung akan tetap mempercayai LS dan lanjut check-in otomatis tanpa perlu registrasi ulang.<br>3. **LS dipasang ulang dengan kunci baru (`k1` berbeda tanpa restore pack):** MDM akan menolak dengan pesan otoritas tidak dipercaya (*untrusted authority*); jangan gunakan LS kunci baru untuk instalasi lama tanpa pembaruan biner MDM. |
-| **Rekey (Rotasi kunci identitas MDM / pindah pelanggan)** | Diperlukan saat `m1` MDM hilang/dibuat ulang atau instalasi perlu dipindah ke pelanggan lain pada LS yang sama. | 1. Di sisi MDM, hubungkan/daftarkan untuk mendapatkan identitas & *fingerprint* baru, atau baca *fingerprint* pada kartu Lisensi MDM.<br>2. Di LS, login sebagai **Owner** → buka detail instalasi → **Rekey** → pilih pelanggan target, pastikan kunci/kode valid, dan konfirmasi dengan **kata sandi + TOTP**.<br>3. Lisensi lama yang diikat ke *fingerprint* lama tidak berlaku bagi `m1` baru; terbitkan lisensi baru untuk instalasi tersebut dan klik **Periksa sekarang** di MDM. |
-| **Jaringan terputus / Mode Offline** | MDM tidak dapat menjangkau LS (`unreachable`, mencoba tiap 1 jam) atau lingkungan air-gapped. | 1. Bila gangguan jaringan sementara: perbaiki jaringan/TLS ke LS; lisensi aktif tetap valid di MDM sampai kedaluwarsa (tanpa masa tenggang untuk v3; masa tenggang 14 hari hanya untuk v2).<br>2. Bila permanen offline: di MDM buka **Mode offline…** → **Unduh permintaan** → di LS unggah berkas permintaan pada tab **Aktivasi Offline** (mewajibkan **kata sandi + TOTP** operator dan centang **konfirmasi penurunan** bila menurunkan seat/edisi atau saat ganti term) → unduh berkas `.json` lisensi bertanda tangan → impor ke MDM (centang konfirmasi pindah ke mode offline jika sebelumnya terhubung ke LS online). |
+Artinya: operator LS telah mencabut lisensi terbaru atau aktif (dengan alasan, kata sandi, dan kode TOTP). Pada format v3, LS menerbitkan set kosong bernomor urut `sequence+1` (`reason: "revoke"`). Perangkat yang sudah terdaftar tetap sinkron, tetapi penambahan perangkat dan perubahan pengaturan diblokir. **Pencabutan bersifat permanen dan tidak dapat dibatalkan.** Mencabut lisensi lama di riwayat tidak mengubah set aktif.
 
----
+Langkah pemulihan tercepat:
+1. Di LS, buka halaman pelanggan terkait, klik **Terbitkan Lisensi** untuk instalasi yang sama, lalu pilih jenis **Baru**.
+2. MDM akan pulih otomatis pada *check-in* berikutnya (paling lama 15 menit, atau 1 menit saat halaman **Lisensi** dibuka), atau Anda dapat langsung mengklik **Periksa sekarang** di MDM.
 
-## Lisensi bertumpuk di 0.3.0 (format v3)
+Catatan: status **Dicabut** bertahan pada *check-in* MDM lama maupun v3 sampai paket atau lisensi baru diterbitkan. Membuat kode registrasi baru dan memakai **Hubungkan ulang** diperbolehkan selama pelanggan dan kuncinya sama, tetapi tidak menghapus status **Dicabut**.
 
-Pada 0.3.0 satu instalasi memegang satu **set** bertanda tangan bernomor urut berisi beberapa **paket**
-(`base`, tambahan `seats`, `edition`, dan `trial` sebelum ada lisensi lain). Detail keputusan ada di ADR 0066.
+### B. Pasang ulang MDM atau pindah ke server MDM baru
 
-| Hal | Aturan v3 |
+Artinya: program MDM dipasang ulang pada mesin baru atau dengan folder data dan kunci identitas MDM yang baru.
+
+Langkah:
+1. Jika kode registrasi lama sudah terpakai (`code_used`), buat kode registrasi baru di LS (menu **Pelanggan**, buka detail pelanggan, tab **Kode**, lalu **Buat Kode Registrasi**).
+2. Jika `instance_id` tetap sama tetapi kunci identitas MDM berubah atau instalasi dipindahkan ke pelanggan lain, akun **Owner** di LS harus melakukan **Rekey** pada halaman detail instalasi (mengisi kata sandi dan kode TOTP) sebelum MDM dapat melakukan *check-in*.
+3. Terbitkan lisensi baru untuk instalasi tersebut jika belum ada lisensi aktif yang sesuai dengan kunci baru.
+
+### C. Kunci tidak cocok (`untrusted_authority` atau `key_mismatch`)
+
+Ada dua kemungkinan berbeda:
+- **Kasus A (`untrusted_authority`, kunci otoritas tidak dipercaya):** biner MDM membawa kunci publik otoritas `k1` yang berbeda dari LS tujuan (misalnya biner salah, atau LS dipasang ulang tanpa Paket Pemulihan). Pastikan memakai paket Cendoryx resmi yang sesuai dengan kunci publik otoritas tersebut, atau pulihkan LS dari cadangan database ditambah **Paket Pemulihan** yang benar (`restore-recovery-pack`).
+- **Kasus B (`key_mismatch`, butuh *rekey*):** kunci identitas MDM berbeda dari yang tercatat di LS untuk `instance_id` tersebut. Akun **Owner** di LS melakukan **Rekey** pada halaman instalasi (masukkan kata sandi, kode TOTP, pilih pelanggan tujuan, dan cocokkan *fingerprint* kunci baru MDM), lalu klik **Periksa sekarang** di MDM.
+
+### D. Lisensi kedaluwarsa (`kedaluwarsa`)
+
+Artinya: tanggal `expires_at` telah lewat. Pada MDM sebelum 0.3.0 (v2), ada masa tenggang 14 hari sebelum berubah menjadi hanya-baca. Pada MDM 0.3.0 (v3), tidak ada fase masa tenggang sehingga paket `base` yang lewat langsung mengubah MDM menjadi mode **hanya-baca** (`expired`).
+
+Langkah:
+1. Di LS, buka wizard **Terbitkan Lisensi**, pilih instalasi tersebut, lalu pilih **Perpanjang** (untuk paket `base` pada v3, atau terbitkan lisensi reguler baru). Anda tidak dapat memakai **Trial** lagi karena Trial hanya berlaku satu kali per instalasi yang belum pernah berlisensi.
+2. Paket yang sudah kedaluwarsa tetap boleh diperpanjang dan masa berlaku barunya dihitung mulai saat itu.
+3. Di MDM, klik **Periksa sekarang** (atau tunggu *check-in* otomatis). Mode hanya-baca langsung terbuka setelah lisensi baru lolos verifikasi.
+
+### E. Memulihkan database License Server (DR)
+
+Artinya: database LS dipulihkan saat migrasi server atau pemulihan bencana memakai salinan database (*DB dump*) dan Paket Pemulihan Terenkripsi.
+
+Langkah:
+1. Jalankan perintah `restore-recovery-pack` dengan variabel lingkungan `CENDORYX_RECOVERY_PASSPHRASE` sebelum menyalakan layanan LS.
+2. Jika kunci otoritas `k1` tetap sama, seluruh MDM yang sudah terhubung tetap mempercayai LS dan lanjut melakukan *check-in* otomatis tanpa registrasi ulang.
+3. Jika LS dipasang ulang dengan kunci baru (`k1` berbeda tanpa Paket Pemulihan), MDM akan menolak dengan pesan otoritas tidak dipercaya (*untrusted authority*). Jangan memakai LS berkunci baru untuk instalasi lama tanpa membangun ulang biner MDM.
+
+### F. Rekey (mengganti kunci identitas MDM atau pindah pelanggan)
+
+Gunakan saat kunci identitas MDM hilang atau dibuat ulang, atau saat instalasi perlu dipindahkan ke pelanggan lain di LS yang sama.
+
+Langkah:
+1. Di MDM, hubungkan atau daftarkan ulang untuk memperoleh identitas serta *fingerprint* baru, atau baca *fingerprint* pada kartu **Lisensi** di dashboard MDM.
+2. Di LS, masuk sebagai **Owner**, buka detail instalasi, lalu pilih **Rekey**. Pilih pelanggan target, pastikan kunci atau kode valid, dan konfirmasi dengan **kata sandi** serta **kode TOTP**.
+3. Lisensi lama yang terikat pada *fingerprint* lama tidak berlaku bagi kunci identitas baru. Terbitkan lisensi baru untuk instalasi tersebut, lalu klik **Periksa sekarang** di MDM.
+
+### G. Jaringan terputus atau mode offline
+
+Artinya: MDM tidak dapat menjangkau LS (`unreachable`, mencoba ulang setiap 1 jam) atau server berada di jaringan terisolasi (*air-gapped*).
+
+- **Jika gangguan jaringan sementara:** minta tim jaringan memperbaiki rute, DNS, atau sertifikat TLS ke LS. Lisensi aktif tetap valid di MDM sampai `expires_at` (tanpa masa tenggang untuk v3; masa tenggang 14 hari hanya untuk v2).
+- **Jika permanen offline:**
+  1. Di MDM, buka **Pengaturan**, lalu **Lisensi**, klik **Mode offline…**, lalu unduh berkas permintaan offline.
+  2. Pindahkan berkas itu ke komputer yang bisa mengakses LS. Di LS, buka halaman **Aktivasi lewat kode atau file offline**, klik **File offline**, lalu unggah berkas permintaan tersebut.
+  3. Masukkan **kata sandi** dan **kode TOTP** operator. Centang **konfirmasi penurunan** jika lisensi baru menurunkan jumlah *seat*, edisi, atau saat mengganti periode.
+  4. Unduh berkas `.json` lisensi bertanda tangan, lalu impor ke dashboard MDM. Jika MDM sebelumnya terhubung online ke LS, centang konfirmasi pindah ke mode offline.
+
+## 3. Aturan lisensi bertumpuk di 0.3.0 (format v3)
+
+Pada rilis 0.3.0, satu instalasi MDM memegang satu **set** lisensi bertanda tangan bernomor urut yang terdiri atas beberapa **paket** (`base`, tambahan `seats`, `edition`, serta `trial` sebelum ada lisensi lain).
+
+| Hal | Aturan format v3 |
 |---|---|
-| Seat total dan edisi | Dihitung dari paket yang masih berlaku; paket `seats` menambah seat dan mewarisi edisi dasar |
-| Tambah seat / edisi | Wizard **Terbitkan Lisensi** -> tambah paket; butuh paket `base` aktif |
-| Perpanjang | Pilih paket, tambah bulan; boleh sekaligus ubah seat/edisi. Penurunan menampilkan pratinjau dampak dan perlu konfirmasi operator |
-| Void | Per paket (alasan + kata sandi + TOTP). Berlaku langsung saat MDM menerima set baru |
-| **Masa tenggang** | **Tidak ada untuk paket v3.** Paket lewat `expires_at` langsung tidak dihitung; bila `base` habis, state `expired` dan dashboard hanya-baca |
-| Kelebihan perangkat | Perangkat > seat total: dashboard hanya-baca (hapus perangkat tetap boleh) sampai seat ditambah atau perangkat dipensiunkan |
-| Pengingat | Banner 60/30/14/7/1 hari dan saat kedaluwarsa, plus notifikasi ke penerima berwenang; renew sebelum tanggal berakhir |
-| Check-in | Jadwal sama seperti di atas; **Periksa sekarang** mengambil set terbaru |
+| Total *seat* dan edisi | Dihitung dari semua paket yang masih berlaku; paket `seats` menambah kuota dan mewarisi edisi dasar. |
+| Tambah *seat* atau edisi | Melalui wizard **Terbitkan Lisensi** untuk menambah paket; mensyaratkan paket `base` aktif. |
+| Perpanjang | Pilih paket lalu tambah durasi bulan; dapat sekaligus mengubah *seat* atau edisi. Penurunan menampilkan pratinjau dampak dan wajib dikonfirmasi operator. |
+| Void | Dilakukan per paket (wajib alasan, kata sandi, dan kode TOTP). Berlaku segera saat MDM menerima set baru. |
+| Masa tenggang | **Tidak ada untuk paket v3.** Paket yang melewati `expires_at` langsung tidak dihitung; jika `base` habis, status menjadi `expired` dan dashboard hanya-baca. |
+| Kelebihan perangkat | Jika jumlah perangkat melebihi total *seat*, dashboard berubah menjadi hanya-baca (hapus perangkat tetap diizinkan) sampai *seat* ditambah atau perangkat dipensiunkan. |
+| Pengingat | Peringatan muncul pada 60, 30, 14, 7, dan 1 hari sebelum habis serta saat kedaluwarsa, disertai notifikasi ke penerima berwenang. |
+| Pemeriksaan (*check-in*) | Jadwal sama seperti bagian 1; tombol **Periksa sekarang** mengambil set terbaru. |
 
-Masa tenggang 14 hari di atas **hanya berlaku untuk lisensi v2 (MDM < 0.3.0)**. Saat MDM naik ke 0.3.0,
-lisensi v2 dikonversi langsung ke v3 dan sisa tenggang hangus; baca
-[../40-Update/Migrasi-Lisensi-0.3.0.md](../40-Update/Migrasi-Lisensi-0.3.0.md) sebelum memperbarui.
+Saat MDM dinaikkan dari versi di bawah 0.3.0 ke 0.3.0, lisensi v2 dikonversi langsung ke v3 dan sisa masa tenggang 14 hari hangus. Baca `../40-Update/Migrasi-Lisensi-0.3.0.md` sebelum melakukan pembaruan.
 
-Pada runbook di atas, baris **Kedaluwarsa** untuk MDM 0.3.0 berarti: tidak ada fase *Masa tenggang*;
-langkah pemulihannya sama (Perpanjang paket `base` di License Server, lalu **Periksa sekarang**).
-Paket yang sudah lewat boleh diperpanjang dan masa berlaku baru dihitung dari sekarang.
+MDM lama (di bawah 0.3.0) yang terhubung ke License Server 0.3.0 hanya dapat menerima **satu paket** (v2). License Server menolak penambahan paket kedua untuk instalasi lama tersebut (`legacy_mdm_single_package`).
 
-MDM lama (< 0.3.0) pada License Server 0.3.0 hanya menerima **satu paket** (v2); License Server menolak
-menambah paket kedua untuk instalasi itu (`legacy_mdm_single_package`).
-
-## Dokumen Terkait
+## Dokumen terkait
 
 - [Alur Lisensi Lengkap](Alur-Lisensi-Lengkap.md)
 - [Memahami Kunci & Paket Pemulihan](Memahami-Kunci.md)
