@@ -61,7 +61,7 @@ Keluaran yang benar menampilkan `: OK` untuk masing-masing berkas. Untuk verifik
 2. Siapkan berkas frasa sandi (minimal 12 karakter) dengan izin `0600`, lalu buat cadangan terenkripsi dari folder installer License Server:
 
 ```bash
-sudo sh -c 'umask 077; read -r -s -p "Frasa sandi backup LS: " p; echo; printf "%s\n" "$p" > /root/ls-passphrase.txt'
+sudo bash -c 'umask 077; read -r -s -p "Frasa sandi backup LS: " p; echo; printf "%s\n" "$p" > /root/ls-passphrase.txt'
 sudo chmod 600 /root/ls-passphrase.txt
 sudo bash install-license-server.sh backup --passphrase-file /root/ls-passphrase.txt
 ```

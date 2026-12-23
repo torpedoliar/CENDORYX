@@ -63,7 +63,7 @@ Atau periksa tanda tangan manifest `r1` penuh di `50-Manifest/` (`../80-Verifika
 2. Siapkan berkas frasa sandi (minimal 12 karakter) dengan izin ketat `0600` (pakai `sudo` jika akun Anda bukan `root`):
 
 ```bash
-sudo sh -c 'umask 077; read -r -s -p "Frasa sandi backup: " p; echo; printf "%s\n" "$p" > /root/cdx-passphrase'
+sudo bash -c 'umask 077; read -r -s -p "Frasa sandi backup: " p; echo; printf "%s\n" "$p" > /root/cdx-passphrase'
 sudo chmod 600 /root/cdx-passphrase
 ```
 
