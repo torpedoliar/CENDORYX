@@ -63,6 +63,9 @@ export function Modal({ open, onClose, closeDisabled = false, title, children, f
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
+      // With a confirmation stacked on a form dialog, only the top one answers Tab and Esc.
+      const open = document.querySelectorAll('[role="dialog"][aria-modal="true"]')
+      if (open.length > 1 && open[open.length - 1] !== dialogRef.current) return
       if (e.key === 'Escape') {
         if (!closeDisabledRef.current) onCloseRef.current()
         return

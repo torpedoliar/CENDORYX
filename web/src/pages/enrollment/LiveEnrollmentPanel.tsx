@@ -125,7 +125,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       setTokens({ k: 'ready', data: page.tokens })
       setMoreTokens(Boolean(page.next_page_token))
     } catch (e) {
-      setTokens({ k: 'error', message: formatUserError(e, t) })
+      setTokens({ k: 'error', message: formatUserError(e, t, 'enrollLive.loadError') })
     } finally {
       clearTimeout(timer)
     }
@@ -361,7 +361,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
         {tokens.k === 'error' && (
           <div className="flex items-start gap-2 p-5 text-[13px] text-danger" role="alert">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <span>{t('enrollLive.loadError')} <span className="font-mono">{tokens.message}</span></span>
+            <span>{tokens.message}</span>
           </div>
         )}
         {tokens.k === 'ready' && tokens.data.length === 0 && (
@@ -505,7 +505,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
         <Card className="overflow-hidden" data-testid="enrollment-issue-card">
           <div className="border-b border-line bg-sunken px-5 py-2.5"><MechLabel>{t('enrollLive.issueTitle')}</MechLabel></div>
           <div className="space-y-3 p-5">
-            {groups.k === 'error' && <p className="text-[12px] text-danger">{t('enrollLive.groupsError')}</p>}
+            {groups.k === 'error' && <p role="alert" className="text-[12px] text-danger">{groups.message}</p>}
             <label className="flex flex-col gap-1.5">
               <span className="label-mech">{t('enrollLive.group')}</span>
               <select
@@ -633,7 +633,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                     </ul>
                   )}
                   {enrollConfig.k === 'error' && (
-                    <p className="mt-1.5">{t('enrollLive.qrConfigFetchFailed')}</p>
+                    <p className="mt-1.5 whitespace-pre-line">{enrollConfig.message}</p>
                   )}
                   <p className="mt-1.5">
                     {admin?.instance_admin

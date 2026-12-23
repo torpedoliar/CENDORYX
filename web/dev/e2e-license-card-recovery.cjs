@@ -267,7 +267,9 @@ async function mount(browser, dashboard, lang, state) {
       await page.waitForTimeout(250);
       if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm2-switch.png') });
       await dlg.getByRole('button', { name: 'Ganti Server Lisensi', exact: true }).click();
-      await page.getByRole('dialog').waitFor({ state: 'detached' });
+      // Changing the server is confirmed, with the consequence written first.
+      await page.getByTestId('confirm-dialog-proceed').click();
+      await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
       assert.deepEqual(state.posts[0], { action: 'switch', url: nextUrl });
       assert.deepEqual(pageErrors, []);
       console.log('ok: change server posts action=switch');

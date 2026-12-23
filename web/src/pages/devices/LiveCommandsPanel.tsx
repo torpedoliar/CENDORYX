@@ -237,7 +237,7 @@ export function LiveCommandsPanel({
         {state.k === 'error' && (
           <div className="flex items-start gap-2 p-5 text-[13px] text-danger" role="alert">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <span>{t('commands.loadError')} <span className="font-mono">{failureText(state.failure)}</span></span>
+            <span>{failureText(state.failure)}</span>
           </div>
         )}
         {state.k === 'ready' && state.commands.length === 0 && (

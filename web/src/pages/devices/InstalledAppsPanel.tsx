@@ -6,6 +6,7 @@ import { Badge } from '../../components/ui'
 import { fetchDeviceApps, fetchGroupPolicies, fetchPolicyDetail, type ApiDeviceApps, type ApiDeviceDetail } from '../../lib/api'
 import { POLICY_WRITE_ROLES } from '../../lib/roles'
 import { allowedInventoryActions, packagesIn, publishedRules } from '../policies/inventoryAppChange'
+import { formatUserError } from '../../lib/errors'
 
 export function InstalledAppsPanel({ base, device }: { base: string; device: ApiDeviceDetail }) {
   const { t } = useTranslation()
@@ -13,7 +14,7 @@ export function InstalledAppsPanel({ base, device }: { base: string; device: Api
   // Policy edits now live in the group hub (revisi pilot Task 2). The device belongs to one
   // group, so "manage" continues there: kiosk actions in its Kiosk tab, block actions in Apps.
   const manageTab = (action: string) => (action === 'add-kiosk' || action === 'remove-kiosk' ? 'kiosk' : 'apps')
-  const [inventory, setInventory] = useState<ApiDeviceApps | 'error' | null>(null)
+  const [inventory, setInventory] = useState<ApiDeviceApps | { error: unknown } | null>(null)
   const [policy, setPolicy] = useState<{ name: string; rules: Record<string, unknown> } | null>(null)
   const [query, setQuery] = useState('')
   const live = mode === 'api'
@@ -23,7 +24,7 @@ export function InstalledAppsPanel({ base, device }: { base: string; device: Api
     const { signal } = controller
     fetchDeviceApps(base, device.id, { signal, credentials: live ? 'include' : 'omit' }).then(
       (result) => { if (!signal.aborted) setInventory(result) },
-      () => { if (!signal.aborted) setInventory('error') },
+      (error: unknown) => { if (!signal.aborted) setInventory({ error }) },
     )
     if (live) void fetchGroupPolicies(base, device.group_id, signal).then(async (matches) => {
       if (matches.length !== 1) return
@@ -35,14 +36,15 @@ export function InstalledAppsPanel({ base, device }: { base: string; device: Api
 
   // A malformed inventory response (no apps array) is an error state, not a crash: the
   // whole device page must keep rendering when one endpoint answers oddly.
-  const apps = inventory && inventory !== 'error' && Array.isArray(inventory.apps)
-    ? inventory.apps.filter((app) => app.package.toLowerCase().includes(query.trim().toLowerCase()))
+  const loaded = inventory && !('error' in inventory) ? inventory : null
+  const apps = loaded && Array.isArray(loaded.apps)
+    ? loaded.apps.filter((app) => app.package.toLowerCase().includes(query.trim().toLowerCase()))
     : []
   const label = (key: string) => t(`inventoryPolicy.${key}`)
   return <details className="mt-3 rounded-lg border border-line bg-surface px-3 py-2 text-sm" data-testid="installed-apps">
-    <summary className="cursor-pointer font-medium">{t('device.appsTitle')}{inventory && inventory !== 'error' ? ` (${inventory.count})` : ''}</summary>
+    <summary className="cursor-pointer font-medium">{t('device.appsTitle')}{loaded ? ` (${loaded.count})` : ''}</summary>
     <p className="mt-2 text-xs text-ink-3">{label('snapshot')}</p>
-    {inventory === 'error' ? <p role="alert">{label('readError')}</p> : inventory == null ? <p>{label('loading')}</p> : !inventory.count ? <p>{label('empty')}</p> : <>
+    {inventory && 'error' in inventory ? <p role="alert">{formatUserError(inventory.error, t, 'inventoryPolicy.readError')}</p> : !loaded ? <p>{label('loading')}</p> : !loaded.count ? <p>{label('empty')}</p> : <>
       <input type="search" aria-label={label('search')} placeholder={label('search')} value={query} onChange={(event) => setQuery(event.target.value)} className="my-2 w-full max-w-sm rounded border border-line bg-surface px-2 py-1" />
       {!apps.length && <p>{label('noMatch')}</p>}
       <ul className="max-h-80 divide-y divide-line overflow-auto">

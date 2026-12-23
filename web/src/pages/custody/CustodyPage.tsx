@@ -10,12 +10,13 @@ import { NOW, devices, groupById, groups, siteById, sites, type Device, type Sit
 import { fmtDateTime, fmtDay, fmtNum, fmtTime } from '../../lib/format'
 import { fetchCustodySessions, resolveApiBase, type ApiCustodySession } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
-import { CUSTODY_READ_ROLES } from '../../lib/roles'
+import { CUSTODY_READ_ROLES, PEOPLE_MANAGE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { DevicesTabs } from '../../app/AppTabs'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { DAY, HOUR, dayStart, durationLabel, examples, opName, sessionsIn, whoHeld, type Answer, type Row } from './custodyData'
+import { EmptyState } from '../../components/EmptyState'
 
 const SHIFT_BG = { 1: 'bg-shift-1', 2: 'bg-shift-2', 3: 'bg-shift-3' } as const
 const toLocalInput = (ts: number) => new Date(ts + 7 * HOUR).toISOString().slice(0, 16)
@@ -516,10 +517,12 @@ function LiveCustodyPanel() {
       {failure === 'fetch' && (
         <div role="alert" className="px-5 pb-3 text-[13px] text-danger">
           <p>{t('custody.liveError')}</p>
-          {detail && <p className="font-mono text-[12px] text-danger/70">{detail}</p>}
+          {detail && <p>{detail}</p>}
         </div>
       )}
-      {!loading && failure === 'none' && sessions.length === 0 && <p className="px-5 pb-5 text-[13px] text-ink-3">{t('custody.liveEmpty')}</p>}
+      {!loading && failure === 'none' && sessions.length === 0 && (applied.deviceId || applied.employeeId || applied.activeOnly
+        ? <p className="px-5 pb-5 text-[13px] text-ink-3">{t('custody.liveEmpty')}</p>
+        : <EmptyState kind="custody" to="/operators" allowed={admin != null && PEOPLE_MANAGE_ROLES.has(admin.role)} />)}
       {sessions.length > 0 && (
         <div className="overflow-x-auto border-t border-line">
           <table className="w-full min-w-[760px] text-left text-[13px]">

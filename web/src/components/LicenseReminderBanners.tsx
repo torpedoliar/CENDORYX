@@ -12,8 +12,8 @@ function storageOrNull(): Storage | null {
 }
 
 /**
- * Top-of-page license reminders and capacity/expiry banners shown on Settings and
- * Overview (ADR 0066 §6, §7). Reads /v1/license which requires devices.read; unauthorized
+ * Top-of-page license reminders and capacity/expiry banners shown on Settings (the
+ * home page lists the same facts under "Needs action"; ADR 0066 §6, §7). Needs devices.read; unauthorized
  * sessions silently show nothing.
  */
 export function LicenseReminderBanners({ license: initialLicense }: { license?: ApiLicense | null }) {

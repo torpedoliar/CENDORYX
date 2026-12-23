@@ -5,6 +5,7 @@ import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { fetchAuditEvents, shortId, type ApiAuditEvent } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
 import { fmtDateTime } from '../../lib/format'
+import { EmptyState } from '../../components/EmptyState'
 
 type State =
   | { k: 'loading' }
@@ -60,10 +61,10 @@ export function LiveAuditPanel({ base }: { base: string }) {
 
       {state.k === 'loading' && <div className="space-y-2 p-5" aria-busy="true">{[0, 1, 2, 3].map((i) => <div key={i} className="h-9 animate-pulse rounded-ctl bg-sunken" />)}</div>}
       {state.k === 'error' && (
-        <div className="p-5 text-[13px] text-danger" role="alert">{t('audit.liveError')} <span className="font-mono">{state.message}</span></div>
+        <div className="p-5 text-[13px] text-danger" role="alert">{state.message}</div>
       )}
       {state.k === 'ready' && state.events.length === 0 && (
-        <div className="p-10 text-center text-[13px] text-ink-3">{t('audit.liveEmpty')}</div>
+        <EmptyState kind="audit" to="/devices" />
       )}
       {state.k === 'ready' && state.events.length > 0 && (
         <div className="divide-y divide-line">

@@ -386,13 +386,13 @@ export function RemoteViewModal({
           {status === 'error' && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/80 p-6 text-center text-[13px] text-danger">
               <AlertTriangle className="size-6" />
-              <span>{errMsg || t('device.remoteView.error')}</span>
+              <span className="whitespace-pre-line">{errMsg || t('device.remoteView.error')}</span>
             </div>
           )}
           {status === 'ended' && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/75 p-6 text-center text-[13px] text-white">
               <MechLabel>{t('device.remoteView.ended')}</MechLabel>
-              {errMsg && <span className="font-mono text-[12px] text-white/70">{errMsg}</span>}
+              {errMsg && <span className="text-[12px] whitespace-pre-line text-white/70">{errMsg}</span>}
             </div>
           )}
         </div>

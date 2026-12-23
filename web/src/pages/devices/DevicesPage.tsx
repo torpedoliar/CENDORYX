@@ -14,6 +14,7 @@ import { useToast } from '../../app/toast'
 import { useSession } from '../../app/AuthSession'
 import { DevicesTabs } from '../../app/AppTabs'
 import { resolveApiBase } from '../../lib/api'
+import { ENROLLMENT_ISSUE_ROLES } from '../../lib/roles'
 import { LiveDevicesPanel } from './LiveDevicesPanel'
 
 type SortKey = 'device' | 'status' | 'battery' | 'seen'
@@ -29,13 +30,15 @@ export function DevicesPage() {
 
 function LiveDevicesOnlyPage() {
   const { t } = useTranslation()
+  const { admin } = useSession()
+  const canEnroll = admin != null && ENROLLMENT_ISSUE_ROLES.has(admin.role)
   const apiBase = useMemo(resolveApiBase, [])
   return (
     <div className="flex h-full flex-col pb-8">
       <PageHeader
         title={t('devices.title')}
         subtitle={t('live.subtitle')}
-        actions={<Link to="/enrollment"><Button variant="primary"><Plus className="size-4" />{t('devices.enroll')}</Button></Link>}
+        actions={canEnroll && <Link to="/enrollment"><Button variant="primary"><Plus className="size-4" />{t('devices.enroll')}</Button></Link>}
       />
       <div className="mb-3"><DevicesTabs /></div>
       {apiBase

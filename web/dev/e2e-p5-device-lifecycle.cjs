@@ -264,7 +264,7 @@ function startStaticServer(dir) {
 
     // 1. Device list shows Kiosk paused badge + quick Resume kiosk button.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/devices`, { waitUntil: 'domcontentloaded' });
-    await page.getByText('Kiosk paused', { exact: true }).waitFor({ timeout: 15000 });
+    await page.getByText('Kiosk paused', { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15000 });
     await page.getByRole('button', { name: 'Resume kiosk' }).waitFor({ timeout: 15000 });
     console.log('ok: LiveDevicesPanel renders kiosk paused badge and quick Resume kiosk button');
 
@@ -323,6 +323,9 @@ function startStaticServer(dir) {
     console.log('ok: ReleaseDeviceModal Wipe dispatches retire_on_wipe=true and shows fallback banner');
 
     await page.getByRole('button', { name: 'Release now without waiting for wipe' }).click();
+    // Releasing early is confirmed, with the consequence written first.
+    assert.deepEqual(retiredIds, []);
+    await page.getByTestId('confirm-dialog-proceed').click();
     await page.getByTestId('retired-reprovision-hint').waitFor({ timeout: 15000 });
     assert.deepEqual(retiredIds, [dev1Id]);
     console.log('ok: Fallback Release now without waiting for wipe retires device');

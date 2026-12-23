@@ -57,7 +57,11 @@ for (const [reason, expectedSub] of cases) {
   const err = new FakeApiError(422, 'license_error', reason);
   const msg = formatUserError(err, t);
   assert.ok(msg.includes(expectedSub), `expected ${JSON.stringify(expectedSub)} in ${JSON.stringify(msg)} for reason ${JSON.stringify(reason)}`);
-  assert.ok(!msg.includes('license_error'), `raw error code leaked: ${msg}`);
+  // The code belongs on the "Detail" line only, never in what the admin reads first.
+  const [plain, detail] = msg.split('\nDetail: ');
+  assert.ok(!plain.includes('license_error'), `raw error code leaked: ${msg}`);
+  assert.ok(detail.includes('HTTP 422'), `missing technical detail: ${msg}`);
+  assert.ok(!msg.includes(reason), `raw server reason leaked: ${msg}`);
 }
 
 console.log('ok: license error Indonesian mappings');

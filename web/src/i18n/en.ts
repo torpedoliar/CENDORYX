@@ -115,6 +115,8 @@ export const en = {
         "addFirstDevice": "Add first phone",
         "activeNextHint": "Your license is active. Next, add your first phone.",
         "connectedPendingHint": "Connected to the License Server. Your vendor needs to issue a license for this installation, then click Check again.",
+        "switchServerConfirmTitle": "Change the license server?",
+        "switchServerConfirm": "The license for this installation will be managed by the server at {{url}} instead of the current one. The new server must already know this installation, otherwise the change is refused.",
         "connectionCode": {
           "prompt": "Ask your license vendor for a Connection Code, then paste it here.",
           "label": "Connection Code",
@@ -129,6 +131,7 @@ export const en = {
           "unrecognizedWarning": "Do not recognize this address? Do not connect; confirm with your vendor by phone.",
           "confirmBtn": "Yes, connect",
           "cancelBtn": "No, cancel",
+          "consent": "This address really belongs to my license vendor, and I received this code directly from them.",
           "errors": {
             "empty": "Paste a Connection Code first.",
             "too_long": "The Connection Code is too long. Copy it again from your vendor message.",
@@ -373,7 +376,6 @@ export const en = {
       "versionCode": "Version code",
       "uploaded": "APK uploaded",
       "dispatched": "Install dispatched for {{pkg}}",
-      "empty": "No APKs in the catalog yet.",
       "invalid": "Package, version code and file are required.",
       "invalidDevice": "Enter the target device's UUID.",
       "target": "Target",
@@ -576,7 +578,6 @@ export const en = {
       "sessions": "Sessions",
       "total": "Total held",
       "avg": "Average",
-      "empty": "No shift sessions in this range.",
       "error": "Cannot load the usage report from the server.",
       "exportCsv": "Export CSV",
       "exported": "Usage CSV exported ({{n}} sessions)"
@@ -596,7 +597,6 @@ export const en = {
       "reported": "{{n}} reporting",
       "unknown": "{{n}} devices report no battery level.",
       "loading": "Loading devices…",
-      "empty": "No devices are enrolled yet.",
       "error": "Cannot load devices from the server."
     },
     "pilot": {
@@ -765,7 +765,7 @@ export const en = {
     "devices": "Devices",
     "groups": "Groups & Apps",
     "appCatalog": "App catalog",
-    "enrollment": "Enrollment",
+    "enrollment": "Add phone",
     "policies": "Policies",
     "apps": "Apps",
     "webFilter": "Web filter",
@@ -810,7 +810,7 @@ export const en = {
       "helpdesk": "Helpdesk",
       "viewer": "Viewer"
     },
-    "search": "Search devices, IMEI, employee ID…",
+    "search": "Search menus, phones or people…",
     "allSites": "All sites",
     "seats": "Seats",
     "theme": "Theme",
@@ -833,7 +833,7 @@ export const en = {
     "navigation": "Navigation"
   },
   "cmdk": {
-    "placeholder": "Type a serial, IMEI, device tag, employee ID or page…",
+    "placeholder": "Search menus, phones or people…",
     "devices": "Devices",
     "operators": "Operators",
     "pages": "Pages",
@@ -880,7 +880,7 @@ export const en = {
   "devices": {
     "title": "Devices",
     "subtitle": "{{count}} enrolled across {{sites}} sites",
-    "enroll": "Enroll devices",
+    "enroll": "Add a phone",
     "export": "Export",
     "filterSearch": "Filter by tag, serial, IMEI, holder…",
     "status": "Status",
@@ -1171,6 +1171,7 @@ export const en = {
     "releaseBtn": "Release device",
     "retireOnWipeBanner": "Factory wipe & release is pending device acknowledgement. If the handset will never come back online, you can release its license seat now.",
     "retireNowWithoutWipeBtn": "Release now without waiting for wipe",
+    "retireNowConfirm": "Release {{name}} now? If the phone has not received the wipe command, the command is cancelled and its data stays on it. The phone leaves management; this cannot be undone.",
     "releaseModal": {
       "title": "Release device",
       "subtitle": "Choose how to handle this device before removing or securing it.",
@@ -1228,20 +1229,6 @@ export const en = {
     "liveBody": {
       "getStarted": "Get started",
       "nextStep": "Next step",
-      "license": {
-        "title": "License status",
-        "warn": "Warning — does not block",
-        "readonly": "Read-only",
-        "required": "License required",
-        "unknown": "Status unknown",
-        "hint": {
-          "warn": "The next steps still work. Activate a license before the pilot ends.",
-          "readonly": "Writes are refused until the license is valid again. Reads and sign-out keep working.",
-          "required": "This installation needs a license before new devices can enroll. Policies and Kiosk still work.",
-          "unknown": "The license status could not be established, so write permissions are unknown. Nothing is labelled ready or blocked until the server answers."
-        },
-        "cta": "Open Settings"
-      },
       "checklist": {
         "progress": "{{done}}/{{total}} complete",
         "license": {
@@ -1275,7 +1262,7 @@ export const en = {
         "enroll": {
           "title": "Enroll your first device",
           "hint": "Issue an enrollment QR code or download an ADB provisioning script.",
-          "cta": "Open Enrollment",
+          "cta": "Add a phone",
           "viewCta": "Review enrollment"
         },
         "online": {
@@ -1289,10 +1276,6 @@ export const en = {
       "noSites": "No sites registered yet — add one in Organization, then enroll a device.",
       "siteEmpty": "No devices yet",
       "noCoords": "{{n}} site(s) have no coordinates yet — set them to pin them on the map.",
-      "attention": "Needs attention",
-      "noAlerts": "No open alerts.",
-      "raised": "raised",
-      "viewAlerts": "View all alerts"
     },
     "title": "Home",
     "subtitle": "{{tenant}} · device summary for your organization",
@@ -1466,7 +1449,6 @@ export const en = {
     "liveTitle": "Publish to active rules",
     "liveHint": "Saves these allowed kiosk apps to the selected policy draft, then publishes it. The preview stays local.",
     "livePick": "Policy",
-    "liveNone": "No policies available",
     "livePublish": "Publish to policy",
     "liveNoApps": "Pick at least one app before publishing.",
     "livePublished": "Published policy v{{v}}.",
@@ -1752,7 +1734,7 @@ export const en = {
     "ignoredBy": "{{n}} devices on older Android will ignore this"
   },
   "enroll": {
-    "title": "Enrollment",
+    "title": "Add phone",
     "subtitle": "Add factory-reset devices to a group by scanning a QR code",
     "newToken": "New enrollment token",
     "tokens": "Enrollment tokens",
@@ -2008,11 +1990,11 @@ export const en = {
       "name": "Name",
       "department": "Department",
       "site": "Site",
-      "empty": "No operators registered yet.",
       "inactive": "inactive",
       "deactivate": "Deactivate",
       "activate": "Activate",
       "deactivated": "{{name}} can no longer check in",
+      "active": "Active",
       "activated": "{{name}} can check in again",
       "delete": "Delete {{name}}",
       "deleteConfirm": "Delete {{name}} ({{emp}})? Only possible when they never held a device.",
@@ -2153,8 +2135,6 @@ export const en = {
       "hint": "web_filter rules from published policies — what the agent's DNS VPN enforces",
       "error": "Could not read policies.",
       "loading": "Reading published policies…",
-      "empty": "No published policy carries a web_filter rule yet.",
-      "emptyCta": "Open Groups",
       "policies": "Filtered policies",
       "colAction": "Action",
       "colPolicy": "Policy"
@@ -2463,7 +2443,8 @@ export const en = {
       "seats": {
         "title": "Device quota",
         "ok": "{{free}} of {{total}} free",
-        "okUnlicensed": "Not limited (unlicensed mode)",
+        "okUnlicensed": "No license yet. Phones can still be added.",
+        "okNoLimit": "No limit on the number of phones.",
         "missingNoLicense": "License is not active yet.",
         "missingFull": "Device quota is full ({{used}} of {{total}}).",
         "missingState": "License is inactive or read-only.",
@@ -2552,7 +2533,6 @@ export const en = {
     "group": "Target group",
     "loadingGroups": "Loading groups…",
     "noGroups": "This organization has no groups to enroll into.",
-    "groupsError": "Cannot load groups from the server, so a code cannot be issued here.",
     "ttl": "Valid for",
     "ttl1h": "1 hour",
     "ttl24h": "24 hours",
@@ -2561,7 +2541,7 @@ export const en = {
     "ttlNote": "The server accepts 60 seconds to 7 days and 1–10000 uses; this form offers a safe subset.",
     "issue": "Issue token",
     "issuing": "Issuing…",
-    "issued": "Token issued",
+    "issued": "Instructions ready",
     "issueError": "The token was not issued: {{message}}",
     "qrTitle": "Provisioning QR",
     "provisional": "This QR enrolls a device that already runs the Cendoryx agent (installed with adb or StageNow). No agent APK is uploaded yet (Settings → Installation settings → Agent APK), so a factory-reset device cannot download the agent from this QR.",
@@ -2644,7 +2624,6 @@ export const en = {
     },
     "qrBlockedBadge": "QR not ready",
     "qrBlockedHint": "Blank-device QR provisioning is locked until every configuration issue below is resolved.",
-    "qrConfigFetchFailed": "Could not verify provisioning readiness from the server. Reload or check server status before provisioning.",
     "operatorStepsTitle": "Operator steps (3 steps)",
     "operatorSteps": {
       "1": "Factory-reset the device (ensure 0 Google/Mi/Samsung accounts are signed in).",
@@ -2688,7 +2667,6 @@ export const en = {
       "subtitle": "Issue a single-use token and run PowerShell as Administrator to install and enroll a corporate Windows PC.",
       "readinessBlockedTitle": "Windows enrollment is not ready",
       "readinessBlockedHint": "Windows enrollment requires a reachable HTTPS agent URL (non-localhost) and server certificate fingerprint. Android APK settings are not required.",
-      "readinessFetchFailed": "Could not verify server enrollment configuration. Reload or check server status before issuing a Windows token.",
       "msiBlockerTitle": "MSI installer notice (unsigned)",
       "msiBlockerBody": "cendoryx-agent.msi from the internal release package is currently unsigned (Windows SmartScreen / AppLocker may warn \"Unknown publisher\") and is not hosted on the server yet while awaiting a code-signing certificate from the owner. Place cendoryx-agent.msi in your PowerShell working directory before running Step 1.",
       "group": "Target group",
@@ -2699,7 +2677,7 @@ export const en = {
       "singleUseNote": "Single-use only (max 1 device). No Wi-Fi profile is needed for Windows.",
       "issue": "Issue Windows token",
       "issuing": "Issuing…",
-      "issued": "Windows enrollment token issued",
+      "issued": "Windows instructions ready",
       "issueError": "Could not issue Windows token: {{message}}",
       "commandsTitle": "Windows enrollment commands",
       "tokenIdSummary": "Token ID",
@@ -2754,6 +2732,7 @@ export const en = {
     "geofenceInvalid": "Provide latitude (-90..90), longitude (-180..180), and radius (10..100000 m) together, or leave all three empty.",
     "deleteSite": "Delete site {{name}}",
     "deleteGroup": "Delete group {{name}}",
+    "deleteGroupConfirm": "Delete the group {{name}}? Its rules, kiosk and web filter are deleted with it and cannot be restored. A group that still has phones cannot be deleted.",
     "deleteConfirm": "Delete {{name}}? This cannot be undone.",
     "deleted": "{{name}} deleted",
     "saved": "Saved",
@@ -2789,8 +2768,6 @@ export const en = {
     "title": "Device groups",
     "subtitle": "Manage device groups, device modes, and assigned fleet counts",
     "listTitle": "Groups",
-    "empty": "No device groups yet. Create one below to start organizing devices.",
-    "createSiteFirst": "Create a site in Organization first",
     "noSitesOption": "No sites available",
     "error": "Could not load or update device groups.",
     "renameGroup": "Rename group {{name}}",
@@ -2925,7 +2902,6 @@ export const en = {
     },
     "devices": {
       "title": "Devices in group",
-      "empty": "No active devices in this group.",
       "loadError": "Could not load devices for this group.",
       "colDevice": "Device",
       "colConnection": "Connection",
@@ -2934,7 +2910,7 @@ export const en = {
       "policyApplied": "Applied v{{v}}",
       "policyWaiting": "Seen v{{v}}",
       "policyNone": "Not reported",
-      "enrollCta": "Enroll device"
+      "enrollCta": "Add a phone"
     }
   },
   "reset": {
@@ -3102,6 +3078,7 @@ export const en = {
       "runFailed": "Backup failed",
       "loadError": "Cannot load backup history.",
       "restoreTitle": "Restoring on a clean server",
+      "restoreWarning": "A restore replaces the data on the target server with the backup. Changes made after the backup are lost.",
       "restoreHint": "Use the installer restore mode; encrypted bootstrap files (cendoryx.conf.enc) are decrypted with cendoryx-admin decrypt-bootstrap.",
       "historyTitle": "Recent backup runs",
       "emptyHistory": "No backup runs recorded yet.",
@@ -3302,7 +3279,7 @@ export const en = {
       "allReady": "Server configuration is ready for both ADB scripts and factory-reset QR provisioning.",
       "notReadyFallback": "Provisioning is not fully ready yet; check Settings → Network and Agent APK.",
       "openSettings": "Open Settings",
-      "openEnrollment": "Open Enrollment"
+      "openEnrollment": "Add a phone"
     }
   },
   "live": {
@@ -3338,7 +3315,7 @@ export const en = {
     "failed": "Request failed:",
     "timeout": "Request timed out",
     "unreachable": "This page cannot reach the server. Check the address and your connection.",
-    "empty": "No devices in this organization yet.",
+    "empty": "No matching phones.",
     "missingFields": "",
     "certsTls": "Server TLS expires",
     "certsDeviceCa": "Device CA expires",
@@ -3351,6 +3328,155 @@ export const en = {
     "title": "Confirm action",
     "cancel": "Cancel",
     "proceed": "Confirm"
+  },
+  "todo": {
+    "title": "Needs action",
+    "allAlerts": "All alerts",
+    "checking": "Checking…",
+    "clear": "Nothing needs your action right now.",
+    "tone": {
+      "danger": "Important",
+      "warn": "Check",
+      "unknown": "Unknown"
+    },
+    "button": {
+      "retry": "Try again",
+      "manageLicense": "Manage license",
+      "viewLicense": "View license",
+      "viewDevices": "View phones",
+      "viewDevice": "Check phone",
+      "viewAlerts": "View alerts",
+      "openBackup": "Open backup",
+      "openGroup": "Open group",
+      "viewGroups": "View groups"
+    },
+    "license": {
+      "overBlocked": "More phones than the license allows",
+      "overBlockedEffect": "Nothing can be changed until phones are released or seats are added.",
+      "over": "More phones than the license allows",
+      "overEffect": "New phones cannot be added.",
+      "expired": "The license has expired",
+      "expiredEffect": "New phones cannot be added until the license is renewed.",
+      "revoked": "The license was revoked",
+      "revokedEffect": "Changes are refused until there is a new license.",
+      "invalid": "The license is not valid",
+      "invalidEffect": "Changes are refused until a valid license is installed.",
+      "blocked": "The license restricts changes",
+      "blockedEffect": "Data can be viewed but not changed.",
+      "required": "No license yet",
+      "requiredEffect": "New phones cannot be added.",
+      "unlicensed": "No license yet",
+      "unlicensedEffect": "Your phones are not recorded as licensed.",
+      "grace": "The license period has ended",
+      "graceEffect": "Once the grace period ends, nothing can be changed.",
+      "legacy": "The license uses the old format",
+      "legacyEffect": "Ask your vendor for a new license to replace it.",
+      "expiring": "A license package ends in {{days}} days",
+      "expiringEffect": "After that its seats no longer count.",
+      "stale": "License not rechecked for {{days}} days",
+      "staleEffect": "Changes from your vendor have not arrived here.",
+      "never": "Never reported to the License Server",
+      "neverEffect": "Your vendor cannot see this installation yet."
+    },
+    "offlineOne": "{{name}} is not connected",
+    "offlineMany": "{{n}} phones are not connected",
+    "offlineAtLeast": "At least {{n}} phones are not connected",
+    "offlineEffect": "New rules and commands do not reach disconnected phones.",
+    "alerts": "{{n}} alerts not handled yet",
+    "alertsAtLeast": "{{n}} or more alerts not handled yet",
+    "alertsEffect": "Problems on phones may continue until someone checks.",
+    "backup": "The last backup failed",
+    "backupEffect": "If the server breaks, data since the last good backup can be lost.",
+    "draftOne": "Rules for group {{name}} are not published",
+    "draftMany": "{{n}} group rule sets are not published",
+    "draftEffect": "Phones in that group are not using the latest changes.",
+    "unchecked": {
+      "license": "The license could not be checked",
+      "licenseEffect": "It is unknown whether changes are allowed.",
+      "devices": "Phone connections could not be checked",
+      "devicesEffect": "Disconnected phones may not be shown.",
+      "alerts": "Alerts could not be checked",
+      "alertsEffect": "There may be problems you cannot see here.",
+      "backup": "Backup could not be checked",
+      "backupEffect": "It is unknown whether the last backup worked.",
+      "policies": "Rules could not be checked",
+      "policiesEffect": "There may be unpublished rules."
+    }
+  },
+  "empty": {
+    "devices": {
+      "title": "No phones yet",
+      "text": "Phones you add appear here. From here you can lock them, find them and see who holds them.",
+      "cta": "Add the first phone",
+      "ask": "Ask an admin to add the first phone."
+    },
+    "groupDevices": {
+      "title": "No phones in this group yet",
+      "text": "Phones in this group follow the group rules and apps.",
+      "cta": "Add a phone",
+      "ask": "Ask an admin to add phones to this group."
+    },
+    "groups": {
+      "title": "No groups yet",
+      "text": "A group holds phones that share rules and apps, for example Warehouse or Couriers.",
+      "cta": "Create the first group",
+      "ask": "Ask an admin to create a group."
+    },
+    "groupsNoSite": {
+      "title": "No location yet",
+      "text": "Every group belongs to a location. Create a location first, then the first group.",
+      "cta": "Create a location",
+      "ask": "Ask an admin to create a location and a group."
+    },
+    "apps": {
+      "title": "No apps yet",
+      "text": "Upload a company app (APK file) once, then install it on many phones from here.",
+      "cta": "Choose an APK file",
+      "ask": "Ask an admin to upload an app."
+    },
+    "operators": {
+      "title": "No operators yet",
+      "text": "Operators are the people who share phones, so you can see who holds which phone.",
+      "cta": "Add the first operator"
+    },
+    "custody": {
+      "title": "No handovers yet",
+      "text": "This records who held which phone and when. Entries appear after operators sign in on shared phones.",
+      "cta": "Set up operators",
+      "ask": "Ask an admin to add operators."
+    },
+    "alerts": {
+      "title": "No alerts yet",
+      "text": "Alerts appear when a phone disconnects, runs low on battery or storage, or breaks a rule.",
+      "cta": "View phones"
+    },
+    "audit": {
+      "title": "No activity yet",
+      "text": "Every admin action and important event is recorded here, to check who did what.",
+      "cta": "View phones"
+    },
+    "webFilter": {
+      "title": "No web filter rules yet",
+      "text": "The web filter limits which sites phones can open. Rules are set per group.",
+      "cta": "Open Groups"
+    },
+    "kiosk": {
+      "title": "No policy for kiosk yet",
+      "text": "Kiosk locks a phone to work apps only. Start from its group.",
+      "cta": "Open Groups"
+    },
+    "usage": {
+      "title": "No shift sessions in this range",
+      "text": "Usage comes from operators signing in on shared phones. Pick another range, or set up operators.",
+      "cta": "Set up operators",
+      "ask": "Ask an admin to add operators."
+    },
+    "fleet": {
+      "title": "No phones yet",
+      "text": "The fleet summary fills in once there are managed phones.",
+      "cta": "Add the first phone",
+      "ask": "Ask an admin to add the first phone."
+    }
   },
   "errors": {
     "network": {
@@ -3455,8 +3581,16 @@ export const en = {
       "429": "Too many requests. Wait a moment and try again.",
       "5xx": "A server error occurred."
     },
-    "fallbackWithSupport": "Something went wrong. Try again or contact support with ID: {{id}}.",
-    "fallbackNoId": "Something went wrong. Please try again (ref: {{id}}).",
-    "supportRef": "Support ID: {{id}}"
+    "fallback": "Something went wrong.",
+    "detailLabel": "Detail",
+    "actions": {
+      "checkInput": "Check what you entered, then try again.",
+      "checkLicense": "Open Settings → License to renew or check the license.",
+      "signInAgain": "Sign in again.",
+      "askAdmin": "Ask an administrator who has access to do this.",
+      "reloadAndRetry": "Reload the page, then try again.",
+      "retryOrSupport": "Try again in a moment. If it keeps failing, send the Detail below to support.",
+      "retryLater": "Try again. If it keeps failing, send the Detail below to support."
+    }
   }
 } as const

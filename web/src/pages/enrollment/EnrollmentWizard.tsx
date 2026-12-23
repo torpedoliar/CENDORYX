@@ -181,7 +181,7 @@ export function EnrollmentWizard({ base }: { base: string }) {
     if (total > 0) {
       return { status: 'ready', detail: t('enrollWizard.checks.seats.ok', { free: total - used, total }), fixKey: 'fixManage' }
     }
-    return { status: 'ready', detail: t('enrollWizard.checks.seats.okUnlicensed'), fixKey: 'fixManage' }
+    return { status: 'ready', detail: t('enrollWizard.checks.seats.okNoLimit'), fixKey: 'fixManage' }
   }, [license, licenseUnread, t])
 
   const serverCheck: { status: CheckStatus; detail: string } = useMemo(() => {
@@ -466,31 +466,12 @@ export function EnrollmentWizard({ base }: { base: string }) {
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-[14px] font-semibold text-ink">{row.title}</p>
-                  <p className="break-words text-[13px] text-ink-2">{row.detail}</p>
+                  <p className="break-words text-[13px] whitespace-pre-line text-ink-2">{row.detail}</p>
                 </div>
                 {row.status !== 'ready' && <div className="shrink-0">{row.fix}</div>}
               </li>
             ))}
           </ul>
-          {enrollConfig.k === 'ready' && enrollConfig.data.issues.length > 0 && (
-            <div role="status" data-testid="provisioning-config-banner" className="border-t border-line bg-safety-soft px-5 py-3 text-[12px] text-safety-ink">
-              <ul className="list-disc space-y-1 pl-5">
-                {enrollConfig.data.issues.map((iss) => (
-                  <li key={iss.code}>
-                    {t('enrollLive.configIssues.codes.' + iss.code, {
-                      defaultValue: t('enrollLive.configIssues.unknown'),
-                      url: enrollConfig.data.agent_public_url,
-                    })}
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-2">
-                {isInstanceAdmin
-                  ? <Link to="/settings" search={{ tab: 'server', panel: 'network', returnTo: 'enrollment' }} className="font-semibold underline underline-offset-2">{t('enrollLive.configIssues.openSettings')} →</Link>
-                  : <span>{t('enrollLive.configIssues.contactAdmin')}</span>}
-              </p>
-            </div>
-          )}
           <div className="flex flex-wrap items-center gap-3 border-t border-line bg-sunken/40 px-5 py-3">
             {!allReady && <p className="text-[13px] text-ink-2">{t('enrollWizard.fixBlockedHint')}</p>}
             {!roleMayIssue && <p className="text-[13px] text-ink-2">{t('enrollLive.readOnly.role')}</p>}

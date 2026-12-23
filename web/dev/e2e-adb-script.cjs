@@ -626,7 +626,7 @@ async function readDownloadText(download) {
     assert.match(healthProvText, /Provisioning readiness|Kesiapan penyiapan perangkat/i);
     assert.match(healthProvText, /10\.10\.6\.9:8443/);
     await healthProv.getByRole('link', { name: /Open Settings|Buka Pengaturan/ }).waitFor();
-    await healthProv.getByRole('link', { name: /Open Enrollment|Buka Pendaftaran/ }).waitFor();
+    await healthProv.getByRole('link', { name: /Add a phone|Buka Tambah HP/ }).waitFor();
     console.log('ok: health page shows Provisioning readiness card');
 
     // Settings -> Network tab: rejects private key PEM, uploads/saves public CA PEM, and clears CA PEM.

@@ -7,7 +7,7 @@ import { Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../compon
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { NOW, devices, siteById, sites } from '../../mock/data'
 import { fetchDevices, fetchPilotReport, fetchUsageReport, resolveApiBase, type ApiDevice, type ApiPilotReport, type ApiUsageDay } from '../../lib/api'
-import { CUSTODY_READ_ROLES } from '../../lib/roles'
+import { CUSTODY_READ_ROLES, PEOPLE_MANAGE_ROLES, ENROLLMENT_ISSUE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { ReportsTabs } from '../../app/AppTabs'
 import { PilotResetsPanel } from './PilotResetsPanel'
@@ -17,6 +17,8 @@ import {
   type DayPoint, type IssueRow, type RangeDays, type ScheduledReport, type SiteScope,
 } from '../../mock/reports'
 import { useToast } from '../../app/toast'
+import { formatUserError } from '../../lib/errors'
+import { EmptyState } from '../../components/EmptyState'
 
 const px = (n: number) => String(n) + '%'
 const isoDay = (ts: number) => new Date(ts + 7 * 3_600_000).toISOString().slice(0, 10)
@@ -446,18 +448,18 @@ function LiveUsagePanel() {
   const [to, setTo] = useState(() => isoDayOf(Date.now()))
   const [days, setDays] = useState<ApiUsageDay[] | null>(null)
   const [zone, setZone] = useState('UTC')
-  const [failure, setFailure] = useState(false)
+  const [failure, setFailure] = useState('')
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
     try {
       const r = await fetchUsageReport(base, { from, to, signal, credentials: 'include' })
       setDays(r.days)
       setZone(r.time_zone || 'UTC')
-      setFailure(false)
-    } catch {
-      if (!signal?.aborted) setFailure(true)
+      setFailure('')
+    } catch (e) {
+      if (!signal?.aborted) setFailure(formatUserError(e, t, 'reports.usage.error'))
     }
-  }, [base, from, to])
+  }, [base, from, to, t])
   useEffect(() => {
     if (!base || !canRead) return
     const c = new AbortController()
@@ -495,8 +497,8 @@ function LiveUsagePanel() {
           <Button size="sm" className="ml-auto" onClick={exportCsv} disabled={!days || days.length === 0}><Download className="size-4" />{t('reports.usage.exportCsv')}</Button>
         </div>
         <p className="px-5 pt-3 text-[12px] text-ink-3">{t('reports.usage.hint', { zone })}</p>
-        {failure && <p role="alert" className="px-5 py-3 text-[13px] text-danger">{t('reports.usage.error')}</p>}
-        {days && days.length === 0 && <p className="px-5 py-3 text-[13px] text-ink-3">{t('reports.usage.empty')}</p>}
+        {failure && <p role="alert" className="px-5 py-3 text-[13px] text-danger">{failure}</p>}
+        {days && days.length === 0 && <EmptyState kind="usage" to="/operators" allowed={admin != null && PEOPLE_MANAGE_ROLES.has(admin.role)} />}
         {days && days.length > 0 &&
           <table className="w-full max-w-[640px] text-left text-[13px]">
             <thead>
@@ -535,13 +537,13 @@ function LiveFleetPanel() {
   // demo mode keeps the labelled sample charts only.
   const canRead = mode === 'api' && admin != null
   const [devices, setDevices] = useState<ApiDevice[] | null>(null)
-  const [failure, setFailure] = useState(false)
+  const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
     setBusy(true)
-    setFailure(false)
+    setFailure('')
     try {
       const all: ApiDevice[] = []
       let token = ''
@@ -552,8 +554,8 @@ function LiveFleetPanel() {
         if (!token) break
       }
       if (!signal?.aborted) setDevices(all)
-    } catch {
-      if (!signal?.aborted) setFailure(true)
+    } catch (e) {
+      if (!signal?.aborted) setFailure(formatUserError(e, t, 'reports.fleet.error'))
     } finally {
       if (!signal?.aborted) setBusy(false)
     }
@@ -607,9 +609,9 @@ function LiveFleetPanel() {
           <Button size="sm" className="ml-auto" onClick={() => void load()} disabled={busy}>{t('live.reload')}</Button>
         </div>
         <p className="mt-1 text-[12px] text-ink-3">{t('reports.fleet.hint')}</p>
-        {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{t('reports.fleet.error')}</p>}
+        {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{failure}</p>}
         {!failure && devices == null && <p className="mt-3 text-[13px] text-ink-3">{t('reports.fleet.loading')}</p>}
-        {!failure && devices != null && total === 0 && <p className="mt-3 text-[13px] text-ink-3">{t('reports.fleet.empty')}</p>}
+        {!failure && devices != null && total === 0 && <EmptyState kind="fleet" to="/enrollment" allowed={admin != null && ENROLLMENT_ISSUE_ROLES.has(admin.role)} />}
         {!failure && devices != null && total > 0 &&
           <div className="mt-4 grid gap-5 lg:grid-cols-2">
             <div className="space-y-2.5">
@@ -655,7 +657,7 @@ function LivePilotPanel() {
   const [reload, setReload] = useState(0)
   const period = JSON.stringify([admin?.tenant_id, admin?.id, from, to])
   const key = JSON.stringify([period, reload])
-  const [report, setReport] = useState<{ key: string; data: ApiPilotReport | null } | null>(null)
+  const [report, setReport] = useState<{ key: string; data: ApiPilotReport | null; error?: unknown } | null>(null)
   const [verifiedPeriod, setVerifiedPeriod] = useState<string | null>(null)
   const restoreVerified = verifiedPeriod === period
   const setRestoreVerified = (checked: boolean) => setVerifiedPeriod(checked ? period : null)
@@ -672,8 +674,8 @@ function LivePilotPanel() {
     void fetchPilotReport(base, { from, to, signal: c.signal, credentials: 'include' })
       .then((result) => {
         if (!c.signal.aborted) setReport({ key, data: result.from === from && result.to === to ? result : null })
-      }, () => {
-        if (!c.signal.aborted) setReport({ key, data: null })
+      }, (error: unknown) => {
+        if (!c.signal.aborted) setReport({ key, data: null, error })
       })
     return () => c.abort()
   }, [base, canRead, from, to, key])
@@ -788,7 +790,7 @@ function LivePilotPanel() {
           {t('reports.pilot.hint', { from, to, zone: data?.time_zone || 'UTC' })}
         </p>
 
-        {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{t('reports.pilot.error')}</p>}
+        {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{formatUserError(current?.error, t, 'reports.pilot.error')}</p>}
         {!failure && data == null && <p className="mt-3 text-[13px] text-ink-3">{t('reports.pilot.loading')}</p>}
 
         {!failure && data != null && (

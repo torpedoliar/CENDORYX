@@ -49,7 +49,7 @@ export function LicenseCard() {
   const { mode, admin } = useSession()
   const base = useMemo(resolveApiBase, [])
   const [license, setLicense] = useState<ApiLicense | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [connectOpen, setConnectOpen] = useState(false)
@@ -79,11 +79,11 @@ export function LicenseCard() {
       const v = await fetchLicense(base, { credentials: 'include', signal })
       if (signal?.aborted) return
       setLicense(v)
-      setFailed(false)
-    } catch {
-      if (!signal?.aborted) setFailed(true)
+      setFailed('')
+    } catch (e) {
+      if (!signal?.aborted) setFailed(formatUserError(e, t, 'settings.license.unavailable'))
     }
-  }, [base])
+  }, [base, t])
 
   useEffect(() => {
     if (!base || mode !== 'api') return
@@ -92,7 +92,7 @@ export function LicenseCard() {
     return () => c.abort()
   }, [base, mode, reload])
 
-  const view = licenseView(license, failed)
+  const view = licenseView(license, failed !== '')
   const connected = Boolean(license?.server_url)
 
   // Light polling while waiting for the operator to issue a license.
@@ -205,6 +205,11 @@ export function LicenseCard() {
   }
 
   async function switchServer(b: { url: string }) {
+    const okConfirm = await askConfirm(t('settings.license.ui.switchServerConfirm', { url: b.url }), {
+      title: t('settings.license.ui.switchServerConfirmTitle'),
+      danger: true,
+    })
+    if (!okConfirm) return false
     const ok = await apply({ action: 'switch', url: b.url })
     if (ok) { setConnectOpen(false); setCheckNote(null) }
     return ok
@@ -250,7 +255,7 @@ export function LicenseCard() {
         setCheckNote({ tone: 'neutral', text: t('settings.license.ui.checkNotConnected') })
         await reload()
       } else {
-        setCheckNote({ tone: 'danger', text: t('settings.license.ui.checkFailed') })
+        setCheckNote({ tone: 'danger', text: formatUserError(error, t, 'settings.license.ui.checkFailed') })
       }
     } finally { setChecking(false) }
   }
@@ -319,6 +324,7 @@ export function LicenseCard() {
           <div className={cx('min-w-0 flex-1', view === 'none' && 'basis-full flex-none')}>
             <h3 className="font-display text-[22px] font-semibold leading-tight" data-testid="license-hero-title">{t(`settings.license.ui.hero.${heroKey}.title`)}</h3>
             <p className={cx('mt-0.5 text-[13px] text-ink-2', view === 'none' && 'mx-auto max-w-[460px]')} data-testid={view === 'revoked' && license?.revoked_at ? 'license-revoked-at' : undefined}>{heroDesc}</p>
+            {failed && <p role="alert" className="mt-2 text-[13px] text-danger">{failed}</p>}
             {view === 'invalid' && (
               <p role="alert" className="mt-2 text-[13px] text-danger">
                 {t('settings.license.invalidReason.' + (license?.error_reason ?? 'verification_failed'), {
@@ -393,7 +399,7 @@ export function LicenseCard() {
                       checked={connConsent}
                       onChange={(e) => setConnConsent(e.currentTarget.checked)}
                     />
-                    <span>{t('settings.license.registerConsent')}</span>
+                    <span>{t('settings.license.ui.connectionCode.consent')}</span>
                   </label>
                   <div className="flex flex-wrap gap-2">
                     <Button variant="primary" disabled={!connConsent || busy} onClick={() => void confirmConnectionCode()} data-testid="connection-code-confirm">

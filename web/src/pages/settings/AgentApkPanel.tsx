@@ -27,7 +27,7 @@ export function AgentApkPanel({ base }: { base: string }) {
     const c = new AbortController()
     fetchAgentAPK(base, { signal: c.signal, credentials: 'include' })
       .then((a) => { if (!c.signal.aborted) setApk(a) })
-      .catch(() => { if (!c.signal.aborted) setFailure(t('instance.agent.loadError')) })
+      .catch((e: unknown) => { if (!c.signal.aborted) setFailure(formatUserError(e, t, 'instance.agent.loadError')) })
     return () => c.abort()
   }, [base, t])
 

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from '@tanstack/react-router'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { fetchGroups, fetchPolicies, fetchPolicyDetail, resolveApiBase } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
+import { formatUserError } from '../../lib/errors'
+import { EmptyState } from '../../components/EmptyState'
 
 type LiveRule = { domain: string; mode: 'blocklist' | 'allowlist'; policy: string; group: string }
 
@@ -19,13 +20,13 @@ export function LiveWebFilterPanel() {
   const base = useMemo(resolveApiBase, [])
   const signedIn = mode === 'api' && admin != null
   const [rules, setRules] = useState<LiveRule[] | null>(null)
-  const [failure, setFailure] = useState(false)
+  const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
     setBusy(true)
-    setFailure(false)
+    setFailure('')
     try {
       const { policies } = await fetchPolicies(base, { signal, credentials: 'include' })
       // Rules live on versions, so every policy needs its detail; a policy that fails to
@@ -51,12 +52,12 @@ export function LiveWebFilterPanel() {
         }
       }
       if (!signal?.aborted) setRules(out)
-    } catch {
-      if (!signal?.aborted) setFailure(true)
+    } catch (e) {
+      if (!signal?.aborted) setFailure(formatUserError(e, t, 'webFilter.live.error'))
     } finally {
       if (!signal?.aborted) setBusy(false)
     }
-  }, [base])
+  }, [base, t])
 
   useEffect(() => {
     if (!base || !signedIn) return
@@ -79,7 +80,7 @@ export function LiveWebFilterPanel() {
           <span className="text-[12px] text-ink-3">{t('webFilter.live.hint')}</span>
           <Button size="sm" className="ml-auto" onClick={() => void load()} disabled={busy}>{t('live.reload')}</Button>
         </div>
-        {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{t('webFilter.live.error')}</p>}
+        {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{failure}</p>}
         {!failure && rules == null && <p className="mt-3 text-[13px] text-ink-3">{t('webFilter.live.loading')}</p>}
         {!failure && rules != null &&
           <>
@@ -98,10 +99,7 @@ export function LiveWebFilterPanel() {
               </div>
             </div>
             {rules.length === 0
-              ? <p className="mt-4 text-[13px] text-ink-3">
-                  {t('webFilter.live.empty')}{' '}
-                  <Link to="/groups" className="underline" data-testid="webfilter-empty-cta">{t('webFilter.live.emptyCta')}</Link>
-                </p>
+              ? <EmptyState kind="webFilter" to="/groups" />
               : <div className="mt-4 overflow-x-auto">
                   <table className="w-full text-[13px]">
                     <thead>

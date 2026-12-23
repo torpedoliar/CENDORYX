@@ -51,7 +51,7 @@ export function LiveSettingsCard() {
     const c = new AbortController()
     fetchSettings(base, { signal: c.signal, credentials: 'include' })
       .then((s) => { if (!c.signal.aborted) apply(s) })
-      .catch(() => { if (!c.signal.aborted) setFailure(t('settings.live.loadError')) })
+      .catch((e: unknown) => { if (!c.signal.aborted) setFailure(formatUserError(e, t, 'settings.live.loadError')) })
     return () => c.abort()
   }, [apply, base, admin, t])
 

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '../../components/ui'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { fetchDevices, fetchManagedConfigSchemas, type ApiDevice, type ManagedConfigField, type ManagedConfigRule, type ManagedConfigSchema } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 
 type Config = Record<string, unknown>
 const object = (value: unknown): Config => value && typeof value === 'object' && !Array.isArray(value) ? value as Config : {}
@@ -60,24 +61,24 @@ export function ManagedConfigEditor({
   const [page, setPage] = useState('')
   const [device, setDevice] = useState(rule?.schema_device_id ?? '')
   const [result, setResult] = useState<{ device: string; schemas: ManagedConfigSchema[] }>()
-  const [error, setError] = useState(false)
+  const [error, setError] = useState('')
   const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   useEffect(() => {
     if (readOnly) return
     const c = new AbortController()
     fetchDevices(base, { groupId: group, pageSize: 100, pageToken: page, credentials: 'include', signal: c.signal }).then(r => {
       if (!c.signal.aborted) { setDevices(old => page ? [...old, ...r.devices] : r.devices); setNextPage(r.next_page_token || '') }
-    }).catch(() => { if (!c.signal.aborted) setError(true) })
+    }).catch((e: unknown) => { if (!c.signal.aborted) setError(formatUserError(e, t, 'pol.live.error')) })
     return () => c.abort()
-  }, [base, group, page, readOnly])
+  }, [base, group, page, readOnly, t])
   useEffect(() => {
     if (readOnly || !device) return
     const c = new AbortController()
     fetchManagedConfigSchemas(base, policy, device, c.signal).then(schemas => {
       if (!c.signal.aborted) setResult({ device, schemas })
-    }).catch(() => { if (!c.signal.aborted) setError(true) })
+    }).catch((e: unknown) => { if (!c.signal.aborted) setError(formatUserError(e, t, 'pol.live.error')) })
     return () => c.abort()
-  }, [base, policy, device, readOnly])
+  }, [base, policy, device, readOnly, t])
   const schemas = result?.device === device ? result.schemas : []
   const selected = rule?.schema_device_id === device ? schemas.find(s => s.package === rule?.package && s.schema_revision === rule.schema_revision) : undefined
   return <section className="mt-4 grid gap-2 border-t border-line pt-4" aria-label={t('pol.managed.title')}>
@@ -85,7 +86,7 @@ export function ManagedConfigEditor({
     <p className="text-xs text-ink-3">{t('pol.managed.hint')}</p>
     {!readOnly && (
       <>
-        <label className="grid gap-1 text-sm">{t('pol.managed.device')}<select disabled={readOnly} className={inputClass} value={device} onChange={e => { setDevice(e.target.value); setResult(undefined); setError(false) }}>
+        <label className="grid gap-1 text-sm">{t('pol.managed.device')}<select disabled={readOnly} className={inputClass} value={device} onChange={e => { setDevice(e.target.value); setResult(undefined); setError('') }}>
           <option value="">—</option>
           {device && !devices.some(d => d.id === device) && <option value={device}>{device}</option>}
           {devices.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -98,7 +99,7 @@ export function ManagedConfigEditor({
             if (s && (!rule || await askConfirm(t('pol.managed.replace')))) change({ package: s.package, schema_revision: s.schema_revision, schema_device_id: device, restrictions: {} })
           })()
         }}><option value="">—</option>{schemas.map(s => <option key={s.package}>{s.package}</option>)}</select></label>}
-        {error && <p role="alert">{t('pol.live.error')}</p>}
+        {error && <p role="alert">{error}</p>}
         {result?.device === device && !schemas.length && <p>{t('pol.managed.empty')}</p>}
       </>
     )}

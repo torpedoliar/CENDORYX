@@ -56,8 +56,8 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
     try {
       const data = await fetchInstanceBackups(base, { signal, credentials: 'include' })
       if (!signal?.aborted) setList(data)
-    } catch {
-      if (!signal?.aborted) setErr(t('instance.backup.loadError'))
+    } catch (e) {
+      if (!signal?.aborted) setErr(formatUserError(e, t, 'instance.backup.loadError'))
     }
   }, [base, t])
 
@@ -142,6 +142,7 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
           <div className="rounded-ctl border border-line bg-sunken px-3 py-2 text-[12px] text-ink-2 space-y-1">
             <p className="font-semibold">{t('instance.backup.restoreTitle')}</p>
             <p>{t('instance.backup.restoreHint')}</p>
+            <p className="font-semibold">{t('instance.backup.restoreWarning')}</p>
             <p className="font-mono text-[11px] break-all">sudo bash install.sh restore &lt;backup.tar.gz&gt; [--passphrase ...]</p>
             <p className="font-mono text-[11px] break-all">setup.ps1 -Mode restore -Backup &lt;file.zip&gt; [-Passphrase ...]</p>
           </div>

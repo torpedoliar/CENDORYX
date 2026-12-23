@@ -90,6 +90,8 @@
     box-shadow: 0 0 0 2px var(--safety);
   }
   button { cursor: pointer; }
+  /* Error messages arrive as "what happened / what to do / Detail" lines (lib/errors.ts). */
+  [role='alert'], [role='status'] { white-space: pre-line; }
 }
 
 @utility label-mech {

@@ -111,7 +111,7 @@ export function InstanceSettingsCard({ initialTab }: { initialTab?: 'network' | 
     const c = new AbortController()
     fetchInstanceSettings(base, { signal: c.signal, credentials: 'include' })
       .then((s) => { if (!c.signal.aborted) apply(s) })
-      .catch(() => { if (!c.signal.aborted) setFailure(t('instance.loadError')) })
+      .catch((e: unknown) => { if (!c.signal.aborted) setFailure(formatUserError(e, t, 'instance.loadError')) })
     return () => c.abort()
   }, [apply, base, allowed, t])
 

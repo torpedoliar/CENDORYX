@@ -2,21 +2,20 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, ArrowRight, Building2, CheckCircle2, Circle, CircleHelp, MapPin, ShieldAlert, X } from 'lucide-react'
+import { ArrowRight, Building2, CheckCircle2, Circle, MapPin, X } from 'lucide-react'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { useSession } from '../../app/AuthSession'
 import {
-  fetchAlerts, fetchDevices, fetchGroups, fetchLicense, fetchOverview, fetchPolicies, fetchSites, fetchTenant,
-  resolveApiBase, type ApiAlert, type ApiDevice, type ApiGroup, type ApiLicense, type ApiOverview, type ApiPolicy, type ApiSite,
+  fetchAlerts, fetchDevices, fetchGroups, fetchInstanceHealth, fetchLicense, fetchOverview, fetchPolicies, fetchSites, fetchTenant,
+  resolveApiBase, type ApiDevice, type ApiGroup, type ApiLicense, type ApiOverview, type ApiPolicy, type ApiSite,
 } from '../../lib/api'
-import { formatAlertSummary } from '../../lib/errors'
-import { fmtAgo } from '../../lib/format'
+import { formatUserError } from '../../lib/errors'
 import { ENROLLMENT_ISSUE_ROLES, POLICY_WRITE_ROLES } from '../../lib/roles'
 import { licenseBlocksEnrollment, licenseWriteState, KNOWN_LICENSE_STATES } from '../../lib/licenseReadiness'
 import { SiteMap, type MapSite } from '../../components/SiteMap'
 import { hasValidSiteCoords } from '../../lib/siteMapCamera'
-import { LicenseReminderBanners } from '../../components/LicenseReminderBanners'
+import { actionsPending, buildActionItems, type ActionSources, type Source } from './actionItems'
 import { LiveOverviewStrip } from './LiveOverviewStrip'
 import { OverviewTabs } from '../../app/AppTabs'
 
@@ -48,8 +47,8 @@ function StepCta({ step, labelKey, link, done, action, t }: {
 
 /**
  * The landing page (ADR 0051 same-origin / API mode). It deliberately holds NO sample
- * data: only the server's counts (LiveOverviewStrip), the tenant's real sites and the open
- * alerts. When onboarding is incomplete or no devices are online yet, it shows a live
+ * data: what needs action (actionItems), the server's counts (LiveOverviewStrip) and the
+ * tenant's real sites. When onboarding is incomplete or no devices are online yet, it shows a live
  * API-driven checklist instead of fake numbers.
  * Demo mode renders the labelled sample page separately in OverviewPage.
  */
@@ -58,9 +57,9 @@ export function LiveOverviewBody() {
   const { mode, admin } = useSession()
   const base = useMemo(resolveApiBase, [])
   const live = mode === 'api' && admin != null && base != null
+  const instanceAdmin = Boolean(admin?.instance_admin)
 
   const [tenantName, setTenantName] = useState<string | null>(null)
-  const [alerts, setAlerts] = useState<ApiAlert[] | null>(null)
   const [sites, setSites] = useState<ApiSite[] | null>(null)
   const [groups, setGroups] = useState<ApiGroup[] | null>(null)
   const [policies, setPolicies] = useState<ApiPolicy[] | null>(null)
@@ -68,17 +67,29 @@ export function LiveOverviewBody() {
   const [devices, setDevices] = useState<ApiDevice[] | null>(null)
   const [license, setLicense] = useState<ApiLicense | null>(null)
   const [licenseUnread, setLicenseUnread] = useState(false)
+  const [sources, setSources] = useState<Pick<ActionSources, 'devices' | 'alerts' | 'policies' | 'health'>>({ devices: null, alerts: null, policies: null, health: null })
+  const [attempt, setAttempt] = useState(0)
   const [checklistDismissed, setChecklistDismissed] = useState(false)
 
   useEffect(() => {
     if (!live || !base) return
     const c = new AbortController()
+    const set = <K extends keyof typeof sources>(key: K, value: (typeof sources)[K]) => {
+      if (!c.signal.aborted) setSources((old) => ({ ...old, [key]: value }))
+    }
+    const fail = (key: keyof typeof sources) => (error: unknown) => set(key, { failed: error })
+    setSources({ devices: null, alerts: null, policies: null, health: null })
+    setLicense(null)
+    setLicenseUnread(false)
     fetchTenant(base, c.signal).then((v) => { if (!c.signal.aborted) setTenantName(v.name) }).catch(() => {})
-    fetchAlerts(base, { status: 'open', signal: c.signal }).then((v) => { if (!c.signal.aborted) setAlerts(v) }).catch(() => {})
+    fetchAlerts(base, { status: 'open', signal: c.signal }).then((v) => set('alerts', v), fail('alerts'))
     fetchSites(base, c.signal).then((v) => { if (!c.signal.aborted) setSites(v.sites) }).catch(() => { if (!c.signal.aborted) setSites([]) })
     fetchGroups(base, c.signal, 'include').then((v) => { if (!c.signal.aborted) setGroups(v.groups) }).catch(() => { if (!c.signal.aborted) setGroups([]) })
-    fetchPolicies(base, { signal: c.signal, credentials: 'include' }).then((v) => { if (!c.signal.aborted) setPolicies(v.policies) }).catch(() => { if (!c.signal.aborted) setPolicies([]) })
+    fetchPolicies(base, { signal: c.signal, credentials: 'include' })
+      .then((v) => { set('policies', v.policies); if (!c.signal.aborted) setPolicies(v.policies) })
+      .catch((error: unknown) => { set('policies', { failed: error }); if (!c.signal.aborted) setPolicies([]) })
     fetchOverview(base, { signal: c.signal, credentials: 'include' }).then((v) => { if (!c.signal.aborted) setOverview(v) }).catch(() => {})
+    if (instanceAdmin) fetchInstanceHealth(base, { signal: c.signal, credentials: 'include' }).then((v) => set('health', v), fail('health'))
     // The checklist never guesses permissions from the state name: unreadable stays unknown.
     fetchLicense(base, { signal: c.signal, credentials: 'include' })
       .then((v) => { if (!c.signal.aborted) setLicense(v) })
@@ -96,10 +107,11 @@ export function LiveOverviewBody() {
           if (!token) break
         }
         if (!c.signal.aborted) setDevices(all)
-      } catch { /* counts stay absent; the basemap and site pins still render */ }
+        set('devices', { list: all, partial: token !== '' })
+      } catch (error) { set('devices', { failed: error }) }
     })()
     return () => c.abort()
-  }, [live, base])
+  }, [live, base, instanceAdmin, attempt])
 
   const mapSites: MapSite[] = useMemo(() => {
     if (!sites) return []
@@ -139,7 +151,6 @@ export function LiveOverviewBody() {
   const isViewerEnrollment = admin == null || !ENROLLMENT_ISSUE_ROLES.has(admin.role)
   const canWritePolicy = licenseKnown && admin != null && POLICY_WRITE_ROLES.has(admin.role) && licenseWriteState(license, licenseUnread) === 'ok'
   const canEnroll = licenseKnown && !isViewerEnrollment && licenseWriteState(license, licenseUnread) === 'ok' && !licenseBlocksEnrollment(license)
-  const canOpenSettings = licenseKnown && Boolean(admin?.instance_admin)
 
   const checklistSteps = useMemo(() => {
     if (!overview || !sites || !groups || !policies || !licenseStep) return null
@@ -164,23 +175,66 @@ export function LiveOverviewBody() {
   const nextStep = checklistSteps?.find((s) => !s.done)?.key
   const showChecklist = !checklistDismissed && checklistSteps != null && overview != null && (overview.devices_online === 0 || completedSteps < checklistSteps.length)
 
-  const licenseSignal = licenseStep && licenseStep.k !== 'ready'
-    ? {
-        warn: { testid: 'onboarding-license-warning', tone: 'warn' as const, icon: <AlertTriangle className="size-3.5" aria-hidden />, key: 'warn' },
-        readonly: { testid: 'onboarding-license-readonly', tone: 'danger' as const, icon: <ShieldAlert className="size-3.5" aria-hidden />, key: 'readonly' },
-        required: { testid: 'onboarding-license-required', tone: 'warn' as const, icon: <ShieldAlert className="size-3.5" aria-hidden />, key: 'required' },
-        unknown: { testid: 'onboarding-license-unknown', tone: 'neutral' as const, icon: <CircleHelp className="size-3.5" aria-hidden />, key: 'unknown' },
-      }[licenseStep.k]
-    : null
+  const licenseSource: Source<ApiLicense> = licenseUnread ? { failed: undefined } : license
+  const actionSources: ActionSources = {
+    ...sources,
+    license: licenseSource,
+    groups: groups ?? [],
+    health: instanceAdmin ? sources.health : undefined,
+    instanceAdmin,
+  }
+  const actions = buildActionItems(actionSources)
+  const checking = actionsPending(actionSources)
 
   return (
     <div className="pb-8">
-      <LicenseReminderBanners license={license} />
       <PageHeader
         title={t('overview.title')}
         subtitle={tenantName ? t('overview.subtitle', { tenant: tenantName }) : ''}
       />
       <div className="mb-4"><OverviewTabs /></div>
+
+      <div className="mb-4 px-4 sm:px-6">
+        <Card className="overflow-hidden" data-testid="todo-card">
+          <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 sm:px-5">
+            <h2 className="text-[15px] font-semibold">{t('todo.title')}</h2>
+            {actions.length > 0 && <Badge tone={actions.some((a) => a.tone === 'danger') ? 'danger' : 'warn'}>{String(actions.length)}</Badge>}
+            <Link to="/alerts" className="ml-auto text-[13px] text-ink-2 underline underline-offset-2 hover:text-ink">{t('todo.allAlerts')}</Link>
+          </div>
+          {actions.length > 0 && (
+            <ul className="divide-y divide-line">
+              {actions.map((a) => (
+                <li key={a.id} data-testid={a.testId ?? `todo-${a.id}`} data-todo className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-5">
+                  {/* Status is always a lamp plus a word, never colour alone. */}
+                  <span className="flex w-full shrink-0 items-center gap-2 text-[12px] font-semibold sm:w-[96px]">
+                    <Led tone={a.tone === 'danger' ? 'danger' : a.tone === 'warn' ? 'warning' : 'offline'} size={8} />
+                    {t(`todo.tone.${a.tone}`)}
+                  </span>
+                  <div className="min-w-0 flex-1 basis-[200px]">
+                    <p className="text-[14px] font-semibold text-ink">{t(`todo.${a.title}`, a.vars)}</p>
+                    <p className="text-[13px] text-ink-2">{t(`todo.${a.effect}`, a.vars)}</p>
+                    {a.error !== undefined && <p className="mt-1 text-[12px] whitespace-pre-line text-ink-3">{formatUserError(a.error, t)}</p>}
+                  </div>
+                  {a.target
+                    ? (
+                      <Link {...a.target} className="shrink-0" data-testid={a.button === 'manageLicense' && a.testId ? 'onboarding-license-settings' : undefined}>
+                        <Button size="sm" tabIndex={-1}>{t(`todo.button.${a.button}`)}<ArrowRight className="size-3.5" /></Button>
+                      </Link>
+                    )
+                    : <Button size="sm" className="shrink-0" onClick={() => setAttempt((n) => n + 1)}>{t('todo.button.retry')}</Button>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {checking
+            ? <p role="status" className="px-4 py-3 text-[13px] text-ink-3 sm:px-5">{t('todo.checking')}</p>
+            : actions.length === 0 && (
+              <p data-testid="todo-clear" className="flex items-start gap-2 px-4 py-4 text-[14px] text-ink-2 sm:px-5">
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />{t('todo.clear')}
+              </p>
+            )}
+        </Card>
+      </div>
       <div className="mb-4"><LiveOverviewStrip /></div>
 
       {showChecklist && checklistSteps && (
@@ -202,29 +256,6 @@ export function LiveOverviewBody() {
               </button>
             </div>
             <ol className="mt-3 grid gap-2.5 md:grid-cols-2">
-              {licenseSignal && (
-                <li
-                  data-testid={licenseSignal.testid}
-                  className="flex flex-wrap items-start gap-3 rounded-ctl border border-line bg-surface px-3.5 py-2.5 sm:flex-nowrap md:col-span-2"
-                >
-                  <span className="mt-0.5 shrink-0">{licenseSignal.icon}</span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2 text-[13px] font-semibold text-ink">
-                      {t('overview.liveBody.license.title')}
-                      <Badge tone={licenseSignal.tone}>{t(`overview.liveBody.license.${licenseSignal.key}`)}</Badge>
-                    </div>
-                    <p className="mt-0.5 text-[13px] text-ink-3">{t(`overview.liveBody.license.hint.${licenseSignal.key}`)}</p>
-                  </div>
-                  {canOpenSettings && (
-                    <Link to="/settings" className="shrink-0" data-testid="onboarding-license-settings">
-                      <Button size="sm" variant="secondary">
-                        {t('overview.liveBody.license.cta')}
-                        <ArrowRight className="size-3.5" />
-                      </Button>
-                    </Link>
-                  )}
-                </li>
-              )}
               {checklistSteps.map((step, i) => (
                 <li
                   key={step.key}
@@ -261,7 +292,8 @@ export function LiveOverviewBody() {
         </div>
       )}
 
-      <div className="mt-4 px-4 sm:px-6">        <Card className="overflow-hidden">
+      <div className="mt-4 px-4 sm:px-6">
+        <Card className="overflow-hidden">
           <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 sm:px-5">
             <h2 className="text-[15px] font-semibold">{t('overview.map')}</h2>
             <span className="font-mono text-[12px] text-ink-3">{t('overview.sitesN', { n: mapSites.length })}</span>
@@ -272,7 +304,7 @@ export function LiveOverviewBody() {
         </Card>
       </div>
 
-      <div className="mt-4 grid gap-4 px-4 sm:px-6 lg:grid-cols-2">
+      <div className="mt-4 px-4 sm:px-6">
         <Card className="p-5">
           <div className="flex items-center gap-2">
             <Building2 className="size-4 text-ink-3" />
@@ -303,32 +335,6 @@ export function LiveOverviewBody() {
                     )
                   })}
                 </ul>}
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="size-4 text-safety-ink" />
-            <MechLabel>{t('overview.liveBody.attention')}</MechLabel>
-            {alerts != null && alerts.length > 0 && <Badge tone={alerts.some((a) => a.severity === 'critical') ? 'danger' : 'warn'}>{String(alerts.length)}</Badge>}
-          </div>
-          {alerts == null
-            ? <p className="mt-3 text-[13px] text-ink-3">{t('live.loading')}</p>
-            : alerts.length === 0
-              ? <p className="mt-3 text-[13px] text-ink-3">{t('overview.liveBody.noAlerts')}</p>
-              : <>
-                  <ul className="mt-3 divide-y divide-line/60">
-                    {alerts.slice(0, 8).map((a) => (
-                      <li key={a.id} className="flex items-start gap-2 py-2">
-                        <span className="mt-1"><Led tone={a.severity === 'critical' ? 'danger' : a.severity === 'warning' ? 'warning' : 'info'} size={7} /></span>
-                        <div className="min-w-0">
-                          <div className="text-[13px] text-ink"><span className="mr-1.5 font-semibold">{t('severity.' + a.severity, { defaultValue: a.severity })}</span>{formatAlertSummary(a, t)}</div>
-                          <div className="font-mono text-[11.5px] text-ink-3">{t('overview.liveBody.raised')} {fmtAgo(Date.parse(a.raised_at))}</div>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                  <Link to="/alerts" className="mt-3 inline-block text-[13px] text-ink-2 underline-offset-2 hover:text-ink hover:underline">{t('overview.liveBody.viewAlerts')}</Link>
-                </>}
         </Card>
       </div>
     </div>

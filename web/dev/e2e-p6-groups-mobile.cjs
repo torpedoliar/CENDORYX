@@ -612,7 +612,7 @@ async function main() {
 
     // Low 1: CommandPalette open while drawer open -> Tab does not trap inside drawer, Escape closes CommandPalette first
     await page.keyboard.press('Control+k')
-    const cmdkDialog = page.getByRole('dialog', { name: 'Command palette' })
+    const cmdkDialog = page.getByRole('dialog', { name: /Cari menu|Search menus/ })
     const cmdkInput = cmdkDialog.getByRole('combobox')
     await cmdkInput.waitFor()
     await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'combobox')

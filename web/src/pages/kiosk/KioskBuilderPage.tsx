@@ -20,6 +20,7 @@ import {
   buildKioskPayload, BuilderWorkspace, configFromApi, Field, KioskReviewPanel,
   modelKey, ModelOverridesSection, PinRow, PROTECTED_OVERRIDE_PKGS, type DeviceModelGroup,
 } from './KioskBuilderShared'
+import { EmptyState } from '../../components/EmptyState'
 
 function currentRules(d: ApiPolicyDetail): Record<string, unknown> {
   const versions = Array.isArray(d?.versions) ? d.versions : []
@@ -76,8 +77,8 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
         setBaseline(cfg)
         setDraft(cfg)
       }
-    } catch {
-      if (!signal?.aborted) setError(t('kiosk.loadError'))
+    } catch (e) {
+      if (!signal?.aborted) setError(formatUserError(e, t, 'kiosk.loadError'))
     } finally {
       if (!signal?.aborted) setLoading(false)
     }
@@ -299,7 +300,7 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
       <div className="pb-8">
         <PageHeader title={t('kiosk.title')} subtitle={t('kiosk.subtitle')} />
         {error && <p role="alert" className="px-4 text-[13px] text-danger sm:px-6">{error}</p>}
-        {!error && <p className="px-4 text-[13px] text-ink-3 sm:px-6">{t('kiosk.liveNone')}</p>}
+        {!error && <EmptyState kind="kiosk" to="/groups" />}
       </div>
     )
   }

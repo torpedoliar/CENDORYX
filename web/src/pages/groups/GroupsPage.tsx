@@ -19,6 +19,7 @@ import { GroupsTabs } from '../../app/AppTabs'
 import { useTaxonomy } from '../../app/Taxonomy'
 import { useToast } from '../../app/toast'
 import { groups as sampleGroups, siteById as sampleSiteById } from '../../mock/data'
+import { EmptyState } from '../../components/EmptyState'
 
 const MODES: DeviceMode[] = ['dedicated', 'shared_login', 'shared_anonymous']
 const selectCls = 'h-9 rounded-ctl border border-line-strong bg-surface px-2.5 text-[13px] outline-none focus:border-ink'
@@ -210,16 +211,9 @@ function LiveGroupsPage() {
             )}
 
             {!loading && groups != null && groups.length === 0 && (
-              <div className="p-8 text-center text-[13px] text-ink-3">
-                <p>{t('groups.empty')}</p>
-                {sites.length === 0 && (
-                  <p className="mt-2">
-                    <Link to="/organization" className="font-medium text-ink underline underline-offset-2">
-                      {t('groups.createSiteFirst')} →
-                    </Link>
-                  </p>
-                )}
-              </div>
+              sites.length === 0
+                ? <EmptyState kind="groupsNoSite" to="/organization" allowed={canManage} />
+                : <EmptyState kind="groups" allowed={canManage} onClick={() => document.getElementById('new-group-name')?.focus()} />
             )}
 
             {groups != null && groups.length > 0 && (
@@ -286,7 +280,7 @@ function LiveGroupsPage() {
                                 disabled={busy}
                                 aria-label={t('org.deleteGroup', { name: g.name })}
                                 onClick={() => {
-                                  void askConfirm(t('org.deleteConfirm', { name: g.name }), { danger: true }).then((ok) => {
+                                  void askConfirm(t('org.deleteGroupConfirm', { name: g.name }), { danger: true }).then((ok) => {
                                     if (ok) void mutate(() => deleteGroup(base, g.id), t('org.deleted', { name: g.name }))
                                   })
                                 }}
@@ -435,7 +429,7 @@ function LiveGroupsPage() {
                                     disabled={busy}
                                     aria-label={t('org.deleteGroup', { name: g.name })}
                                     onClick={() => {
-                                      void askConfirm(t('org.deleteConfirm', { name: g.name }), { danger: true }).then((ok) => {
+                                      void askConfirm(t('org.deleteGroupConfirm', { name: g.name }), { danger: true }).then((ok) => {
                                         if (ok) void mutate(() => deleteGroup(base, g.id), t('org.deleted', { name: g.name }))
                                       })
                                     }}
@@ -468,6 +462,7 @@ function LiveGroupsPage() {
                 }}
               >
                 <input
+                  id="new-group-name"
                   className={inputCls + ' min-w-[180px] flex-1'}
                   placeholder={t('org.groupName')}
                   aria-label={t('org.groupName')}

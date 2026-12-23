@@ -10,6 +10,8 @@ import { useTaxonomy } from '../../app/Taxonomy'
 import { useToast } from '../../app/toast'
 import { fmtAgo, fmtNum } from '../../lib/format'
 import { newIdempotencyKey } from './LiveCommandsPanel'
+import { EmptyState } from '../../components/EmptyState'
+import { ENROLLMENT_ISSUE_ROLES } from '../../lib/roles'
 
 type State =
   | { k: 'loading' }
@@ -141,14 +143,16 @@ export function LiveDevicesPanel({ base }: { base: string }) {
         <div className="flex items-start gap-2 p-5 text-[13px] text-danger" role="alert">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>
-            {t('live.failed')} <span className="font-mono">{state.message}</span>
+            {state.message}
             {state.status === 401 && <span className="mt-1 block text-ink-2">{t('live.authRequired')}</span>}
           </span>
         </div>
       )}
       {state.k === 'ready' && (
         state.page.devices.length === 0 ? (
-          <div className="p-8 text-center text-[13px] text-ink-3">{t('live.empty')}</div>
+          search.trim() || pageIndex > 0
+            ? <div className="p-8 text-center text-[13px] text-ink-3">{t('live.empty')}</div>
+            : <EmptyState kind="devices" to="/enrollment" allowed={admin != null && ENROLLMENT_ISSUE_ROLES.has(admin.role)} />
         ) : (
           <>
             <ul className="divide-y divide-line sm:hidden">

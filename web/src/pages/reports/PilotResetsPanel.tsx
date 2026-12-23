@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { fetchPilotResets, savePilotReset, reviewPilotResets, type PilotReset } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 
 const classes = ['unclassified', 'agent_bug', 'not_agent_bug'] as const
 
@@ -9,29 +10,29 @@ export function PilotResetsPanel({ base, from, to, reload }: { base: string; fro
   const label = (key: string) => t('reports.pilot.incidents.' + key)
   const [items, setItems] = useState<PilotReset[] | null>(null)
   const [edit, setEdit] = useState<PilotReset | null>(null)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
     void fetchPilotResets(base, from, to, controller.signal).then(
       (rows) => { if (!controller.signal.aborted) setItems(rows) },
-      () => { if (!controller.signal.aborted) setError(true) },
+      (e: unknown) => { if (!controller.signal.aborted) setError(formatUserError(e, t, 'reports.pilot.incidents.error')) },
     )
     return () => controller.abort()
-  }, [base, from, to, revision])
+  }, [base, from, to, revision, t])
 
   async function mutate(action: () => Promise<void>) {
     setBusy(true)
-    setError(false)
+    setError('')
     try {
       await action()
       setEdit(null)
       setItems(null)
       setRevision((n) => n + 1)
       reload()
-    } catch {
-      setError(true)
+    } catch (e) {
+      setError(formatUserError(e, t, 'reports.pilot.incidents.error'))
     } finally {
       setBusy(false)
     }
@@ -40,7 +41,7 @@ export function PilotResetsPanel({ base, from, to, reload }: { base: string; fro
     event.preventDefault()
     const form = new FormData(event.currentTarget)
     const occurred = new Date(String(form.get('occurred_at')))
-    if (!Number.isFinite(occurred.valueOf())) { setError(true); return }
+    if (!Number.isFinite(occurred.valueOf())) { setError(label('error')); return }
     const id = String(form.get('id')).trim() || edit?.id
     if (!id) return
     void mutate(() => savePilotReset(base, { id, device_id: String(form.get('device_id')).trim(), occurred_at: occurred.toISOString(), classification: String(form.get('classification')) as PilotReset['classification'], ticket_ref: String(form.get('ticket_ref')).trim() }))
@@ -52,7 +53,7 @@ export function PilotResetsPanel({ base, from, to, reload }: { base: string; fro
   return (
     <section className="mt-4 space-y-2 border-t border-line pt-4" data-testid="pilot-reset-incidents">
       <h3 className="text-sm font-semibold">{label('title')}</h3>
-      {error && <p role="alert" className="text-danger">{label('error')}</p>}
+      {error && <p role="alert" className="text-danger">{error}</p>}
       <ul className="space-y-1 text-sm">
         {items?.map((item) => <li key={item.id} className="flex flex-wrap items-center gap-2">
           <span>{item.id} · {label(item.classification)}{item.ticket_ref ? ` · ${item.ticket_ref}` : ''}</span>

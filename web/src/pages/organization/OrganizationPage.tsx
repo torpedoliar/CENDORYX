@@ -189,7 +189,7 @@ function SitesAndGroups({ base }: { base: string }) {
                   {MODES.map((m) => <option key={m} value={m}>{t('org.mode.' + m)}</option>)}
                 </select>
                 <Button size="sm" variant="ghost" disabled={busy} aria-label={t('org.deleteGroup', { name: g.name })} onClick={() => {
-                  void askConfirm(t('org.deleteConfirm', { name: g.name }), { danger: true }).then((ok) => {
+                  void askConfirm(t('org.deleteGroupConfirm', { name: g.name }), { danger: true }).then((ok) => {
                     if (ok) void run(() => deleteGroup(base, g.id), t('org.deleted', { name: g.name }))
                   })
                 }}><Trash2 className="size-3.5" /></Button>

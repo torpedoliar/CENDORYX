@@ -118,6 +118,8 @@ export const id: Shape<typeof en> = {
         "addFirstDevice": "Tambah HP pertama",
         "activeNextHint": "Lisensi sudah aktif. Berikutnya, tambahkan HP pertama Anda.",
         "connectedPendingHint": "Sudah tersambung ke License Server. Penjual perlu memberi lisensi untuk instalasi ini, lalu tekan Periksa lagi.",
+        "switchServerConfirmTitle": "Ganti server lisensi?",
+        "switchServerConfirm": "Lisensi instalasi ini akan diurus oleh server di {{url}}, bukan lagi oleh server yang sekarang. Server baru harus sudah mengenal instalasi ini; jika tidak, perpindahan ditolak.",
         "connectionCode": {
           "prompt": "Minta Kode Koneksi dari penjual lisensi, lalu tempel di sini.",
           "label": "Kode Koneksi",
@@ -132,6 +134,7 @@ export const id: Shape<typeof en> = {
           "unrecognizedWarning": "Tidak kenal alamat ini? Jangan sambungkan, tanyakan ke penjual lewat telepon.",
           "confirmBtn": "Ya, sambungkan",
           "cancelBtn": "Bukan, batal",
+          "consent": "Alamat ini benar milik penjual lisensi saya, dan kode ini saya terima langsung dari mereka.",
           "errors": {
             "empty": "Tempel Kode Koneksi terlebih dahulu.",
             "too_long": "Kode Koneksi terlalu panjang. Salin ulang dari pesan penjual.",
@@ -376,7 +379,6 @@ export const id: Shape<typeof en> = {
       "versionCode": "Kode versi",
       "uploaded": "APK terunggah",
       "dispatched": "Pemasangan dikirim untuk {{pkg}}",
-      "empty": "Belum ada APK di katalog.",
       "invalid": "Paket, kode versi, dan berkas wajib diisi.",
       "invalidDevice": "Masukkan UUID perangkat tujuan.",
       "target": "Tujuan",
@@ -579,7 +581,6 @@ export const id: Shape<typeof en> = {
       "sessions": "Sesi",
       "total": "Total dipegang",
       "avg": "Rata-rata",
-      "empty": "Tidak ada sesi shift pada rentang ini.",
       "error": "Gagal memuat laporan pemakaian dari server.",
       "exportCsv": "Ekspor CSV",
       "exported": "CSV pemakaian diekspor ({{n}} sesi)"
@@ -599,7 +600,6 @@ export const id: Shape<typeof en> = {
       "reported": "{{n}} melapor",
       "unknown": "{{n}} perangkat tidak melaporkan level baterai.",
       "loading": "Memuat perangkat…",
-      "empty": "Belum ada perangkat terdaftar.",
       "error": "Gagal memuat perangkat dari server."
     },
     "pilot": {
@@ -768,7 +768,7 @@ export const id: Shape<typeof en> = {
     "devices": "Perangkat",
     "groups": "Grup & Aplikasi",
     "appCatalog": "Katalog aplikasi",
-    "enrollment": "Pendaftaran",
+    "enrollment": "Tambah HP",
     "policies": "Kebijakan",
     "apps": "Aplikasi",
     "webFilter": "Filter web",
@@ -813,7 +813,7 @@ export const id: Shape<typeof en> = {
       "helpdesk": "Helpdesk",
       "viewer": "Pengamat"
     },
-    "search": "Cari perangkat, IMEI, ID pegawai…",
+    "search": "Cari menu, HP, atau orang…",
     "allSites": "Semua lokasi",
     "seats": "Kuota perangkat",
     "theme": "Tema",
@@ -836,7 +836,7 @@ export const id: Shape<typeof en> = {
     "navigation": "Navigasi"
   },
   "cmdk": {
-    "placeholder": "Ketik serial, IMEI, tag perangkat, ID pegawai, atau halaman…",
+    "placeholder": "Cari menu, HP, atau orang…",
     "devices": "Perangkat",
     "operators": "Operator",
     "pages": "Halaman",
@@ -883,7 +883,7 @@ export const id: Shape<typeof en> = {
   "devices": {
     "title": "Perangkat",
     "subtitle": "{{count}} terdaftar di {{sites}} lokasi",
-    "enroll": "Daftarkan perangkat",
+    "enroll": "Tambah HP",
     "export": "Ekspor",
     "filterSearch": "Saring tag, serial, IMEI, pemegang…",
     "status": "Status",
@@ -1174,6 +1174,7 @@ export const id: Shape<typeof en> = {
     "releaseBtn": "Lepas perangkat",
     "retireOnWipeBanner": "Wipe pabrik & lepas sedang menunggu konfirmasi perangkat. Jika perangkat tidak pernah online lagi, Anda dapat melepas kuota lisensinya sekarang.",
     "retireNowWithoutWipeBtn": "Lepas sekarang tanpa menunggu wipe",
+    "retireNowConfirm": "Lepas {{name}} sekarang? Jika HP belum menerima perintah hapus data, perintah itu batal dan data di HP tetap ada. HP keluar dari pengelolaan; tidak bisa dibatalkan.",
     "releaseModal": {
       "title": "Lepas perangkat",
       "subtitle": "Pilih tindakan yang sesuai sebelum melepas atau mengamankan perangkat.",
@@ -1231,20 +1232,6 @@ export const id: Shape<typeof en> = {
     "liveBody": {
       "getStarted": "Mulai dari awal",
       "nextStep": "Langkah berikutnya",
-      "license": {
-        "title": "Status lisensi",
-        "warn": "Peringatan — tidak memblokir",
-        "readonly": "Hanya bisa dilihat",
-        "required": "Perlu lisensi",
-        "unknown": "Status belum diketahui",
-        "hint": {
-          "warn": "Langkah berikutnya tetap bisa dijalankan. Aktifkan lisensi sebelum pilot berakhir.",
-          "readonly": "Penulisan ditolak sampai lisensi valid kembali. Pembacaan dan keluar tetap berfungsi.",
-          "required": "Instalasi ini perlu lisensi sebelum perangkat baru bisa didaftarkan. Kebijakan dan Kiosk tetap berfungsi.",
-          "unknown": "Status lisensi tidak bisa dipastikan, jadi izin tulis belum diketahui. Tidak ada yang ditandai siap atau terblokir sampai server menjawab."
-        },
-        "cta": "Buka Pengaturan"
-      },
       "checklist": {
         "progress": "{{done}}/{{total}} selesai",
         "license": {
@@ -1276,10 +1263,10 @@ export const id: Shape<typeof en> = {
           "viewCta": "Buka Grup"
         },
         "enroll": {
-          "title": "Daftarkan perangkat pertama",
+          "title": "Tambahkan HP pertama",
           "hint": "Terbitkan kode QR pendaftaran atau unduh skrip penyiapan ADB.",
-          "cta": "Buka Pendaftaran",
-          "viewCta": "Lihat pendaftaran"
+          "cta": "Tambah HP",
+          "viewCta": "Lihat Tambah HP"
         },
         "online": {
           "title": "Pastikan perangkat online",
@@ -1292,10 +1279,6 @@ export const id: Shape<typeof en> = {
       "noSites": "Belum ada lokasi terdaftar — tambahkan di halaman Organisasi, lalu daftarkan perangkat.",
       "siteEmpty": "Belum ada perangkat",
       "noCoords": "{{n}} lokasi belum punya koordinat — isi dulu agar tampil di peta.",
-      "attention": "Perlu perhatian",
-      "noAlerts": "Tidak ada peringatan terbuka.",
-      "raised": "muncul",
-      "viewAlerts": "Lihat semua peringatan"
     },
     "title": "Beranda",
     "subtitle": "{{tenant}} · ringkasan perangkat organisasi Anda",
@@ -1469,7 +1452,6 @@ export const id: Shape<typeof en> = {
     "liveTitle": "Terbitkan ke aturan aktif",
     "liveHint": "Menulis daftar aplikasi yang diizinkan kiosk ini ke kebijakan terpilih sebagai draf, lalu menerbitkannya. Pratinjau tetap kanvas desain lokal.",
     "livePick": "Kebijakan",
-    "liveNone": "Belum ada kebijakan",
     "livePublish": "Terbitkan ke kebijakan",
     "liveNoApps": "Pilih minimal satu aplikasi sebelum menerbitkan.",
     "livePublished": "Kebijakan v{{v}} diterbitkan.",
@@ -1755,7 +1737,7 @@ export const id: Shape<typeof en> = {
     "ignoredBy": "{{n}} perangkat Android lama akan mengabaikan ini"
   },
   "enroll": {
-    "title": "Pendaftaran",
+    "title": "Tambah HP",
     "subtitle": "Tambahkan perangkat yang sudah di-reset pabrik ke grup dengan scan kode QR",
     "newToken": "Token pendaftaran baru",
     "tokens": "Token pendaftaran",
@@ -2011,11 +1993,11 @@ export const id: Shape<typeof en> = {
       "name": "Nama",
       "department": "Departemen",
       "site": "Lokasi",
-      "empty": "Belum ada operator terdaftar.",
       "inactive": "nonaktif",
       "deactivate": "Nonaktifkan",
       "activate": "Aktifkan",
       "deactivated": "{{name}} tidak bisa Check In lagi",
+      "active": "Aktif",
       "activated": "{{name}} bisa Check In lagi",
       "delete": "Hapus {{name}}",
       "deleteConfirm": "Hapus {{name}} ({{emp}})? Hanya bisa bila operator ini belum pernah memegang perangkat.",
@@ -2156,8 +2138,6 @@ export const id: Shape<typeof en> = {
       "hint": "aturan web_filter dari kebijakan terbit — yang ditegakkan VPN DNS agent",
       "error": "Tidak bisa membaca kebijakan.",
       "loading": "Membaca kebijakan terbit…",
-      "empty": "Belum ada kebijakan terbit yang membawa aturan web_filter.",
-      "emptyCta": "Buka Grup",
       "policies": "Kebijakan terfilter",
       "colAction": "Aksi",
       "colPolicy": "Kebijakan"
@@ -2466,7 +2446,8 @@ export const id: Shape<typeof en> = {
       "seats": {
         "title": "Jatah perangkat",
         "ok": "{{free}} dari {{total}} masih kosong",
-        "okUnlicensed": "Belum dibatasi (mode tanpa lisensi)",
+        "okUnlicensed": "Belum ada lisensi. HP masih bisa ditambahkan.",
+        "okNoLimit": "Jumlah HP tidak dibatasi.",
         "missingNoLicense": "Lisensi belum aktif.",
         "missingFull": "Jatah perangkat sudah penuh ({{used}} dari {{total}}).",
         "missingState": "Lisensi tidak aktif atau hanya bisa dilihat.",
@@ -2555,7 +2536,6 @@ export const id: Shape<typeof en> = {
     "group": "Grup tujuan",
     "loadingGroups": "Memuat grup…",
     "noGroups": "Organisasi ini belum punya grup untuk didaftarkan.",
-    "groupsError": "Tidak bisa memuat grup dari server, jadi kode pendaftaran tidak bisa dibuat di sini.",
     "ttl": "Berlaku selama",
     "ttl1h": "1 jam",
     "ttl24h": "24 jam",
@@ -2564,7 +2544,7 @@ export const id: Shape<typeof en> = {
     "ttlNote": "Server menerima 60 detik sampai 7 hari dan 1–10000 pemakaian; formulir ini menawarkan pilihan yang aman.",
     "issue": "Terbitkan token",
     "issuing": "Menerbitkan…",
-    "issued": "Token diterbitkan",
+    "issued": "Petunjuk siap",
     "issueError": "Token tidak diterbitkan: {{message}}",
     "qrTitle": "QR penyiapan perangkat",
     "provisional": "QR ini mendaftarkan perangkat yang sudah menjalankan agent Cendoryx (dipasang lewat adb atau StageNow). APK agent belum diunggah (Pengaturan → Pengaturan instalasi → APK Agent), jadi perangkat yang baru di-reset pabrik tidak bisa mengunduh agent dari QR ini.",
@@ -2647,7 +2627,6 @@ export const id: Shape<typeof en> = {
     },
     "qrBlockedBadge": "QR belum siap",
     "qrBlockedHint": "QR untuk perangkat kosong dikunci sampai seluruh masalah konfigurasi di bawah ini diperbaiki.",
-    "qrConfigFetchFailed": "Gagal memverifikasi kesiapan penyiapan perangkat dari server. Muat ulang atau periksa status server sebelum menyiapkan perangkat.",
     "operatorStepsTitle": "Langkah operator (3 langkah)",
     "operatorSteps": {
       "1": "Reset pabrik perangkat (pastikan 0 akun Google/Mi/Samsung masuk).",
@@ -2691,7 +2670,6 @@ export const id: Shape<typeof en> = {
       "subtitle": "Terbitkan token sekali pakai lalu jalankan PowerShell sebagai Administrator untuk memasang dan mendaftarkan PC Windows.",
       "readinessBlockedTitle": "Pendaftaran Windows belum siap",
       "readinessBlockedHint": "Pendaftaran Windows memerlukan alamat HTTPS agent yang bisa dijangkau (bukan localhost) dan sidik jari sertifikat server. Pengaturan APK Android tidak diperlukan.",
-      "readinessFetchFailed": "Gagal memverifikasi konfigurasi pendaftaran dari server. Muat ulang atau periksa status server sebelum menerbitkan token Windows.",
       "msiBlockerTitle": "Catatan penginstal MSI (belum ditandatangani)",
       "msiBlockerBody": "cendoryx-agent.msi dari paket rilis internal saat ini belum ditandatangani (SmartScreen / AppLocker Windows dapat menampilkan peringatan \"Unknown publisher\") dan belum di-hosting di server karena menunggu sertifikat code-signing dari owner. Letakkan cendoryx-agent.msi di direktori kerja PowerShell sebelum menjalankan Langkah 1.",
       "group": "Grup tujuan",
@@ -2702,7 +2680,7 @@ export const id: Shape<typeof en> = {
       "singleUseNote": "Khusus sekali pakai (maks. 1 perangkat). Profil Wi-Fi tidak diperlukan untuk Windows.",
       "issue": "Terbitkan token Windows",
       "issuing": "Menerbitkan…",
-      "issued": "Token pendaftaran Windows diterbitkan",
+      "issued": "Petunjuk Windows siap",
       "issueError": "Gagal menerbitkan token Windows: {{message}}",
       "commandsTitle": "Perintah pendaftaran Windows",
       "tokenIdSummary": "ID token",
@@ -2757,6 +2735,7 @@ export const id: Shape<typeof en> = {
     "geofenceInvalid": "Isi lintang (-90..90), bujur (-180..180), dan radius (10..100000 m) sekaligus, atau kosongkan ketiganya.",
     "deleteSite": "Hapus lokasi {{name}}",
     "deleteGroup": "Hapus grup {{name}}",
+    "deleteGroupConfirm": "Hapus grup {{name}}? Aturan, kiosk, dan filter web grup ini ikut terhapus dan tidak bisa dikembalikan. Grup yang masih berisi HP tidak bisa dihapus.",
     "deleteConfirm": "Hapus {{name}}? Tidak bisa dibatalkan.",
     "deleted": "{{name}} dihapus",
     "saved": "Tersimpan",
@@ -2792,8 +2771,6 @@ export const id: Shape<typeof en> = {
     "title": "Grup perangkat",
     "subtitle": "Kelola grup perangkat, mode perangkat, dan jumlah perangkat aktif",
     "listTitle": "Daftar grup",
-    "empty": "Belum ada grup perangkat. Buat grup di bawah untuk mulai mengelompokkan perangkat.",
-    "createSiteFirst": "Buat lokasi di halaman Organisasi terlebih dahulu",
     "noSitesOption": "Belum ada lokasi",
     "error": "Gagal memuat atau memperbarui grup perangkat.",
     "renameGroup": "Ganti nama grup {{name}}",
@@ -2928,7 +2905,6 @@ export const id: Shape<typeof en> = {
     },
     "devices": {
       "title": "Perangkat di grup",
-      "empty": "Belum ada perangkat aktif di grup ini.",
       "loadError": "Gagal memuat daftar perangkat untuk grup ini.",
       "colDevice": "Perangkat",
       "colConnection": "Koneksi",
@@ -2937,7 +2913,7 @@ export const id: Shape<typeof en> = {
       "policyApplied": "Diterapkan v{{v}}",
       "policyWaiting": "Diterima v{{v}}",
       "policyNone": "Belum dilaporkan",
-      "enrollCta": "Daftarkan perangkat"
+      "enrollCta": "Tambah HP"
     }
   },
   "reset": {
@@ -3105,6 +3081,7 @@ export const id: Shape<typeof en> = {
       "runFailed": "Backup gagal",
       "loadError": "Gagal memuat riwayat backup.",
       "restoreTitle": "Restore di server bersih",
+      "restoreWarning": "Restore mengganti data di server tujuan dengan isi backup. Perubahan setelah backup dibuat akan hilang.",
       "restoreHint": "Gunakan mode restore installer; file bootstrap terenkripsi (cendoryx.conf.enc) didekripsi memakai cendoryx-admin decrypt-bootstrap.",
       "historyTitle": "Riwayat backup terbaru",
       "emptyHistory": "Belum ada riwayat backup.",
@@ -3305,7 +3282,7 @@ export const id: Shape<typeof en> = {
       "allReady": "Konfigurasi server siap untuk skrip ADB maupun QR perangkat reset pabrik.",
       "notReadyFallback": "Penyiapan perangkat belum sepenuhnya siap; periksa Pengaturan → Jaringan dan APK Agent.",
       "openSettings": "Buka Pengaturan",
-      "openEnrollment": "Buka Pendaftaran"
+      "openEnrollment": "Buka Tambah HP"
     }
   },
   "live": {
@@ -3341,7 +3318,7 @@ export const id: Shape<typeof en> = {
     "failed": "Permintaan gagal:",
     "timeout": "Permintaan melewati batas waktu",
     "unreachable": "Halaman ini tidak bisa menghubungi server. Periksa alamat dan koneksi Anda.",
-    "empty": "Belum ada perangkat untuk organisasi ini — jalankan perintah seed.",
+    "empty": "Tidak ada HP yang cocok.",
     "missingFields": "",
     "certsTls": "TLS server berakhir",
     "certsDeviceCa": "CA perangkat berakhir",
@@ -3354,6 +3331,155 @@ export const id: Shape<typeof en> = {
     "title": "Konfirmasi tindakan",
     "cancel": "Batal",
     "proceed": "Konfirmasi"
+  },
+  "todo": {
+    "title": "Perlu tindakan",
+    "allAlerts": "Semua peringatan",
+    "checking": "Sedang memeriksa…",
+    "clear": "Tidak ada yang perlu ditindak saat ini.",
+    "tone": {
+      "danger": "Penting",
+      "warn": "Perlu dicek",
+      "unknown": "Belum jelas"
+    },
+    "button": {
+      "retry": "Coba lagi",
+      "manageLicense": "Atur lisensi",
+      "viewLicense": "Lihat lisensi",
+      "viewDevices": "Lihat daftar HP",
+      "viewDevice": "Periksa HP",
+      "viewAlerts": "Lihat peringatan",
+      "openBackup": "Buka backup",
+      "openGroup": "Buka grup",
+      "viewGroups": "Lihat grup"
+    },
+    "license": {
+      "overBlocked": "Jumlah HP melebihi jatah lisensi",
+      "overBlockedEffect": "Tidak ada yang bisa diubah sampai HP dilepas atau jatah ditambah.",
+      "over": "Jumlah HP melebihi jatah lisensi",
+      "overEffect": "HP baru tidak bisa ditambahkan.",
+      "expired": "Lisensi sudah habis",
+      "expiredEffect": "HP baru tidak bisa ditambahkan sampai lisensi diperpanjang.",
+      "revoked": "Lisensi dicabut",
+      "revokedEffect": "Perubahan ditolak sampai ada lisensi baru.",
+      "invalid": "Lisensi tidak sah",
+      "invalidEffect": "Perubahan ditolak sampai lisensi yang sah dipasang.",
+      "blocked": "Lisensi membatasi perubahan",
+      "blockedEffect": "Data bisa dilihat, tetapi tidak bisa diubah.",
+      "required": "Belum ada lisensi",
+      "requiredEffect": "HP baru tidak bisa ditambahkan.",
+      "unlicensed": "Belum ada lisensi",
+      "unlicensedEffect": "Pemakaian HP belum tercatat berlisensi.",
+      "grace": "Masa berlaku lisensi sudah lewat",
+      "graceEffect": "Setelah masa tenggang habis, tidak ada yang bisa diubah.",
+      "legacy": "Lisensi memakai format lama",
+      "legacyEffect": "Lisensi ini perlu diganti dengan yang baru dari penjual.",
+      "expiring": "Paket lisensi berakhir {{days}} hari lagi",
+      "expiringEffect": "Setelah itu jatah dari paket ini tidak berlaku.",
+      "stale": "Lisensi belum diperiksa ulang {{days}} hari",
+      "staleEffect": "Perubahan dari penjual belum sampai ke sini.",
+      "never": "Belum pernah melapor ke License Server",
+      "neverEffect": "Penjual belum melihat instalasi ini."
+    },
+    "offlineOne": "{{name}} tidak terhubung",
+    "offlineMany": "{{n}} HP tidak terhubung",
+    "offlineAtLeast": "Sedikitnya {{n}} HP tidak terhubung",
+    "offlineEffect": "Aturan dan perintah baru tidak sampai ke HP yang terputus.",
+    "alerts": "{{n}} peringatan belum ditangani",
+    "alertsAtLeast": "{{n}} peringatan atau lebih belum ditangani",
+    "alertsEffect": "Masalah di HP bisa berlanjut sampai diperiksa.",
+    "backup": "Backup terakhir gagal",
+    "backupEffect": "Jika server rusak, data sejak backup berhasil terakhir bisa hilang.",
+    "draftOne": "Aturan grup {{name}} belum diterbitkan",
+    "draftMany": "{{n}} aturan grup belum diterbitkan",
+    "draftEffect": "HP di grup itu belum memakai perubahan terbaru.",
+    "unchecked": {
+      "license": "Lisensi belum bisa diperiksa",
+      "licenseEffect": "Belum diketahui apakah data boleh diubah.",
+      "devices": "Sambungan HP belum bisa diperiksa",
+      "devicesEffect": "HP yang terputus mungkin belum terlihat.",
+      "alerts": "Peringatan belum bisa diperiksa",
+      "alertsEffect": "Bisa saja ada masalah yang belum terlihat.",
+      "backup": "Backup belum bisa diperiksa",
+      "backupEffect": "Belum diketahui apakah backup terakhir berhasil.",
+      "policies": "Aturan belum bisa diperiksa",
+      "policiesEffect": "Bisa saja ada aturan yang belum diterbitkan."
+    }
+  },
+  "empty": {
+    "devices": {
+      "title": "Belum ada HP",
+      "text": "HP yang sudah ditambahkan muncul di sini. Dari sini Anda bisa mengunci, mencari, dan melihat siapa pemegangnya.",
+      "cta": "Tambah HP pertama",
+      "ask": "Minta admin menambahkan HP pertama."
+    },
+    "groupDevices": {
+      "title": "Belum ada HP di grup ini",
+      "text": "HP di grup ini mengikuti aturan dan aplikasi grup.",
+      "cta": "Tambah HP",
+      "ask": "Minta admin menambahkan HP ke grup ini."
+    },
+    "groups": {
+      "title": "Belum ada grup",
+      "text": "Grup menyatukan HP yang memakai aturan dan aplikasi yang sama, misalnya Gudang atau Kurir.",
+      "cta": "Buat grup pertama",
+      "ask": "Minta admin membuat grup."
+    },
+    "groupsNoSite": {
+      "title": "Belum ada lokasi",
+      "text": "Grup berada di sebuah lokasi. Buat lokasi dulu, lalu grup pertama.",
+      "cta": "Buat lokasi",
+      "ask": "Minta admin membuat lokasi dan grup."
+    },
+    "apps": {
+      "title": "Belum ada aplikasi",
+      "text": "Unggah aplikasi kantor (file APK) sekali, lalu pasang ke banyak HP dari sini.",
+      "cta": "Pilih file APK",
+      "ask": "Minta admin mengunggah aplikasi."
+    },
+    "operators": {
+      "title": "Belum ada operator",
+      "text": "Operator adalah orang yang memakai HP bergantian, supaya tercatat siapa memegang HP mana.",
+      "cta": "Tambah operator pertama"
+    },
+    "custody": {
+      "title": "Belum ada serah terima",
+      "text": "Di sini tercatat siapa memegang HP mana dan kapan. Catatan muncul setelah operator masuk di HP bersama.",
+      "cta": "Atur operator",
+      "ask": "Minta admin menambahkan operator."
+    },
+    "alerts": {
+      "title": "Belum ada peringatan",
+      "text": "Peringatan muncul bila HP terputus, baterai atau penyimpanan hampir habis, atau melanggar aturan.",
+      "cta": "Lihat daftar HP"
+    },
+    "audit": {
+      "title": "Belum ada riwayat aktivitas",
+      "text": "Setiap tindakan admin dan kejadian penting tercatat di sini, untuk memeriksa siapa melakukan apa.",
+      "cta": "Lihat daftar HP"
+    },
+    "webFilter": {
+      "title": "Belum ada aturan filter web",
+      "text": "Filter web membatasi situs yang bisa dibuka di HP. Aturannya diatur per grup.",
+      "cta": "Buka Grup"
+    },
+    "kiosk": {
+      "title": "Belum ada kebijakan untuk kiosk",
+      "text": "Kiosk mengunci HP agar hanya menjalankan aplikasi kerja. Mulai dari grupnya.",
+      "cta": "Buka Grup"
+    },
+    "usage": {
+      "title": "Belum ada sesi shift pada rentang ini",
+      "text": "Laporan pemakaian dihitung dari operator yang masuk di HP bersama. Pilih rentang lain, atau siapkan operator.",
+      "cta": "Atur operator",
+      "ask": "Minta admin menambahkan operator."
+    },
+    "fleet": {
+      "title": "Belum ada HP",
+      "text": "Ringkasan armada terisi setelah ada HP yang dikelola.",
+      "cta": "Tambah HP pertama",
+      "ask": "Minta admin menambahkan HP pertama."
+    }
   },
   "errors": {
     "network": {
@@ -3458,8 +3584,16 @@ export const id: Shape<typeof en> = {
       "429": "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.",
       "5xx": "Terjadi kesalahan pada server."
     },
-    "fallbackWithSupport": "Terjadi kendala. Coba lagi atau hubungi dukungan dengan ID: {{id}}.",
-    "fallbackNoId": "Terjadi kendala. Silakan coba lagi (ref: {{id}}).",
-    "supportRef": "ID dukungan: {{id}}"
+    "fallback": "Tindakan ini gagal.",
+    "detailLabel": "Detail",
+    "actions": {
+      "checkInput": "Periksa isian Anda, lalu coba lagi.",
+      "checkLicense": "Buka Pengaturan → Lisensi untuk memperpanjang atau memeriksa lisensi.",
+      "signInAgain": "Masuk kembali.",
+      "askAdmin": "Minta administrator yang berhak untuk melakukannya.",
+      "reloadAndRetry": "Muat ulang halaman, lalu coba lagi.",
+      "retryOrSupport": "Coba lagi sebentar lagi. Jika tetap gagal, kirim Detail di bawah ke dukungan.",
+      "retryLater": "Coba lagi. Jika tetap gagal, kirim Detail di bawah ke dukungan."
+    }
   }
 }
