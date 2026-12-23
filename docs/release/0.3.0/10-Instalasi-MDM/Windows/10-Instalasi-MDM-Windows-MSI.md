@@ -1,35 +1,34 @@
-# Instalasi MDM di Windows (MSI)
+# Instalasi server MDM di Windows (MSI)
 
-Berlaku untuk `cendoryx-server-0.3.0-x64.msi` dari `01-INSTALLER/MDM-Server/Windows/` di paket standar ini.
-Sumber: `deploy/windows/cendoryx-server.wxs`, `deploy/windows/setup.ps1`, `deploy/windows/ui.wxs`.
+Panduan ini ditujukan bagi administrator Windows yang akan memasang server Cendoryx MDM versi 0.3.0 menggunakan berkas `cendoryx-server-0.3.0-x64.msi` dari folder `01-INSTALLER/MDM-Server/Windows/`. Setelah menyelesaikan semua langkah, Anda akan memiliki tiga layanan Cendoryx yang berjalan, port dashboard yang merespons pemeriksaan kesehatan, dan kode setup sekali pakai untuk melanjutkan ke wizard web. Alur pemasangan MSI 0.3.0 belum diuji langsung di mesin atau mesin virtual nyata, jadi periksa hasil setiap langkah verifikasi di bawah ini sebelum mendaftarkan perangkat.
 
-> **Status uji:** lifecycle MSI 0.3.0 belum dijalankan di VM ini. Langkah `[Terverifikasi]` berarti
-> perintahnya diperiksa terhadap skrip/dokumen repo; `[Dari skrip]` berarti diturunkan dari membaca
-> skrip dan belum dijalankan.
+## Yang harus disiapkan
 
-## 1. Prasyarat
+Sebelum menjalankan installer, pastikan server memenuhi syarat berikut:
 
-- Windows Server 2019/2022/2025 x64 (atau Windows 10/11 x64 untuk uji), PowerShell 5.1,
-  akun **Administrator**.
-- Ruang disk: aplikasi + PostgreSQL + data + backup + **paket peta (~2,4 GB)**.
-- EDR/AV: izinkan `C:\Program Files\Cendoryx\` sebelum instalasi (kalau tidak: error 1603).
-- Port 8080/8443 (atau pilihan Anda) bebas.
-- Formulir data instalasi sudah terisi.
+- Sistem operasi Windows Server 2019, 2022, atau 2025 x64 (Windows 10 atau 11 x64 dapat dipakai untuk pengujian) dengan PowerShell 5.1.
+- Akun **Administrator** lokal pada server tersebut.
+- Ruang disk yang cukup untuk aplikasi, database PostgreSQL bawaan, data, cadangan, serta paket peta Indonesia sekitar 2,4 GB bila dipasang.
+- Port TCP 8080 (dashboard) dan 8443 (perangkat) belum dipakai program lain, atau Anda sudah menyiapkan port pengganti beserta catatan dari formulir data instalasi.
+- Akses ke folder `01-INSTALLER/MDM-Server/Windows/` yang berisi `cendoryx-server-0.3.0-x64.msi` dan `SHA256SUMS.txt`.
 
-## 2. Cocokkan berkas MSI `[Terverifikasi]`
+## 1. Periksa keutuhan berkas MSI
+
+Karena installer Windows pada rilis ini belum memakai tanda tangan Authenticode (`NotSigned`), pemeriksaan hash SHA-256 adalah cara utama untuk memastikan berkas tidak rusak atau berubah saat disalin.
+
+1. Buka Windows PowerShell sebagai Administrator, lalu pindah ke folder tempat Anda menyimpan `cendoryx-server-0.3.0-x64.msi`.
+2. Jalankan perintah berikut untuk menghitung hash berkas dan membaca nilai pembandingnya:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\cendoryx-server-0.3.0-x64.msi
 Get-Content .\SHA256SUMS.txt
 ```
 
-Hash harus sama. MSI belum ditandatangani Authenticode (`NotSigned`) di rilis ini; hash adalah
-pemeriksaan utama. Cocokkan juga dengan `50-Manifest/cendoryx-0.3.0.manifest.json` bila berkas itu ada.
+Bandingkan nilai hash keluaran perintah pertama dengan baris `cendoryx-server-0.3.0-x64.msi` pada `SHA256SUMS.txt` (serta `50-Manifest/cendoryx-0.3.0.manifest.json` bila Anda ingin memvalidasi manifest rilis). Kedua nilai harus sama persis. Jika berbeda, jangan jalankan installer; salin ulang berkas dari media rilis asli lalu periksa kembali.
 
-## 3. Siapkan folder peta (opsional, tapi disarankan)
+## 2. Siapkan folder peta Indonesia (opsional)
 
-Installer mencari paket peta otomatis di samping MSI (lihat `30-Peta-Indonesia/50-Peta-Windows-MSI.md`).
-Bentuk folder yang dikenali:
+Jika Anda ingin dashboard langsung menampilkan peta Indonesia setelah instalasi, letakkan paket peta di samping berkas MSI sebelum menjalankan pemasangan. Installer akan mendeteksi susunan folder berikut secara otomatis:
 
 ```text
 D:\Peta\
@@ -38,43 +37,55 @@ D:\Peta\
     └── package\            (manifest.json, basemap.pmtiles, style.json, glyphs\)
 ```
 
-Boleh juga `D:\Peta\peta\package\`, `D:\Peta\package\` langsung, atau `C:\Peta\...`.
-Tanpa peta, instalasi tetap berhasil: dashboard tampil dengan peta 2D dasar.
+Anda juga dapat menaruhnya di `D:\Peta\peta\package\`, langsung di `D:\Peta\package\`, atau di drive `C:\Peta\...`. Rincian pemasangan peta tersedia di `30-Peta-Indonesia/50-Peta-Windows-MSI.md`. Jika Anda melewati langkah ini, instalasi tetap berhasil dan dashboard akan menampilkan peta dasar 2D sampai paket peta dipasang belakangan.
 
-## 4. Instal `[Dari skrip]`
+## 3. Jalankan installer
 
-Klik dua kali MSI, atau senyap:
+Sebelum menjalankan installer, tambahkan pengecualian untuk folder `C:\Program Files\Cendoryx\` pada perangkat lunak antivirus atau EDR server Anda. Jika folder ini diblokir saat pemasangan berlangsung, Windows Installer akan berhenti dengan kode kesalahan 1603 dan layanan tidak terpasang.
+
+Anda dapat memasang melalui tampilan wizard atau lewat baris perintah senyap.
+
+### Pilihan A: menggunakan wizard
+
+1. Klik dua kali `cendoryx-server-0.3.0-x64.msi` dan ikuti alur layar dari **Welcome** ke halaman **Network**.
+2. Pada halaman **Network**, isi tiga kolom berikut:
+   - **Dashboard port**: port untuk akses dashboard web (bawaan 8080; *reverse proxy*, yaitu server perantara HTTPS di depan MDM, akan meneruskan trafik HTTPS ke port ini).
+   - **Device port**: port untuk koneksi agen perangkat (bawaan 8443; trafik TLS perangkat diteruskan langsung ke port ini).
+   - **Proxy address**: alamat IP *reverse proxy*. Jika diisi, firewall Windows hanya membuka port dashboard dan perangkat untuk IP tersebut. Jika dikosongkan, akses dibuka untuk jaringan lokal (`LocalSubnet`).
+3. Klik **Next**. Installer memeriksa apakah kedua port benar-benar bebas di server. Jika sebuah port sudah dipakai aplikasi lain atau dicadangkan Windows (misalnya oleh Hyper-V, WSL 2, atau Docker Desktop), wizard akan menampilkan pesan beserta saran port bebas. Ubah ke port yang disarankan, lalu sesuaikan konfigurasi *reverse proxy* Anda nanti.
+4. Di halaman **Network** tidak tersedia kolom pemilihan folder peta. Bila paket peta tidak diletakkan di lokasi auto-deteksi pada langkah 2, pasang peta setelah instalasi selesai menggunakan `C:\Program Files\Cendoryx\Pasang-Peta.cmd`.
+5. Lanjutkan dari **Ready** hingga proses selesai dan layar **Finish** muncul.
+
+### Pilihan B: instalasi senyap lewat PowerShell
+
+Gunakan opsi ini jika Anda ingin menetapkan jalur peta secara eksplisit atau menyimpan log pemasangan terperinci untuk pemeriksaan.
 
 ```powershell
 msiexec /i cendoryx-server-0.3.0-x64.msi MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v install.log
 ```
 
-| Opsi | Arti |
+| Opsi | Fungsi |
 |---|---|
-| `MAPSOURCE` | folder paket peta eksplisit (opsional; auto-deteksi bila kosong) |
-| `PROXYIP` | IP reverse proxy; port 8080/8443 hanya dibuka untuk IP itu. Kosong = LocalSubnet |
-| `DASHBOARDPORT` / `AGENTPORT` | ganti port bawaan 8080/8443 |
-| `PURGE=1` | hanya saat uninstall: hapus juga semua data |
+| `MAPSOURCE` | Jalur folder paket peta secara eksplisit. Kosongkan bila mengandalkan auto-deteksi. |
+| `PROXYIP` | Alamat IP *reverse proxy* yang diizinkan mengakses port dashboard dan perangkat. Kosong berarti `LocalSubnet`. |
+| `DASHBOARDPORT` / `AGENTPORT` | Mengganti port bawaan 8080 atau 8443. |
+| `PURGE=1` | Khusus saat uninstall: menghapus seluruh data aplikasi beserta database. |
 
-Wizard (klik dua kali) hanya menampilkan halaman **Network**: port dashboard, port perangkat, dan
-IP proxy. **Tidak ada kolom lokasi peta di wizard**; pakai `MAPSOURCE`, auto-deteksi, atau
-`Pasang-Peta.cmd` setelahnya.
+Tunggu hingga perintah selesai, lalu periksa bahwa kode keluar tidak menunjukkan kegagalan (misalnya 1603). Jika gagal, lompat ke bagian 7 di bawah.
 
-Kalau halaman Network menolak port: port itu dipakai program lain atau dipesan Windows
-(Hyper-V/WSL 2/Docker Desktop); pakai port yang ditawarkan wizard dan arahkan proxy ke port itu.
+## 4. Ambil kode setup sekali pakai
 
-## 5. Baca kode setup `[Terverifikasi]`
-
-Installer menulis kode setup sekali pakai ke berkas terbatas, bukan ke log:
+Layar selesai wizard menyebut `C:\ProgramData\Cendoryx\logs\setup.log`, yang mencatat baris `SETUP REQUIRED` berisi lokasi kode setup. Baca kode tersebut langsung dari berkas terbatasnya dengan PowerShell Administrator:
 
 ```powershell
 Get-Content "$env:ProgramData\Cendoryx\data\setup-code.txt"
 ```
 
-Jangan kirim kode ke chat atau tangkapan layar. Lanjutkan di
-`11-Wizard-Setup-dan-2FA-MDM.md`.
+Hasilnya adalah satu kode acak sekali pakai. Jangan kirim kode ini lewat obrolan atau tangkapan layar. Jika berkas tidak ditemukan, kemungkinan wizard setup sudah pernah diselesaikan; periksa baris `SETUP REQUIRED` pada `C:\ProgramData\Cendoryx\logs\setup.log`. Setelah mendapat kode, lanjutkan konfigurasi awal melalui `11-Wizard-Setup-dan-2FA-MDM.md`.
 
-## 6. Verifikasi berhasil `[Terverifikasi]`
+## 5. Pastikan server berjalan dengan benar
+
+1. Jalankan perintah berikut untuk memeriksa status ketiga layanan, endpoint kesiapan, dan versi yang terpasang:
 
 ```powershell
 Get-Service Cendoryx, CendoryxPostgreSQL, CendoryxUpdater | Format-Table Name, Status
@@ -83,36 +94,32 @@ Invoke-RestMethod http://localhost:8080/v1/version
 Get-Content "C:\Program Files\Cendoryx\VERSION"
 ```
 
-Harapan: ketiga layanan `Running`, `/readyz` HTTP 200, versi `0.3.0`.
+Ganti `8080` bila Anda memilih port dashboard lain. Anda seharusnya melihat ketiga layanan berstatus `Running`, `/readyz` mengembalikan kode HTTP `200`, dan versi terbaca `0.3.0`. Jika salah satu layanan tidak berjalan, periksa bagian 7 di bawah.
 
-Lalu buka `http://localhost:8080`, selesaikan wizard, login, dan periksa:
-
-- **Pengaturan → Lisensi**: status lisensi (aktif / belum berlisensi).
-- **Pengaturan → Autentikasi dua faktor** (2FA): status.
-- Peta tampil: dashboard menampilkan peta Indonesia (bila paket terpasang).
-
-Cek peta dari sisi server:
+2. Buka `http://localhost:8080` di peramban server, selesaikan wizard awal, lalu masuk ke dashboard.
+3. Buka menu **Pengaturan**, lalu periksa bagian **Lisensi** (status lisensi aktif atau menunggu lisensi) serta bagian **Autentikasi dua faktor** (2FA).
+4. Jika Anda menyertakan paket peta pada langkah 2 atau 3, periksa log pemasangan peta dengan perintah berikut:
 
 ```powershell
 Get-Content "$env:ProgramData\Cendoryx\logs\setup.log" -Tail 40 | Select-String 'map|peta|basemap'
 ```
 
-## 7. Rollback
+Setelah verifikasi awal peta di latar belakang selesai, peta Indonesia akan tampil pada halaman peta dashboard.
 
-Lihat `00-Panduan/91-Rollback-dan-Pemulihan.md`. Ringkas: uninstall tanpa purge lalu pasang MSI lama,
-atau restore backup. Migrasi database tidak dibatalkan otomatis.
+## 6. Mengembalikan ke versi sebelumnya
 
-## 8. Kalau gagal
+Jika Anda perlu membatalkan pembaruan, buka `00-Panduan/91-Rollback-dan-Pemulihan.md`. Secara garis besar, uninstall versi ini tanpa opsi `PURGE=1`, lalu pasang kembali MSI lama atau pulihkan cadangan database. Perubahan skema database tidak dibatalkan otomatis saat biner diturunkan.
 
-| Gejala | Penyebab | Solusi |
+## 7. Jika terjadi kegagalan
+
+| Gejala | Penyebab umum | Tindakan |
 |---|---|---|
-| MSI gagal, kode 1603 | EDR memblokir `cendoryx.exe` (Event Log System 7000, error 5) | Izinkan folder program di EDR; lihat `Get-Content install.log -Encoding Unicode \| Select-String 'WixQuietExec:'` |
-| Halaman Network menolak port | port dipakai/dipesan Windows | pakai port bebas dari wizard |
-| Setelah reboot: `bind: An attempt was made to access a socket ... forbidden` | blok port cadangan dipilih ulang | jalankan ulang MSI dengan `DASHBOARDPORT`/`AGENTPORT` baru |
-| PostgreSQL: `pre-existing shared memory block is still in use` | `postgres.exe` sisa | `setup.ps1` menghentikannya otomatis; bila tetap, restart server |
-| Dashboard tidak terbuka | layanan mati/belum siap | `Get-Service Cendoryx`; `Get-Content "$env:ProgramData\Cendoryx\logs\cendoryx.log" -Tail 50` |
-| Peta tidak tampil, dashboard jalan | paket tidak ditemukan/rusak | lihat `30-Peta-Indonesia/50-Peta-Windows-MSI.md`; jalankan `C:\Program Files\Cendoryx\Pasang-Peta.cmd` |
-| Kode setup tidak ditemukan | setup sudah selesai atau dijalankan ulang | cek `C:\ProgramData\Cendoryx\logs\setup.log` baris `SETUP REQUIRED` |
+| MSI berhenti dengan kode 1603 | Antivirus atau EDR memblokir `cendoryx.exe` (Event Log System 7000, error 5) | Tambahkan pengecualian untuk `C:\Program Files\Cendoryx\`, lalu periksa detailnya dengan `Get-Content install.log -Encoding Unicode \| Select-String 'WixQuietExec:'`. |
+| Halaman **Network** menolak port | Port sudah dipakai aplikasi lain atau dicadangkan Windows | Gunakan port bebas yang disarankan wizard. |
+| Setelah server dimulai ulang muncul `bind: An attempt was made to access a socket ... forbidden` | Windows memilih ulang blok port cadangan yang bertabrakan | Jalankan ulang MSI dengan nilai `DASHBOARDPORT` atau `AGENTPORT` baru. |
+| PostgreSQL menampilkan `pre-existing shared memory block is still in use` | Proses `postgres.exe` lama masih tersisa | Installer akan mencoba menghentikannya otomatis; jika masih terjadi, mulai ulang server Windows. |
+| Dashboard tidak bisa dibuka | Layanan berhenti atau belum siap | Jalankan `Get-Service Cendoryx` dan periksa `Get-Content "$env:ProgramData\Cendoryx\logs\cendoryx.log" -Tail 50`. |
+| Dashboard berjalan tetapi peta tidak muncul | Paket peta tidak ditemukan atau berkas rusak | Ikuti `30-Peta-Indonesia/50-Peta-Windows-MSI.md` dan jalankan `C:\Program Files\Cendoryx\Pasang-Peta.cmd`. |
+| Kode setup tidak ada | Setup sudah selesai atau instalasi dijalankan ulang | Periksa baris `SETUP REQUIRED` pada `C:\ProgramData\Cendoryx\logs\setup.log`. |
 
-Bug atau perilaku tak terduga: laporkan ke vendor dengan `install.log`, `setup.log`, dan `cendoryx.log`
-(setelah memeriksa isinya; log bisa memuat data sensitif).
+Jika masalah belum selesai, kirimkan laporan ke vendor disertai `install.log`, `setup.log`, dan `cendoryx.log`. Periksa isi berkas log sebelum mengirimnya karena log dapat memuat informasi sensitif; hapus kata sandi, token, atau kunci bila ada.

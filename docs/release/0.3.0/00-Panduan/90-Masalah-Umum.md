@@ -1,123 +1,138 @@
-# Masalah umum (semua jenis installer)
+# Menelusuri masalah umum (semua jenis installer)
 
-Urutan yang disarankan saat ada masalah: (1) cek layanan, (2) `/readyz`, (3) versi, (4) log terbaru,
-(5) baru ubah sesuatu. Jangan mengubah database atau hak akses sebagai percobaan pertama.
+Panduan ini membantu administrator IT mendiagnosis gangguan yang paling sering ditemui pada server Cendoryx versi 0.3.0, baik di Windows, Linux, maupun Docker. Tujuannya agar Anda dapat menemukan penyebab masalah dengan aman tanpa mengubah database atau hak akses terlebih dahulu. Sebelum mulai mengubah konfigurasi, siapkan akses administrator ke server (PowerShell, SSH, atau terminal Docker) serta lokasi log instalasi.
 
-## A. Dashboard tidak terbuka
+Saat menyelidiki gangguan, lakukan pemeriksaan berurutan: pastikan layanan berjalan, uji endpoint `/readyz`, periksa versi yang terpasang, lalu baca log terbaru. Langkah perbaikan di bawah baru dilakukan setelah penyebabnya terlihat.
 
-| Gejala | Periksa | Solusi |
+## A. Dashboard tidak bisa dibuka
+
+| Gejala | Yang perlu diperiksa | Tindakan |
 |---|---|---|
-| `ERR_CONNECTION_REFUSED` | `Get-Service Cendoryx` / `systemctl status cendoryx` | nyalakan layanan; lihat log |
-| Halaman kosong/502 dari proxy | proxy menunjuk port salah | arahkan ke 8080 (atau 8902 untuk Docker web) |
-| Login terus logout | cookie secure / proxy tidak dipercaya | isi **Proxy tepercaya** & pakai HTTPS di proxy |
-| WebSocket gagal (lihat layar) | proxy tanpa dukungan WS | aktifkan WebSocket |
+| Muncul `ERR_CONNECTION_REFUSED` | Jalankan `Get-Service Cendoryx` (Windows) atau `systemctl status cendoryx` (Linux). | Nyalakan layanan yang berhenti, lalu periksa log di bawah untuk mencari alasan berhentinya proses. |
+| Halaman kosong atau kode `502` dari *reverse proxy* (server perantara HTTPS di depan MDM) | Periksa port tujuan di konfigurasi *reverse proxy*. | Arahkan ke port dashboard `8080` (atau `8902` untuk kontainer web Docker), atau sesuaikan dengan port yang Anda pilih saat instalasi. |
+| Sesi login langsung keluar berulang kali | Periksa pengaturan cookie aman dan kepercayaan proxy. | Isi alamat IP atau subnet di bagian **Proxy tepercaya** dan pastikan *reverse proxy* melayani akses melalui HTTPS. |
+| Fitur lihat layar gagal terhubung (WebSocket) | Periksa apakah *reverse proxy* meneruskan koneksi WebSocket. | Aktifkan dukungan WebSocket pada konfigurasi *reverse proxy*. |
 
-Log:
+Perintah untuk membaca 50 sampai 80 baris log terbaru sesuai platform:
+
+Windows PowerShell:
 
 ```powershell
-Get-Content "$env:ProgramData\Cendoryx\logs\cendoryx.log" -Tail 50     # Windows
+Get-Content "$env:ProgramData\Cendoryx\logs\cendoryx.log" -Tail 50
 ```
+
+Linux dan Docker:
 
 ```bash
-sudo journalctl -u cendoryx -n 80 --no-pager                            # Linux
-docker compose --env-file .env -f compose.prod.yml logs --tail 50 api   # Docker
+sudo journalctl -u cendoryx -n 80 --no-pager
+docker compose --env-file .env -f compose.prod.yml logs --tail 50 api
 ```
 
-## B. `/readyz` tidak 200
+## B. Pemeriksaan `/readyz` tidak mengembalikan 200
 
-| Jawaban | Arti | Solusi |
-|---|---|---|
-| koneksi ditolak | proses mati | nyalakan layanan |
-| `503 not_ready` | store (DB/auth/agent gateway) tidak terpasang saat start | periksa konfigurasi database, lalu restart |
-| 200 | proses hidup | catatan: `/readyz` bukan uji skema database |
+Jalankan perintah berikut dari server untuk memeriksa apakah proses MDM siap menerima permintaan:
 
 ```bash
 curl -i http://127.0.0.1:8080/readyz
 ```
 
+| Respons | Arti | Tindakan |
+|---|---|---|
+| Koneksi ditolak | Proses MDM sedang mati atau mendengarkan port lain. | Nyalakan layanan MDM dan pastikan port yang dipakai sama dengan port pada perintah. |
+| `503 not_ready` | Komponen penyimpan (database, autentikasi, atau gateway agen) belum siap saat proses mulai. | Periksa konfigurasi dan status database, lalu mulai ulang layanan. |
+| `200` | Proses hidup dan siap menerima trafik. | `/readyz` hanya memeriksa kesiapan proses dan tidak menguji kesesuaian skema database. |
+
 ## C. Lisensi ditolak
 
-| Pesan | Arti | Solusi |
+| Pesan atau kondisi | Arti | Tindakan |
 |---|---|---|
-| `license key_id is not trusted by this binary` / "kunci otoritas tidak dipercaya" saat registrasi | kunci License Server berbeda dari k1 tertanam di MDM (fingerprint paket ini `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`) | bandingkan `GET /v1/authority/info` License Server dengan fingerprint itu dan dengan kunci tertanam di biner MDM; bila berbeda, pulihkan Paket Pemulihan yang benar (wizard Opsi B, hanya sebelum setup selesai) atau bangun ulang MDM. Jangan wipe/Purge License Server produksi (`00-Panduan/Memahami-Kunci.md`) |
-| `license is expired` | lisensi kedaluwarsa | perpanjang |
-| `override_ignored` di `GET /v1/license` | ada `CENDORYX_LICENSE_PUBLIC_KEY` di conf yang diabaikan | hapus baris itu dari `cendoryx.conf`, restart |
+| `license key_id is not trusted by this binary` atau pesan "kunci otoritas tidak dipercaya" saat registrasi | Kunci publik milik License Server berbeda dari kunci `k1` yang tertanam di biner MDM. *Fingerprint* (sidik jari SHA-256 penanda keaslian kunci) untuk paket ini adalah `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`. | Bandingkan keluaran `GET /v1/authority/info` pada License Server dengan nilai *fingerprint* tersebut dan dengan kunci tertanam di MDM. Jika berbeda, pulihkan Paket Pemulihan yang benar (pilih **Opsi B: Pulihkan dari Paket Pemulihan Lama (DR)** saat wizard awal sebelum setup selesai) atau bangun ulang MDM. Jangan hapus bersih (*wipe* atau *purge*) License Server produksi; rujuk `00-Panduan/Memahami-Kunci.md`. |
+| `license is expired` | Masa berlaku lisensi sudah habis. | Perpanjang lisensi di License Server, lalu ambil ulang dari dashboard MDM. Pada versi 0.3.0 (format v3), tidak ada masa tenggang setelah tanggal berakhir. |
+| Muncul `override_ignored` di `GET /v1/license` | Berkas konfigurasi masih memuat baris `CENDORYX_LICENSE_PUBLIC_KEY` yang kini diabaikan. | Hapus baris tersebut dari `cendoryx.conf`, lalu mulai ulang layanan. |
 
-Periksa tanpa membuka rahasia: menu **Keamanan** (`Kunci Publik Otoritas`) License Server dan `key_id` di `GET /v1/license`.
+Anda dapat memeriksa identitas kunci tanpa membuka berkas rahasia dengan melihat bagian **Kunci Publik Otoritas** di menu **Keamanan** pada License Server serta nilai `key_id` dari `GET /v1/license`.
 
-## D. 2FA
+## D. Kendala autentikasi dua faktor (2FA)
 
-| Gejala | Solusi |
+| Gejala | Tindakan |
 |---|---|
-| Kode 6 digit ditolak | sinkronkan jam ponsel; pakai kode terbaru; pastikan secret utuh |
-| QR tidak terbaca | ketik secret manual |
-| Ponsel hilang | License Server: owner lain reset dari menu **Keamanan** (daftar Operator). MDM: restore backup atau hubungi vendor |
-| Operasi tertutup ("2FA belum aktif") | aktifkan 2FA dulu (License Server mewajibkannya untuk aksi sensitif) |
+| Kode 6 digit selalu ditolak | Sinkronkan jam server dan jam ponsel melalui NTP, masukkan kode terbaru, dan pastikan *secret* TOTP dimasukkan utuh. |
+| Kode QR tidak terbaca kamera | Pilih opsi input manual dan ketik *secret* yang ditampilkan. |
+| Ponsel autentikator hilang | Pada License Server, minta owner lain mereset 2FA melalui menu **Keamanan**. Pada MDM, pulihkan dari cadangan atau hubungi vendor. |
+| Aksi ditolak karena "2FA belum aktif" | Aktifkan 2FA terlebih dahulu karena License Server mewajibkannya untuk tindakan sensitif. |
 
-## E. Peta tidak tampil
+## E. Peta Indonesia tidak tampil
 
-| Gejala | Periksa | Solusi |
+| Gejala | Yang perlu diperiksa | Tindakan |
 |---|---|---|
-| dashboard jalan tanpa peta | `setup.log`/`journalctl` kata kunci map | pasang paket (`30-Peta-Indonesia/`) |
-| paket ada, peta tidak muncul | `CENDORYX_MAP_DIR`, `CENDORYX_MAP_PUBLIC_KEY` | pastikan kunci m1 terisi dan folder benar |
-| `state` bukan ready | tanda tangan manifest tidak cocok | pakai paket resmi yang ditandatangani |
-| setelah restore/VM baru | peta tidak ikut backup | salin paket lagi dari media |
-| baru memasang peta, dashboard menulis "sedang diverifikasi" (`state` = `verifying`) | layanan memverifikasi paket di latar belakang setiap start (hash seluruh berkas, termasuk arsip 2,4 GB, lalu menyalinnya sebagai snapshot ke `maps-cache` di dalam `DATA_DIR`) | tunggu 1-4 menit (disk lambat lebih lama); dashboard menampilkan persen, `GET /v1/maps/config` memuat `progress_bytes`/`total_bytes`, dan log mencatat `map package verification progress` (persen) lalu `verification finished`. Peta muncul sendiri; muat ulang halaman bila perlu. Jangan hapus atau ganti berkas peta selama verifikasi. Butuh ruang bebas minimal 2,4 GB di drive tempat `DATA_DIR` berada (Windows: `C:\ProgramData\Cendoryx\data`; Linux/Docker: nilai `CENDORYX_DATA_DIR`). Bila ruang kurang, status menjadi `invalid` dengan alasan ruang disk tidak cukup |
-| `state` terus mengulang `verifying` (looping) atau `maps-cache` menampilkan snapshot `0 byte` padahal log mencatat `finished state=ready` | bug pada **build 0.3.0 pertama, kedua, dan ketiga** (`bfb67cc1...`, `bdc6df5e...`, `81ae01b0...`) di Windows: urutan iterasi map glif tidak deterministik membuat *stamp* paket berubah di setiap panggilan `GET /v1/maps/config` sehingga verifikasi diulang terus, dan handle tulis snapshot yang belum ditutup membuat ukuran direktori NTFS terbaca `0 byte` | perbarui MDM ke **build perbaikan 0.3.0 terbaru (build keempat, commit `08c84e3`, MSI MDM `52f45385...`)** yang membawa *stamp* deterministik, sinkronisasi & pembukaan ulang snapshot read-only `FILE_SHARE_DELETE`, coba ulang otomatis, tombol **Periksa ulang peta**, dan log diagnostik. `Cek-Peta.ps1` langsung memberi peringatan TINGGI bila snapshot `0 byte` atau verifikasi berulang terus, dan tidak menyalahkan antivirus bila verifikasi selesai cepat |
-| peta hanya tampil siluet daratan, tanpa jalan/nama/detail (zoom ke Surabaya tetap polos), atau pin menumpuk/kamera jauh di luar Indonesia | bug pada **build 0.3.0 pertama, kedua, dan ketiga** (`bfb67cc1...`, `bdc6df5e...`, `81ae01b0...`): style paket memuat layer `buildings-3d` ganda, protokol PMTiles/ETag/CORS Range belum benar, label tidak tampil, koordinat `0,0` ikut dihitung dan padding fit-bounds/klaster pin belum dikalibrasi | perbarui MDM ke **build keempat (`08c84e3`, MSI MDM `52f45385...`)**; paket peta TIDAK perlu dipasang ulang. **Cara memastikan peta benar:** buka tampilan Peta, zoom ke **Surabaya** — **jalan dan nama jalan/tempat harus muncul**. Bila belum, jalankan `30-Peta-Indonesia\Cek-Peta.ps1` (Windows PowerShell Administrator: `powershell -ExecutionPolicy Bypass -File .\Cek-Peta.ps1`) dan kirim `C:\Cendoryx-Cek-Peta.txt` ke vendor. Fungsi `Cek-Peta.ps1`: memeriksa status `GET /v1/maps/config`, ukuran snapshot `maps-cache`, log verifikasi/tile, dan memberi peringatan bila snapshot `0 byte` atau verifikasi berulang terus |
-| `state` = `invalid` setelah verifikasi lama | verifikasi selalu berakhir di status akhir: batas 30 menit, panik/kegagalan baca dicatat sebagai `invalid`, tidak lagi menggantung di `verifying` | bebaskan ruang di drive data (min. 2,4 GB) atau tambahkan pengecualian antivirus, lalu klik **Periksa ulang peta** di dashboard (atau tunggu coba ulang otomatis / restart layanan); snapshot basi di `maps-cache` dibersihkan otomatis saat start |
+| Dashboard berjalan tanpa peta Indonesia | Cari kata kunci `map` di `setup.log` atau `journalctl`. | Pasang paket peta mengikuti panduan di `30-Peta-Indonesia/`. |
+| Paket peta sudah ada tetapi tidak muncul | Periksa nilai `CENDORYX_MAP_DIR` dan `CENDORYX_MAP_PUBLIC_KEY`. | Pastikan folder peta benar dan kunci publik peta `m1` terisi. |
+| Nilai `state` bukan `ready` | Verifikasi tanda tangan `manifest.json` gagal. | Gunakan paket peta resmi yang ditandatangani dengan kunci `m1`. |
+| Peta hilang setelah pemulihan atau pindah mesin virtual | Paket peta tidak ikut tersimpan di dalam arsip cadangan. | Salin ulang paket peta dari media rilis. |
+| Dashboard menampilkan status "sedang diverifikasi" (`state` bernilai `verifying`) | Layanan memverifikasi hash seluruh berkas paket (sekitar 2,4 GB) dan menyalin *snapshot* (salinan lokal siap pakai) ke folder `maps-cache` di dalam `DATA_DIR`. | Tunggu 1 sampai 4 menit (bisa lebih lama pada disk lambat). Dashboard menampilkan persentase progres, `GET /v1/maps/config` memuat `progress_bytes` dan `total_bytes`, serta log mencatat `map package verification progress` hingga `verification finished`. Pastikan tersedia minimal 2,4 GB ruang bebas pada drive data (`C:\ProgramData\Cendoryx\data` di Windows, atau nilai `CENDORYX_DATA_DIR` di Linux dan Docker); jika ruang kurang, status menjadi `invalid`. Jangan hapus atau ganti berkas peta selama verifikasi berlangsung. |
+| Status terus mengulang `verifying` atau folder `maps-cache` terbaca `0 byte` padahal log mencatat `finished state=ready` | Masalah ini pernah terjadi pada build 0.2.9 sebelum perbaikan di Windows akibat perhitungan penanda paket yang tidak konsisten dan pembacaan ukuran berkas sebelum pegangan tulis ditutup. | Pastikan Anda sudah memakai rilis 0.3.0. Jika masih terjadi, jalankan `30-Peta-Indonesia\Cek-Peta.ps1` untuk memeriksa peringatan ukuran `0 byte` atau pengulangan verifikasi, lalu klik **Periksa ulang peta** di dashboard. |
+| Peta hanya menampilkan siluet daratan tanpa jalan atau nama tempat, atau pin menumpuk jauh di luar Indonesia | Masalah konfigurasi style peta, protokol PMTiles, dan pengelompokan pin pada build 0.2.9 sebelumnya. | Perbarui server ke 0.3.0 tanpa perlu memasang ulang paket peta. Untuk memastikannya, buka tampilan peta lalu perbesar ke **Surabaya**; jalan dan nama tempat seharusnya tampil jelas. Bila belum, jalankan `powershell -ExecutionPolicy Bypass -File .\Cek-Peta.ps1` sebagai Administrator dan kirim `C:\Cendoryx-Cek-Peta.txt` ke vendor. |
+| Status berubah menjadi `invalid` setelah verifikasi lama | Verifikasi memiliki batas waktu 30 menit dan selalu berakhir ke status akhir agar tidak menggantung di `verifying`. | Bebaskan minimal 2,4 GB ruang di drive data atau tambahkan pengecualian antivirus untuk folder peta, lalu klik **Periksa ulang peta** di dashboard (atau mulai ulang layanan). *Snapshot* lama yang rusak di `maps-cache` dibersihkan otomatis saat layanan dimulai ulang. |
 
-### Peta macet: jalankan `Cek-Peta.ps1` dan kirim laporan ke vendor
+### Mengambil laporan diagnosis peta di Windows (`Cek-Peta.ps1`)
 
-Cara tercepat di Windows Server (hanya membaca, tidak mengubah sistem, dan tidak mencetak rahasia):
+Skrip `Cek-Peta.ps1` hanya membaca status sistem, tidak mengubah konfigurasi, dan tidak mencetak rahasia.
 
-1. Buka **Windows PowerShell** sebagai **Administrator** (*Run as administrator*).
-2. Pindah ke folder `30-Peta-Indonesia` pada paket rilis (sesuaikan huruf drive bila perlu):
-   ```powershell
-   cd "D:\Cendoryx-Deployment-0.3.0\30-Peta-Indonesia"
-   ```
-3. Izinkan eksekusi skrip sementara untuk sesi ini saja:
-   ```powershell
-   Set-ExecutionPolicy -Scope Process Bypass
-   ```
+1. Buka Windows PowerShell sebagai Administrator.
+2. Pindah ke folder `30-Peta-Indonesia` di dalam paket rilis (ganti huruf drive sesuai lokasi Anda):
+
+```powershell
+cd "D:\Cendoryx-Deployment-0.3.0\30-Peta-Indonesia"
+```
+
+3. Izinkan eksekusi skrip hanya untuk sesi PowerShell ini:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+```
+
 4. Jalankan skrip diagnosis:
-   ```powershell
-   .\Cek-Peta.ps1
-   ```
-5. Kirim berkas **`C:\Cendoryx-Cek-Peta.txt`** ke vendor.
 
-Bila perlu melampirkan data tambahan secara manual (tanpa kunci, token, atau kata sandi):
+```powershell
+.\Cek-Peta.ps1
+```
 
-1. Isi `GET /v1/maps/config` (butuh sesi login): `state`, `reason`, `progress_bytes`, `total_bytes`.
-2. Baris log yang memuat `map package verification` (`started`, `progress`, `finished`/`failed`, beserta `elapsed`).
-3. Ruang kosong drive `DATA_DIR` dan isi folder `maps-cache` (nama dan ukuran berkas saja).
-4. Jenis installer, versi (`/v1/version`), jenis disk (SSD/HDD/jaringan), dan ada tidaknya antivirus yang memindai folder peta.
-5. Isi `manifest.json` paket peta yang terpasang (versi paket) dan hasil `sha256sum -c` paket di media asal.
+5. Periksa hasil laporan di `C:\Cendoryx-Cek-Peta.txt`, lalu kirimkan berkas tersebut ke vendor.
+
+Jika vendor meminta data tambahan secara manual, lampirkan hal berikut tanpa menyertakan kunci, token, atau kata sandi:
+
+1. Nilai `state`, `reason`, `progress_bytes`, dan `total_bytes` dari `GET /v1/maps/config` (memerlukan sesi login).
+2. Baris log yang memuat `map package verification` (`started`, `progress`, `finished` atau `failed`, beserta `elapsed`).
+3. Ruang disk kosong pada drive `DATA_DIR` serta daftar nama dan ukuran berkas di dalam folder `maps-cache`.
+4. Jenis installer, keluaran `/v1/version`, jenis disk (SSD, HDD, atau penyimpanan jaringan), serta status antivirus pada folder peta.
+5. Versi paket pada `manifest.json` paket peta yang terpasang dan hasil `sha256sum -c` dari media asal.
 
 ## F. Perangkat tidak bisa mendaftar
 
-| Gejala | Solusi |
+| Gejala | Tindakan |
 |---|---|
-| Perangkat tidak bisa menghubungi 8443 | cek firewall dan bind (`CENDORYX_AGENT_BIND`); uji `Test-NetConnection host -Port 8443` |
-| Sertifikat ditolak | proxy memutus TLS di 8443: ubah ke passthrough L4 |
-| Token ditolak | terbitkan token baru; token sekali pakai/kedaluwarsa |
-| `401/403` setelah terdaftar | daftar ulang |
+| Perangkat tidak dapat menjangkau port `8443` | Periksa aturan firewall dan alamat bind pada `CENDORYX_AGENT_BIND`, lalu uji dari jaringan klien dengan `Test-NetConnection host -Port 8443`. |
+| Sertifikat perangkat ditolak | *Reverse proxy* kemungkinan memutus TLS di port `8443`. Ubah mode port tersebut menjadi *passthrough* L4 agar sertifikat mTLS perangkat diteruskan langsung ke proses MDM. |
+| Token pendaftaran ditolak | Terbitkan token baru di dashboard karena token bersifat sekali pakai dan memiliki batas kedaluwarsa. |
+| Muncul `401/403` setelah perangkat sempat terdaftar | Daftarkan ulang perangkat menggunakan token baru. |
 
-## G. Disk dan database
+## G. Ruang disk dan database
 
-| Gejala | Solusi |
+| Gejala | Tindakan |
 |---|---|
-| `insufficient disk space` | kosongkan disk, hapus arsip lama `updater-backups`/`backups` |
-| `pre-existing shared memory block is still in use` | `postgres.exe` sisa; setup.ps1 menanganinya; restart bila tetap |
-| `postgres did not become healthy` | password env tidak cocok dengan volume lama: pakai env lokal yang cocok |
+| `insufficient disk space` | Kosongkan ruang disk atau bersihkan arsip lama di `updater-backups` atau `backups`. |
+| `pre-existing shared memory block is still in use` | Masih ada proses `postgres.exe` lama yang tersisa. Skrip `setup.ps1` mencoba menanganinya otomatis; jika pesan tetap muncul, mulai ulang server Windows. |
+| `postgres did not become healthy` | Kata sandi database di berkas env tidak cocok dengan volume data lama. Gunakan berkas env yang sesuai dengan volume tersebut. |
 
-## H. Port
+## H. Bentrokan port
 
-Windows: `netsh int ipv4 show excludedportrange protocol=tcp`. Linux: `ss -ltnp | grep :8080`.
-Pilih port bebas di wizard/opsi, lalu arahkan proxy ke port itu.
+Periksa port yang dicadangkan atau sedang dipakai sebelum mengganti konfigurasi:
 
-## I. Saat melapor ke vendor
+- Windows: jalankan `netsh int ipv4 show excludedportrange protocol=tcp`.
+- Linux: jalankan `ss -ltnp | grep :8080`.
 
-Sertakan: versi (`/v1/version`), jenis installer, teks pesan, dan log terkait
-(`install.log`, `setup.log`, `cendoryx.log`, `updater.log`). Periksa dulu isi log: bisa memuat data sensitif;
-jangan sertakan kunci, token, atau kata sandi.
+Pilih port yang bebas di wizard atau opsi instalasi, lalu perbarui port tujuan di *reverse proxy* Anda.
+
+## I. Data yang perlu disiapkan saat melapor ke vendor
+
+Sertakan versi dari `/v1/version`, jenis installer yang digunakan, teks pesan kesalahan, serta berkas log terkait (`install.log`, `setup.log`, `cendoryx.log`, atau `updater.log`). Sebelum mengirim log, periksa isinya dan hapus kunci, token, atau kata sandi bila ada.
