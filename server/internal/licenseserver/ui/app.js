@@ -19,7 +19,6 @@
     licHist: {},
     licInst: '',
     licDetailId: '',
-    cTab: 'installs',
     voidBanner: null,
     voidTarget: null,
     globalLicenses: { items: [], total: 0, limit: 50, offset: 0, summary: null, status: 'idle', q: '', filterStatus: '', expiring: '' },
@@ -76,45 +75,45 @@
     if (low.includes('valid authenticator code is required') || low.includes('current authenticator code')) return 'Kode autentikator (TOTP) 6 digit wajib diisi dan sesuai.';
     if (low.includes('current password is required')) return 'Kata sandi saat ini wajib diisi.';
     if (low.includes('invalid credentials')) return 'Email, kata sandi, atau kode autentikator salah.';
-    if (low.includes('license already revoked') || code === 'already_revoked') return 'Lisensi ini sudah dicabut (void) sebelumnya.';
+    if (low.includes('license already revoked') || code === 'already_revoked') return 'Lisensi ini sudah dibatalkan sebelumnya.';
     if (low.includes('customer is inactive') || code === 'customer_inactive') return 'Pelanggan sedang nonaktif. Aktifkan kembali pelanggan terlebih dahulu.';
     if (low.includes('cannot deactivate your own')) return 'Anda tidak dapat menonaktifkan akun operator Anda sendiri.';
     if (low.includes('last owner') || low.includes('last active owner') || code === 'last_owner') return 'Ini pemilik aktif terakhir. Jadikan operator lain sebagai pemilik terlebih dahulu.';
     if (low.includes('operator email already exists') || code === 'duplicate') return 'Email operator sudah terdaftar.';
-    if (low.includes('2fa totp is mandatory')) return 'Autentikasi dua faktor (TOTP) wajib aktif untuk peran owner dan operator.';
+    if (low.includes('2fa totp is mandatory')) return 'Autentikasi dua faktor (TOTP) wajib aktif untuk peran Pemilik dan Operator.';
     if (low.includes('setup code') || low.includes('invalid setup')) return 'Kode penyiapan tidak valid atau sudah digunakan.';
     if (low.includes('passphrase')) return 'Frasa sandi pemulihan tidak memenuhi syarat atau tidak cocok.';
-    if (code === 'trial_not_allowed' || low.includes('trial')) return 'Trial hanya untuk instalasi tanpa lisensi dan hanya sekali per instalasi.';
+    if (code === 'trial_not_allowed' || low.includes('trial')) return 'Uji coba hanya untuk server tanpa lisensi dan hanya sekali per server.';
     if (code === 'sequence_conflict') return 'Urutan set lisensi berubah secara bersamaan (konflik sequence). Pratinjau dimuat ulang — periksa lalu coba terbitkan lagi.';
-    if (code === 'plan_changed') return 'Status instalasi berubah setelah pratinjau dibuat. Periksa pratinjau terbaru lalu coba lagi.';
-    if (code === 'downgrade_requires_confirm') return 'Penurunan kapasitas seat atau edisi memerlukan konfirmasi eksplisit.';
+    if (code === 'plan_changed') return 'Status server berubah setelah pratinjau dibuat. Periksa pratinjau terbaru lalu coba lagi.';
+    if (code === 'downgrade_requires_confirm') return 'Penurunan kapasitas jatah atau edisi memerlukan konfirmasi eksplisit.';
     if (code === 'confirm_conversion_required') return 'Konversi ke format v3 menghanguskan sisa masa tenggang v2 dan memerlukan konfirmasi.';
-    if (code === 'legacy_mdm_single_package') return 'MDM instalasi ini di bawah v0.3.0 dan hanya mendukung satu paket aktif.';
-    if (code === 'edition_package_conflict') return 'Paket edisi tambahan aktif menghalangi perubahan ini. Void paket edisi terlebih dahulu.';
+    if (code === 'legacy_mdm_single_package') return 'MDM server ini di bawah v0.3.0 dan hanya mendukung satu paket aktif.';
+    if (code === 'edition_package_conflict') return 'Paket edisi tambahan aktif menghalangi perubahan ini. Batalkan paket edisi terlebih dahulu.';
     if (code === 'edition_not_above_base') return 'Edisi paket tambahan harus lebih tinggi dari edisi paket dasar.';
-    if (code === 'edition_package_exists') return 'Paket edisi tambahan sudah aktif; gunakan Perpanjang atau Void.';
+    if (code === 'edition_package_exists') return 'Paket edisi tambahan sudah aktif; gunakan Perpanjang atau Batalkan.';
     if (code === 'base_required') return 'Paket dasar (base) belum ada atau tidak aktif.';
-    if (code === 'seats_not_editable') return 'Jumlah seat tidak dapat diubah untuk paket edisi.';
-    if (code === 'edition_not_editable') return 'Edisi tidak dapat diubah untuk paket seat tambahan.';
+    if (code === 'seats_not_editable') return 'Jatah perangkat tidak dapat diubah untuk paket edisi.';
+    if (code === 'edition_not_editable') return 'Edisi tidak dapat diubah untuk paket jatah tambahan.';
     if (code === 'term_change_not_allowed') return 'Tidak dapat mengubah tipe berjangka <-> permanen lewat perpanjangan.';
-    if (code === 'no_change') return 'Minimal satu perubahan (masa berlaku, seat, atau edisi) harus diisi.';
-    if (code === 'package_voided') return 'Paket lisensi ini sudah di-void sebelumnya.';
+    if (code === 'no_change') return 'Minimal satu perubahan (masa berlaku, jatah, atau edisi) harus diisi.';
+    if (code === 'package_voided') return 'Paket lisensi ini sudah dibatalkan sebelumnya.';
     if (code === 'unauthenticated') return 'Autentikasi gagal atau sesi telah berakhir. Periksa kembali kredensial lalu coba lagi.';
     if (code === 'forbidden') return 'Anda tidak memiliki izin untuk melakukan tindakan ini.';
     if (code === 'not_found') return 'Data yang diminta tidak ditemukan.';
     if (code === 'code_used') return 'Kode sudah pernah digunakan.';
     if (code === 'code_expired') return 'Kode sudah kedaluwarsa.';
     if (code === 'code_revoked') return 'Kode sudah dicabut.';
-    if (code === 'customer_mismatch') return 'Instalasi terdaftar pada pelanggan yang berbeda.';
-    if (code === 'key_mismatch') return 'Kunci identitas instalasi tidak cocok. Pemilik perlu melakukan Rekey.';
-    if (code === 'rekey_required') return 'Instalasi sudah terdaftar dengan kunci atau pelanggan berbeda. Pemilik perlu melakukan Rekey terlebih dahulu.';
+    if (code === 'customer_mismatch') return 'Server terdaftar pada pelanggan yang berbeda.';
+    if (code === 'key_mismatch') return 'Kunci identitas server tidak cocok. Pemilik perlu mengganti identitas server.';
+    if (code === 'rekey_required') return 'Server sudah terdaftar dengan kunci atau pelanggan berbeda. Pemilik perlu mengganti identitas server terlebih dahulu.';
     if (code === 'totp_required') return 'Kode autentikator (TOTP) wajib diisi.';
     if (code === 'rate_limited' || code === 'too_many_requests' || status === 429) return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';
     if (code === 'setup_required') return 'Penyiapan awal License Server belum selesai.';
     if (code === 'setup_complete') return 'Penyiapan awal License Server sudah selesai.';
     if (code === 'invalid_code') return 'Kode penyiapan atau kode autentikator tidak valid.';
     if (code === 'payload_too_large' || status === 413) return 'Ukuran berkas melebihi batas maksimal.';
-    if (code === 'release_yanked') return 'Rilis sudah di-yank dan tidak dapat diunduh.';
+    if (code === 'release_yanked') return 'Rilis sudah ditarik dan tidak dapat diunduh.';
     if (code === 'not_ready' || status === 503) return 'Layanan sedang belum siap. Coba beberapa saat lagi.';
     if (code === 'conflict' || code === 'invalid_operation' || status === 409) return 'Terjadi konflik status data. Muat ulang halaman lalu coba lagi.';
     if (code === 'invalid_request' || status === 400 || status === 422) return 'Permintaan tidak valid. Periksa kembali data yang dimasukkan.';
@@ -212,11 +211,13 @@
     return s;
   }
 
+  const WORDS = { owner: 'Pemilik', operator: 'Operator', viewer: 'Hanya lihat', stable: 'Stabil', pilot: 'Uji coba', manual: 'Manual', scheduled: 'Jadwal', pending: 'Menunggu', running: 'Berjalan', succeeded: 'Berhasil', failed: 'Gagal', rolled_back: 'Dikembalikan' };
+  const word = (v) => WORDS[v] || v;
   const DELIVERY_LABELS = {
     belum_terbit: ['Belum terbit', ''],
-    terbit_belum_diambil: ['Terbit belum diambil MDM', 'warn'],
+    terbit_belum_diambil: ['Belum diambil MDM', 'warn'],
     terpasang: ['Terpasang di MDM', 'ok'],
-    dicabut: ['Dicabut', 'bad'],
+    dicabut: ['Dibatalkan', 'bad'],
     kedaluwarsa: ['Kedaluwarsa', 'bad']
   };
 
@@ -277,7 +278,7 @@
     $('pin-inst-label').textContent = instLabel(inst.name, inst.id) + ' (' + (inst.customer_name || '') + ')';
     $('pin-version').value = inst.pinned_version || '';
     $('pin-inst-meta').textContent =
-      `Server aktif: ${inst.server_version || '—'} | Pin: ${inst.pinned_version ? 'v' + inst.pinned_version : 'tidak di-pin'} | ` +
+      `Server aktif: ${inst.server_version || '—'} | Kunci versi: ${inst.pinned_version ? 'v' + inst.pinned_version : 'tidak dikunci'} | ` +
       `Update terakhir: ${inst.last_update_status || '—'}${inst.last_update_version ? ' v' + inst.last_update_version : ''}${inst.last_update_at ? ' (' + fmtDate(inst.last_update_at) + ')' : ''}`;
     $('pin-panel').classList.remove('hidden');
   }
@@ -300,20 +301,21 @@
     const host = $('inst-actions');
     if (!host) return;
     clearEl(host);
+    if (inst.duplicate_warning) $('inst-advanced').open = true;
     const mk = (text, cls, fn) => { const b = el('button', 'btn small ' + cls, text); b.type = 'button'; b.onclick = fn; host.appendChild(b); };
-    mk('Pin versi', '', () => openPin(inst));
+    mk('Kunci di versi tertentu', '', () => openPin(inst));
     if (inst.duplicate_warning) {
       mk('Hapus peringatan identitas ganda', '', async () => {
         try { await api('POST', '/v1/installations/' + inst.id + '/clear-warning', {}); await loadAll(); } catch (e) { showAlert(e.message, true); }
       });
     }
-    if (state.operator && state.operator.role === 'owner') mk('Rekey identitas…', '', () => openRekey(inst));
+    if (state.operator && state.operator.role === 'owner') mk('Ganti identitas server…', '', () => openRekey(inst));
   }
 
   const CONNECTION_LABELS = {
     connected: ['Terhubung', 'ok'],
     disconnected: ['Terputus', 'warn'],
-    never_connected: ['Belum Pernah Check-in', '']
+    never_connected: ['Belum pernah terhubung', '']
   };
 
   function connectionStateLabel(inst) {
@@ -330,7 +332,7 @@
     const cid = state.customerFilter;
     const insts = state.installations.filter((i) => !cid || i.customer_id === cid);
     if (!insts.length) {
-      host.appendChild(el('p', 'empty-state', state.customers.length ? 'Belum ada instalasi untuk pelanggan ini. Buat kode registrasi di tab Kode, lalu masukkan di MDM pelanggan.' : 'Belum ada pelanggan terdaftar.'));
+      host.appendChild(el('p', 'empty-state', state.customers.length ? 'Belum ada server untuk pelanggan ini. Buat kode registrasi di tab Kode, lalu masukkan di MDM pelanggan.' : 'Belum ada pelanggan terdaftar.'));
       return;
     }
     const canWrite = state.operator && (state.operator.role === 'owner' || state.operator.role === 'operator');
@@ -339,7 +341,7 @@
     const table = el('table');
     const thead = el('thead');
     const hr = el('tr');
-    for (const label of ['Instalasi', 'Lisensi saat ini', 'Status penyaluran', 'Check-in terakhir', '']) hr.appendChild(cell(label));
+    for (const label of ['Server', 'Lisensi saat ini', 'Status', 'Terakhir terhubung', '']) hr.appendChild(cell(label));
     thead.appendChild(hr);
     table.appendChild(thead);
     const tbody = el('tbody');
@@ -355,10 +357,10 @@
       const agg = inst.aggregate && inst.latest_set_format >= 3 ? inst.aggregate : null;
       const tdLic = el('td');
       if (agg) {
-        tdLic.appendChild(el('div', '', `${cap(agg.edition)} · ${agg.seats_total} seat (v3 · seq ${inst.last_sequence || 0})`));
+        tdLic.appendChild(el('div', '', `${cap(agg.edition)} · ${agg.seats_total} jatah`));
         tdLic.appendChild(el('div', 'muted', agg.state === 'revoked' ? 'dicabut / kosong' : agg.expires_at ? 'berakhir ' + fmtDay(agg.expires_at) : agg.maintenance_until ? 'pemeliharaan ' + fmtDay(agg.maintenance_until) : agg.state));
       } else if (l) {
-        tdLic.appendChild(el('div', '', `${cap(l.edition)} · ${l.seats} seat`));
+        tdLic.appendChild(el('div', '', `${cap(l.edition)} · ${l.seats} jatah`));
         tdLic.appendChild(el('div', 'muted', l.revoked_at ? 'dicabut ' + fmtDay(l.revoked_at) : l.expires_at ? 'berakhir ' + fmtDay(l.expires_at) : 'permanen'));
       } else {
         tdLic.textContent = '—';
@@ -383,19 +385,19 @@
       const tdAct = el('td', 'row-actions end');
       if (canWrite) {
         const hasLic = agg ? (agg.state === 'valid' || agg.state === 'expired') : (l && !l.revoked_at);
-        const b = el('button', 'btn small', hasLic ? 'Perpanjang' : 'Terbitkan');
+        const b = el('button', 'btn small', hasLic ? 'Perpanjang' : 'Beri lisensi');
         b.type = 'button';
         b.onclick = (ev) => { ev.stopPropagation(); openWizard({ customerId: inst.customer_id, instId: inst.id, kind: hasLic ? 'renew' : 'new' }); };
         tdAct.appendChild(b);
         if (l && !l.revoked_at && !agg) {
-          const v = el('button', 'btn small danger', 'Void');
+          const v = el('button', 'btn small danger', 'Batalkan');
           v.type = 'button';
           v.onclick = (ev) => { ev.stopPropagation(); openVoidDialog(l, inst); };
           tdAct.appendChild(v);
         }
         const r = el('button', 'btn small link-btn', 'Riwayat');
         r.type = 'button';
-        r.onclick = (ev) => { ev.stopPropagation(); state.licInst = inst.id; showCTab('licenses'); };
+        r.onclick = (ev) => { ev.stopPropagation(); state.licInst = inst.id; showCustomerSection('licenses'); };
         tdAct.appendChild(r);
       }
       tr.appendChild(tdAct);
@@ -519,8 +521,8 @@
       ['Agent', inst.agent_version || '—'],
       ['Status koneksi', conn[0]],
       ['Terakhir terlihat', fmtDate(inst.last_checkin_at)],
-      ['Lisensi', inst.latest_license ? inst.latest_license.edition + ' (' + inst.latest_license.seats + ')' : 'Belum ada'],
-      ['Seat terpakai', String(inst.seats_used || 0) + '/' + String(inst.device_count || 0)],
+      ['Lisensi', inst.latest_license ? cap(inst.latest_license.edition) + ' (' + inst.latest_license.seats + ' jatah)' : 'Belum ada'],
+      ['Jatah terpakai', String(inst.seats_used || 0) + '/' + String(inst.device_count || 0)],
       ['Registrasi terakhir', inst.last_registration_at ? fmtDate(inst.last_registration_at) + (inst.last_registration_status ? ' · ' + inst.last_registration_status : '') : '—']
     ];
     for (const [label, value] of lines) {
@@ -538,7 +540,7 @@
         ['Database', h.database_ok ? 'OK' : 'Bermasalah'],
         ['Disk bebas', h.disk_free_bytes ? String(h.disk_free_bytes) + ' byte' : '—'],
         ['Sertifikat', h.certificates_ok ? 'OK' : 'Bermasalah'],
-        ['Updater', h.updater_reachable ? 'Terjangkau' : 'Tidak terjangkau'],
+        ['Pembaru', h.updater_reachable ? 'Terjangkau' : 'Tidak terjangkau'],
         ['Backup terakhir', (h.last_backup_status || '—') + (h.last_backup_at ? ' · ' + fmtDate(h.last_backup_at) : '') + (h.last_backup_size_bytes ? ' · ' + String(h.last_backup_size_bytes) + ' byte' : '')]
       ];
       for (const [label, value] of rows) {
@@ -547,7 +549,7 @@
         health.appendChild(row);
       }
     } else {
-      health.textContent = 'Belum ada laporan kesehatan. Server belum pernah check-in dengan metadata kesehatan.';
+      health.textContent = 'Belum ada laporan kesehatan. Server belum pernah mengirim laporan kesehatan.';
     }
 
     const tbody = $('inst-activity-table').querySelector('tbody');
@@ -578,7 +580,7 @@
     if (banners) {
       clearEl(banners);
       if (inst.legacy_mdm_on_v3) {
-        banners.appendChild(el('div', 'notice warn', 'MDM < 0.3.0 terdeteksi saat instalasi ini sudah memiliki paket set v3 (legacy_mdm_on_v3). Upgrade MDM ke >= 0.3.0 atau void paket tambahan hingga tersisa 1 paket dasar.'));
+        banners.appendChild(el('div', 'notice warn', 'MDM < 0.3.0 terdeteksi saat server ini sudah memiliki paket set v3. Upgrade MDM ke >= 0.3.0 atau void paket tambahan hingga tersisa 1 paket dasar.'));
       }
       if (inst.grace_forfeited_until) {
         banners.appendChild(el('div', 'notice info', 'Konversi ke v3 menghanguskan sisa masa tenggang v2 (sebelumnya hingga ' + fmtDate(inst.grace_forfeited_until) + ').'));
@@ -594,7 +596,7 @@
     const pkgView = state.selectedInstallationPackages;
     const agg = (pkgView && pkgView.aggregate) || (inst.aggregate && inst.latest_set_format >= 3 ? inst.aggregate : null);
     if (banners && agg && agg.over_capacity) {
-      banners.appendChild(el('div', 'notice warn', `Kapasitas terlampaui: perangkat terdaftar (${inst.device_count || 0}) melebihi total seat efektif (${agg.seats_total}).${agg.writes_blocked ? ' MDM dalam mode baca-saja.' : ''}`));
+      banners.appendChild(el('div', 'notice warn', `Kapasitas terlampaui: perangkat terdaftar (${inst.device_count || 0}) melebihi total jatah efektif (${agg.seats_total}).${agg.writes_blocked ? ' MDM dalam mode baca-saja.' : ''}`));
     }
 
     const lic = $('inst-license-summary');
@@ -602,7 +604,7 @@
     if (agg) {
       const rows = [
         ['Edisi efektif', cap(agg.edition)],
-        ['Total seat aktif', String(agg.seats_total)],
+        ['Total jatah aktif', String(agg.seats_total)],
         ['Status agregat', agg.state],
         ['Format set', 'v' + (inst.latest_set_format || 3) + ' (sequence ' + String(inst.last_sequence || 0) + ')'],
         ['MDM terpasang', inst.mdm_installed_sequence != null ? 'sequence ' + String(inst.mdm_installed_sequence) : 'Belum dilaporkan'],
@@ -625,10 +627,10 @@
       const l = inst.latest_license;
       const rows = [
         ['Edisi', l.edition],
-        ['Seat', String(l.seats)],
+        ['Jatah', String(l.seats)],
         ['Jangka', l.term],
         ['Berakhir', fmtDate(l.expires_at)],
-        ['Dicabut', l.revoked_at ? fmtDate(l.revoked_at) + (l.revoked_reason ? ' · ' + l.revoked_reason : '') : 'Tidak']
+        ['Dibatalkan', l.revoked_at ? fmtDate(l.revoked_at) + (l.revoked_reason ? ' · ' + l.revoked_reason : '') : 'Tidak']
       ];
       for (const [label, value] of rows) {
         const row = document.createElement('div');
@@ -638,14 +640,14 @@
       if (canIssue() && !l.revoked_at) {
         const row = document.createElement('div');
         row.className = 'mt-sm';
-        const btn = el('button', 'btn small danger', 'Void lisensi…');
+        const btn = el('button', 'btn small danger', 'Batalkan lisensi…');
         btn.type = 'button';
         btn.onclick = () => openVoidDialog(l, inst);
         row.appendChild(btn);
         lic.appendChild(row);
       }
     } else {
-      lic.textContent = 'Belum ada lisensi diterbitkan untuk server ini.';
+      lic.textContent = 'Belum ada lisensi untuk server ini.';
     }
 
     const pkgTbl = $('inst-packages-table');
@@ -665,11 +667,11 @@
         tr.appendChild(cell(p.kind === 'edition' ? '1 (penanda)' : String(p.seats)));
         tr.appendChild(cell(cap(p.edition)));
         const expText = p.term === 'perpetual'
-          ? 'Permanen' + (p.maintenance_until ? ' · maint. ' + fmtDay(p.maintenance_until) : '')
+          ? 'Tanpa batas waktu' + (p.maintenance_until ? ' · maint. ' + fmtDay(p.maintenance_until) : '')
           : (p.expires_at ? fmtDay(p.expires_at) : '—');
         tr.appendChild(cell(expText));
         const tdSt = el('td');
-        if (p.ended_at) tdSt.appendChild(pill('Void (' + (p.ended_reason || 'void') + ')', 'bad'));
+        if (p.ended_at) tdSt.appendChild(pill('Dibatalkan' + (p.ended_reason && p.ended_reason !== 'void' ? ' (' + p.ended_reason + ')' : ''), 'bad'));
         else if (p.status === 'active') tdSt.appendChild(pill('Aktif', 'ok'));
         else tdSt.appendChild(pill('Kedaluwarsa', 'warn'));
         tr.appendChild(tdSt);
@@ -678,7 +680,7 @@
           const rBtn = el('button', 'btn small', 'Perpanjang');
           rBtn.type = 'button';
           rBtn.onclick = () => openWizard({ customerId: inst.customer_id, instId: inst.id, kind: 'renew', packageId: p.package_id });
-          const vBtn = el('button', 'btn small danger', 'Void');
+          const vBtn = el('button', 'btn small danger', 'Batalkan');
           vBtn.type = 'button';
           vBtn.onclick = () => openPackageVoidDialog(p, inst, activeCount);
           tdBtns.appendChild(rBtn);
@@ -715,8 +717,8 @@
   // are deliberately absent: their executors do not exist yet, so offering them would let an
   // operator queue work nothing can run.
   const TASK_ACTIONS = {
-    refresh_status: { label: 'Refresh status', mutating: false },
-    sync_license: { label: 'Sinkron lisensi', mutating: true }
+    refresh_status: { label: 'Segarkan status', mutating: false },
+    sync_license: { label: 'Sinkronkan lisensi', mutating: true }
   };
 
   // canCancelTask mirrors the server rule: only before a terminal state.
@@ -794,7 +796,7 @@
     const canWrite = state.operator && (state.operator.role === 'owner' || state.operator.role === 'operator');
     for (const t of tasks) {
       const tr = document.createElement('tr');
-      tr.appendChild(cell(t.action_type, 'mono'));
+      tr.appendChild(cell(TASK_ACTIONS[t.action_type]?.label || t.action_type));
       const [label, tone] = taskStatusLabel(t.status);
       const tdStatus = document.createElement('td');
       tdStatus.appendChild(pill(label, tone));
@@ -867,7 +869,7 @@
       const seats = Number($('inst-task-seats').value);
       const months = Number($('inst-task-months').value);
       if (!Number.isInteger(seats) || seats < 1 || seats > 1000000 || !Number.isInteger(months) || months < 1 || months > 120) {
-        showAlert('Seat harus 1–1000000 dan bulan 1–120.', true);
+        showAlert('Jatah harus 1–1000000 dan bulan 1–120.', true);
         return;
       }
       body.params = {
@@ -900,17 +902,22 @@
   }
 
   function renderCodes() {
-    const tbody = $('codes-table').querySelector('tbody');
+    fillCodes('codes-table');
+    fillCodes('all-codes-table');
+  }
+
+  function fillCodes(tableId) {
+    const tbody = $(tableId).querySelector('tbody');
     clearEl(tbody);
     const canWrite = state.operator && (state.operator.role === 'owner' || state.operator.role === 'operator');
     for (const ac of state.codes) {
       const tr = document.createElement('tr');
       tr.appendChild(cell(ac.code_prefix + '…'));
       tr.appendChild(cell((ac.customer_name || ac.customer_id) + (ac.label ? ' · ' + ac.label : '')));
-      tr.appendChild(cell(`${ac.edition} · ${ac.seats} seat · ${ac.term}`));
+      tr.appendChild(cell(`${cap(ac.edition)} · ${ac.seats} jatah · ${TERM_LABELS[ac.term] || ac.term}`));
       const tdSt = document.createElement('td');
       if (ac.used_at) tdSt.appendChild(pill('Terpakai', 'ok'));
-      else if (ac.revoked_at) tdSt.appendChild(pill('Dicabut', 'bad'));
+      else if (ac.revoked_at) tdSt.appendChild(pill('Dibatalkan', 'bad'));
       else if (new Date(ac.expires_at) < new Date()) tdSt.appendChild(pill('Kedaluwarsa', 'warn'));
       else tdSt.appendChild(pill('Tersedia', 'ok'));
       tr.appendChild(tdSt);
@@ -920,7 +927,7 @@
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'btn small danger';
-        b.textContent = 'Cabut';
+        b.textContent = 'Batalkan';
         b.onclick = async () => {
           try {
             await api('POST', '/v1/activation-codes/' + ac.id + '/revoke', {});
@@ -939,7 +946,7 @@
   }
 
   function registrationCodeStatus(rc) {
-    if (rc.revoked_at) return ['Dicabut', 'bad'];
+    if (rc.revoked_at) return ['Dibatalkan', 'bad'];
     if (rc.used_at) return ['Terpakai', 'ok'];
     if (new Date(rc.expires_at) < new Date()) return ['Kedaluwarsa', 'warn'];
     return ['Aktif', 'ok'];
@@ -949,11 +956,16 @@
   // a fragment of the one-time code, so the label is whatever the API returned as code_prefix
   // (server-derived from the record id) and never raw code characters.
   function renderRegistrationCodes() {
-    const tbody = $('reg-codes-table').querySelector('tbody');
+    fillRegistrationCodes('reg-codes-table', state.customerFilter);
+    fillRegistrationCodes('all-reg-codes-table', '');
+  }
+
+  function fillRegistrationCodes(tableId, customerId) {
+    const tbody = $(tableId).querySelector('tbody');
     clearEl(tbody);
     const canWrite = state.operator && (state.operator.role === 'owner' || state.operator.role === 'operator');
     for (const rc of state.registrationCodes) {
-      if (state.customerFilter && rc.customer_id !== state.customerFilter) continue;
+      if (customerId && rc.customer_id !== customerId) continue;
       const tr = document.createElement('tr');
       tr.appendChild(cell(rc.code_prefix || rc.id.slice(0, 8), 'mono'));
       tr.appendChild(cell((rc.customer_name || rc.customer_id) + (rc.label ? ' · ' + rc.label : '')));
@@ -968,7 +980,7 @@
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'btn small danger';
-        b.textContent = 'Cabut';
+        b.textContent = 'Batalkan';
         b.onclick = async () => {
           try {
             await api('POST', '/v1/registration-codes/' + rc.id + '/revoke', {});
@@ -996,7 +1008,7 @@
   function renderKeys() {
     $('stale-pack-banner').classList.toggle('hidden', !state.recoveryPackStale);
     const activeKey = (state.keys || []).find((k) => k.active);
-    if ($('topbar-key-chip')) $('topbar-key-chip').textContent = activeKey ? ('Key: ' + activeKey.key_id) : 'Key: —';
+    if ($('topbar-key-chip')) $('topbar-key-chip').textContent = activeKey ? ('ID kunci: ' + activeKey.key_id) : 'ID kunci: —';
     if ($('keys-embedded-snippet')) {
       $('keys-embedded-snippet').textContent = state.embeddedLicenseKeys || '—';
     }
@@ -1010,7 +1022,7 @@
       tr.appendChild(cell(k.public_key, 'mono'));
       const tdSt = document.createElement('td');
       const st = k.state || (k.active ? 'active' : 'retired');
-      const stLabel = st === 'active' ? 'Aktif' : st === 'staged' ? 'Staged' : st === 'revoked' ? 'Dicabut Permanen' : 'Retired';
+      const stLabel = st === 'active' ? 'Aktif' : st === 'staged' ? 'Disiapkan' : st === 'revoked' ? 'Dicabut Permanen' : 'Dipensiunkan';
       const stTone = st === 'active' ? 'ok' : st === 'staged' ? 'warn' : st === 'revoked' ? 'bad' : '';
       tdSt.appendChild(pill(stLabel, stTone));
       tr.appendChild(tdSt);
@@ -1045,7 +1057,7 @@
         const bRev = document.createElement('button');
         bRev.type = 'button';
         bRev.className = 'btn small danger';
-        bRev.textContent = 'Cabut';
+        bRev.textContent = 'Batalkan';
         bRev.onclick = () => openKeyAction(k.key_id, 'revoke');
         actWrap.appendChild(bRev);
       }
@@ -1078,14 +1090,14 @@
     if (!data.blockers || data.blockers.length === 0) {
       const p = document.createElement('p');
       p.className = 'muted';
-      p.textContent = 'Semua instalasi aktif siap mengaktifkan kunci ini.';
+      p.textContent = 'Semua server aktif siap mengaktifkan kunci ini.';
       wrap.appendChild(p);
       return;
     }
     const tbl = document.createElement('table');
     const thead = document.createElement('thead');
     const htr = document.createElement('tr');
-    for (const h of ['Instalasi', 'Bucket', 'Alasan']) {
+    for (const h of ['Server', 'Kelompok', 'Alasan']) {
       const th = document.createElement('th');
       th.textContent = h;
       htr.appendChild(th);
@@ -1114,7 +1126,7 @@
     const labels = {
       activate: `Aktifkan Kunci ${keyID}`,
       retire: `Pensiunkan Kunci ${keyID}`,
-      revoke: `Cabut Permanen Kunci ${keyID} (Irreversible)`,
+      revoke: `Cabut Permanen Kunci ${keyID} (tidak bisa diurungkan)`,
       rotate: 'Rotasi Langsung ke Kunci Baru (Step-Up & Readiness Gate)'
     };
     $('key-action-summary').textContent = labels[action] || action;
@@ -1133,7 +1145,7 @@
       const tr = document.createElement('tr');
       tr.appendChild(cell(op.email));
       tr.appendChild(cell(op.display_name));
-      tr.appendChild(cell(op.role));
+      tr.appendChild(cell(word(op.role)));
       const tdSt = document.createElement('td');
       tdSt.appendChild(pill(op.active ? 'Aktif' : 'Nonaktif', op.active ? 'ok' : 'bad'));
       tr.appendChild(tdSt);
@@ -1184,7 +1196,7 @@
               id: op.id,
               action: 'disable_2fa',
               title: 'Nonaktifkan 2FA Viewer — ' + op.email,
-              desc: 'Masukkan kata sandi dan kode Authenticator Anda untuk menonaktifkan 2FA akun viewer ini.',
+              desc: 'Masukkan kata sandi dan kode Authenticator Anda untuk menonaktifkan 2FA akun Hanya lihat ini.',
               requireTotp: Boolean(state.operator && state.operator.totp_enabled)
             });
           };
@@ -1218,8 +1230,8 @@
               id: op.id,
               action: 'toggle_active',
               nextActive: !op.active,
-              title: (op.active ? 'Nonaktifkan Owner — ' : 'Aktifkan Owner — ') + op.email,
-              desc: 'Perubahan status akun owner memerlukan verifikasi ulang kata sandi dan kode Authenticator Anda.',
+              title: (op.active ? 'Nonaktifkan Pemilik — ' : 'Aktifkan Pemilik — ') + op.email,
+              desc: 'Perubahan status akun Pemilik memerlukan verifikasi ulang kata sandi dan kode Authenticator Anda.',
               requireTotp: Boolean(state.operator && state.operator.totp_enabled)
             });
             return;
@@ -1261,15 +1273,15 @@
       tr.appendChild(tdProd);
 
       const tdChan = document.createElement('td');
-      tdChan.appendChild(pill(effChan, effChan === 'stable' ? 'ok' : 'warn'));
+      tdChan.appendChild(pill(word(effChan), effChan === 'stable' ? 'ok' : 'warn'));
       if (r.published_channel && r.published_channel !== r.channel) {
         const orig = document.createElement('div');
         orig.className = 'muted';
-        orig.textContent = 'manifest: ' + r.channel;
+        orig.textContent = 'daftar isi: ' + word(r.channel);
         tdChan.appendChild(orig);
       }
       if (r.yanked_at) {
-        const yPill = pill('YANKED', 'bad');
+        const yPill = pill('Ditarik', 'bad');
         tdChan.appendChild(yPill);
         const yWhy = document.createElement('div');
         yWhy.className = 'muted';
@@ -1325,7 +1337,7 @@
       const mLink = document.createElement('a');
       mLink.href = '/v1/releases/' + encodeURIComponent(r.id) + '/manifest';
       mLink.className = 'btn small';
-      mLink.textContent = 'Manifest';
+      mLink.textContent = 'Daftar isi';
       actWrap.appendChild(mLink);
 
       const targetSel = document.createElement('select');
@@ -1337,7 +1349,7 @@
       }
       const bLink = document.createElement('a');
       bLink.className = 'btn small';
-      bLink.textContent = 'Bundle offline';
+      bLink.textContent = 'Paket tanpa internet';
       const updateBundleHref = () => {
         bLink.href = '/v1/releases/' + encodeURIComponent(r.id) + '/bundle?target=' + encodeURIComponent(targetSel.value);
       };
@@ -1351,12 +1363,12 @@
           const btnProm = document.createElement('button');
           btnProm.type = 'button';
           btnProm.className = 'btn small primary';
-          btnProm.textContent = 'Promote to stable';
+          btnProm.textContent = 'Jadikan stabil';
           btnProm.onclick = async () => {
             clearAlert();
             try {
               await api('POST', '/v1/releases/' + encodeURIComponent(r.id) + '/promote', { channel: 'stable' });
-              showAlert('Rilis dipromosikan ke kanal stable.', false);
+              showAlert('Rilis dipromosikan ke saluran Stabil.', false);
               await loadAll();
             } catch (e) {
               showAlert(e.message, true);
@@ -1368,14 +1380,14 @@
           const btnYank = document.createElement('button');
           btnYank.type = 'button';
           btnYank.className = 'btn small danger';
-          btnYank.textContent = 'Yank';
+          btnYank.textContent = 'Tarik rilis';
           btnYank.onclick = async () => {
             clearAlert();
-            const reason = prompt('Alasan yank rilis ' + r.version + ' (opsional):', '');
+            const reason = prompt('Alasan menarik rilis ' + r.version + ' (opsional):', '');
             if (reason === null) return;
             try {
               await api('POST', '/v1/releases/' + encodeURIComponent(r.id) + '/yank', { reason });
-              showAlert('Rilis di-yank.', false);
+              showAlert('Rilis ditarik.', false);
               await loadAll();
             } catch (e) {
               showAlert(e.message, true);
@@ -1386,12 +1398,12 @@
           const btnUnyank = document.createElement('button');
           btnUnyank.type = 'button';
           btnUnyank.className = 'btn small';
-          btnUnyank.textContent = 'Unyank';
+          btnUnyank.textContent = 'Batal tarik';
           btnUnyank.onclick = async () => {
             clearAlert();
             try {
               await api('POST', '/v1/releases/' + encodeURIComponent(r.id) + '/unyank', {});
-              showAlert('Status yank dicabut.', false);
+              showAlert('Penarikan rilis dibatalkan.', false);
               await loadAll();
             } catch (e) {
               showAlert(e.message, true);
@@ -1415,14 +1427,14 @@
         tr.appendChild(cell(tok.label));
         tr.appendChild(cell(fmtDate(tok.last_used_at)));
         const tdSt = document.createElement('td');
-        tdSt.appendChild(pill(tok.revoked_at ? 'Dicabut' : 'Aktif', tok.revoked_at ? 'bad' : 'ok'));
+        tdSt.appendChild(pill(tok.revoked_at ? 'Dibatalkan' : 'Aktif', tok.revoked_at ? 'bad' : 'ok'));
         tr.appendChild(tdSt);
         const tdAct = document.createElement('td');
         if (!tok.revoked_at) {
           const b = document.createElement('button');
           b.type = 'button';
           b.className = 'btn small danger';
-          b.textContent = 'Cabut';
+          b.textContent = 'Batalkan';
           b.onclick = async () => {
             try {
               await api('POST', '/v1/release-tokens/' + tok.id + '/revoke', {});
@@ -1480,9 +1492,9 @@
     for (const r of state.backups) {
       const tr = document.createElement('tr');
       tr.appendChild(cell(fmtDate(r.started_at)));
-      tr.appendChild(cell(r.trigger));
+      tr.appendChild(cell(word(r.trigger)));
       const tdSt = document.createElement('td');
-      tdSt.appendChild(pill(r.status, r.status === 'succeeded' ? 'ok' : (r.status === 'failed' ? 'bad' : 'warn')));
+      tdSt.appendChild(pill(word(r.status), r.status === 'succeeded' ? 'ok' : (r.status === 'failed' ? 'bad' : 'warn')));
       tr.appendChild(tdSt);
       tr.appendChild(cell(r.file_name || r.error_message || '—'));
       tbody.appendChild(tr);
@@ -1493,27 +1505,27 @@
     if (su && su.updater) {
       updPill.className = 'pill ' + (su.updater.reachable ? 'ok' : (su.updater.configured ? 'bad' : 'warn'));
       updPill.textContent = su.updater.reachable
-        ? 'Updater aktif (' + (su.updater.mode || 'native') + ')'
-        : (su.updater.configured ? 'Updater tidak menjawab' : 'Updater belum dikonfigurasi');
+        ? 'Pembaru aktif (' + (su.updater.mode || 'native') + ')'
+        : (su.updater.configured ? 'Pembaru tidak menjawab' : 'Pembaru belum dikonfigurasi');
     }
     const relBody = $('ls-updates-releases-table').querySelector('tbody');
     clearEl(relBody);
     for (const rel of (su && su.releases) || []) {
       const tr = document.createElement('tr');
       tr.appendChild(cell(rel.version));
-      tr.appendChild(cell(rel.channel));
+      tr.appendChild(cell(word(rel.channel)));
       tr.appendChild(cell(rel.eligible ? (rel.release_notes || '—') : (rel.ineligible_reason || 'Tidak memenuhi syarat')));
       const tdAct = document.createElement('td');
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn small primary';
-      btn.textContent = 'Update Sekarang';
+      btn.textContent = 'Perbarui sekarang';
       btn.disabled = !rel.eligible || !(su && su.updater && su.updater.reachable);
       btn.onclick = async () => {
         clearAlert();
         try {
           await api('POST', '/v1/self-updates/apply', { release_id: rel.id });
-          showAlert('Self-update ke ' + rel.version + ' dimulai. Halaman akan dimuat ulang setelah restart…', false);
+          showAlert('Pembaruan ke ' + rel.version + ' dimulai. Halaman akan dimuat ulang setelah restart…', false);
           void waitForSelfUpdateRestart(rel.version);
         } catch (e) {
           showAlert(e.message, true);
@@ -1530,9 +1542,9 @@
       const tr = document.createElement('tr');
       tr.appendChild(cell(fmtDate(r.started_at)));
       tr.appendChild(cell((r.from_version || '?') + ' -> ' + (r.to_version || '?')));
-      tr.appendChild(cell(r.trigger));
+      tr.appendChild(cell(word(r.trigger)));
       const tdSt = document.createElement('td');
-      tdSt.appendChild(pill(r.status, r.status === 'succeeded' ? 'ok' : (r.status === 'rolled_back' ? 'warn' : (r.status === 'failed' ? 'bad' : ''))));
+      tdSt.appendChild(pill(word(r.status), r.status === 'succeeded' ? 'ok' : (r.status === 'rolled_back' ? 'warn' : (r.status === 'failed' ? 'bad' : ''))));
       tr.appendChild(tdSt);
       tr.appendChild(cell(r.rollback_reason || r.error_message || r.backup_path || '—'));
       histBody.appendChild(tr);
@@ -1546,9 +1558,12 @@
       const tr = document.createElement('tr');
       tr.appendChild(cell(fmtDate(e.occurred_at)));
       tr.appendChild(cell(e.actor_label || e.actor_id || e.actor_type));
-      tr.appendChild(cell(e.action));
-      tr.appendChild(cell(`${e.target_type}:${e.target_id}`));
-      tr.appendChild(cell(JSON.stringify(e.details)));
+      tr.appendChild(cell(activityText(e)));
+      const detail = el('details');
+      detail.append(el('summary', '', 'Detail'), el('div', 'mono', `${e.action} · ${e.target_type}:${e.target_id} · ${JSON.stringify(e.details)}`));
+      const tdDetail = el('td');
+      tdDetail.appendChild(detail);
+      tr.appendChild(tdDetail);
       tbody.appendChild(tr);
     }
   }
@@ -1685,18 +1700,10 @@
       }
       renderWizard();
     }
-    if (opts && opts.reloadCustomerLicenses && state.customerFilter && state.cTab === 'licenses') {
+    if (opts && opts.reloadCustomerLicenses && state.customerFilter) {
       await loadCustomerLicenses();
     }
     return true;
-  }
-
-  let clockTimer = null;
-  function updateTopbarClock() {
-    const el = $('topbar-clock');
-    if (!el) return;
-    const now = new Date();
-    el.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
   }
 
   async function enterConsole(op) {
@@ -1704,14 +1711,12 @@
     $('setup-view').classList.add('hidden');
     $('login-view').classList.add('hidden');
     $('console-view').classList.remove('hidden');
-    $('operator-badge').textContent = `${op.email} (${op.role})`;
+    $('operator-badge').textContent = `${op.email} (${word(op.role)})`;
     if ($('operator-initials')) {
       const src = (op.display_name || op.email || 'OP').trim();
       const parts = src.split(/[\s@._-]+/).filter(Boolean);
       $('operator-initials').textContent = (parts.slice(0, 2).map((p) => p[0]).join('') || 'OP').toUpperCase();
     }
-    updateTopbarClock();
-    if (!clockTimer) clockTimer = setInterval(updateTopbarClock, 1000);
     const needs2FAEnroll = op.role !== 'viewer' && !op.totp_enabled && !op.totp_deferred;
     const isOwner = op.role === 'owner' && !needs2FAEnroll;
     const isViewer = op.role === 'viewer';
@@ -2027,8 +2032,8 @@
     const who = a.installation_name ? `${instLabel(a.installation_name, a.installation_id)} · ${a.customer_name}` : a.customer_name;
     switch (a.kind) {
       case 'expiring': return [who, a.days < 0 ? `Dalam masa tenggang (berakhir ${fmtDay(a.at)})` : `Lisensi berakhir ${a.days === 0 ? 'hari ini' : 'dalam ' + a.days + ' hari'} (${fmtDay(a.at)})`, 'Perpanjang', 'issue'];
-      case 'pending_pickup': return [who, `Lisensi terbit ${fmtDay(a.at)}, belum diambil MDM`, 'Lihat', 'customer/' + a.customer_id];
-      case 'silent': return [who, `Tidak check-in selama ${a.days} hari`, 'Lihat', 'customer/' + a.customer_id];
+      case 'pending_pickup': return [who, `Lisensi diberikan ${fmtDay(a.at)}, belum diambil MDM`, 'Lihat', 'customer/' + a.customer_id];
+      case 'silent': return [who, `Tidak terhubung selama ${a.days} hari`, 'Lihat', 'customer/' + a.customer_id];
       default: return [who, `Kode registrasi ${a.label || ''} kedaluwarsa tanpa dipakai`, 'Buat kode baru', 'customer/' + a.customer_id];
     }
   }
@@ -2077,7 +2082,7 @@
       li.appendChild(el('strong', 'tnum', String(n)));
       legend.appendChild(li);
     }
-    if (!total) bar.appendChild(el('span', 'seg-empty', 'Belum ada instalasi'));
+    if (!total) bar.appendChild(el('span', 'seg-empty', 'Belum ada server'));
   }
 
   // Audit action -> one Indonesian sentence. Unknown actions fall back to the raw code.
@@ -2090,12 +2095,12 @@
     const instId = e.target_type === 'installation' ? e.target_id : d.installation_id;
     const inst = state.installations.find((i) => i.id === instId);
     const cust = (inst && inst.customer_name) || (state.customers.find((c) => c.id === (e.target_type === 'customer' ? e.target_id : inst && inst.customer_id)) || {}).name || d.name || '';
-    const iname = inst ? instLabel(inst.name, inst.id) : 'instalasi';
+    const iname = inst ? instLabel(inst.name, inst.id) : 'server';
     const forCust = cust ? ' untuk ' + cust : '';
     const T = {
-      'license.issue': `${actor} menerbitkan lisensi${forCust}`,
-      'license.revoke': `${actor} mencabut lisensi${forCust}`,
-      'license.offline_sign': `${actor} menandatangani lisensi offline${forCust}`,
+      'license.issue': `${actor} memberi lisensi${forCust}`,
+      'license.revoke': `${actor} membatalkan lisensi${forCust}`,
+      'license.offline_sign': `${actor} membuat file lisensi${forCust}`,
       'installation.activate': `${iname}${cust ? ' (' + cust + ')' : ''} berhasil diaktivasi`,
       'installation.register': `${iname}${cust ? ' (' + cust + ')' : ''} terdaftar`,
       'installation.rekey': `${actor} mengganti identitas ${iname}`,
@@ -2105,9 +2110,9 @@
       'customer.create': `${actor} menambahkan pelanggan ${d.name || cust}`,
       'customer.update': `${actor} mengubah data pelanggan ${d.name || cust}`,
       'registration_code.create': `${actor} membuat kode registrasi${forCust}`,
-      'registration_code.revoke': `${actor} mencabut kode registrasi`,
+      'registration_code.revoke': `${actor} membatalkan kode registrasi`,
       'activation_code.create': `${actor} membuat kode aktivasi${forCust}`,
-      'activation_code.revoke': `${actor} mencabut kode aktivasi`,
+      'activation_code.revoke': `${actor} membatalkan kode aktivasi`,
       'operator.login': `${actor} masuk ke konsol`,
       'operator.create': `${actor} menambahkan operator`,
       'operator.update': `${actor} mengubah operator`,
@@ -2115,7 +2120,12 @@
       'release.promote': `${actor} mempromosikan rilis`,
       'release.yank': `${actor} menarik rilis`,
       'backup.run': `${actor} menjalankan backup`,
-      'settings.update': `${actor} mengubah pengaturan`
+      'settings.update': `${actor} mengubah pengaturan`,
+      'license.convert_v3': `Format lisensi ${iname} diperbarui`,
+      'operator.bootstrap': 'Akun Pemilik pertama dibuat',
+      'license.renew': `${actor} memperpanjang lisensi${forCust}`,
+      'license.package_issue': `${actor} menambah paket lisensi${forCust}`,
+      'license.package_void': `${actor} membatalkan paket lisensi${forCust}`
     };
     return T[e.action] || e.action;
   }
@@ -2140,7 +2150,7 @@
     clearEl(list);
     const rows = [
       ['Kunci otoritas', state.authorityFingerprint ? 'Aktif' : 'Belum ada', state.authorityFingerprint ? 'ok' : 'bad'],
-      ['2FA operator Anda', state.operator && state.operator.totp_enabled ? 'Aktif' : 'Belum aktif', state.operator && state.operator.totp_enabled ? 'ok' : 'warn'],
+      ['2FA akun Anda', state.operator && state.operator.totp_enabled ? 'Aktif' : 'Belum aktif', state.operator && state.operator.totp_enabled ? 'ok' : 'warn'],
       ['Paket pemulihan', state.recoveryPackStale ? 'Perlu diperbarui' : 'Terkini', state.recoveryPackStale ? 'warn' : 'ok']
     ];
     for (const [label, val, tone] of rows) {
@@ -2163,14 +2173,15 @@
     $('overview-data').classList.toggle('hidden', failed);
     $('overview-empty').classList.add('hidden');
     $('overview-grid').classList.add('hidden');
+    $('attention-card').classList.add('hidden');
     $('kpi-expiring-card').classList.remove('attn');
     $('kpi-pending-card').classList.remove('attn');
     if (!ov) {
       for (const id of ['kpi-customers', 'kpi-installations', 'kpi-licenses', 'kpi-expiring', 'kpi-pending']) setKpi(id, null, false);
     } else {
       setKpi('kpi-customers', ov.customers.active, true, ov.customers.inactive ? `Aktif · ${ov.customers.inactive} nonaktif` : 'Aktif');
-      setKpi('kpi-installations', ov.installations.total, true, `${ov.installations.checked_in_24h} check-in ≤ 24 jam`);
-      setKpi('kpi-licenses', ov.licenses.active, true, `${ov.licenses.seats} seat`);
+      setKpi('kpi-installations', ov.installations.total, true, `${ov.installations.checked_in_24h} terhubung ≤ 24 jam`);
+      setKpi('kpi-licenses', ov.licenses.active, true, `${ov.licenses.seats} jatah`);
       setKpi('kpi-expiring', ov.licenses.expiring_30d, true);
       setKpi('kpi-pending', ov.licenses.pending_pickup, true);
       $('kpi-expiring-card').classList.toggle('attn', ov.licenses.expiring_30d > 0);
@@ -2180,6 +2191,7 @@
         renderSystemStatus();
       } else {
         $('overview-grid').classList.remove('hidden');
+        $('attention-card').classList.remove('hidden');
         renderAttention(ov);
         renderDelivery(ov);
         renderActivity(ov);
@@ -2229,12 +2241,12 @@
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
   const MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
   const EDITIONS = ['essential', 'professional', 'enterprise'];
-  const TERM_LABELS = { monthly: 'Bulanan', annual: 'Tahunan', perpetual: 'Permanen' };
+  const TERM_LABELS = { monthly: 'Bulanan', annual: 'Tahunan', perpetual: 'Tanpa batas waktu' };
 
-  function cap(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
+  function cap(s) { s = String(s || ''); if (s === 'professional') return 'Profesional'; return s.charAt(0).toUpperCase() + s.slice(1); }
   function shortId(id) { id = String(id || ''); return id.length > 14 ? id.slice(0, 8) + '…' + id.slice(-4) : id; }
   // A UUID is never a name: an installation without a name shows a short id instead of 36 characters.
-  function instLabel(name, id) { return name && !UUID_RE.test(name) ? name : 'Instalasi ' + String(id || name || '').slice(0, 8); }
+  function instLabel(name, id) { return name && !UUID_RE.test(name) ? name : 'Server ' + String(id || name || '').slice(0, 8); }
   function licCode(id) { return 'LIC-' + String(id || '').replace(/-/g, '').slice(0, 8).toUpperCase(); }
   function fmtDay(iso) {
     if (!iso) return '—';
@@ -2308,13 +2320,13 @@
     const insts = state.installations.filter((i) => i.customer_id === cid);
     const live = insts.filter(isLive);
     $('ck-installs').textContent = String(insts.length);
-    $('ck-installs-sub').textContent = insts.filter((i) => i.last_checkin_at && Date.now() - new Date(i.last_checkin_at) < 86400000).length + ' check-in ≤ 24 jam';
+    $('ck-installs-sub').textContent = insts.filter((i) => i.last_checkin_at && Date.now() - new Date(i.last_checkin_at) < 86400000).length + ' terhubung ≤ 24 jam';
     $('ck-active').textContent = String(live.length);
-    $('ck-active-sub').textContent = 'dari ' + insts.length + ' instalasi';
+    $('ck-active-sub').textContent = 'dari ' + insts.length + ' server';
     const used = live.reduce((n, i) => n + (i.seats_used || 0), 0);
     const quota = live.reduce((n, i) => n + i.latest_license.seats, 0);
     $('ck-seats').textContent = live.length ? used + ' / ' + quota : '—';
-    $('ck-seats-sub').textContent = live.length ? 'perangkat / kuota seat' : 'belum ada lisensi aktif';
+    $('ck-seats-sub').textContent = live.length ? 'dari jatah perangkat' : 'belum ada lisensi aktif';
     let soon = null;
     for (const i of live) if (i.latest_license.expires_at && (!soon || new Date(i.latest_license.expires_at) < new Date(soon.latest_license.expires_at))) soon = i;
     $('ck-expiry').textContent = soon ? fmtDay(soon.latest_license.expires_at) : '—';
@@ -2337,12 +2349,12 @@
     for (const ac of rows) {
       const tr = el('tr');
       tr.appendChild(cell((ac.code_prefix || '') + '…', 'mono'));
-      tr.appendChild(cell(`${cap(ac.edition)} · ${ac.seats} seat · ${TERM_LABELS[ac.term] || ac.term}`));
+      tr.appendChild(cell(`${cap(ac.edition)} · ${ac.seats} jatah · ${TERM_LABELS[ac.term] || ac.term}`));
       tr.appendChild(cell(ac.used_at ? 'Sekali pakai' : fmtDay(ac.expires_at)));
       const td = el('td');
       let st = ['Tersedia', 'ok'];
       if (ac.used_at) st = ['Terpakai', ''];
-      else if (ac.revoked_at) st = ['Dicabut', 'bad'];
+      else if (ac.revoked_at) st = ['Dibatalkan', 'bad'];
       else if (new Date(ac.expires_at) < new Date()) st = ['Kedaluwarsa', 'bad'];
       td.appendChild(pill(st[0], st[1]));
       tr.appendChild(td);
@@ -2350,15 +2362,10 @@
     }
   }
 
-  function showCTab(name) {
-    state.cTab = name;
-    for (const b of document.querySelectorAll('#cust-tabs [data-ctab]')) {
-      const on = b.dataset.ctab === name;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-selected', on ? 'true' : 'false');
-    }
-    for (const n of ['installs', 'licenses', 'codes']) $('cpane-' + n).classList.toggle('hidden', n !== name);
-    if (name === 'licenses') { renderLicenseHistory(); void loadCustomerLicenses(); }
+  function showCustomerSection(target) {
+    renderLicenseHistory();
+    void loadCustomerLicenses();
+    if (target) $('cpane-' + target).scrollIntoView?.({ block: 'start' });
   }
 
   async function loadCustomerLicenses() {
@@ -2379,11 +2386,11 @@
   // The kind is read off the change versus the next-older license of the same installation.
   function licKind(list, i) {
     const l = list[i];
-    if (l.kind === 'trial') return 'Trial 1 bulan';
+    if (l.kind === 'trial') return 'Uji coba 1 bulan';
     const o = list[i + 1];
     if (!o) return 'Baru';
     if (l.edition !== o.edition) return 'Ubah edisi';
-    if (l.seats > o.seats) return 'Tambah seat';
+    if (l.seats > o.seats) return 'Tambah jatah';
     return 'Perpanjang';
   }
   function licPeriod(l) {
@@ -2401,8 +2408,8 @@
     if (l.status === 'digantikan') return pill('Digantikan', '');
     if (l.status === 'kedaluwarsa' || licExpired(l)) return pill('Kedaluwarsa', '');
     const d = licDelivery(l, inst);
-    if (d === 'dicabut') return pill('Dicabut (void)', 'bad');
-    return d === 'terpasang' ? pill('Aktif · terpasang', 'ok') : pill('Terbit, belum diambil MDM', 'warn');
+    if (d === 'dicabut') return pill('Dibatalkan', 'bad');
+    return d === 'terpasang' ? pill('Aktif · terpasang', 'ok') : pill('Belum diambil MDM', 'warn');
   }
 
   function renderNavLicensesCount() {
@@ -2434,9 +2441,9 @@
     const txt = $('void-banner-text');
     clearEl(txt);
     txt.appendChild(el('strong', '', b.licCode));
-    txt.appendChild(document.createTextNode(' sudah di-void. Instalasi ' + b.instName + ' kini '));
+    txt.appendChild(document.createTextNode(' sudah dibatalkan. Server ' + b.instName + ' kini '));
     txt.appendChild(el('strong', '', 'tanpa lisensi aktif'));
-    txt.appendChild(document.createTextNode('; MDM akan menampilkan “Dicabut” pada check-in berikutnya. Void tidak bisa dibatalkan — untuk memulihkan layanan, terbitkan lisensi baru.'));
+    txt.appendChild(document.createTextNode('; MDM akan menampilkan “Dicabut” saat terhubung berikutnya. Pembatalan tidak bisa diurungkan — untuk memulihkan layanan, beri lisensi baru.'));
     box.classList.remove('hidden');
     $('void-banner-issue').onclick = () => openWizard({ customerId: b.customerId, instId: b.instId, kind: 'new' });
   }
@@ -2459,11 +2466,11 @@
     const msg = $('lic-hist-msg');
     const hist = state.licHist[state.licInst];
     let text = '';
-    if (!insts.length) text = 'Pelanggan ini belum punya instalasi, jadi belum ada lisensi.';
+    if (!insts.length) text = 'Pelanggan ini belum punya server, jadi belum ada lisensi.';
     else if (!canIssue()) text = 'Riwayat lisensi hanya tersedia untuk operator.';
     else if (!hist) text = 'Memuat riwayat lisensi…';
     else if (hist.status !== 'ready') text = 'Riwayat lisensi gagal dimuat. Muat ulang halaman atau coba lagi.';
-    else if (!hist.list.length) text = 'Instalasi ini belum pernah diberi lisensi. Pakai tombol Terbitkan Lisensi.';
+    else if (!hist.list.length) text = 'Server ini belum pernah diberi lisensi. Pakai tombol Beri lisensi.';
     msg.textContent = text;
     msg.classList.toggle('hidden', !text);
     $('lic-hist-wrap').classList.toggle('hidden', Boolean(text));
@@ -2495,7 +2502,7 @@
       tr.appendChild(tdS);
       const tdAct = el('td');
       if (canIssue() && l.status === 'aktif') {
-        const btn = el('button', 'btn small danger', 'Void');
+        const btn = el('button', 'btn small danger', 'Batalkan');
         btn.type = 'button';
         btn.onclick = (ev) => { ev.stopPropagation(); openVoidDialog(l, inst); };
         tdAct.appendChild(btn);
@@ -2512,16 +2519,16 @@
     state.voidTarget = { mode: 'package', pkg, inst, isLast, isLatest: isLast, confirmConversion: false, plan: null };
     $('void-modal-title').textContent = 'Void paket ' + pkg.kind;
     const expText = pkg.term === 'perpetual' ? 'permanen' : (pkg.expires_at ? 'berakhir ' + fmtDay(pkg.expires_at) : '—');
-    $('void-modal-sub').textContent = `${instLabel(inst.name, inst.id)} · ${pkg.kind} · ${cap(pkg.edition)} · ${pkg.seats} seat · ${expText}`;
+    $('void-modal-sub').textContent = `${instLabel(inst.name, inst.id)} · ${pkg.kind} · ${cap(pkg.edition)} · ${pkg.seats} jatah · ${expText}`;
     const warnEl = $('void-modal-warn-text');
     clearEl(warnEl);
-    warnEl.appendChild(el('strong', '', 'Void paket tidak bisa dibatalkan. '));
+    warnEl.appendChild(el('strong', '', 'Pembatalan paket tidak bisa diurungkan. '));
     if (isLast) {
-      warnEl.appendChild(document.createTextNode('Ini adalah paket aktif terakhir. Setelah di-void, instalasi akan berstatus dicabut / tidak memiliki paket aktif pada set baru.'));
-      $('void-confirm-label').textContent = 'Saya mengerti ini paket aktif terakhir dan instalasi akan menjadi tidak berlisensi setelah void.';
+      warnEl.appendChild(document.createTextNode('Ini adalah paket aktif terakhir. Setelah dibatalkan, server akan berstatus dicabut / tidak memiliki paket aktif pada set baru.'));
+      $('void-confirm-label').textContent = 'Saya mengerti ini paket aktif terakhir dan server akan menjadi tidak berlisensi setelah dibatalkan.';
     } else {
       warnEl.appendChild(document.createTextNode('Paket ini akan dikeluarkan dari set aktif baru (sequence +1); paket aktif lain tetap berlaku.'));
-      $('void-confirm-label').textContent = 'Saya mengerti paket ini akan di-void permanen dan set baru diterbitkan.';
+      $('void-confirm-label').textContent = 'Saya mengerti paket ini akan dibatalkan permanen dan paket baru diterbitkan.';
     }
     $('void-foot-hint').textContent = 'Tindakan ini dicatat permanen di Log Audit.';
     $('void-modal-error').textContent = '';
@@ -2556,17 +2563,17 @@
     state.voidTarget = { mode: 'legacy', lic, inst: instObj, isLatest };
     $('void-modal-title').textContent = 'Void lisensi ' + licCode(lic.id);
     const expText = lic.expires_at ? 'berakhir ' + fmtDay(lic.expires_at) : 'permanen';
-    $('void-modal-sub').textContent = `${instLabel(instObj && instObj.name, lic.installation_id)} · ${cap(lic.edition)} · ${lic.seats} seat · ${expText}`;
+    $('void-modal-sub').textContent = `${instLabel(instObj && instObj.name, lic.installation_id)} · ${cap(lic.edition)} · ${lic.seats} jatah · ${expText}`;
     const warnEl = $('void-modal-warn-text');
     clearEl(warnEl);
     if (isLatest) {
-      warnEl.appendChild(el('strong', '', 'Void tidak bisa dibatalkan.'));
-      warnEl.appendChild(document.createTextNode(' MDM instalasi ini akan menampilkan “Dicabut” pada check-in berikutnya dan pembatasan fitur berlaku. Untuk memulihkan, Anda harus menerbitkan lisensi baru.'));
-      $('void-confirm-label').textContent = 'Saya mengerti lisensi ini akan dicabut dan instalasi tidak berlisensi sampai lisensi baru diterbitkan.';
-      $('void-foot-hint').textContent = 'Setelah void: tombol “Terbitkan lisensi baru” muncul di halaman ini.';
+      warnEl.appendChild(el('strong', '', 'Pembatalan tidak bisa diurungkan.'));
+      warnEl.appendChild(document.createTextNode(' MDM server ini akan menampilkan “Dicabut” saat terhubung berikutnya dan pembatasan fitur berlaku. Untuk memulihkan, Anda harus memberikan lisensi baru.'));
+      $('void-confirm-label').textContent = 'Saya mengerti lisensi ini akan dibatalkan dan server tidak berlisensi sampai lisensi baru diberikan.';
+      $('void-foot-hint').textContent = 'Setelah dibatalkan, tombol “Beri lisensi baru” muncul di halaman ini.';
     } else {
-      warnEl.appendChild(el('strong', '', 'Void tidak bisa dibatalkan.'));
-      warnEl.appendChild(document.createTextNode(' Lisensi lama ini dicabut permanen dari riwayat; lisensi aktif instalasi saat ini tetap berlaku.'));
+      warnEl.appendChild(el('strong', '', 'Pembatalan tidak bisa diurungkan.'));
+      warnEl.appendChild(document.createTextNode(' Lisensi lama ini dibatalkan permanen; lisensi aktif server saat ini tetap berlaku.'));
       $('void-confirm-label').textContent = 'Saya mengerti lisensi lama ini akan dicabut permanen dan dicatat di Log Audit.';
       $('void-foot-hint').textContent = 'Tindakan ini dicatat permanen di Log Audit.';
     }
@@ -2602,9 +2609,9 @@
     clearEl(grid);
     const add = (k, v) => { grid.appendChild(el('dt', '', k)); const dd = el('dd'); if (typeof v === 'string') dd.textContent = v; else dd.appendChild(v); grid.appendChild(dd); };
     add('Kode / ID lisensi', el('span', 'mono', lic.id));
-    add('Instalasi', det ? instLabel(det.installation.name, det.installation.id) + ' · ' + (det.installation.customer_name || '') : instLabel(inst && inst.name, l.installation_id));
+    add('Server', det ? instLabel(det.installation.name, det.installation.id) + ' · ' + (det.installation.customer_name || '') : instLabel(inst && inst.name, l.installation_id));
     add('Jenis', licKind(list, idx) + (lic.kind === 'trial' ? ' (label TRIAL)' : ''));
-    add('Edisi · seat', `${cap(lic.edition)} · ${lic.seats} seat`);
+    add('Edisi · jatah', `${cap(lic.edition)} · ${lic.seats} jatah`);
     add('Jangka', TERM_LABELS[lic.term] || lic.term);
     add('Masa berlaku', licPeriod(lic));
     add('Maintenance', lic.maintenance_until ? 's.d. ' + fmtDay(lic.maintenance_until) : '—');
@@ -2613,11 +2620,11 @@
     add('Status', licStatusPill(lic, inst));
     const dState = det ? det.delivery_state : '';
     add('Penyaluran ke MDM', dState === 'digantikan' ? 'Digantikan lisensi yang lebih baru' : (DELIVERY_LABELS[dState] || DELIVERY_LABELS.belum_terbit)[0]);
-    add('Check-in terakhir MDM', det && det.installation.last_check_in_at ? fmtDT(det.installation.last_check_in_at) + ' · ' + relTime(det.installation.last_check_in_at) : 'Belum pernah');
-    if (lic.revoked_at) add('Dicabut', fmtDT(lic.revoked_at) + (lic.revoked_reason ? ' · ' + lic.revoked_reason : ''));
+    add('Terakhir terhubung', det && det.installation.last_check_in_at ? fmtDT(det.installation.last_check_in_at) + ' · ' + relTime(det.installation.last_check_in_at) : 'Belum pernah');
+    if (lic.revoked_at) add('Dibatalkan', fmtDT(lic.revoked_at) + (lic.revoked_reason ? ' · ' + lic.revoked_reason : ''));
     const hist = $('ld-history');
     clearEl(hist);
-    const events = (det ? det.history : []).map((x) => [x.at, x.kind === 'issued' ? 'Diterbitkan' : x.kind === 'revoked' ? 'Dicabut (void)' + (x.note ? ' — ' + x.note : '') : x.kind]);
+    const events = (det ? det.history : []).map((x) => [x.at, x.kind === 'issued' ? 'Diterbitkan' : x.kind === 'revoked' ? 'Dibatalkan' + (x.note ? ' — ' + x.note : '') : x.kind]);
     if (!det) events.push([lic.created_at, 'Diterbitkan']);
     if (lic.status === 'digantikan' && idx > 0) events.push([list[idx - 1].created_at, 'Digantikan oleh ' + licCode(list[idx - 1].id)]);
     events.sort((a, b) => new Date(a[0]) - new Date(b[0]));
@@ -2638,20 +2645,20 @@
 
   function globalKindText(l) {
     switch (l.action_kind) {
-      case 'trial': return 'Trial';
+      case 'trial': return 'Uji coba';
       case 'baru': return 'Baru';
       case 'ubah_edisi': return 'Ubah edisi';
-      case 'tambah_seat': return 'Tambah seat';
+      case 'tambah_seat': return 'Tambah jatah';
       case 'perpanjang': return 'Perpanjang';
-      default: return l.kind === 'trial' ? 'Trial' : 'Baru';
+      default: return l.kind === 'trial' ? 'Uji coba' : 'Baru';
     }
   }
 
   function globalDeliveryPill(l) {
     switch (l.delivery_state) {
       case 'terpasang': return pill('Terpasang di MDM', 'ok');
-      case 'terbit_belum_diambil': return pill('Terbit, belum diambil MDM', 'warn');
-      case 'dicabut': return pill('Dicabut (void)', 'bad');
+      case 'terbit_belum_diambil': return pill('Belum diambil MDM', 'warn');
+      case 'dicabut': return pill('Dibatalkan', 'bad');
       case 'kedaluwarsa': return pill('Kedaluwarsa', '');
       case 'digantikan': return pill('Digantikan', '');
       default: return pill(l.delivery_state || '—', '');
@@ -2702,7 +2709,7 @@
     if (controls) controls.classList.toggle('hidden', !canIssue());
 
     let text = '';
-    if (!canIssue()) text = 'Daftar lisensi lintas pelanggan hanya tersedia untuk peran operator dan owner.';
+    if (!canIssue()) text = 'Daftar lisensi lintas pelanggan hanya tersedia untuk peran Operator dan Pemilik.';
     else if (gl.status === 'loading' && !gl.items.length) text = 'Memuat daftar lisensi…';
     else if (gl.status === 'error') text = 'Daftar lisensi gagal dimuat. Muat ulang halaman atau coba lagi.';
     else if (gl.status === 'ready' && !gl.items.length) text = (gl.q || gl.filterStatus || gl.expiring) ? 'Tidak ada lisensi yang cocok dengan filter saat ini.' : 'Belum ada lisensi yang diterbitkan.';
@@ -2736,7 +2743,7 @@
       tr.appendChild(tdKind);
 
       tr.appendChild(cell(`${cap(l.edition)} · ${l.seats}`));
-      tr.appendChild(cell(l.revoked_at ? '—' : l.term === 'perpetual' ? 'Permanen' : fmtDay(l.expires_at)));
+      tr.appendChild(cell(l.revoked_at ? '—' : l.term === 'perpetual' ? 'Tanpa batas waktu' : fmtDay(l.expires_at)));
 
       const tdSt = el('td');
       tdSt.appendChild(globalDeliveryPill(l));
@@ -2759,7 +2766,7 @@
     navigate('customer/' + l.customer_id);
     state.licInst = l.installation_id;
     state.licDetailId = l.id;
-    showCTab('licenses');
+    showCustomerSection('licenses');
     const [directRes] = await Promise.all([
       api('GET', '/v1/installations/' + encodeURIComponent(l.installation_id) + '/licenses').catch(() => null),
       refreshLiveResources({ reloadCustomerLicenses: false }).catch(() => false)
@@ -2768,7 +2775,7 @@
       state.licHist[l.installation_id] = { status: 'ready', list: directRes.data.licenses || [] };
     }
     await loadCustomerLicenses();
-    if (state.customerFilter !== l.customer_id || state.cTab !== 'licenses') return;
+    if (state.customerFilter !== l.customer_id) return;
     const hist = state.licHist[l.installation_id];
     const inst = state.installations.find((x) => x.id === l.installation_id);
     if (hist && hist.list.length) {
@@ -2779,13 +2786,13 @@
 
   // ---- Wizard "Terbitkan Lisensi" ---------------------------------------------------------
   const KINDS = [
-    { id: 'new', label: 'Baru', desc: 'Paket dasar (base) untuk instalasi tanpa paket dasar aktif (belum ada, dicabut, atau kedaluwarsa).' },
-    { id: 'renew', label: 'Perpanjang', desc: 'Perpanjang paket aktif (base, seats, edition, atau konversi trial) dan sesuaikan seat/edisi per aturan §5.1.' },
-    { id: 'seats', label: 'Tambah paket seat', desc: 'Tambah paket seat bertumpuk (+kuota perangkat). Untuk MDM < 0.3.0 tidak tersedia.' },
-    { id: 'edition', label: 'Tambah paket edisi', desc: 'Tambah paket edisi di atas paket dasar (seat penanda = 1, tidak menambah kuota). Untuk MDM >= 0.3.0.' },
-    { id: 'trial', label: 'Trial 1 bulan', trial: true, desc: 'Hanya untuk instalasi tanpa lisensi dan hanya sekali per instalasi. Berlaku 1 bulan, diberi label TRIAL.' }
+    { id: 'new', label: 'Baru', desc: 'Paket dasar (base) untuk server tanpa paket dasar aktif (belum ada, dicabut, atau kedaluwarsa).' },
+    { id: 'renew', label: 'Perpanjang', desc: 'Perpanjang paket aktif (dasar, jatah, edisi, atau konversi uji coba) dan sesuaikan jatah/edisi per aturan §5.1.' },
+    { id: 'seats', label: 'Tambah paket jatah', desc: 'Tambah paket jatah bertumpuk (+kuota perangkat). Untuk MDM < 0.3.0 tidak tersedia.' },
+    { id: 'edition', label: 'Tambah paket edisi', desc: 'Tambah paket edisi di atas paket dasar (jatah penanda = 1, tidak menambah kuota). Untuk MDM >= 0.3.0.' },
+    { id: 'trial', label: 'Uji coba 1 bulan', trial: true, desc: 'Hanya untuk server tanpa lisensi dan hanya sekali per server. Berlaku 1 bulan, diberi label uji coba.' }
   ];
-  const PERIODS = [['1', '1 bulan'], ['3', '3 bulan'], ['6', '6 bulan'], ['12', '12 bulan'], ['24', '24 bulan'], ['36', '36 bulan'], ['perpetual', 'Permanen (pemeliharaan 12 bulan)']];
+  const PERIODS = [['1', '1 bulan'], ['3', '3 bulan'], ['6', '6 bulan'], ['12', '12 bulan'], ['24', '24 bulan'], ['36', '36 bulan'], ['perpetual', 'Tanpa batas waktu (pemeliharaan 12 bulan)']];
 
   function wizInst() { return state.installations.find((i) => i.id === (state.wiz && state.wiz.instId)) || null; }
 
@@ -2820,7 +2827,7 @@
     const hasLoadedPkgs = Boolean(inst && state.wizPackages[inst.id]);
     const hasAnyActive = hasLoadedPkgs ? pkgs.length > 0 : (isLive(inst) || Boolean(l && !l.revoked_at));
     const supportsV3 = Boolean(inst && inst.supports_v3);
-    const name = inst ? instLabel(inst.name, inst.id) : 'Instalasi';
+    const name = inst ? instLabel(inst.name, inst.id) : 'Server';
 
     switch (kind) {
       case 'new':
@@ -2831,21 +2838,21 @@
         if (hasLoadedPkgs) return pkgs.length ? [true, ''] : [false, name + ' belum punya paket aktif untuk diperpanjang.'];
         return !l ? [false, name + ' belum punya lisensi.'] : l.revoked_at ? [false, 'Lisensi ' + name + ' sudah dicabut. Pakai Baru.'] : [true, ''];
       case 'seats':
-        if (!supportsV3 && hasAnyActive) return [false, 'MDM instalasi ini < 0.3.0 (legacy_mdm_single_package); hanya satu paket diizinkan.'];
+        if (!supportsV3 && hasAnyActive) return [false, 'MDM server ini < 0.3.0; hanya satu paket diizinkan.'];
         if (hasLoadedPkgs) return activeBase ? [true, ''] : [false, name + ' belum punya paket dasar (base) aktif.'];
         return isLive(inst) ? [true, ''] : [false, name + ' tidak punya lisensi aktif.'];
       case 'edition':
-        if (!supportsV3 && hasAnyActive) return [false, 'MDM instalasi ini < 0.3.0 (legacy_mdm_single_package); hanya satu paket diizinkan.'];
+        if (!supportsV3 && hasAnyActive) return [false, 'MDM server ini < 0.3.0; hanya satu paket diizinkan.'];
         if (hasLoadedPkgs) {
           if (!activeBase) return [false, name + ' belum punya paket dasar (base) aktif.'];
-          if (activeEd) return [false, 'Paket edisi tambahan sudah aktif; gunakan Perpanjang atau Void.'];
+          if (activeEd) return [false, 'Paket edisi tambahan sudah aktif; gunakan Perpanjang atau Batalkan.'];
           if (activeBase.edition === 'enterprise') return [false, 'Paket dasar sudah di edisi tertinggi (Enterprise).'];
           return [true, ''];
         }
         return !isLive(inst) ? [false, name + ' tidak punya lisensi aktif.'] : l && l.edition === 'enterprise' ? [false, 'Sudah di edisi tertinggi (Enterprise).'] : [true, ''];
       default: {
         const used = Boolean((inst && inst.trial_used_at) || l || (inst && inst.last_sequence > 0) || hasAnyActive || activeTrial);
-        return used ? [false, name + ' sudah pernah berlisensi; trial hanya untuk instalasi tanpa lisensi dan hanya sekali.'] : [true, ''];
+        return used ? [false, name + ' sudah pernah berlisensi; uji coba hanya untuk server tanpa lisensi dan hanya sekali.'] : [true, ''];
       }
     }
   }
@@ -3073,8 +3080,8 @@
         const r = el('input'); r.type = 'radio'; r.name = 'lw-inst'; r.value = i.id; r.checked = w.instId === i.id;
         r.onchange = () => { w.instId = i.id; w.kind = ''; w.packageId = ''; seedWizard(i); loadWizardPackages(i.id); wizBody(); };
         const desc = agg
-          ? `Set v3 seq ${i.last_sequence || 0}: ${cap(agg.edition)} · ${agg.seats_total} seat · ${agg.state}`
-          : l ? `Lisensi saat ini: ${licCode(l.id)} ${cap(l.edition)} · ${l.seats} seat · ${l.revoked_at ? 'dicabut' : l.expires_at ? 'berakhir ' + fmtDay(l.expires_at) : 'permanen'}` : 'Belum ada lisensi';
+          ? `Paket aktif: ${cap(agg.edition)} · ${agg.seats_total} jatah · ${agg.state}`
+          : l ? `Lisensi saat ini: ${licCode(l.id)} ${cap(l.edition)} · ${l.seats} jatah · ${l.revoked_at ? 'dicabut' : l.expires_at ? 'berakhir ' + fmtDay(l.expires_at) : 'permanen'}` : 'Belum ada lisensi';
         const t = h('div', 'opt-t', [
           h('div', '', [el('strong', '', instLabel(i.name, i.id)), el('span', 'mono muted', ' ' + shortId(i.id))]),
           el('div', 'muted', desc)
@@ -3082,14 +3089,14 @@
         row.appendChild(r); row.appendChild(t); row.appendChild(deliveryPill(i));
         list.appendChild(row);
       }
-      if (!insts.length) list.appendChild(el('p', 'empty-state', actives.length ? 'Pelanggan ini belum punya instalasi. Buat kode registrasi di halaman pelanggan, atau pakai kode aktivasi / file offline.' : 'Belum ada pelanggan aktif. Tambahkan pelanggan dari menu Pelanggan.'));
+      if (!insts.length) list.appendChild(el('p', 'empty-state', actives.length ? 'Pelanggan ini belum punya server. Buat kode registrasi di halaman pelanggan, atau pakai kode aktivasi / file offline.' : 'Belum ada pelanggan aktif. Tambahkan pelanggan dari menu Pelanggan.'));
       const top = el('div', 'form-grid-2');
       top.appendChild(fld('Pelanggan', csel));
-      top.appendChild(h('div', 'field', [h('label', '', 'Instalasi'), el('span', 'muted', insts.length ? insts.length + ' instalasi — pilih satu' : '—')]));
+      top.appendChild(h('div', 'field', [h('label', '', 'Server'), el('span', 'muted', insts.length ? insts.length + ' server — pilih satu' : '—')]));
       body.appendChild(top);
       body.appendChild(list);
       const alt = el('p', 'muted mt-sm');
-      alt.appendChild(el('span', '', 'Instalasi yang belum terdaftar? Gunakan '));
+      alt.appendChild(el('span', '', 'Server yang belum terdaftar? Gunakan '));
       const a = el('button', 'btn small link-btn', 'kode aktivasi atau file offline');
       a.type = 'button'; a.onclick = () => navigate('activate');
       alt.appendChild(a);
@@ -3120,18 +3127,18 @@
       const g = el('div', 'form-grid-3');
       const kind = w.kind;
       if (kind === 'seats') {
-        g.appendChild(fld('Seat paket tambahan', num(w.delta, 1, 1000000, (v) => { w.delta = v; wizPreview(); }), 'Ditumpuk di atas base (' + (activeBase ? activeBase.seats : (l ? l.seats : 0)) + ' seat) · terpakai ' + (inst ? inst.seats_used || 0 : 0)));
+        g.appendChild(fld('Jatah paket tambahan', num(w.delta, 1, 1000000, (v) => { w.delta = v; wizPreview(); }), 'Ditumpuk di atas base (' + (activeBase ? activeBase.seats : (l ? l.seats : 0)) + ' jatah) · terpakai ' + (inst ? inst.seats_used || 0 : 0)));
         g.appendChild(fld('Masa berlaku paket', sel(PERIODS, w.period, (v) => { w.period = v; wizPreview(); })));
       } else if (kind === 'edition') {
         const baseEd = (activeBase && activeBase.edition) || (l && l.edition) || 'essential';
         const higher = EDITIONS.slice(EDITIONS.indexOf(baseEd) + 1);
         if (!higher.includes(w.edition) && higher[0]) w.edition = higher[0];
-        g.appendChild(fld('Edisi baru', sel(higher.map((e) => [e, cap(e)]), w.edition, (v) => { w.edition = v; wizPreview(); }), 'Seat penanda = 1 (tidak menambah kuota). Base: ' + cap(baseEd)));
+        g.appendChild(fld('Edisi baru', sel(higher.map((e) => [e, cap(e)]), w.edition, (v) => { w.edition = v; wizPreview(); }), 'Jatah penanda = 1 (tidak menambah kuota). Base: ' + cap(baseEd)));
         g.appendChild(fld('Masa berlaku paket', sel(PERIODS, w.period, (v) => { w.period = v; wizPreview(); })));
       } else if (kind === 'renew') {
         const target = wizSelectedRenewPackage(inst);
         if (pkgs.length > 0) {
-          const pkgOpts = pkgs.map((p) => [p.package_id, `${p.kind.toUpperCase()} · ${cap(p.edition)} · ${p.seats} seat`]);
+          const pkgOpts = pkgs.map((p) => [p.package_id, `${p.kind.toUpperCase()} · ${cap(p.edition)} · ${p.seats} jatah`]);
           const psel = sel(pkgOpts, target ? target.package_id : '', (v) => {
             w.packageId = v;
             seedWizard(inst);
@@ -3143,17 +3150,17 @@
         const curSeats = target ? target.seats : (l ? l.seats : 0);
         const curEd = target ? target.edition : (l ? l.edition : 'essential');
         if (!target || target.kind !== 'edition') {
-          g.appendChild(fld('Jumlah seat', num(w.seats, 1, 1000000, (v) => { w.seats = v; wizPreview(); }), 'Sekarang ' + curSeats + ' · terpakai ' + (inst ? inst.seats_used || 0 : 0)));
+          g.appendChild(fld('Jatah perangkat', num(w.seats, 1, 1000000, (v) => { w.seats = v; wizPreview(); }), 'Sekarang ' + curSeats + ' · terpakai ' + (inst ? inst.seats_used || 0 : 0)));
         }
         if (!target || target.kind !== 'seats') {
           g.appendChild(fld('Edisi', sel(EDITIONS.map((e) => [e, cap(e)]), w.edition || curEd, (v) => { w.edition = v; wizPreview(); })));
         }
         if (target && target.kind === 'trial') {
-          g.appendChild(fld('Tipe jangka', sel([['annual', 'Berlangganan'], ['perpetual', 'Permanen']], w.period === 'perpetual' ? 'perpetual' : 'annual', (v) => { w.period = v; wizPreview(); })));
+          g.appendChild(fld('Tipe jangka', sel([['annual', 'Berlangganan'], ['perpetual', 'Tanpa batas waktu']], w.period === 'perpetual' ? 'perpetual' : 'annual', (v) => { w.period = v; wizPreview(); })));
         }
         g.appendChild(fld('Tambah masa berlaku', sel(PERIODS.slice(0, 6).map(([v, t]) => [v, '+ ' + t]), w.addMonths, (v) => { w.addMonths = v; wizPreview(); }), target && target.term === 'perpetual' ? 'Menambah masa pemeliharaan' : 'Disambung dari akhir paket (jika masih aktif)'));
       } else {
-        g.appendChild(fld('Jumlah seat', num(w.seats, 1, 1000000, (v) => { w.seats = v; wizPreview(); }), l ? 'Seat sekarang ' + l.seats + ' · terpakai ' + (inst.seats_used || 0) : ''));
+        g.appendChild(fld('Jatah perangkat', num(w.seats, 1, 1000000, (v) => { w.seats = v; wizPreview(); }), l ? 'Jatah sekarang ' + l.seats + ' · terpakai ' + (inst.seats_used || 0) : ''));
         g.appendChild(fld('Edisi', sel(EDITIONS.map((e) => [e, cap(e)]), w.edition, (v) => { w.edition = v; wizPreview(); })));
         if (kind === 'trial') g.appendChild(fld('Masa berlaku', sel([['1', '1 bulan (Trial)']], '1', () => {})));
         else g.appendChild(fld('Masa berlaku', sel(PERIODS, w.period, (v) => { w.period = v; wizPreview(); })));
@@ -3176,9 +3183,9 @@
     const inst = wizInst();
     const bad = !(Number(p.seats) >= 1 && Number(p.seats) <= 1000000);
     pv.className = 'notice mt-sm' + (!bad && p.kind !== 'seats' && p.kind !== 'edition' && p.seats < (inst ? inst.seats_used || 0 : 0) ? ' warn' : ' info');
-    pv.textContent = bad ? 'Jumlah seat harus 1 sampai 1.000.000.' :
+    pv.textContent = bad ? 'Jatah perangkat harus 1 sampai 1.000.000.' :
       (p.term === 'perpetual' ? 'Pemeliharaan sampai ' : 'Berakhir ') + fmtDay(p.end.toISOString()) +
-      (p.kind === 'seats' ? ` · Tambahan +${p.seats} seat.` : p.kind === 'edition' ? ` · Edisi ${cap(p.edition)} (1 penanda).` : ` · Seat paket: ${p.seats}.`);
+      (p.kind === 'seats' ? ` · Tambahan +${p.seats} jatah.` : p.kind === 'edition' ? ` · Edisi ${cap(p.edition)} (1 penanda).` : ` · Jatah paket: ${p.seats}.`);
   }
 
   function wizSummary(body) {
@@ -3203,10 +3210,10 @@
       const fmtEnd = (s) => fmtDay(s.expires_at || s.maintenance_until);
       const rows = [
         ['Pelanggan', cust ? cust.name : '—', cust ? cust.name : '—'],
-        ['Instalasi', instLabel(inst.name, inst.id), instLabel(inst.name, inst.id)],
+        ['Server', instLabel(inst.name, inst.id), instLabel(inst.name, inst.id)],
         ['Aksi', '—', k.label + (plan.legacy_mdm ? ' (MDM legacy v2)' : '')],
         ['Edisi efektif', cap(plan.before.edition), cap(plan.after.edition)],
-        ['Total seat aktif', String(plan.before.seats_total), String(plan.after.seats_total)],
+        ['Total jatah aktif', String(plan.before.seats_total), String(plan.after.seats_total)],
         ['Status lisensi', fmtState(plan.before), fmtState(plan.after)],
         ['Berakhir / pemeliharaan', fmtEnd(plan.before), fmtEnd(plan.after)]
       ];
@@ -3239,7 +3246,7 @@
           cb.onchange = () => { w.ackDowngrade = cb.checked; };
           w._ackEl = cb;
           row.appendChild(cb);
-          row.appendChild(el('span', '', 'Saya menyetujui penurunan kapasitas seat atau edisi pada pratinjau di atas (acknowledge_downgrade).'));
+          row.appendChild(el('span', '', 'Saya menyetujui penurunan kapasitas jatah atau edisi pada pratinjau di atas.'));
           cbox.appendChild(row);
         }
         if (reqs.includes('confirm_conversion')) {
@@ -3255,15 +3262,15 @@
       }
     } else {
       const p = wizPlan();
-      body.appendChild(el('div', 'notice mt-sm', `${k.label}: ${cap(p.edition)} · ${p.seats} seat · ${p.term === 'perpetual' ? 'permanen' : fmtDay(p.end.toISOString())}`));
+      body.appendChild(el('div', 'notice mt-sm', `${k.label}: ${cap(p.edition)} · ${p.seats} jatah · ${p.term === 'perpetual' ? 'permanen' : fmtDay(p.end.toISOString())}`));
     }
-    body.appendChild(el('div', 'notice mt-sm', 'Setelah terbit, set bertanda tangan akan diambil MDM saat check-in berikutnya.'));
+    body.appendChild(el('div', 'notice mt-sm', 'Setelah terbit, set bertanda tangan akan diambil MDM saat terhubung berikutnya.'));
   }
 
   function wizValidate() {
     const w = state.wiz;
     const inst = wizInst();
-    if (w.step === 1) return !w.customerId ? 'Pilih pelanggan.' : !inst ? 'Pilih satu instalasi.' : '';
+    if (w.step === 1) return !w.customerId ? 'Pilih pelanggan.' : !inst ? 'Pilih satu server.' : '';
     if (w.step === 2) {
       if (!w.kind) return 'Pilih jenis lisensi.';
       const [ok, why] = kindAvailability(w.kind, inst);
@@ -3271,8 +3278,8 @@
     }
     if (w.step === 3) {
       const p = wizPlan();
-      if (!Number.isInteger(Number(p.seats)) || p.seats < 1 || p.seats > 1000000) return 'Jumlah seat harus bilangan bulat 1 sampai 1.000.000.';
-      if (w.kind === 'seats' && !(Number.isInteger(Number(w.delta)) && Number(w.delta) >= 1)) return 'Tambahan seat minimal 1.';
+      if (!Number.isInteger(Number(p.seats)) || p.seats < 1 || p.seats > 1000000) return 'Jatah perangkat harus bilangan bulat 1 sampai 1.000.000.';
+      if (w.kind === 'seats' && !(Number.isInteger(Number(w.delta)) && Number(w.delta) >= 1)) return 'Tambahan jatah minimal 1.';
       if (w.kind === 'edition') {
         const pkgs = wizActivePackages(inst);
         const activeBase = pkgs.find((x) => x.kind === 'base');
@@ -3306,12 +3313,12 @@
       li.classList.toggle('done', n < w.step);
       li.firstElementChild.textContent = n < w.step ? '✓' : String(n);
     });
-    $('lw-title').textContent = ['Pelanggan & instalasi', 'Jenis lisensi', 'Seat, edisi & masa berlaku', 'Ringkasan & terbit'][w.step - 1];
+    $('lw-title').textContent = ['Pelanggan & server', 'Jenis lisensi', 'Jatah, edisi & masa berlaku', 'Ringkasan & kirim'][w.step - 1];
     wizError('');
     $('lw-count').textContent = 'Langkah ' + w.step + ' dari 4';
     $('lw-back').textContent = w.step === 1 ? 'Batal' : '‹ Kembali';
     const next = $('lw-next');
-    next.textContent = w.step === 4 ? '✓ Terbitkan lisensi' : 'Lanjut';
+    next.textContent = w.step === 4 ? '✓ Beri lisensi' : 'Lanjut';
     next.disabled = w.busy;
     wizBody();
   }
@@ -3382,17 +3389,17 @@
     const inst = wizInst();
     box.appendChild(el('div', 'done-ico', '✓'));
     if (lic) {
-      box.appendChild(el('h2', 'center', 'Lisensi ' + licCode(lic.id) + ' diterbitkan'));
-      box.appendChild(el('p', 'muted center', `${instLabel(inst && inst.name, w.instId)} · ${cap(lic.edition)} · ${lic.seats} seat · ${lic.expires_at ? 'berakhir ' + fmtDay(lic.expires_at) : 'permanen'}${lic.kind === 'trial' ? ' · TRIAL' : ''}`));
+      box.appendChild(el('h2', 'center', 'Lisensi ' + licCode(lic.id) + ' sudah dibuat'));
+      box.appendChild(el('p', 'muted center', `${instLabel(inst && inst.name, w.instId)} · ${cap(lic.edition)} · ${lic.seats} jatah · ${lic.expires_at ? 'berakhir ' + fmtDay(lic.expires_at) : 'permanen'}${lic.kind === 'trial' ? ' · TRIAL' : ''}`));
     } else {
       const seqLabel = res && res.sequence != null ? 'Sequence #' + res.sequence : 'Set v3';
-      box.appendChild(el('h2', 'center', 'Set lisensi ' + seqLabel + ' diterbitkan'));
-      const eff = planAfter ? `${cap(planAfter.edition)} · ${planAfter.seats_total} total seat · ${planAfter.expires_at ? 'berakhir ' + fmtDay(planAfter.expires_at) : planAfter.maintenance_until ? 'pemeliharaan ' + fmtDay(planAfter.maintenance_until) : planAfter.state}` : 'Set v3 diperbarui';
+      box.appendChild(el('h2', 'center', 'Set lisensi ' + seqLabel + ' sudah dibuat'));
+      const eff = planAfter ? `${cap(planAfter.edition)} · ${planAfter.seats_total} total jatah · ${planAfter.expires_at ? 'berakhir ' + fmtDay(planAfter.expires_at) : planAfter.maintenance_until ? 'pemeliharaan ' + fmtDay(planAfter.maintenance_until) : planAfter.state}` : 'Set v3 diperbarui';
       box.appendChild(el('p', 'muted center', `${instLabel(inst && inst.name, w.instId)} · ${eff}`));
     }
     const row = el('div', 'center');
-    row.appendChild(pill('Terbit, belum diambil MDM', 'warn'));
-    row.appendChild(el('span', 'muted', ' MDM akan mengambilnya saat check-in berikutnya'));
+    row.appendChild(pill('Belum diambil MDM', 'warn'));
+    row.appendChild(el('span', 'muted', ' MDM akan mengambilnya saat terhubung berikutnya'));
     box.appendChild(row);
     const idRow = el('div', 'row-actions center mt-sm');
     if (lic) {
@@ -3404,11 +3411,11 @@
       dl.onclick = () => triggerDownload('cendoryx-license-' + licCode(lic.id).toLowerCase() + '.json', typeof lic.signed_file === 'string' ? JSON.parse(lic.signed_file) : lic.signed_file);
       for (const b of [codeBtn, cp, dl]) idRow.appendChild(b);
     } else if (res && res.set) {
-      const setBtn = el('button', 'btn small', 'Lihat detail instalasi');
+      const setBtn = el('button', 'btn small', 'Lihat detail server');
       setBtn.type = 'button';
       setBtn.onclick = () => {
         navigate('customer/' + ((inst && inst.customer_id) || w.customerId));
-        showCTab('installs');
+        showCustomerSection('installs');
         selectInstallation(w.instId);
         switchInstallTab('license');
       };
@@ -3420,11 +3427,11 @@
     }
     box.appendChild(idRow);
     const act = el('div', 'row-actions center mt-md');
-    const a1 = el('button', 'btn primary', lic ? 'Lihat riwayat lisensi' : 'Buka detail instalasi'); a1.type = 'button';
+    const a1 = el('button', 'btn primary', lic ? 'Lihat riwayat lisensi' : 'Buka detail server'); a1.type = 'button';
     a1.onclick = () => {
       if (lic) { openIssuedDetail(lic); return; }
       navigate('customer/' + ((inst && inst.customer_id) || w.customerId));
-      showCTab('installs');
+      showCustomerSection('installs');
       selectInstallation(w.instId);
       switchInstallTab('license');
     };
@@ -3437,7 +3444,7 @@
     const inst = state.installations.find((i) => i.id === lic.installation_id);
     navigate('customer/' + (inst ? inst.customer_id : state.wiz.customerId));
     state.licInst = lic.installation_id;
-    showCTab('licenses');
+    showCustomerSection('licenses');
     await loadCustomerLicenses();
     const hist = state.licHist[lic.installation_id];
     const idx = hist ? hist.list.findIndex((x) => x.id === lic.id) : -1;
@@ -3447,17 +3454,37 @@
   // Hash router (no dependencies). Route = "name" or "customer/<id>". `nav` is the sidebar item
   // highlighted; `panels` are the existing sections shown for that page.
   const ROUTES = {
-    overview: { nav: 'overview', panels: ['tab-overview'], title: 'Ringkasan', sub: 'Kondisi lisensi dan instalasi MDM saat ini.', issue: true },
-    customers: { nav: 'customers', panels: ['tab-customers'], title: 'Pelanggan', sub: 'Organisasi pelanggan, instalasi, dan lisensinya.', issue: true },
-    customer: { nav: 'customers', panels: ['tab-installations'], title: 'Detail Pelanggan', sub: 'Instalasi, kode registrasi, dan lisensi pelanggan.', crumbs: [['Pelanggan', 'customers']], issue: true },
-    issue: { nav: 'customers', panels: ['tab-wizard'], title: 'Terbitkan Lisensi', sub: 'Empat langkah: instalasi, jenis, seat dan masa berlaku, lalu ringkasan.', kicker: 'WIZARD' },
-    licenses: { nav: 'licenses', panels: ['tab-licenses-global'], title: 'Lisensi', sub: 'Semua lisensi lintas pelanggan. Untuk riwayat per instalasi, buka detail pelanggan.', issue: true },
-    activate: { nav: 'customers', panels: ['tab-licenses'], title: 'Kode aktivasi & file offline', sub: 'Untuk instalasi yang belum terdaftar atau tidak bisa terhubung langsung.', crumbs: [['Pelanggan', 'customers']] },
-    security: { nav: 'security', panels: ['tab-operators', 'tab-keys'], title: 'Keamanan', sub: 'Operator konsol dan kunci otoritas penanda tangan lisensi.' },
-    releases: { nav: 'releases', panels: ['tab-releases'], title: 'Rilis', sub: 'Paket rilis MDM yang ditandatangani.' },
-    settings: { nav: 'settings', panels: ['tab-settings'], title: 'Pengaturan', sub: '2FA saya, paket pemulihan, backup, dan pembaruan server.' },
-    audit: { nav: 'audit', panels: ['tab-audit'], title: 'Log Audit', sub: 'Jejak tindakan operator dan sistem.' }
+    overview: { nav: 'overview', panels: ['tab-overview'], title: 'Beranda', sub: 'Yang perlu ditindak hari ini.', issue: true },
+    customers: { nav: 'customers', panels: ['tab-customers'], title: 'Pelanggan', sub: 'Buka nama pelanggan untuk melihat server, lisensi, dan kodenya.', issue: true },
+    customer: { nav: 'customers', panels: ['tab-installations'], title: 'Detail Pelanggan', sub: 'Server MDM, lisensi, dan kode pelanggan ini.', crumbs: [['Pelanggan', 'customers']], issue: true },
+    issue: { nav: 'customers', panels: ['tab-wizard'], title: 'Beri lisensi', sub: 'Empat langkah: server, jenis lisensi, jatah dan masa berlaku, lalu ringkasan.' },
+    licenses: { nav: 'licenses', panels: ['tab-licenses-global'], title: 'Lisensi', sub: 'Semua lisensi semua pelanggan.', issue: true },
+    expiring: { nav: 'licenses', panels: ['tab-licenses-global'], title: 'Lisensi', sub: 'Lisensi yang habis dalam 30 hari.', issue: true },
+    codes: { nav: 'licenses', panels: ['tab-codes-all'], title: 'Lisensi', sub: 'Kode registrasi dan kode aktivasi semua pelanggan.' },
+    activate: { nav: 'customers', panels: ['tab-licenses'], title: 'Kode aktivasi & pakai file', sub: 'Untuk server yang belum terdaftar atau tidak bisa terhubung langsung.', crumbs: [['Pelanggan', 'customers']] },
+    security: { nav: 'settings', panels: ['tab-operators', 'tab-keys', 'tab-settings'], title: 'Pengaturan', sub: 'Operator, verifikasi 2 langkah, paket pemulihan, dan kunci.' },
+    releases: { nav: 'settings', panels: ['tab-releases'], title: 'Pengaturan', sub: 'Paket rilis MDM yang ditandatangani.' },
+    settings: { nav: 'settings', panels: ['tab-settings'], title: 'Pengaturan', sub: 'Alamat server dan pemberitahuan.', ownerOnly: true },
+    backup: { nav: 'settings', panels: ['tab-settings'], title: 'Pengaturan', sub: 'Jadwal dan riwayat backup.', ownerOnly: true },
+    updates: { nav: 'settings', panels: ['tab-settings'], title: 'Pengaturan', sub: 'Pembaruan server lisensi.', ownerOnly: true },
+    audit: { nav: 'settings', panels: ['tab-audit'], title: 'Pengaturan', sub: 'Riwayat tindakan operator dan sistem.' }
   };
+  let currentRoute = '';
+
+  // Sorotan sub-tab mengikuti rute; di halaman lisensi mengikuti saringan masa berlaku.
+  function markSubtabs() {
+    const nav = ROUTES[currentRoute]?.nav;
+    const licCur = currentRoute === 'codes' ? 'codes' : state.globalLicenses.expiring === '30d' ? 'expiring' : 'licenses';
+    for (const [id, show, cur] of [['lic-subtabs', nav === 'licenses', licCur], ['settings-subtabs', nav === 'settings', currentRoute]]) {
+      $(id).classList.toggle('hidden', !show);
+      for (const b of $(id).querySelectorAll('[data-go]')) {
+        const on = b.dataset.go === cur;
+        b.classList.toggle('active', on);
+        if (on) b.setAttribute('aria-current', 'page');
+        else b.removeAttribute('aria-current');
+      }
+    }
+  }
   let hashSuppress = false;
 
   function syncCustomerDetail() {
@@ -3473,17 +3500,24 @@
     // Fake/limited DOMs in tests have no nav buttons; real consoles always do.
     if (buttons.length && !navBtn(ROUTES[name].nav)) name = 'overview';
     if ((name === 'issue' || name === 'activate') && !canIssue()) name = 'overview';
-    const route = ROUTES[name];
     const isOwner = state.operator?.role === 'owner';
+    if (ROUTES[name].ownerOnly && !isOwner) name = 'security';
+    const route = ROUTES[name];
+    if (name === 'expiring' || (name === 'licenses' && currentRoute === 'expiring')) {
+      state.globalLicenses.expiring = name === 'expiring' ? '30d' : '';
+      state.globalLicenses.offset = 0;
+      $('gl-expiring').value = state.globalLicenses.expiring;
+    }
+    currentRoute = name;
     chooseMethod('');
     const prevCustomer = state.customerFilter;
     state.customerFilter = name === 'customer' && arg ? arg : '';
-    if (name === 'customer' && prevCustomer !== state.customerFilter) { state.licDetailId = ''; state.cTab = 'installs'; if (state.voidBanner && state.voidBanner.customerId !== state.customerFilter) state.voidBanner = null; $('license-detail').classList.add('hidden'); selectInstallation(''); }
+    if (name === 'customer' && prevCustomer !== state.customerFilter) { state.licDetailId = ''; if (state.voidBanner && state.voidBanner.customerId !== state.customerFilter) state.voidBanner = null; $('license-detail').classList.add('hidden'); selectInstallation(''); }
     if (name === 'issue') { if (!state.wiz) state.wiz = { step: 1, customerId: '', instId: '', kind: '', seats: 10, edition: 'professional', period: '12', addMonths: '12', delta: 10, result: null, busy: false }; renderWizard(); }
-    if (name === 'customer') { renderInstallationsByCustomer(); renderRegistrationCodes(); syncCustomerDetail(); renderCustomerDetail(); showCTab(state.cTab); }
-    if (name === 'licenses') { renderGlobalLicenses(); void loadGlobalLicenses(); }
+    if (name === 'customer') { renderInstallationsByCustomer(); renderRegistrationCodes(); syncCustomerDetail(); renderCustomerDetail(); showCustomerSection(); }
+    if (name === 'licenses' || name === 'expiring') { renderGlobalLicenses(); void loadGlobalLicenses(); }
     if (consoleStatus === 'ready' && state.operator && ['overview', 'customers', 'customer', 'issue'].includes(name)) {
-      void refreshLiveResources({ reloadCustomerLicenses: name === 'customer' && state.cTab === 'licenses' }).catch(() => {});
+      void refreshLiveResources({ reloadCustomerLicenses: name === 'customer' }).catch(() => {});
     }
     for (const other of buttons) {
       const on = other.dataset.tab === route.nav;
@@ -3492,24 +3526,24 @@
       else other.removeAttribute('aria-current');
     }
     document.querySelectorAll('.tab-panel').forEach((p) => {
-      const show = route.panels.includes(p.id) && (p.id !== 'tab-operators' || isOwner);
+      const show = route.panels.includes(p.id) && (!['tab-operators', 'tab-settings'].includes(p.id) || isOwner);
       p.classList.toggle('hidden', !show);
     });
+    document.querySelectorAll('#tab-settings [data-sub]').forEach((s) => s.classList.toggle('sub-off', !s.dataset.sub.split(' ').includes(name)));
+    markSubtabs();
     const cust = name === 'customer' ? state.customers.find((c) => c.id === arg) : null;
     $('section-title').textContent = cust ? cust.name : route.title;
     $('section-sub').textContent = cust ? [cust.contact_name, cust.contact_email, cust.notes].filter(Boolean).join(' · ') || route.sub : route.sub || '';
     // Breadcrumb: group label › parent pages › current page (parents are links).
     const crumb = $('breadcrumb');
     clearEl(crumb);
-    const groupLabel = route.kicker || buttons.find((b) => b.dataset.tab === route.nav)?.closest('.nav-group')?.querySelector('.nav-label')?.textContent.trim() || 'OPERASIONAL';
-    crumb.appendChild(el('span', 'label-mech', groupLabel));
     let crumbs = route.crumbs || [];
     if (name === 'issue') {
       const wc = state.wiz && state.customers.find((c) => c.id === state.wiz.customerId);
       crumbs = [['Pelanggan', 'customers']].concat(wc ? [[wc.name, 'customer/' + wc.id]] : []);
     }
-    for (const [label, target] of crumbs) {
-      crumb.appendChild(el('span', 'crumb-sep', '›'));
+    for (const [i, [label, target]] of crumbs.entries()) {
+      if (i) crumb.appendChild(el('span', 'crumb-sep', '›'));
       const a = el('button', 'crumb-link', label);
       a.type = 'button';
       a.dataset.go = target;
@@ -3536,9 +3570,9 @@
   }
 
   $('console-view').addEventListener('click', (ev) => {
-    const button = ev.target.closest('button[data-tab], button[data-go], button[data-method], button[data-ctab], button[data-ctab-go]');
+    const button = ev.target.closest('button[data-tab], button[data-go], button[data-method], button[data-ctab-go]');
     if (!button || button.disabled) return;
-    if (button.dataset.ctab || button.dataset.ctabGo) showCTab(button.dataset.ctab || button.dataset.ctabGo);
+    if (button.dataset.ctabGo) showCustomerSection(button.dataset.ctabGo);
     else if (button.dataset.go === 'issue') openWizard({ customerId: state.customerFilter });
     else if (button.dataset.method) {
       chooseMethod(button.dataset.method);
@@ -3682,7 +3716,7 @@
       const version = $('pin-version').value.trim();
       await api('PUT', '/v1/installations/' + encodeURIComponent(id) + '/pin', { version });
       $('pin-panel').classList.add('hidden');
-      showAlert(version ? ('Instalasi di-pin ke v' + version + '.') : 'Pin versi dilepas.', false);
+      showAlert(version ? ('Server dikunci di versi ' + version + '.') : 'Kunci versi dilepas.', false);
       await loadAll();
     } catch (e) {
       showAlert(e.message, true);
@@ -3717,7 +3751,7 @@
       $('rekey-panel').classList.add('hidden');
       $('rekey-password').value = '';
       $('rekey-totp').value = '';
-      showAlert('Identitas instalasi berhasil di-rekey.', false);
+      showAlert('Identitas server sudah diganti.', false);
       await loadAll();
     } catch (e) {
       showAlert(e.message, true);
@@ -3776,7 +3810,7 @@
     } catch (e) {
       if (requestGeneration === generation) {
         if (e.status === 409 && e.code === 'rekey_required') {
-          showAlert('Instalasi sudah terdaftar dengan kunci atau pelanggan berbeda. Pemilik (owner) harus melakukan rekey terlebih dahulu melalui tab Instalasi → Rekey.', true);
+          showAlert('Server sudah terdaftar dengan kunci atau pelanggan berbeda. Pemilik harus mengganti identitas server dulu lewat Server → Lanjutan.', true);
         } else {
           showAlert(e.message, true);
         }
@@ -3893,7 +3927,7 @@
             totp_code: totpCode
           });
           $('op-stepup-panel').classList.add('hidden');
-          showAlert('2FA dinonaktifkan untuk viewer.', false);
+          showAlert('2FA dinonaktifkan untuk akun Hanya lihat.', false);
           await loadAll();
         } else if (action === 'toggle_active') {
           const nextActive = $('op-stepup-next-active').value === '1';
@@ -3975,7 +4009,7 @@
       $('release-token-form').reset();
       $('generated-release-token').textContent = res.data.raw_token;
       $('rel-tok-result').classList.remove('hidden');
-      showAlert('Token unggah rilis dibuat.', false);
+      showAlert('Kunci penerbit rilis dibuat.', false);
       await loadAll();
     } catch (e) {
       showAlert(e.message, true);
@@ -4142,7 +4176,7 @@
           if (verRes.data && verRes.data.version) setVersionBadge(verRes.data);
           await loadAll();
           if (latest && latest.status === 'rolled_back') {
-            showAlert('Self-update ke ' + (targetVer || latest.to_version || '?') + ' di-rollback otomatis: ' + (latest.rollback_reason || latest.error_message || 'healthcheck gagal'), true);
+            showAlert('Pembaruan ke ' + (targetVer || latest.to_version || '?') + ' di-rollback otomatis: ' + (latest.rollback_reason || latest.error_message || 'healthcheck gagal'), true);
           } else if (latest && latest.status === 'failed') {
             showAlert(latest.error_message || 'Self-update gagal', true);
           } else {
@@ -4166,7 +4200,7 @@
     try {
       const res = await api('POST', '/v1/self-updates/upload', fd);
       const targetVer = (res.data.run && res.data.run.to_version) || f.name;
-      showAlert('Self-update ke ' + targetVer + ' dimulai.', false);
+      showAlert('Pembaruan ke ' + targetVer + ' dimulai.', false);
       $('ls-selfupdate-file').value = '';
       void waitForSelfUpdateRestart(targetVer);
     } catch (e) {
@@ -4198,6 +4232,7 @@
   if ($('gl-expiring')) {
     $('gl-expiring').addEventListener('change', () => {
       state.globalLicenses.expiring = $('gl-expiring').value || '';
+      markSubtabs();
       state.globalLicenses.offset = 0;
       void loadGlobalLicenses();
     });
@@ -4271,7 +4306,7 @@
           if (isLast) {
             state.voidBanner = { licId: '', licCode: 'SET #' + String(res.data && res.data.sequence || ''), instId, instName, customerId };
           } else {
-            showAlert('Paket berhasil di-void; set baru #' + String(res.data && res.data.sequence || '') + ' diterbitkan.', false);
+            showAlert('Paket dibatalkan; paket baru #' + String(res.data && res.data.sequence || '') + ' diterbitkan.', false);
           }
           await loadAll();
           if (state.selectedInstallation && state.selectedInstallation.id === instId) selectInstallation(instId);
@@ -4291,7 +4326,7 @@
           if (isLatest) {
             state.voidBanner = { licId, licCode: code, instId, instName, customerId };
           } else {
-            showAlert('Lisensi ' + code + ' sudah di-void. Lisensi aktif instalasi saat ini tetap berlaku.', false);
+            showAlert('Lisensi ' + code + ' sudah dibatalkan. Lisensi aktif server saat ini tetap berlaku.', false);
           }
           state.licDetailId = '';
           $('license-detail').classList.add('hidden');
@@ -4301,7 +4336,7 @@
           if ((window.location.hash || '').startsWith('#licenses')) await loadGlobalLicenses();
         }
       } catch (e) {
-        setModalErr(e.message || 'Gagal melakukan void lisensi.');
+        setModalErr(e.message || 'Gagal membatalkan lisensi.');
       } finally {
         $('void-submit').disabled = false;
       }

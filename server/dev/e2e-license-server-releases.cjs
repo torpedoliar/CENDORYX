@@ -97,7 +97,9 @@ function totp(secret, at = Date.now()) {
     check('login succeeds with valid TOTP', true, true);
 
     // 3. Create release publisher token + upload signed v0.2.0 via CLI + verify in Rilis tab
-    await page.locator('button.tab[data-tab="releases"]').click();
+    await page.locator('button.tab[data-tab="settings"]').click();
+    await page.locator('#settings-subtabs [data-go="releases"]').click();
+    await page.locator('#tab-releases details > summary').click();
     await page.locator('#rel-tok-label').fill('e2e-pipeline');
     await page.locator('#rel-tok-create-btn').click();
     await page.locator('#generated-release-token').waitFor({ state: 'visible', timeout: 10000 });
@@ -120,7 +122,7 @@ function totp(secret, at = Date.now()) {
     check('release table shows sha256 digest', tableText.includes('sha256:'), true);
 
     // 4. Operator tab: create viewer without 2FA, enable 2FA via step-up, verify Disable 2FA hidden for owner
-    await page.locator('button.tab[data-tab="operators"]').click();
+    await page.locator('#settings-subtabs [data-go="security"]').click();
     const ownerRow = page.locator('#operators-table tbody tr', { hasText: ownerEmail });
     await ownerRow.waitFor({ state: 'visible', timeout: 10000 });
     check('owner row hides Nonaktifkan 2FA button', await ownerRow.getByRole('button', { name: 'Nonaktifkan 2FA' }).count(), 0);

@@ -48,7 +48,7 @@
               </div>
               <div class="form-grid-3">
                 <div class="field">
-                  <label for="wiz-email">Email Owner</label>
+                  <label for="wiz-email">Email Pemilik</label>
                   <input id="wiz-email" type="email" required />
                 </div>
                 <div class="field">
@@ -62,7 +62,7 @@
               </div>
               <label class="checkbox-row">
                 <input id="wiz-enable-2fa" type="checkbox" checked disabled />
-                <span>2FA TOTP Wajib untuk akun Owner (daftarkan ke aplikasi authenticator)</span>
+                <span>2FA TOTP Wajib untuk akun Pemilik (daftarkan ke aplikasi authenticator)</span>
               </label>
               <div id="wiz-totp-box" class="notice">
                 <div><strong>Rahasia 2FA TOTP (daftarkan ke aplikasi authenticator):</strong></div>
@@ -76,9 +76,9 @@
                 </div>
                 <label class="checkbox-row">
                   <input id="wiz-skip-2fa" type="checkbox" />
-                  <span>Lewati untuk sekarang <span class="muted">(tidak disarankan — Anda dapat mengaktifkannya nanti dari Pengaturan → Keamanan 2FA saya, atau tab Operator)</span></span>
+                  <span>Lewati untuk sekarang <span class="muted">(tidak disarankan — Anda dapat mengaktifkannya nanti dari Pengaturan → Keamanan 2FA saya, atau bagian Operator)</span></span>
                 </label>
-                <p class="muted mt-sm">Kode setup dan paket pemulihan tetap wajib pada kedua jalur. Selama 2FA belum aktif, operasi sensitif (ekspor paket pemulihan, rotasi kunci, rekey, dan pengelolaan 2FA akun lain) tetap tertutup.</p>
+                <p class="muted mt-sm">Kode setup dan paket pemulihan tetap wajib pada kedua jalur. Selama 2FA belum aktif, operasi sensitif (ekspor paket pemulihan, rotasi kunci, ganti identitas server, dan pengelolaan 2FA akun lain) tetap tertutup.</p>
               </div>
               <div class="form-grid-2 mt-md">
                 <div class="field">
@@ -238,50 +238,29 @@
         <div class="sidebar-context">
           <div>
             <span class="sidebar-context-title">License Server</span>
-            <span class="sidebar-context-sub">Otoritas Ed25519</span>
+            <span class="sidebar-context-sub">Lisensi Cendoryx</span>
           </div>
           <span id="version-badge" class="version-chip">v—</span>
         </div>
 
         <nav class="tabs" id="nav-tabs" aria-label="Navigasi konsol">
-          <div class="nav-group">
-            <div class="nav-label">Operasional</div>
-            <button type="button" class="tab active" data-tab="overview">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
-              <span>Ringkasan</span>
-            </button>
-            <button type="button" class="tab" data-tab="customers">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-              <span>Pelanggan</span>
-            </button>
-            <button type="button" class="tab" data-tab="licenses">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15l2 2 4-4"/></svg>
-              <span>Lisensi</span>
-              <span id="nav-licenses-count" class="nav-count hidden">0</span>
-            </button>
-          </div>
-          <div class="nav-group">
-            <div class="nav-label">Keamanan &amp; Rilis</div>
-            <button type="button" class="tab" data-tab="security">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
-              <span>Keamanan</span>
-            </button>
-            <button type="button" class="tab" data-tab="releases">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
-              <span>Rilis</span>
-            </button>
-          </div>
-          <div class="nav-group">
-            <div class="nav-label">Sistem</div>
-            <button type="button" class="tab owner-only hidden" data-tab="settings">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
-              <span>Pengaturan</span>
-            </button>
-            <button type="button" class="tab" data-tab="audit">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>
-              <span>Log Audit</span>
-            </button>
-          </div>
+          <button type="button" class="tab active" data-tab="overview">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+            <span>Beranda</span>
+          </button>
+          <button type="button" class="tab" data-tab="customers">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>Pelanggan</span>
+          </button>
+          <button type="button" class="tab" data-tab="licenses">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15l2 2 4-4"/></svg>
+            <span>Lisensi</span>
+            <span id="nav-licenses-count" class="nav-count hidden">0</span>
+          </button>
+          <button type="button" class="tab" data-tab="settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span>Pengaturan</span>
+          </button>
         </nav>
 
         <div class="sidebar-footer">
@@ -289,7 +268,7 @@
             <span id="operator-initials" class="operator-avatar">OP</span>
             <div class="operator-meta">
               <span id="operator-badge" class="operator-badge-text"></span>
-              <span class="operator-sub">Sesi konsol terautentikasi</span>
+              <span class="operator-sub">Sedang masuk</span>
             </div>
           </div>
           <button id="logout-btn" type="button" class="btn logout-btn">
@@ -304,25 +283,20 @@
           <div class="topbar-left">
             <span class="topbar-status">
               <span class="led" aria-hidden="true"></span>
-              <span>Otoritas Lisensi Aktif</span>
+              <span>Server lisensi aktif</span>
             </span>
-            <span class="topbar-sep" aria-hidden="true"></span>
-            <span id="topbar-key-chip" class="version-chip">Key: —</span>
-          </div>
-          <div class="topbar-right">
-            <span id="topbar-clock" class="topbar-clock"></span>
           </div>
         </header>
 
         <main class="container" id="console-main">
           <div class="page-header">
             <div>
-              <nav id="breadcrumb" class="breadcrumb" aria-label="Breadcrumb"><span id="section-kicker" class="label-mech">OPERASIONAL</span></nav>
-              <h1 id="section-title" tabindex="-1">Ringkasan</h1>
+              <nav id="breadcrumb" class="breadcrumb" aria-label="Breadcrumb"></nav>
+              <h1 id="section-title" tabindex="-1">Beranda</h1>
               <p id="section-sub" class="page-sub"></p>
             </div>
             <div class="page-actions">
-              <button type="button" id="header-issue" class="btn safety hidden" data-go="issue">Terbitkan Lisensi</button>
+              <button type="button" id="header-issue" class="btn safety hidden" data-go="issue">Beri lisensi</button>
             </div>
           </div>
 
@@ -353,18 +327,58 @@
             </form>
           </section>
 
+          <nav id="lic-subtabs" class="ctabs hidden" aria-label="Bagian lisensi">
+            <button type="button" class="ctab" data-go="licenses">Semua lisensi</button>
+            <button type="button" class="ctab" data-go="expiring">Segera habis</button>
+            <button type="button" class="ctab" data-go="codes">Kode</button>
+          </nav>
+          <nav id="settings-subtabs" class="ctabs hidden" aria-label="Bagian pengaturan">
+            <button type="button" class="ctab" data-go="security">Keamanan</button>
+            <button type="button" class="ctab" data-go="releases">Rilis</button>
+            <button type="button" class="ctab owner-only hidden" data-go="settings">Server &amp; pemberitahuan</button>
+            <button type="button" class="ctab owner-only hidden" data-go="backup">Backup</button>
+            <button type="button" class="ctab owner-only hidden" data-go="updates">Pembaruan</button>
+            <button type="button" class="ctab" data-go="audit">Riwayat aktivitas</button>
+          </nav>
+
+          <section id="tab-codes-all" class="tab-panel hidden">
+            <div class="card">
+              <h2>Kode registrasi</h2>
+              <p class="muted mb-sm">Buat kode baru dari halaman pelanggan.</p>
+              <div class="table-wrap">
+                <table id="all-reg-codes-table">
+                  <thead><tr><th>Label record</th><th>Pelanggan</th><th>Berlaku sampai</th><th>Status</th><th>Aksi</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="card">
+              <h2>Kode aktivasi</h2>
+              <div class="table-wrap">
+                <table id="all-codes-table">
+                  <thead><tr><th>Awalan</th><th>Pelanggan</th><th>Paket</th><th>Status</th><th>Aksi</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
           <section id="tab-overview" class="tab-panel">
             <div id="overview-error" class="alert error hidden" role="alert">
               <span id="overview-status">Memuat data konsol…</span>
               <button type="button" id="retry-console" class="btn small">Coba lagi</button>
             </div>
             <div id="overview-data">
+                <div class="card hidden" id="attention-card">
+                  <h2>Perlu tindakan <span id="attention-count" class="muted"></span></h2>
+                  <ul id="attention-list" class="attention-list"></ul>
+                </div>
               <div class="kpi-grid kpi-grid-5" id="overview-kpis">
                 <div class="kpi-card"><span class="label-mech">Pelanggan</span><span id="kpi-customers" class="kpi-val">—</span><span id="kpi-customers-sub" class="kpi-sub">Aktif</span></div>
-                <div class="kpi-card"><span class="label-mech">Instalasi MDM</span><span id="kpi-installations" class="kpi-val">—</span><span id="kpi-installations-sub" class="kpi-sub">Check-in ≤ 24 jam</span></div>
-                <div class="kpi-card"><span class="label-mech">Lisensi aktif</span><span id="kpi-licenses" class="kpi-val">—</span><span id="kpi-licenses-sub" class="kpi-sub">Total seat</span></div>
-                <div class="kpi-card" id="kpi-expiring-card"><span class="label-mech">Berakhir ≤ 30 hari</span><span id="kpi-expiring" class="kpi-val">—</span><span class="kpi-sub">Perlu diperpanjang</span></div>
-                <div class="kpi-card" id="kpi-pending-card"><span class="label-mech">Terbit, belum diambil</span><span id="kpi-pending" class="kpi-val">—</span><span class="kpi-sub">Menunggu MDM mengambil</span></div>
+                <div class="kpi-card"><span class="label-mech">Server MDM</span><span id="kpi-installations" class="kpi-val">—</span><span id="kpi-installations-sub" class="kpi-sub">Terhubung ≤ 24 jam</span></div>
+                <div class="kpi-card"><span class="label-mech">Lisensi aktif</span><span id="kpi-licenses" class="kpi-val">—</span><span id="kpi-licenses-sub" class="kpi-sub">Total jatah perangkat</span></div>
+                <div class="kpi-card" id="kpi-expiring-card"><span class="label-mech">Habis ≤ 30 hari</span><span id="kpi-expiring" class="kpi-val">—</span><span class="kpi-sub">Perlu diperpanjang</span></div>
+                <div class="kpi-card" id="kpi-pending-card"><span class="label-mech">Belum diambil</span><span id="kpi-pending" class="kpi-val">—</span><span class="kpi-sub">Menunggu MDM mengambil</span></div>
               </div>
 
               <div id="overview-empty" class="grid-equal hidden">
@@ -372,8 +386,8 @@
                   <h2>Mulai dari sini</h2>
                   <ol class="steps" id="overview-steps">
                     <li class="step active"><span class="step-n">1</span><div><strong>Tambah pelanggan</strong><p>Catat organisasi yang akan memakai Cendoryx.</p></div><button type="button" class="btn primary write-op" data-go="customers" id="step-customer">Tambah pelanggan</button></li>
-                    <li class="step locked"><span class="step-n">2</span><div><strong>Hubungkan instalasi MDM</strong><p>Buat kode registrasi di halaman pelanggan, lalu masukkan di MDM pelanggan.</p></div></li>
-                    <li class="step locked"><span class="step-n">3</span><div><strong>Terbitkan lisensi</strong><p>Pilih instalasi, tentukan seat dan masa berlaku. MDM mengambilnya saat check-in.</p></div></li>
+                    <li class="step locked"><span class="step-n">2</span><div><strong>Hubungkan server MDM</strong><p>Buat kode registrasi di halaman pelanggan, lalu masukkan di MDM pelanggan.</p></div></li>
+                    <li class="step locked"><span class="step-n">3</span><div><strong>Beri lisensi</strong><p>Pilih server, tentukan jatah perangkat dan masa berlaku. MDM mengambilnya saat terhubung.</p></div></li>
                   </ol>
                 </div>
                 <div class="card">
@@ -383,13 +397,9 @@
               </div>
 
               <div id="overview-grid" class="grid-equal">
-                <div class="card">
-                  <h2>Perlu perhatian <span id="attention-count" class="muted"></span></h2>
-                  <ul id="attention-list" class="attention-list"></ul>
-                </div>
                 <div class="stack">
                   <div class="card">
-                    <h2>Status penyaluran</h2>
+                    <h2>Status pengiriman lisensi</h2>
                     <div id="delivery-bar" class="seg-bar" role="img" aria-label="Status penyaluran lisensi"></div>
                     <ul id="delivery-legend" class="seg-legend"></ul>
                   </div>
@@ -408,9 +418,9 @@
                 <input id="gl-search" class="search-input" type="search" placeholder="Cari nomor lisensi atau pelanggan…" aria-label="Cari lisensi" />
                 <select id="gl-status" aria-label="Filter status penyaluran">
                   <option value="">Semua status penyaluran</option>
-                  <option value="terbit_belum_diambil">Terbit, belum diambil MDM</option>
+                  <option value="terbit_belum_diambil">Belum diambil server MDM</option>
                   <option value="terpasang">Terpasang di MDM</option>
-                  <option value="dicabut">Dicabut (void)</option>
+                  <option value="dicabut">Dibatalkan</option>
                   <option value="kedaluwarsa">Kedaluwarsa</option>
                   <option value="digantikan">Digantikan</option>
                 </select>
@@ -418,7 +428,7 @@
                   <option value="">Berakhir: semua</option>
                   <option value="30d">Berakhir ≤ 30 hari</option>
                   <option value="expired">Sudah kedaluwarsa</option>
-                  <option value="perpetual">Permanen</option>
+                  <option value="perpetual">Tanpa batas waktu</option>
                 </select>
               </div>
               <p id="gl-msg" class="empty-state hidden"></p>
@@ -427,11 +437,11 @@
                   <thead>
                     <tr>
                       <th>No. Lisensi</th>
-                      <th>Pelanggan · Instalasi</th>
+                      <th>Pelanggan · Server</th>
                       <th>Jenis</th>
-                      <th>Edisi · Seat</th>
+                      <th>Edisi · Jatah</th>
                       <th>Berakhir</th>
-                      <th>Status Penyaluran</th>
+                      <th>Status</th>
                     </tr>
                   </thead>
                   <tbody></tbody>
@@ -449,12 +459,12 @@
 
           <section id="tab-licenses" class="tab-panel hidden">
             <div class="card write-op" id="license-methods">
-              <h2>Aktivasi lewat kode atau file offline</h2>
+              <h2>Aktivasi lewat kode atau file</h2>
               <p id="license-prerequisite">Pilih cara pelanggan mengaktifkan lisensi.</p>
               <div class="method-list">
                 <div class="method-card">
                   <div>
-                    <span class="label-mech">Online</span>
+                    <span class="label-mech">Lewat internet</span>
                     <h3 class="mt-xs">Terhubung ke License Server</h3>
                     <p>Berikan kode sekali pakai. MDM pelanggan mengambil lisensi langsung dari server ini.</p>
                   </div>
@@ -464,12 +474,12 @@
                 </div>
                 <div class="method-card">
                   <div>
-                    <span class="label-mech">Air-Gapped</span>
+                    <span class="label-mech">Tanpa internet</span>
                     <h3 class="mt-xs">Jaringan terisolasi</h3>
                     <p>Gunakan file permintaan dari MDM, lalu kirim kembali file lisensi yang sudah ditandatangani.</p>
                   </div>
                   <div>
-                    <button type="button" class="btn" data-method="offline">File offline</button>
+                    <button type="button" class="btn" data-method="offline">Pakai file</button>
                   </div>
                 </div>
               </div>
@@ -482,13 +492,13 @@
           <section id="tab-wizard" class="tab-panel hidden">
             <div id="lw-flow">
               <ol class="stepper" id="lw-stepper" aria-label="Langkah penerbitan lisensi">
-                <li class="stepper-item" data-step="1"><span class="stepper-n">1</span><span>Pelanggan &amp; instalasi</span></li>
+                <li class="stepper-item" data-step="1"><span class="stepper-n">1</span><span>Pelanggan &amp; server</span></li>
                 <li class="stepper-item" data-step="2"><span class="stepper-n">2</span><span>Jenis lisensi</span></li>
-                <li class="stepper-item" data-step="3"><span class="stepper-n">3</span><span>Seat, edisi &amp; masa berlaku</span></li>
-                <li class="stepper-item" data-step="4"><span class="stepper-n">4</span><span>Ringkasan &amp; terbit</span></li>
+                <li class="stepper-item" data-step="3"><span class="stepper-n">3</span><span>Jatah, edisi &amp; masa berlaku</span></li>
+                <li class="stepper-item" data-step="4"><span class="stepper-n">4</span><span>Ringkasan &amp; kirim</span></li>
               </ol>
               <div class="card wiz-card">
-                <h2 id="lw-title">Pelanggan &amp; instalasi</h2>
+                <h2 id="lw-title">Pelanggan &amp; server</h2>
                 <div id="lw-error" class="alert error hidden" role="alert"></div>
                 <div id="lw-body"></div>
                 <div id="lw-stepup" class="form-grid-2 mt-sm hidden">
@@ -546,7 +556,7 @@
               </div>
               <div class="table-wrap">
                 <table id="customers-table">
-                  <thead><tr><th>Nama</th><th>Kontak</th><th>Instalasi</th><th>Lisensi aktif</th><th>Status</th></tr></thead>
+                  <thead><tr><th>Nama</th><th>Kontak</th><th>Server MDM</th><th>Lisensi aktif</th><th>Status</th></tr></thead>
                   <tbody></tbody>
                 </table>
               </div>
@@ -557,26 +567,20 @@
           <!-- TAB: INSTALASI -->
           <section id="tab-installations" class="tab-panel hidden">
             <div class="kpi-grid kpi-grid-4" id="cust-kpis">
-              <div class="kpi-card"><span class="label-mech">Instalasi</span><span id="ck-installs" class="kpi-val">—</span><span id="ck-installs-sub" class="kpi-sub">&nbsp;</span></div>
+              <div class="kpi-card"><span class="label-mech">Server</span><span id="ck-installs" class="kpi-val">—</span><span id="ck-installs-sub" class="kpi-sub">&nbsp;</span></div>
               <div class="kpi-card"><span class="label-mech">Lisensi aktif</span><span id="ck-active" class="kpi-val">—</span><span id="ck-active-sub" class="kpi-sub">&nbsp;</span></div>
-              <div class="kpi-card"><span class="label-mech">Seat terpakai</span><span id="ck-seats" class="kpi-val">—</span><span id="ck-seats-sub" class="kpi-sub">&nbsp;</span></div>
+              <div class="kpi-card"><span class="label-mech">Jatah terpakai</span><span id="ck-seats" class="kpi-val">—</span><span id="ck-seats-sub" class="kpi-sub">&nbsp;</span></div>
               <div class="kpi-card"><span class="label-mech">Berakhir terdekat</span><span id="ck-expiry" class="kpi-val">—</span><span id="ck-expiry-sub" class="kpi-sub">&nbsp;</span></div>
-            </div>
-
-            <div class="ctabs" id="cust-tabs" role="tablist" aria-label="Detail pelanggan">
-              <button type="button" class="ctab active" role="tab" data-ctab="installs">Instalasi <span class="ctab-n" id="ctab-n-installs">0</span></button>
-              <button type="button" class="ctab" role="tab" data-ctab="licenses">Lisensi (riwayat) <span class="ctab-n" id="ctab-n-licenses">0</span></button>
-              <button type="button" class="ctab" role="tab" data-ctab="codes">Kode <span class="ctab-n" id="ctab-n-codes">0</span></button>
             </div>
 
             <div id="cpane-installs" class="cpane">
               <div class="card">
                 <div class="row-between">
-                  <h2>Instalasi MDM</h2>
-                  <button type="button" class="btn small write-op" data-ctab-go="codes">Hubungkan instalasi baru</button>
+                  <h2>Server MDM <span id="ctab-n-installs" class="ctab-n">0</span></h2>
+                  <button type="button" class="btn small write-op" data-ctab-go="codes">Hubungkan server baru</button>
                 </div>
                 <div id="installations-by-customer" class="customer-groups"></div>
-                <div class="notice info mt-sm"><strong>Arti status penyaluran.</strong> <b>Belum terbit:</b> belum ada lisensi. <b>Terbit, belum diambil MDM:</b> lisensi sudah dibuat, MDM belum check-in untuk mengambilnya. <b>Terpasang di MDM:</b> MDM sudah memakai lisensi. <b>Dicabut:</b> lisensi di-void.</div>
+                <div class="notice info mt-sm"><strong>Arti status penyaluran.</strong> <b>Belum terbit:</b> belum ada lisensi. <b>Belum diambil:</b> lisensi sudah dibuat, server MDM belum terhubung untuk mengambilnya. <b>Terpasang di MDM:</b> MDM sudah memakai lisensi. <b>Dibatalkan:</b> lisensi tidak berlaku lagi.</div>
               </div>
 
               <div id="installation-detail" class="card hidden">
@@ -586,12 +590,17 @@
               </div>
               <div class="subtabs" role="tablist">
                 <button type="button" class="btn small inst-tab active" id="inst-tab-summary" data-inst-tab="summary">Ringkasan</button>
-                <button type="button" class="btn small inst-tab" id="inst-tab-activity" data-inst-tab="activity">Aktivitas</button>
+                <button type="button" class="btn small inst-tab" id="inst-tab-activity" data-inst-tab="activity">Riwayat server</button>
                 <button type="button" class="btn small inst-tab" id="inst-tab-license" data-inst-tab="license">Lisensi</button>
-                <button type="button" class="btn small inst-tab" id="inst-tab-tasks" data-inst-tab="tasks">Tugas</button>
               </div>
 
-              <div id="inst-actions" class="row-actions write-op"></div>
+              <details id="inst-advanced" class="adv">
+                <summary>Lanjutan</summary>
+                <div class="row-actions">
+                  <button type="button" class="btn small inst-tab" id="inst-tab-tasks" data-inst-tab="tasks">Tugas jarak jauh</button>
+                  <div id="inst-actions" class="row-actions write-op"></div>
+                </div>
+              </details>
 
               <div id="inst-panel-summary" class="inst-panel">
                 <div id="inst-summary-meta" class="stack mt-sm"></div>
@@ -604,7 +613,7 @@
               <div id="inst-panel-activity" class="inst-panel hidden">
                 <div class="table-wrap">
                   <table id="inst-activity-table">
-                    <thead><tr><th>Waktu</th><th>Jenis</th><th>Ringkasan</th><th>Status Lama</th><th>Status Terkini</th></tr></thead>
+                    <thead><tr><th>Waktu</th><th>Jenis</th><th>Ringkasan</th><th>Status lama</th><th>Status sekarang</th></tr></thead>
                     <tbody></tbody>
                   </table>
                 </div>
@@ -618,17 +627,17 @@
                   <h4 class="subhead">Paket lisensi</h4>
                   <div class="table-wrap">
                     <table id="inst-packages-table">
-                      <thead><tr><th>Jenis</th><th>Seat</th><th>Edisi</th><th>Jangka / berakhir</th><th>Status</th><th></th></tr></thead>
+                      <thead><tr><th>Jenis</th><th>Jatah perangkat</th><th>Edisi</th><th>Jangka / berakhir</th><th>Status</th><th></th></tr></thead>
                       <tbody></tbody>
                     </table>
                   </div>
                   <p id="inst-packages-empty" class="empty-state hidden">Belum ada paket lisensi.</p>
                 </div>
                 <div id="inst-sets-section" class="mt-sm hidden">
-                  <h4 class="subhead">Riwayat set bertanda tangan</h4>
+                  <h4 class="subhead">Riwayat paket bertanda tangan</h4>
                   <div class="table-wrap">
                     <table id="inst-sets-table">
-                      <thead><tr><th>Seq</th><th>Format</th><th>Alasan</th><th>Diterbitkan</th></tr></thead>
+                      <thead><tr><th>Urutan</th><th>Format</th><th>Alasan</th><th>Diterbitkan</th></tr></thead>
                       <tbody></tbody>
                     </table>
                   </div>
@@ -636,15 +645,15 @@
               </div>
 
               <div id="inst-panel-tasks" class="inst-panel hidden">
-                <p class="muted">Antrean tugas resmi. Hanya <strong>refresh status</strong> (baca) dan <strong>sinkron lisensi</strong> yang dapat diusulkan saat ini; backup lokal dan upgrade paket resmi belum tersedia. Konsol ini tidak memiliki tombol eksekusi jarak jauh: eksekusi berjalan di MDM pelanggan setelah admin pelanggan menyetujuinya.</p>
+                <p class="muted">Tugas hanya usulan: admin pelanggan harus menyetujuinya di MDM sebelum dijalankan. Konsol ini tidak menjalankan apa pun dari jarak jauh. Saat ini hanya <strong>segarkan status</strong> (hanya baca) dan <strong>sinkronkan lisensi</strong>.</p>
 
                 <div id="inst-tasks-propose" class="write-op">
                 <form id="inst-task-form" class="grid-form mt-sm">
                   <div class="field">
-                    <label for="inst-task-action">Aksi resmi</label>
+                    <label for="inst-task-action">Tugas</label>
                     <select id="inst-task-action" required>
-                      <option value="refresh_status" selected>Refresh status (hanya baca)</option>
-                      <option value="sync_license">Sinkron lisensi (perlu persetujuan pelanggan)</option>
+                      <option value="refresh_status" selected>Segarkan status (hanya baca)</option>
+                      <option value="sync_license">Sinkronkan lisensi (perlu persetujuan pelanggan)</option>
                     </select>
                   </div>
                   <div class="field">
@@ -661,23 +670,23 @@
                   </div>
                   <div id="inst-task-sync-params" class="grid-form hidden">
                     <div class="field">
-                      <label for="inst-task-seats">Seat</label>
+                      <label for="inst-task-seats">Jatah perangkat</label>
                       <input id="inst-task-seats" class="tnum" type="number" min="1" max="1000000" value="10" />
                     </div>
                     <div class="field">
                       <label for="inst-task-edition">Edisi</label>
                       <select id="inst-task-edition">
-                        <option value="essential">essential</option>
-                        <option value="professional">professional</option>
-                        <option value="enterprise" selected>enterprise</option>
+                        <option value="essential">Essential</option>
+                        <option value="professional">Profesional</option>
+                        <option value="enterprise" selected>Enterprise</option>
                       </select>
                     </div>
                     <div class="field">
                       <label for="inst-task-term">Jangka</label>
                       <select id="inst-task-term">
-                        <option value="monthly">monthly</option>
-                        <option value="annual" selected>annual</option>
-                        <option value="perpetual">perpetual</option>
+                        <option value="monthly">Bulanan</option>
+                        <option value="annual" selected>Tahunan</option>
+                        <option value="perpetual">Tanpa batas waktu</option>
                       </select>
                     </div>
                     <div class="field">
@@ -685,7 +694,7 @@
                       <input id="inst-task-months" class="tnum" type="number" min="1" max="120" value="12" />
                     </div>
                   </div>
-                  <div id="inst-tasks-propose-warning" class="notice warn hidden">Sinkron lisensi memerlukan persetujuan admin pelanggan di MDM sebelum dijalankan.</div>
+                  <div id="inst-tasks-propose-warning" class="notice warn hidden">Sinkronkan lisensi memerlukan persetujuan admin pelanggan di MDM sebelum dijalankan.</div>
                   <div class="row-actions">
                     <button type="submit" class="btn primary">Usulkan tugas</button>
                   </div>
@@ -695,7 +704,7 @@
                 <div id="inst-tasks-placeholder" class="notice mt-sm">Belum ada tugas.</div>
                 <div id="inst-tasks-history" class="table-wrap hidden">
                   <table id="inst-tasks-table">
-                    <thead><tr><th>Aksi</th><th>Status</th><th>Diusulkan</th><th>Kedaluwarsa</th><th>Aksi operator</th></tr></thead>
+                    <thead><tr><th>Tugas</th><th>Status</th><th>Diusulkan</th><th>Berlaku sampai</th><th>Aksi</th></tr></thead>
                     <tbody></tbody>
                   </table>
                 </div>
@@ -703,17 +712,17 @@
             </div>
 
             <div id="pin-panel" class="card hidden">
-              <h3>Detail Instalasi &amp; Pin Versi — <span id="pin-inst-label"></span></h3>
+              <h3>Kunci di versi tertentu — <span id="pin-inst-label"></span></h3>
               <div class="stack mt-sm">
                 <div id="pin-inst-meta" class="notice"></div>
                 <form id="pin-form" class="grid-form">
                   <input id="pin-inst-id" type="hidden" />
                   <div class="field">
-                    <label for="pin-version">Pin Versi (kosongkan untuk unpin)</label>
+                    <label for="pin-version">Versi (kosongkan untuk melepas kunci)</label>
                     <input id="pin-version" class="input-mono" type="text" placeholder="mis. 0.2.3" />
                   </div>
                   <div class="row-actions">
-                    <button type="submit" id="pin-save-btn" class="btn primary">Pin versi</button>
+                    <button type="submit" id="pin-save-btn" class="btn primary">Kunci versi</button>
                     <button type="button" id="pin-cancel" class="btn">Tutup</button>
                   </div>
                 </form>
@@ -721,10 +730,10 @@
             </div>
 
             <div id="rekey-panel" class="card hidden">
-              <h3>Rekey Identitas Instalasi — <span id="rekey-inst-label"></span></h3>
+              <h3>Ganti identitas server — <span id="rekey-inst-label"></span></h3>
               <div class="stack mt-sm">
                 <div class="notice warn">
-                  <strong>Konfirmasi Keamanan Pemilik:</strong> Rekey mengganti kunci publik atau pelanggan instalasi dan menghapus peringatan identitas ganda. Aksi ini dicatat permanen di log audit.
+                  <strong>Konfirmasi Keamanan Pemilik:</strong> Tindakan ini mengganti kunci publik atau pelanggan server dan menghapus peringatan identitas ganda. Aksi ini dicatat permanen di riwayat aktivitas.
                 </div>
                 <form id="rekey-form" class="stack">
                   <input id="rekey-inst-id" type="hidden" />
@@ -733,13 +742,13 @@
                     <select id="rekey-customer" required></select>
                   </div>
                   <div class="field">
-                    <label for="rekey-req-file">File permintaan lisensi offline baru (opsional)</label>
+                    <label for="rekey-req-file">File permintaan lisensi baru (opsional)</label>
                     <input id="rekey-req-file" type="file" accept=".json,application/json" />
                   </div>
-                  <details><summary>Atau tempel JSON permintaan offline / isi kunci manual</summary>
+                  <details><summary>Atau tempel isi file permintaan / isi kunci manual</summary>
                     <div class="stack mt-xs">
                       <div class="field">
-                        <label for="rekey-req-json">JSON permintaan offline</label>
+                        <label for="rekey-req-json">Isi file permintaan</label>
                         <textarea id="rekey-req-json" rows="4" maxlength="131072"></textarea>
                       </div>
                       <div class="field">
@@ -753,7 +762,7 @@
                     </div>
                   </details>
                   <div class="field">
-                    <label for="rekey-reason">Alasan Rekey (wajib, maks 500 karakter)</label>
+                    <label for="rekey-reason">Alasan (wajib, maks 500 karakter)</label>
                     <input id="rekey-reason" type="text" maxlength="500" placeholder="mis. Penggantian hardware motherboard tiket #441" required />
                   </div>
                   <div class="form-grid-2">
@@ -767,7 +776,7 @@
                     </div>
                   </div>
                   <div class="row-actions">
-                    <button type="submit" id="rekey-submit-btn" class="btn danger">Konfirmasi Rekey</button>
+                    <button type="submit" id="rekey-submit-btn" class="btn danger">Ganti identitas server</button>
                     <button type="button" id="rekey-cancel" class="btn">Batal</button>
                   </div>
                 </form>
@@ -775,27 +784,27 @@
             </div>
             </div>
 
-            <div id="cpane-licenses" class="cpane hidden">
+            <div id="cpane-licenses" class="cpane">
               <div id="void-success-banner" class="void-banner hidden" role="status" aria-live="polite">
                 <div class="void-banner-head">
                   <span class="void-banner-ico" aria-hidden="true">⚠</span>
                   <div id="void-banner-text"></div>
                 </div>
-                <button type="button" id="void-banner-issue" class="btn safety">+ Terbitkan lisensi baru untuk instalasi ini</button>
+                <button type="button" id="void-banner-issue" class="btn safety">+ Beri lisensi baru untuk server ini</button>
               </div>
               <div class="card">
                 <div class="row-between">
-                  <h2>Riwayat lisensi</h2>
-                  <div class="field inline-field"><label for="lic-hist-inst">Instalasi</label><select id="lic-hist-inst"></select></div>
+                  <h2>Lisensi <span id="ctab-n-licenses" class="ctab-n">0</span></h2>
+                  <div class="field inline-field"><label for="lic-hist-inst">Server</label><select id="lic-hist-inst"></select></div>
                 </div>
                 <p id="lic-hist-msg" class="empty-state hidden"></p>
                 <div class="table-wrap" id="lic-hist-wrap">
                   <table id="lic-hist-table">
-                    <thead><tr><th>No.</th><th>Jenis</th><th>Edisi · seat</th><th>Masa berlaku</th><th>Diterbitkan</th><th>Status</th><th></th></tr></thead>
+                    <thead><tr><th>No.</th><th>Jenis</th><th>Edisi · jatah</th><th>Masa berlaku</th><th>Diberikan</th><th>Status</th><th></th></tr></thead>
                     <tbody></tbody>
                   </table>
                 </div>
-                <div class="notice info mt-sm">Hanya satu lisensi yang berlaku per instalasi; lisensi baru otomatis menggantikan yang lama. Void mencabut lisensi sebelum waktunya dan tidak bisa dibatalkan.</div>
+                <div class="notice info mt-sm">Hanya satu lisensi yang berlaku per server; lisensi baru otomatis menggantikan yang lama. Membatalkan lisensi tidak bisa diurungkan.</div>
               </div>
 
               <div id="license-detail" class="card hidden" aria-live="polite">
@@ -807,26 +816,27 @@
                 <h3 class="mt-md">Riwayat perubahan</h3>
                 <ol id="ld-history" class="timeline"></ol>
                 <div class="row-actions mt-md" id="ld-actions">
-                  <button type="button" id="ld-copy" class="btn small">Salin ID lisensi</button>
+                  <button type="button" id="ld-copy" class="btn small">Salin nomor lisensi</button>
                   <button type="button" id="ld-download" class="btn small primary">Unduh berkas lisensi</button>
-                  <button type="button" id="ld-revoke-open" class="btn small danger write-op hidden">Void lisensi…</button>
+                  <button type="button" id="ld-revoke-open" class="btn small danger write-op hidden">Batalkan lisensi…</button>
                 </div>
               </div>
             </div>
 
-            <div id="cpane-codes" class="cpane hidden">
+            <div id="cpane-codes" class="cpane">
+              <h2>Kode <span id="ctab-n-codes" class="ctab-n">0</span></h2>
               <div class="card write-op" id="authority-fingerprint-display">
               <div class="row-between">
-                <h2>Fingerprint Otoritas Saat Ini</h2>
+                <h2>Sidik jari server lisensi</h2>
                 <button type="button" id="copy-authority-fingerprint" class="btn small">Salin</button>
               </div>
-              <p class="muted mt-xs">Bacakan nilai ini ke admin MDM pelanggan melalui kanal tepercaya (bukan email biasa). Admin MDM memasukkan fingerprint ini saat registrasi agar instalasinya hanya mempercayai otoritas ini.</p>
+              <p class="muted mt-xs">Bacakan nilai ini ke admin MDM pelanggan melalui kanal tepercaya (bukan email biasa). Admin MDM memasukkannya saat mendaftar agar server mereka hanya mempercayai server lisensi ini.</p>
               <code id="authority-fingerprint-value" class="input-mono" data-testid="authority-fingerprint">—</code>
             </div>
               <div class="grid-equal">
                 <div class="card write-op" id="registration-code-card">
               <h2>Kode registrasi</h2>
-              <p class="muted mt-xs">Kode sekali pakai berumur pendek; setelah dipakai, instalasi MDM terhubung ke pelanggan yang dipilih. Riwayat hanya menyimpan label record, bukan karakter rahasia kode.</p>
+              <p class="muted mt-xs">Kode sekali pakai berumur pendek; setelah dipakai, server MDM terhubung ke pelanggan yang dipilih. Riwayat hanya menyimpan label record, bukan karakter rahasia kode.</p>
               <form id="reg-code-form" class="grid-form mt-sm">
                 <div class="field">
                   <label for="reg-code-customer">Pelanggan</label>
@@ -853,7 +863,7 @@
             </div>
                 <div class="card write-op" id="activation-code-card">
                   <h2>Kode aktivasi</h2>
-                  <p class="muted mt-xs">Dipakai untuk memasang lisensi ke instalasi yang tidak bisa terhubung langsung (mode offline) atau yang belum terdaftar. Sekali pakai.</p>
+                  <p class="muted mt-xs">Dipakai untuk memasang lisensi ke server yang tidak bisa terhubung langsung (tanpa internet) atau yang belum terdaftar. Sekali pakai.</p>
                   <div class="row-actions mt-sm">
                     <button type="button" class="btn" data-go="activate">Buat kode aktivasi…</button>
                   </div>
@@ -899,23 +909,23 @@
                   </div>
                   <div class="form-grid-2">
                     <div class="field">
-                      <label for="code-seats">Batas perangkat</label>
+                      <label for="code-seats">Jatah perangkat</label>
                       <input id="code-seats" class="tnum" type="number" min="1" max="1000000" value="50" required />
                     </div>
                     <div class="field">
                       <label for="code-edition">Edisi</label>
                       <select id="code-edition">
-                        <option value="essential">essential</option>
-                        <option value="professional">professional</option>
-                        <option value="enterprise" selected>enterprise</option>
+                        <option value="essential">Essential</option>
+                        <option value="professional">Profesional</option>
+                        <option value="enterprise" selected>Enterprise</option>
                       </select>
                     </div>
                     <div class="field">
                       <label for="code-term">Jenis lisensi</label>
                       <select id="code-term">
-                        <option value="monthly">monthly</option>
-                        <option value="annual" selected>annual</option>
-                        <option value="perpetual">perpetual</option>
+                        <option value="monthly">Bulanan</option>
+                        <option value="annual" selected>Tahunan</option>
+                        <option value="perpetual">Tanpa batas waktu</option>
                       </select>
                     </div>
                     <div class="field">
@@ -942,7 +952,7 @@
                 </div>
                 <div class="table-wrap">
                   <table id="codes-table">
-                    <thead><tr><th>Prefix</th><th>Pelanggan</th><th>Paket</th><th>Status</th><th>Aksi</th></tr></thead>
+                    <thead><tr><th>Awalan</th><th>Pelanggan</th><th>Paket</th><th>Status</th><th>Aksi</th></tr></thead>
                     <tbody></tbody>
                   </table>
                 </div>
@@ -953,7 +963,7 @@
           <!-- TAB: OFFLINE -->
           <section id="tab-offline" class="license-body write-op hidden">
             <div class="card">
-              <h2>Tanda Tangani Permintaan Lisensi Offline</h2>
+              <h2>Lisensi tanpa internet (pakai file)</h2>
               <form id="offline-form" class="stack">
                 <div class="field">
                   <label for="offline-customer">Pelanggan</label>
@@ -961,34 +971,34 @@
                 </div>
                 <div class="field">
                   <label for="offline-req-file">File permintaan lisensi dari MDM</label>
-                  <p class="muted field-help">Di MDM, buka Pengaturan › Lisensi dan unduh file permintaan. Unggah file JSON tersebut di sini.</p>
+                  <p class="muted field-help">Di MDM, buka Pengaturan › Lisensi dan unduh file permintaan. Unggah file itu di sini.</p>
                   <input id="offline-req-file" type="file" accept=".json,application/json" />
                 </div>
-                <details><summary>Opsi lanjutan: tempel JSON</summary>
+                <details><summary>Lanjutan: tempel isi file</summary>
                   <div class="field">
-                    <label for="offline-req-json">JSON permintaan lisensi</label>
+                    <label for="offline-req-json">Isi file permintaan</label>
                     <textarea id="offline-req-json" rows="6" maxlength="131072"></textarea>
                   </div>
                 </details>
                 <div class="form-grid-2">
                   <div class="field">
-                    <label for="offline-seats">Batas perangkat</label>
+                    <label for="offline-seats">Jatah perangkat</label>
                     <input id="offline-seats" class="tnum" type="number" min="1" value="50" required />
                   </div>
                   <div class="field">
                     <label for="offline-edition">Edisi</label>
                     <select id="offline-edition">
-                      <option value="essential">essential</option>
-                      <option value="professional" selected>professional</option>
-                      <option value="enterprise">enterprise</option>
+                      <option value="essential">Essential</option>
+                      <option value="professional" selected>Profesional</option>
+                      <option value="enterprise">Enterprise</option>
                     </select>
                   </div>
                   <div class="field">
                     <label for="offline-term">Jenis lisensi</label>
                     <select id="offline-term">
-                      <option value="monthly">monthly</option>
-                      <option value="annual" selected>annual</option>
-                      <option value="perpetual">perpetual</option>
+                      <option value="monthly">Bulanan</option>
+                      <option value="annual" selected>Tahunan</option>
+                      <option value="perpetual">Tanpa batas waktu</option>
                     </select>
                   </div>
                   <div class="field">
@@ -1006,10 +1016,10 @@
                 </div>
                 <label class="checkbox-row">
                   <input id="offline-ack-downgrade" type="checkbox" />
-                  <span>Saya menyetujui penurunan kapasitas seat atau edisi bila server meminta konfirmasi.</span>
+                  <span>Saya menyetujui penurunan jatah perangkat atau edisi bila server meminta konfirmasi.</span>
                 </label>
                 <div>
-                  <button type="submit" class="btn primary">Verifikasi &amp; Terbitkan Lisensi Offline</button>
+                  <button type="submit" class="btn primary">Beri lisensi (buat file)</button>
                 </div>
               </form>
               <div id="offline-result" class="notice hidden">
@@ -1038,9 +1048,9 @@
                   <div class="field">
                     <label for="op-role">Peran</label>
                     <select id="op-role">
-                      <option value="operator" selected>operator</option>
-                      <option value="viewer">viewer</option>
-                      <option value="owner">owner</option>
+                      <option value="operator" selected>Operator</option>
+                      <option value="viewer">Hanya lihat</option>
+                      <option value="owner">Pemilik</option>
                     </select>
                   </div>
                   <div class="field">
@@ -1049,7 +1059,7 @@
                   </div>
                   <label class="checkbox-row">
                     <input id="op-enable-2fa" type="checkbox" checked disabled />
-                    <span>Aktifkan 2FA TOTP (wajib untuk owner &amp; operator)</span>
+                    <span>Aktifkan 2FA TOTP (wajib untuk Pemilik &amp; Operator)</span>
                   </label>
                   <button type="submit" class="btn primary">Buat Operator</button>
                 </form>
@@ -1129,18 +1139,23 @@
             </div>
             <div class="card">
               <div class="row-between">
-                <h2>Kunci Publik Otoritas</h2>
-                <button type="button" id="rotate-key-btn" class="btn danger owner-only hidden">Rotasi Langsung</button>
+                <h2>Sidik jari server lisensi</h2>
               </div>
               <div class="notice mt-sm mb-sm">
                 <div class="row-between">
                   <div>
-                    <div><strong>Fingerprint Otoritas Saat Ini (SHA-256):</strong></div>
+                    <div><strong>Sidik jari saat ini:</strong></div>
                     <code id="keys-authority-fingerprint" class="mono" data-testid="keys-authority-fingerprint">—</code>
                   </div>
                   <button type="button" id="copy-keys-authority-fingerprint" class="btn small">Salin</button>
                 </div>
-                <p class="muted mt-xs">Cocokkan nilai ini saat admin MDM menghubungkan instalasi (wizard Hubungkan ke License Server).</p>
+                <p class="muted mt-xs">Cocokkan nilai ini saat admin MDM menghubungkan server.</p>
+              </div>
+              <details id="keys-advanced" class="adv">
+              <summary>Lanjutan: kunci tanda tangan lisensi</summary>
+              <div class="row-between mt-sm">
+                <span id="topbar-key-chip" class="version-chip">ID kunci: —</span>
+                <button type="button" id="rotate-key-btn" class="btn danger owner-only hidden">Rotasi Langsung</button>
               </div>
               <div class="notice mt-sm mb-sm">
                 <div><strong>CENDORYX_EMBEDDED_LICENSE_KEYS (semua kunci non-revoked):</strong></div>
@@ -1152,7 +1167,6 @@
                   <tbody></tbody>
                 </table>
               </div>
-            </div>
             <div class="grid-2 owner-only hidden" id="keys-owner-controls">
               <div class="card">
                 <h2>Tahap 1: Siapkan Kunci Staged</h2>
@@ -1196,7 +1210,7 @@
                   <div id="key-force-wrap" class="stack hidden">
                     <label class="checkbox-row">
                       <input id="key-action-force" type="checkbox" />
-                      <span>Paksa aktivasi meski ada instalasi belum siap / offline</span>
+                      <span>Paksa aktivasi meski ada server belum siap / offline</span>
                     </label>
                     <div class="field">
                       <label for="key-action-reason">Alasan paksa / pencabutan (1–500 karakter)</label>
@@ -1210,13 +1224,15 @@
                 </form>
               </div>
             </div>
+              </details>
+            </div>
           </section>
 
           <!-- TAB: RILIS -->
           <section id="tab-releases" class="tab-panel hidden">
             <div class="card">
               <div class="row-between">
-                <h2>Katalog Rilis Bertanda Tangan</h2>
+                <h2>Daftar rilis</h2>
                 <div class="row-actions">
                   <select id="releases-product-filter" class="w-auto">
                     <option value="">Semua produk</option>
@@ -1231,12 +1247,12 @@
                   <thead>
                     <tr>
                       <th>Produk &amp; Versi</th>
-                      <th>Kanal</th>
-                      <th>Verifikasi</th>
+                      <th>Saluran</th>
+                      <th>Pemeriksaan</th>
                       <th>Android APK</th>
-                      <th>Artefak &amp; SHA-256</th>
+                      <th>Isi &amp; SHA-256</th>
                       <th>Dirilis / Diunggah</th>
-                      <th>Bundle &amp; Aksi</th>
+                      <th>Unduh &amp; aksi</th>
                     </tr>
                   </thead>
                   <tbody></tbody>
@@ -1246,14 +1262,14 @@
 
             <div class="grid-equal owner-only hidden">
               <div class="card">
-                <h2>Unggah Paket Rilis (Manifest + Artefak)</h2>
+                <h2>Unggah paket rilis</h2>
                 <form id="release-upload-form" class="stack">
                   <div class="field">
-                    <label for="rel-manifest-file">File Manifest Bertanda Tangan (.manifest.json)</label>
+                    <label for="rel-manifest-file">File daftar isi bertanda tangan (.manifest.json)</label>
                     <input id="rel-manifest-file" type="file" accept=".json,application/json" required />
                   </div>
                   <div class="field">
-                    <label for="rel-artifact-files">File Artefak (tar.gz / msi / apk — pilih semua yang tercantum di manifest)</label>
+                    <label for="rel-artifact-files">File rilis (tar.gz / msi / apk — pilih semua yang tercantum di daftar isi)</label>
                     <input id="rel-artifact-files" type="file" multiple required />
                   </div>
                   <div>
@@ -1263,36 +1279,39 @@
               </div>
 
               <div class="card">
-                <h2>Token Penerbit Rilis (CI / Script)</h2>
+                <h2>Kunci penerbit rilis</h2>
+                <details class="adv">
+                <summary>Lanjutan: unggah otomatis dari skrip</summary>
                 <form id="release-token-form" class="grid-form mb-sm">
                   <div class="field">
-                    <label for="rel-tok-label">Label Token</label>
+                    <label for="rel-tok-label">Label kunci</label>
                     <input id="rel-tok-label" type="text" placeholder="mis. github-ci / build-local" required />
                   </div>
                   <div>
-                    <button type="submit" id="rel-tok-create-btn" class="btn primary">Buat Token Rilis</button>
+                    <button type="submit" id="rel-tok-create-btn" class="btn primary">Buat kunci penerbit</button>
                   </div>
                 </form>
                 <div id="rel-tok-result" class="notice hidden mb-sm">
-                  <div><strong>Token Rilis (tampil sekali):</strong></div>
+                  <div><strong>Kunci penerbit (tampil sekali):</strong></div>
                   <code id="generated-release-token" data-testid="generated-release-token"></code>
                 </div>
                 <div class="table-wrap">
                   <table id="release-tokens-table">
-                    <thead><tr><th>Prefix</th><th>Label</th><th>Dipakai Terakhir</th><th>Status</th><th>Aksi</th></tr></thead>
+                    <thead><tr><th>Awalan</th><th>Label</th><th>Dipakai Terakhir</th><th>Status</th><th>Aksi</th></tr></thead>
                     <tbody></tbody>
                   </table>
                 </div>
+                </details>
               </div>
             </div>
           </section>
 
           <!-- TAB: PENGATURAN -->
           <section id="tab-settings" class="tab-panel hidden">
-            <div class="card">
-              <h2>Pengaturan Server Lisensi</h2>
+            <div class="card" data-sub="settings backup updates">
+              <h2>Pengaturan</h2>
               <form id="settings-form">
-                <div class="settings-group">
+                <div class="settings-group" data-sub="settings">
                   <div class="settings-group-head">
                     <span class="label-mech">Konektivitas</span>
                     <h3>Jaringan &amp; Penyimpanan Rilis</h3>
@@ -1304,7 +1323,7 @@
                       <input id="set-public-url" class="input-mono" type="url" placeholder="https://license.perusahaan.id" />
                     </div>
                     <div class="field">
-                      <label for="set-trusted-proxies">Proxy Tepercaya (IP/CIDR, pisah koma)</label>
+                      <label for="set-trusted-proxies">Perantara tepercaya (alamat IP, pisah koma)</label>
                       <input id="set-trusted-proxies" class="input-mono" type="text" placeholder="10.0.0.2/32" />
                     </div>
                     <div class="field span-2">
@@ -1314,7 +1333,7 @@
                   </div>
                 </div>
 
-                <div class="settings-group">
+                <div class="settings-group" data-sub="settings">
                   <div class="settings-group-head">
                     <span class="label-mech">Notifikasi</span>
                     <h3>Email (SMTP) &amp; Telegram</h3>
@@ -1322,7 +1341,7 @@
                   </div>
                   <div class="form-grid-2">
                     <div class="field">
-                      <label for="set-smtp-addr">SMTP Server (host:port)</label>
+                      <label for="set-smtp-addr">Server email (alamat:port)</label>
                       <input id="set-smtp-addr" class="input-mono" type="text" placeholder="smtp.example.com:587" />
                     </div>
                     <div class="field">
@@ -1330,19 +1349,19 @@
                       <input id="set-smtp-from" type="email" placeholder="noreply@perusahaan.id" />
                     </div>
                     <div class="field">
-                      <label for="set-smtp-user">User SMTP</label>
+                      <label for="set-smtp-user">Nama pengguna email</label>
                       <input id="set-smtp-user" type="text" />
                     </div>
                     <div class="field">
-                      <label for="set-smtp-pass">Password SMTP (kosongkan jika tetap)</label>
+                      <label for="set-smtp-pass">Kata sandi email (kosongkan jika tetap)</label>
                       <input id="set-smtp-pass" type="password" />
                     </div>
                     <div class="field span-2">
-                      <label for="set-alert-email">Email Penerima Alert</label>
+                      <label for="set-alert-email">Email penerima peringatan</label>
                       <input id="set-alert-email" type="email" placeholder="security@perusahaan.id" />
                     </div>
                     <div class="field">
-                      <label for="set-tg-token">Bot Token Telegram (kosongkan jika tetap)</label>
+                      <label for="set-tg-token">Kunci bot Telegram (kosongkan jika tetap)</label>
                       <input id="set-tg-token" class="input-mono" type="password" />
                     </div>
                     <div class="field">
@@ -1352,7 +1371,7 @@
                   </div>
                 </div>
 
-                <div class="settings-group">
+                <div class="settings-group" data-sub="backup">
                   <div class="settings-group-head">
                     <span class="label-mech">Pemulihan Bencana</span>
                     <h3>Jadwal Backup Otomatis</h3>
@@ -1373,7 +1392,7 @@
                     </div>
                     <div class="field span-2">
                       <label for="set-backup-pass">Frasa Sandi Enkripsi Bootstrap Backup (wajib min 12 karakter)</label>
-                      <input id="set-backup-pass" type="password" minlength="12" placeholder="Min 12 karakter (kosongkan jika tetap)" />
+                      <input id="set-backup-pass" type="password" placeholder="Min 12 karakter (kosongkan jika tetap)" />
                     </div>
                   </div>
                   <label class="checkbox-row">
@@ -1382,28 +1401,28 @@
                   </label>
                 </div>
 
-                <div class="settings-group">
+                <div class="settings-group" data-sub="updates">
                   <div class="settings-group-head">
                     <span class="label-mech">Pemeliharaan</span>
-                    <h3>Jadwal Pembaruan Otomatis (Self-Update)</h3>
-                    <p>Pengambilan pembaruan bertanda tangan Ed25519 selama maintenance window.</p>
+                    <h3>Jadwal pembaruan otomatis</h3>
+                    <p>Pembaruan bertanda tangan diambil pada jam pemeliharaan.</p>
                   </div>
                   <div class="form-grid-2">
                     <div class="field">
-                      <label for="set-updates-time">Jam Maintenance (HH:MM)</label>
+                      <label for="set-updates-time">Jam pemeliharaan (HH:MM)</label>
                       <input id="set-updates-time" class="input-mono" type="text" placeholder="03:00" />
                     </div>
                     <div class="field">
-                      <label for="set-updates-channel">Kanal Rilis Server</label>
+                      <label for="set-updates-channel">Saluran rilis</label>
                       <select id="set-updates-channel">
-                        <option value="stable">stable</option>
-                        <option value="pilot">pilot</option>
+                        <option value="stable">Stabil</option>
+                        <option value="pilot">Uji coba</option>
                       </select>
                     </div>
                   </div>
                   <label class="checkbox-row">
                     <input id="set-updates-enabled" type="checkbox" />
-                    <span>Aktifkan self-update otomatis saat maintenance window</span>
+                    <span>Aktifkan pembaruan otomatis pada jam pemeliharaan</span>
                   </label>
                 </div>
 
@@ -1414,7 +1433,7 @@
               </form>
             </div>
 
-            <div class="card hidden" id="settings-2fa-panel">
+            <div class="card hidden" id="settings-2fa-panel" data-sub="security">
               <h2>Keamanan 2FA saya</h2>
               <p class="muted mb-sm">Akun ini dibuat pada setup awal tanpa 2FA TOTP ("Lewati untuk sekarang"). Disarankan mengaktifkannya sekarang: daftarkan rahasia berikut ke aplikasi authenticator lalu konfirmasi dengan kode 6-digit. Setelah aktif, sesi saat ini dicabut dan Anda masuk kembali dengan kode authenticator.</p>
               <div class="notice mb-sm">
@@ -1439,8 +1458,7 @@
               </form>
             </div>
 
-            <div class="grid-equal">
-              <div class="card">
+              <div class="card" data-sub="security">
                 <h2>Paket Pemulihan Terenkripsi</h2>
                 <p class="muted mb-sm">Simpan salinan kunci otoritas terbaru di luar server. Jika kunci baru saja dirotasi, unduh ulang paket ini.</p>
                 <div class="pill-row mb-sm">
@@ -1465,7 +1483,7 @@
                 </form>
               </div>
 
-              <div class="card">
+              <div class="card" data-sub="backup">
                 <div class="row-between">
                   <h2>Backup</h2>
                   <button type="button" id="backup-run-now-btn" class="btn primary small">Backup Sekarang</button>
@@ -1478,29 +1496,28 @@
                   </table>
                 </div>
               </div>
-            </div>
 
-            <div class="card">
+            <div class="card" data-sub="updates">
               <div class="row-between">
-                <h2>Pembaruan Server Lisensi (Self-Update)</h2>
+                <h2>Pembaruan server lisensi</h2>
                 <div class="pill-row">
                   <span id="ls-updater-pill" class="pill">—</span>
                   <button type="button" id="ls-updates-refresh-btn" class="btn small">Muat Ulang</button>
                 </div>
               </div>
-              <p class="muted mb-sm">Pembaruan melalui <code>cendoryx-updater</code>: backup pra-update otomatis dan rollback bila healthcheck gagal.</p>
+              <p class="muted mb-sm">Sebelum diperbarui dibuat backup otomatis. Bila server tidak sehat sesudahnya, versi lama dikembalikan.</p>
               <div class="grid-equal mt-md">
                 <div>
                   <h3>Rilis Tersedia</h3>
                   <div class="table-wrap mt-sm">
                     <table id="ls-updates-releases-table">
-                      <thead><tr><th>Versi</th><th>Kanal</th><th>Catatan</th><th>Aksi</th></tr></thead>
+                      <thead><tr><th>Versi</th><th>Saluran</th><th>Catatan</th><th>Aksi</th></tr></thead>
                       <tbody></tbody>
                     </table>
                   </div>
                 </div>
                 <div>
-                  <h3>Unggah Bundle Offline (.zip / .tar.gz)</h3>
+                  <h3>Paket pembaruan tanpa internet (.zip / .tar.gz)</h3>
                   <form id="ls-selfupdate-upload-form" class="stack mt-sm">
                     <input id="ls-selfupdate-file" type="file" accept=".zip,.tar.gz,.tgz" required />
                     <div>
@@ -1523,12 +1540,12 @@
           <section id="tab-audit" class="tab-panel hidden">
             <div class="card">
               <div class="row-between">
-                <h2>Log Audit</h2>
+                <h2>Riwayat aktivitas</h2>
                 <button type="button" id="refresh-audit" class="btn">Muat Ulang</button>
               </div>
               <div class="table-wrap">
                 <table id="audit-table">
-                  <thead><tr><th>Waktu</th><th>Aktor</th><th>Aksi</th><th>Target</th><th>Rincian</th></tr></thead>
+                  <thead><tr><th>Waktu</th><th>Siapa</th><th>Kegiatan</th><th>Rincian</th></tr></thead>
                   <tbody></tbody>
                 </table>
               </div>
@@ -1545,7 +1562,7 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m4.93 4.93 14.14 14.14"/></svg>
         </div>
         <div class="modal-head-text">
-          <h2 id="void-modal-title">Void lisensi</h2>
+          <h2 id="void-modal-title">Batalkan lisensi</h2>
           <div id="void-modal-sub" class="muted"></div>
         </div>
         <button type="button" id="void-modal-x" class="modal-close" aria-label="Tutup">×</button>
@@ -1554,13 +1571,13 @@
         <div class="modal-body">
           <div id="void-modal-warn" class="void-warn-box">
             <span class="void-warn-ico" aria-hidden="true">⚠</span>
-            <div id="void-modal-warn-text"><strong>Void tidak bisa dibatalkan.</strong> MDM instalasi ini akan menampilkan “Dicabut” pada check-in berikutnya dan pembatasan fitur berlaku. Untuk memulihkan, Anda harus menerbitkan lisensi baru.</div>
+            <div id="void-modal-warn-text"><strong>Pembatalan tidak bisa diurungkan.</strong> MDM server ini akan menampilkan “Dicabut” saat terhubung berikutnya dan pembatasan fitur berlaku. Untuk memulihkan, beri lisensi baru.</div>
           </div>
           <div id="void-modal-error" class="alert error hidden"></div>
           <div class="field">
-            <label for="void-reason">Alasan void <span class="req">*</span></label>
+            <label for="void-reason">Alasan pembatalan <span class="req">*</span></label>
             <textarea id="void-reason" rows="3" maxlength="500" placeholder="mis. Salah edisi — pelanggan seharusnya Enterprise, bukan Professional." required></textarea>
-            <div class="muted field-help">Bebas ditulis; tersimpan di Log Audit.</div>
+            <div class="muted field-help">Bebas ditulis; tersimpan di riwayat aktivitas.</div>
           </div>
           <div class="form-grid-2">
             <div class="field">
@@ -1574,14 +1591,14 @@
           </div>
           <label class="checkbox-row">
             <input id="void-confirm" type="checkbox" required />
-            <span id="void-confirm-label">Saya mengerti lisensi ini akan dicabut dan instalasi tidak berlisensi sampai lisensi baru diterbitkan.</span>
+            <span id="void-confirm-label">Saya mengerti lisensi ini akan dibatalkan dan server tidak berlisensi sampai lisensi baru diberikan.</span>
           </label>
         </div>
         <div class="modal-foot">
-          <span id="void-foot-hint" class="muted">Setelah void: tombol “Terbitkan lisensi baru” muncul di halaman ini.</span>
+          <span id="void-foot-hint" class="muted">Setelah dibatalkan, tombol “Beri lisensi baru” muncul di halaman ini.</span>
           <div class="row-actions">
             <button type="button" id="void-cancel" class="btn">Batal</button>
-            <button type="submit" id="void-submit" class="btn danger">Void lisensi</button>
+            <button type="submit" id="void-submit" class="btn danger">Batalkan lisensi</button>
           </div>
         </div>
       </form>

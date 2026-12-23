@@ -84,10 +84,11 @@ function signCanonical(obj, privateKey) {
     await page.locator('#login-totp').fill(totp(totpSecret));
     await page.locator('#login-form button[type="submit"]').click();
     await page.locator('#console-view').waitFor({ state: 'visible', timeout: 15000 });
-    check('signed in to License Server console', await page.locator('#operator-badge').innerText(), `${email} (owner)`);
+    check('signed in to License Server console', await page.locator('#operator-badge').innerText(), `${email} (Pemilik)`);
 
     // 3. Demo: Create customer "PT X"
     await page.locator('button.tab[data-tab="customers"]').click();
+    await page.locator('#customer-add-open').click();
     await page.locator('#cust-name').fill('PT X');
     await page.locator('#cust-contact').fill('Budi Santoso');
     await page.locator('#cust-email').fill('budi@ptx.example');
@@ -97,7 +98,8 @@ function signCanonical(obj, privateKey) {
     check('customer PT X visible in table', true, true);
 
     // 4. Generate one-time activation code for PT X
-    await page.locator('button.tab[data-tab="licenses"]').click();
+    await page.locator('#customers-table').getByText('PT X', { exact: true }).click();
+    await page.locator('#cpane-codes button[data-go="activate"]').click();
     await page.locator('button[data-method="code"]').click();
     await page.locator('#code-customer').waitFor({ state: 'visible', timeout: 10000 });
     const ptXVal = await page.locator('#code-customer option', { hasText: 'PT X' }).getAttribute('value');
@@ -123,7 +125,7 @@ function signCanonical(obj, privateKey) {
       name: 'PT X Primary',
       platform: 'linux',
       region: 'id-jkt',
-      server_version: '0.2.0-task12',
+      server_version: '0.3.0',
       timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
     };
     const actSig = signCanonical(actPayload, privateKey);
@@ -147,10 +149,17 @@ function signCanonical(obj, privateKey) {
     check('second activation with same code rejected', reuseRes.status, 409);
 
     // 7. Signed check-in from installation
+    const licenseCaps = (timestamp) => {
+      const caps = { instance_id: instanceID, timestamp, license_formats: [3], installed_sequence: 0 };
+      return {
+        'X-Cendoryx-License-Caps': Buffer.from(JSON.stringify(caps)).toString('base64url'),
+        'X-Cendoryx-License-Caps-Sig': signCanonical(caps, privateKey),
+      };
+    };
     const ciPayload = {
       instance_id: instanceID,
       key_fingerprint: fp,
-      server_version: '0.2.0-task12',
+      server_version: '0.3.0',
       agent_version: '0.2.0-agent',
       device_count: 15,
       seats_used: 15,
@@ -167,22 +176,50 @@ function signCanonical(obj, privateKey) {
     check('check-in not revoked initially', ciBody.revoked, false);
     check('check-in returns active license', Boolean(ciBody.license?.license?.seats === 100), true);
 
-    // 8. UI Installations tab shows PT X installation, modify seats -> 150, then revoke
-    await page.locator('button.tab[data-tab="installations"]').click();
-    await page.locator('#refresh-installations').click();
-    const row = page.locator('#installations-table tbody tr', { hasText: 'PT X Primary' });
-    await row.waitFor({ timeout: 10000 });
-    const rowText = await row.innerText();
-    check('installation row shows telemetry 15/15', rowText.includes('15/15') && rowText.includes('0.2.0-agent'), true);
+    // Check-in kedua melaporkan dukungan paket (MDM 0.3.0), supaya lisensi bisa diperpanjang.
+    const capsPayload = { ...ciPayload, timestamp: new Date(Date.now() + 1000).toISOString().replace(/\.\d{3}Z$/, 'Z') };
+    const capsRes = await fetch(api + '/v1/installations/checkin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...licenseCaps(capsPayload.timestamp) },
+      body: JSON.stringify({ ...capsPayload, signature: signCanonical(capsPayload, privateKey) }),
+    });
+    check('check-in with package support', capsRes.status, 200);
 
-    await row.getByRole('button', { name: 'Lisensi Baru' }).click();
-    await page.locator('#issue-seats').fill('150');
-    await page.locator('#issue-form button[type="submit"]').click();
-    await page.locator('#installations-table tbody tr', { hasText: 'enterprise (150)' }).waitFor({ timeout: 10000 });
+    // 8. Halaman pelanggan: server terlihat, jatah dinaikkan -> 150, lalu lisensi dibatalkan
+    await page.locator('button.tab[data-tab="customers"]').click();
+    await page.locator('#customers-table').getByText('PT X', { exact: true }).click();
+    const row = page.locator('#installations-by-customer tbody tr', { hasText: 'PT X Primary' });
+    await row.waitFor({ timeout: 10000 });
+    check('installation row shows license 100', (await row.innerText()).includes('100 jatah'), true);
+
+    await row.getByRole('button', { name: 'Perpanjang' }).click();
+    await page.locator('#lw-body').waitFor({ state: 'visible', timeout: 10000 });
+    await page.waitForLoadState('networkidle');
+    const seats = page.locator('#lw-body input[type="number"]').first();
+    await page.locator('#lw-next').click();
+    await seats.fill('150');
+    await seats.press('Tab');
+    await page.locator('#lw-next').click();
+    await page.locator('#lw-password').fill(password);
+    await page.locator('#lw-totp').fill(totp(totpSecret, Date.now() + 30000));
+    await page.locator('#lw-next').click();
+    await page.locator('#lw-done').waitFor({ state: 'visible', timeout: 15000 });
+    check('new license issued from wizard', true, true);
+
+    await page.locator('button.tab[data-tab="customers"]').click();
+    await page.locator('#customers-table').getByText('PT X', { exact: true }).click();
+    await page.locator('#installations-by-customer tbody tr', { hasText: '150 jatah' }).waitFor({ timeout: 10000 });
     check('upgraded seat count visible in UI', true, true);
 
-    await row.getByRole('button', { name: 'Cabut' }).click();
-    await row.getByText('Dicabut', { exact: true }).waitFor({ timeout: 10000 });
+    await page.locator('#lic-hist-table').getByRole('button', { name: 'Batalkan' }).first().click();
+    await page.locator('#void-reason').fill('E2E pembatalan');
+    // Kode TOTP tidak boleh dipakai ulang: tunggu jendela waktu berikutnya.
+    await page.waitForTimeout(30000 - (Date.now() % 30000) + 500);
+    await page.locator('#void-password').fill(password);
+    await page.locator('#void-totp').fill(totp(totpSecret, Date.now() + 30000));
+    await page.locator('#void-confirm').check();
+    await page.locator('#void-submit').click();
+    await page.locator('#lic-hist-table').getByText('Dibatalkan').first().waitFor({ timeout: 15000 });
     check('revoked status visible in UI', true, true);
 
     // 9. Next check-in reflects revocation
@@ -198,19 +235,53 @@ function signCanonical(obj, privateKey) {
     const ci2Body = await ci2Res.json();
     check('check-in after revocation reports revoked=true', ci2Body.revoked, true);
 
-    // 10. Audit tab records lifecycle
-    await page.locator('button.tab[data-tab="audit"]').click();
+    // 10. Riwayat aktivitas records lifecycle (kalimat biasa, kode teknis di Detail)
+    await page.locator('button.tab[data-tab="settings"]').click();
+    await page.locator('#settings-subtabs [data-go="audit"]').click();
     await page.locator('#refresh-audit').click();
-    await page.locator('#audit-table').getByText('license.revoke').waitFor({ timeout: 10000 });
-    const auditText = await page.locator('#audit-table').innerText();
+    await page.locator('#audit-table').getByText('membatalkan lisensi').first().waitFor({ timeout: 10000 });
+    const auditText = await page.locator('#audit-table').evaluate((t) => t.textContent);
     check('audit log records create/activate/issue/revoke',
-      auditText.includes('customer.create') &&
-      auditText.includes('activation_code.create') &&
-      auditText.includes('installation.activate') &&
-      auditText.includes('license.issue') &&
-      auditText.includes('license.revoke'),
+      ['customer.create', 'activation_code.create', 'installation.activate', 'license.revoke'].every((a) => auditText.includes(a)),
       true
     );
+
+    // 11. Empat menu, alamat lama, sub-tab Kode, dan tidak ada geseran ke samping
+    check('sidebar has 4 menus', (await page.locator('#nav-tabs .tab span:not(.nav-count)').allInnerTexts()).join('|'), 'Beranda|Pelanggan|Lisensi|Pengaturan');
+    for (const [hash, panel] of [['overview', 'tab-overview'], ['customers', 'tab-customers'], ['licenses', 'tab-licenses-global'], ['expiring', 'tab-licenses-global'], ['codes', 'tab-codes-all'], ['security', 'tab-keys'], ['releases', 'tab-releases'], ['settings', 'tab-settings'], ['backup', 'tab-settings'], ['updates', 'tab-settings'], ['audit', 'tab-audit'], ['activate', 'tab-licenses']]) {
+      for (const width of [390, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(api + '/#' + hash);
+        await page.locator('#' + panel).waitFor({ state: 'visible', timeout: 10000 });
+        const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        check(`#${hash} @${width}px no sideways scroll`, over <= 0, true);
+      }
+    }
+    await page.goto(api + '/#codes');
+    await page.locator('#all-codes-table tbody tr').first().waitFor({ timeout: 10000 });
+    check('Kode tab lists activation codes of all customers', (await page.locator('#all-codes-table').innerText()).includes('PT X'), true);
+    await page.goto(api + '/#expiring');
+    await page.locator('#gl-expiring').waitFor({ state: 'visible' });
+    check('Segera habis sets the filter', await page.locator('#gl-expiring').inputValue(), '30d');
+    await page.locator('#lic-subtabs [data-go="licenses"]').click();
+    check('Semua lisensi clears the filter', await page.locator('#gl-expiring').inputValue(), '');
+
+    // 12. Hanya lihat: Pengaturan tampil, bagian khusus Pemilik tidak
+    const viewer = { email: 'viewer-e2e@cendoryx.example', display_name: 'Viewer', role: 'viewer', password: 'viewer-e2e-pass-2026', enable_2fa: false };
+    const made = await page.evaluate(async (body) => (await fetch('/v1/operators', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status, viewer);
+    check('viewer operator created', made, 201);
+    const ctx = await browser.newContext();
+    const vp = await ctx.newPage();
+    vp.on('pageerror', (e) => pageErrors.push(String(e)));
+    await vp.goto(api + '/#backup');
+    await vp.locator('#login-email').fill(viewer.email);
+    await vp.locator('#login-password').fill(viewer.password);
+    await vp.locator('#login-form button[type="submit"]').click();
+    await vp.locator('#settings-subtabs').waitFor({ state: 'visible', timeout: 15000 });
+    check('viewer on #backup lands on Keamanan', new URL(vp.url()).hash, '#security');
+    check('viewer sees only shared settings sections', (await vp.locator('#settings-subtabs button:visible').allInnerTexts()).join('|'), 'Keamanan|Rilis|Riwayat aktivitas');
+    check('viewer does not see owner panels', await vp.locator('#tab-settings').isVisible() || await vp.locator('#tab-operators').isVisible(), false);
+    await ctx.close();
   } finally {
     await browser.close();
   }

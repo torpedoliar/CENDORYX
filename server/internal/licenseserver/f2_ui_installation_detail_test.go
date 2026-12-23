@@ -55,7 +55,7 @@ func TestUIInstallationDetail(t *testing.T) {
 		"/activity?customer_id=",
 		"connectionStateLabel",
 		"'Terputus'",
-		"'Belum Pernah Check-in'",
+		"'Belum pernah terhubung'",
 		"'Terhubung'",
 		"'inst-panel-' + tab",
 		"data-inst-tab",

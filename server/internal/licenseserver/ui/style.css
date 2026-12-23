@@ -1083,3 +1083,16 @@ td.mono { white-space: nowrap; }
 .badge-kind.seats { background: var(--ok-soft); color: #1B5E20; }
 .badge-kind.edition { background: rgba(255, 194, 14, 0.25); color: var(--ink); }
 .badge-kind.trial { background: var(--safety-soft); color: var(--safety-ink); }
+
+/* Menu 4 bagian: sub-tab Lisensi/Pengaturan dan blok "Lanjutan". */
+.ctabs { flex-wrap: wrap; }
+#tab-settings .sub-off { display: none; }
+details.adv { border: 1px dashed var(--line-strong); border-radius: var(--radius-ctl); padding: 4px 12px; margin-top: 10px; }
+details.adv[open] { padding-bottom: 12px; }
+
+/* Sidik jari 64 karakter harus bisa patah baris di layar sempit. */
+#authority-fingerprint-value { display: block; overflow-wrap: anywhere; }
+#attention-card { margin-bottom: 18px; }
+#operators-table td:nth-child(3) { white-space: nowrap; }
+#overview-grid { align-items: start; }
+#overview-grid > .stack { display: contents; }

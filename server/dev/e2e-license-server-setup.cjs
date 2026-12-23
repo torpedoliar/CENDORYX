@@ -150,7 +150,8 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     check('Settings saved via UI', (await page.locator('#global-alert').innerText()).includes('disimpan'), true);
 
     // Rotate key -> stale banner in Keys tab (requires owner step-up)
-    await page.locator('button.tab[data-tab="keys"]').click();
+    await page.locator('#settings-subtabs [data-go="security"]').click();
+    await page.locator('#keys-advanced > summary').click();
     await page.locator('#rotate-key-btn').click();
     await page.locator('#key-action-form').waitFor({ state: 'visible', timeout: 10000 });
     await page.locator('#key-action-password').fill(ownerPass);
@@ -195,6 +196,7 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
 
     // Create customer + sign offline license on Server B -> verify signature against Server A's ORIGINAL k1 public key!
     await pageB.locator('button.tab[data-tab="customers"]').click();
+    await pageB.locator('#customer-add-open').click();
     await pageB.locator('#cust-name').fill('PT Restored');
     await pageB.locator('#customer-form button[type="submit"]').click();
     await pageB.locator('#customers-table').getByText('PT Restored').waitFor({ timeout: 10000 });
@@ -212,14 +214,17 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     };
     const offSig = crypto.sign(null, Buffer.from(JSON.stringify(offPayload), 'utf8'), privateKey).toString('base64');
 
-    await pageB.locator('button.tab[data-tab="licenses"]').click();
+    await pageB.locator('#customers-table').getByText('PT Restored').click();
+    await pageB.locator('#cpane-codes button[data-go="activate"]').click();
     await pageB.locator('button[data-method="offline"]').click();
     await pageB.locator('#tab-offline summary').click();
     await pageB.locator('#offline-req-json').fill(JSON.stringify({ ...offPayload, signature: offSig }));
     await pageB.locator('#offline-seats').fill('300');
+    await pageB.locator('#offline-password').fill(ownerPass);
+    await pageB.locator('#offline-totp').fill(totp(secretB, Date.now() + 30000));
     await pageB.locator('#offline-form button[type="submit"]').click();
-    await pageB.locator('#offline-license-json').waitFor({ state: 'visible', timeout: 10000 });
-    const signedLic = JSON.parse(await pageB.locator('#offline-license-json').innerText());
+    await pageB.locator('#offline-result').waitFor({ state: 'visible', timeout: 10000 });
+    const signedLic = JSON.parse(await pageB.locator('#offline-license-json').textContent());
     const canonicalPayload = Buffer.from(JSON.stringify(signedLic.license), 'utf8');
     const sigOK = verifyEd25519Base64Pub(origK1PubB64, canonicalPayload, signedLic.signature);
     check('license signed by restored Server B verifies against Server A k1 public key', sigOK, true);
