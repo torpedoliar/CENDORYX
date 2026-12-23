@@ -580,7 +580,8 @@
       ['Agent', inst.agent_version || '—'],
       ['Status koneksi', conn[0]],
       ['Terakhir terlihat', fmtDate(inst.last_checkin_at)],
-      ['Lisensi', inst.latest_license ? cap(inst.latest_license.edition) + ' (' + inst.latest_license.seats + ' jatah)' : 'Belum ada'],
+      ['Lisensi', inst.aggregate && inst.latest_set_format >= 3 ? cap(inst.aggregate.edition) + ' (' + inst.aggregate.seats_total + ' jatah)'
+        : inst.latest_license ? cap(inst.latest_license.edition) + ' (' + inst.latest_license.seats + ' jatah)' : 'Belum ada'],
       ['Jatah terpakai', String(inst.seats_used || 0) + '/' + String(inst.device_count || 0)],
       ['Registrasi terakhir', inst.last_registration_at ? fmtDate(inst.last_registration_at) + (inst.last_registration_status ? ' · ' + inst.last_registration_status : '') : '—']
     ];
@@ -1845,6 +1846,8 @@
     navigate(((window.location && window.location.hash) || '').replace(/^#\/?/, ''), false);
     renderOverview();
     await loadAll().catch(() => {});
+    // Reload/deep link: the customer route ran before its data; run it again for title and history.
+    if (state.customerFilter) navigate('customer/' + state.customerFilter, false);
     if (!op.totp_enabled) {
       // Deferred first owner (or any unenrolled owner reaching the console): offer the same
       // self-service enrollment from Settings instead of the forced panel.
@@ -2498,12 +2501,14 @@
     $('ck-active').textContent = String(live.length);
     $('ck-active-sub').textContent = 'dari ' + insts.length + ' server';
     const used = live.reduce((n, i) => n + (i.seats_used || 0), 0);
-    const quota = live.reduce((n, i) => n + i.latest_license.seats, 0);
+    // A server holding a v3 set has no latest_license: its numbers are in the aggregate.
+    const ent = (i) => (i.aggregate && i.latest_set_format >= 3 ? { seats: i.aggregate.seats_total, expires_at: i.aggregate.expires_at } : i.latest_license);
+    const quota = live.reduce((n, i) => n + ent(i).seats, 0);
     $('ck-seats').textContent = live.length ? used + ' / ' + quota : '—';
     $('ck-seats-sub').textContent = live.length ? 'dari jatah perangkat' : 'belum ada lisensi aktif';
     let soon = null;
-    for (const i of live) if (i.latest_license.expires_at && (!soon || new Date(i.latest_license.expires_at) < new Date(soon.latest_license.expires_at))) soon = i;
-    $('ck-expiry').textContent = soon ? fmtDay(soon.latest_license.expires_at) : '—';
+    for (const i of live) if (ent(i).expires_at && (!soon || new Date(ent(i).expires_at) < new Date(ent(soon).expires_at))) soon = i;
+    $('ck-expiry').textContent = soon ? fmtDay(ent(soon).expires_at) : '—';
     $('ck-expiry-sub').textContent = soon ? instLabel(soon.name, soon.id) : 'tidak ada masa berlaku';
     const nHist = insts.reduce((n, i) => n + ((state.licHist[i.id] && state.licHist[i.id].list.length) || 0), 0);
     $('ctab-n-installs').textContent = String(insts.length);
@@ -2617,9 +2622,10 @@
     const txt = $('void-banner-text');
     clearEl(txt);
     txt.appendChild(el('strong', '', b.licCode));
-    txt.appendChild(document.createTextNode(' sudah dibatalkan. Server ' + b.instName + ' kini '));
+    txt.appendChild(document.createTextNode(' sudah dibatalkan. ' + b.instName + ' kini '));
     txt.appendChild(el('strong', '', 'tanpa lisensi aktif'));
-    txt.appendChild(document.createTextNode('; MDM akan menampilkan “Dicabut” saat terhubung berikutnya. Pembatalan tidak bisa diurungkan — untuk memulihkan layanan, beri lisensi baru.'));
+    // A v3 MDM reads an empty set as expired; only a v2 revoke shows “Dicabut” (ADR 0066).
+    txt.appendChild(document.createTextNode('; MDM akan menampilkan ' + (b.isSet ? '“Lisensi kedaluwarsa”' : '“Dicabut”') + ' saat terhubung berikutnya. Pembatalan tidak bisa diurungkan — untuk memulihkan layanan, beri lisensi baru.'));
     box.classList.remove('hidden');
     $('void-banner-issue').onclick = () => openWizard({ customerId: b.customerId, instId: b.instId, kind: 'new' });
   }
@@ -2650,6 +2656,12 @@
     else if (!canIssue()) text = 'Riwayat lisensi hanya tersedia untuk operator.';
     else if (!hist) text = 'Memuat riwayat lisensi…';
     else if (hist.status !== 'ready') text = 'Riwayat lisensi gagal dimuat. Muat ulang halaman atau coba lagi.';
+    else if (!hist.list.length && insts.some((i) => i.id === state.licInst && i.aggregate && i.latest_set_format >= 3)) {
+      // A v3 set is kept as packages, not license records: renew and void live in the server detail.
+      text = 'Lisensi server ini berupa paket. Perpanjang atau batalkan dari detail server.';
+      label = 'Buka paket lisensi';
+      run = () => { state.selectedInstallTab = 'license'; openServer(state.customerFilter, state.licInst); };
+    }
     else if (!hist.list.length) {
       text = 'Server ini belum pernah diberi lisensi. Lisensi menentukan berapa HP boleh dikelola.';
       label = 'Beri lisensi';
@@ -4576,7 +4588,7 @@
           const isLast = target.isLast;
           closeVoidDialog();
           if (isLast) {
-            state.voidBanner = { licId: '', licCode: 'SET #' + String(res.data && res.data.sequence || ''), instId, instName, customerId };
+            state.voidBanner = { isSet: true, licId: '', licCode: 'SET #' + String(res.data && res.data.sequence || ''), instId, instName, customerId };
           } else {
             showAlert('Paket dibatalkan; paket baru #' + String(res.data && res.data.sequence || '') + ' diterbitkan.', false);
           }

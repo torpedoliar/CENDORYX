@@ -50,11 +50,12 @@ func TestUIEverySecretInputIsCleared(t *testing.T) {
 }
 
 type guardFixture struct {
-	h      *testHarness
-	srv    *httptest.Server
-	cust   Customer
-	instID string
-	cookie *http.Cookie
+	startHash string
+	h         *testHarness
+	srv       *httptest.Server
+	cust      Customer
+	instID    string
+	cookie    *http.Cookie
 }
 
 // newGuardFixture: one customer with one MDM 0.3.0 server, optionally already licensed (25 seats).
@@ -125,7 +126,8 @@ func (f *guardFixture) run(t *testing.T, email, pass, totpSecret, body string) {
 	if err != nil {
 		t.Skip("node not found in PATH")
 	}
-	script := `const CUST_ID = ` + strconv.Quote(f.cust.ID) + `;
+	script := `const START_HASH = ` + strconv.Quote(f.startHash) + `;
+const CUST_ID = ` + strconv.Quote(f.cust.ID) + `;
 function collectText(n) { return n ? (n.textContent || '') + (n.children || []).map(collectText).join(' ') : ''; }
 function findAll(n, pred, out = []) { if (!n) return out; if (pred(n)) out.push(n); for (const c of (n.children || [])) findAll(c, pred, out); return out; }
 async function tick(n = 10) { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 15)); }
@@ -258,5 +260,29 @@ func TestUIMenuStaysClosedUntilEnrollmentIsDone(t *testing.T) {
     assert(title() === 'Pasang kode pengaman (wajib)', 'a page opened before enrollment finished: ' + title());
   }
   assert(!dom.requestedPaths.some((p) => p.startsWith('/v1/customers') || p.startsWith('/v1/licenses')), 'console data requested before enrollment');
+`)
+}
+
+// A 0.3.0 server has only a v3 set (no latest_license); the customer page must still render.
+func TestUICustomerDetailCountsSetOnlyServer(t *testing.T) {
+	f := newGuardFixture(t, true)
+	f.run(t, f.h.opEmail, f.h.opPass, f.h.opTOTP, `
+  await click({ go: 'customer/' + CUST_ID });
+  await tick();
+  assert(getEl('ck-seats').textContent === '0 / 25', 'seats: ' + getEl('ck-seats').textContent);
+  assert(getEl('ck-expiry').textContent !== '—', 'nearest expiry missing');
+  const msg = getEl('lic-hist-msg');
+  assert(msg.textContent.includes('berupa paket'), 'set-only server described as unlicensed: ' + msg.textContent);
+`)
+}
+
+// A reload or deep link reads the route before the data has arrived.
+func TestUICustomerPageSurvivesReload(t *testing.T) {
+	f := newGuardFixture(t, true)
+	f.startHash = "#customer/" + f.cust.ID
+	f.run(t, f.h.opEmail, f.h.opPass, f.h.opTOTP, `
+  await tick(30);
+  assert(getEl('section-title').textContent === 'Guard Cust', 'title after reload: ' + getEl('section-title').textContent);
+  assert(getEl('lic-hist-msg').textContent.includes('berupa paket'), 'history after reload: ' + getEl('lic-hist-msg').textContent);
 `)
 }

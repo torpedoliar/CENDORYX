@@ -261,7 +261,7 @@ async function main() {
     querySelectorAll: (sel) => (sel === '[data-inst-tab]' ? [...byId.values()].filter((e) => e.dataset.instTab) : []),
   };
   const sandbox = {
-    window: { location: { origin: BASE }, listeners: {}, addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); } },
+    window: { location: { origin: BASE, hash: typeof START_HASH === 'string' ? START_HASH : '' }, listeners: {}, addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); } },
     document,
     fetch: wrappedFetch,
     prompt: () => '',
