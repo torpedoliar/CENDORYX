@@ -25,6 +25,10 @@ param(
     [string]$Version = '0.3.0',
     [string]$DocsRoot = '',
     [string]$MapPackage = '',
+    # Optional path to postgres-16-linux-amd64.tar.gz (default: <Source>/docker/postgres-16-linux-amd64.tar.gz).
+    [string]$PostgresArchive = '',
+    # Optional path to map-public-key.txt (public key only; default: <Source>/map-public-key.txt).
+    [string]$MapPublicKeyFile = '',
     # Reuse an already assembled tree (docs and artifacts already copied) instead of copying again.
     [switch]$SkipCopy
 )
@@ -47,6 +51,18 @@ function Copy-Verified([string]$src, [string]$dst) {
     $a = Sum $src
     $b = Sum $dst
     if ($a -ne $b) { throw "hash mismatch after copy: $dst ($a != $b)" }
+    $script:copied++
+}
+
+# Copy-TextLF copies a text/shell file normalized to LF line endings (UTF-8 without BOM)
+# and verifies no CR byte remains in the destination file.
+function Copy-TextLF([string]$src, [string]$dst) {
+    if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { throw "missing source file: $src" }
+    $text = [IO.File]::ReadAllText($src, [Text.UTF8Encoding]::new($false))
+    $lf = $text -replace "`r`n", "`n" -replace "`r", "`n"
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+    [IO.File]::WriteAllText($dst, $lf, [Text.UTF8Encoding]::new($false))
+    if ([IO.File]::ReadAllBytes($dst) -contains 13) { throw "CR byte left in LF file: $dst" }
     $script:copied++
 }
 
@@ -199,6 +215,33 @@ if (-not $SkipCopy) {
             Copy-Verified $f.FullName (Join-Path $art "$destDir/$($f.Name)")
         }
         Copy-Optional (Join-Path $docker 'build.log') (Join-Path $art 'MDM-Server/Docker/build.log') | Out-Null
+    }
+    # Minimal Docker offline runtime files (no build files, no private keys, no active .env).
+    $mdmDocker = Join-Path $art 'MDM-Server/Docker'
+    $lsDocker = Join-Path $art 'License-Server/Docker'
+    foreach ($rel in 'compose.prod.yml', '.env.example', 'backup.sh', 'restore.sh', 'docker-update.sh', 'docker-install-maps.sh', 'lib/docker-common.sh', 'linux/map-package.sh', 'caddy/Caddyfile.example') {
+        Copy-TextLF (Join-Path $PSScriptRoot $rel) (Join-Path $mdmDocker $rel)
+    }
+    foreach ($rel in 'docker-install-maps.ps1', 'windows/map-package.ps1') {
+        Copy-Verified (Join-Path $PSScriptRoot $rel) (Join-Path $mdmDocker $rel)
+    }
+    foreach ($rel in 'compose.license-server.yml', '.env.license-server.example', 'backup-license-server.sh', 'restore-license-server.sh', 'docker-update-license-server.sh', 'lib/docker-common.sh') {
+        Copy-TextLF (Join-Path $PSScriptRoot $rel) (Join-Path $lsDocker $rel)
+    }
+    # Optional public map signing key (trust anchor, never a private key).
+    $mapKeySrc = if ($MapPublicKeyFile) { $MapPublicKeyFile } else { Join-Path $Source 'map-public-key.txt' }
+    if (Test-Path -LiteralPath $mapKeySrc -PathType Leaf) {
+        Copy-TextLF $mapKeySrc (Join-Path $mdmDocker 'map-public-key.txt')
+    } else {
+        $script:skipped.Add('map-public-key.txt (optional public map key; pass -MapPublicKeyFile or place in <Source>/map-public-key.txt)')
+    }
+    # Optional pinned PostgreSQL 16 OCI archive (exact digest used by compose.prod.yml and compose.license-server.yml).
+    $pgSrc = if ($PostgresArchive) { $PostgresArchive } else { Join-Path $docker 'postgres-16-linux-amd64.tar.gz' }
+    if (Test-Path -LiteralPath $pgSrc -PathType Leaf) {
+        Copy-Verified $pgSrc (Join-Path $mdmDocker 'postgres-16-linux-amd64.tar.gz')
+        Copy-Verified $pgSrc (Join-Path $lsDocker 'postgres-16-linux-amd64.tar.gz')
+    } else {
+        $script:skipped.Add('postgres-16-linux-amd64.tar.gz (pass -PostgresArchive or place in <Source>/docker/)')
     }
     Write-Summary $art
 } else {
