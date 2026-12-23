@@ -3244,7 +3244,7 @@ export const id: Shape<typeof en> = {
       "offline_confirmation_required": "Konfirmasi peralihan dari server lisensi online ke mode offline sebelum melanjutkan.",
       "stale_license_set": "Berkas set lisensi lebih lama daripada urutan set yang sudah terpasang.",
       "set_conflict": "Set lisensi ini bertentangan dengan set yang sudah terpasang pada urutan yang sama.",
-      "downgrade_v2_rejected": "Lisensi v2 lama tidak dapat menggantikan set lisensi v3 yang sudah terpasang.",
+      "downgrade_v2_rejected": "Lisensi v2 (termasuk dari kode aktivasi) tidak dapat menggantikan lisensi v3 yang terpasang, jadi lisensi Anda tidak berubah. Hubungkan dengan kode registrasi, atau impor file lisensi baru dari License Server.",
       "future_license_set": "Waktu issued_at set lisensi terlalu jauh di masa depan dibanding jam server.",
       "update_rejected": "Berkas atau versi pembaruan ditolak oleh layanan pembaruan.",
       "rollback_rejected": "Pemulihan versi sebelumnya (rollback) ditolak oleh layanan pembaruan.",

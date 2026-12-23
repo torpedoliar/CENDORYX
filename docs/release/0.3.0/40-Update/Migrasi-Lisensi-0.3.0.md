@@ -59,7 +59,7 @@ Urutan wajib selalu sama: **License Server dulu ke 0.3.0, baru MDM ke 0.3.0.**
 | **MDM 0.2.9** | Format v2 seperti biasa | License Server mengirim **v2** satu paket. Penambahan paket kedua ditolak. Perpanjangan tetap berjalan normal. |
 | **MDM 0.3.0** | Tetap v2 lama (masa tenggang 14 hari tetap berlaku, belum dikonversi) | **Konversi otomatis ke v3** pada *check-in* pertama (lihat bagian 3). |
 
-Aktivasi pertama memakai kode aktivasi selalu menerbitkan v2 satu paket; set v3 pertama dikirim pada *check-in* berikutnya. Setelah memperbarui MDM, klik **Pengaturan → Lisensi → Periksa sekarang** (jeda minimum 10 detik) agar tidak perlu menunggu jadwal otomatis hingga 24 jam.
+Aktivasi pertama memakai kode aktivasi selalu menerbitkan v2 satu paket; set v3 pertama dikirim pada *check-in* berikutnya. MDM yang sudah berlisensi v3 menolak kode aktivasi tanpa menghabiskannya. Setelah memperbarui MDM, klik **Pengaturan → Lisensi → Periksa sekarang** (jeda minimum 10 detik) agar tidak perlu menunggu jadwal otomatis hingga 24 jam.
 
 ## 5. Verifikasi setelah pembaruan
 

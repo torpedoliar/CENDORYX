@@ -3241,7 +3241,7 @@ export const en = {
       "offline_confirmation_required": "Confirm switching from online license server to offline mode before continuing.",
       "stale_license_set": "This license file is older than the currently installed license set sequence.",
       "set_conflict": "This license set conflicts with an already installed set at the same sequence.",
-      "downgrade_v2_rejected": "A legacy v2 license cannot replace an installed v3 license set.",
+      "downgrade_v2_rejected": "A v2 license (including one from an activation code) cannot replace the installed v3 license, so your license is unchanged. Connect with a registration code, or import a new license file from the License Server.",
       "future_license_set": "This license set's issued_at timestamp is too far in the future for this server's clock.",
       "update_rejected": "The update bundle or version was rejected by the updater.",
       "rollback_rejected": "Rollback was rejected by the updater.",

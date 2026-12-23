@@ -36,3 +36,4 @@ Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-serve
 - Di `server/internal/central/tasks.go:17-20`, approval remote task terikat pada aksi, parameter, target, dan jendela waktu; default adalah deny.
 - Kontrak 0.3.0 (`review-030`): `RevokeLicense` untuk set v3 terbaru menerbitkan set kosong (`sequence+1`, `reason="revoke"`); `POST /v1/offline/sign` mewajibkan step-up operator dan `acknowledge_downgrade` eksplisit; konversi ulang dari rollback v2 memakai ulang `id`/`issued_at` paket aktif (`base`).
 - `POST /v1/offline/sign` menghasilkan v3 bila baris instalasi sudah v3 **atau** `server_version` bertanda tangan >= 0.3.0 (baris belum ada ikut dibuat, satu transaksi dengan rencana). Sequence-nya `max(berikutnya, waktu Unix)` karena DB kosong/cadangan lama tidak tahu nomor yang terpasang di MDM; jam License Server harus benar.
+- Kode aktivasi selalu v2: `Lifecycle` di MDM menolak `activate` bila set v3 terpasang, sebelum kode terpakai.

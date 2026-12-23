@@ -322,6 +322,17 @@ func (l *Lifecycle) applyLocked(ctx context.Context, action, server, code string
 				return err
 			}
 		}
+		// Activation codes only issue v2, which cannot replace an installed v3 set. Refuse before
+		// the one-time code is spent.
+		if setDB, ok := l.DB.(LifecycleSetDB); ok {
+			cur, err := setDB.GetInstalledLicenseSet(ctx)
+			if err != nil {
+				return err
+			}
+			if cur != nil && cur.FormatVersion >= license.SetFormatVersion {
+				return fmt.Errorf("activation codes only issue v2 licenses: %w", license.ErrDowngradeV2)
+			}
+		}
 		f, err := Activate(ctx, server, code, l.Identity.Current(), l.Version, now, l.Ring)
 		if err != nil {
 			return err
