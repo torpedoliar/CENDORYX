@@ -3,7 +3,7 @@
 - **Apakah saya perlu dokumen ini?** Ya, jika Anda mengelola PC Windows yang sudah terdaftar dengan agen `CendoryxAgent` versi `0.2.9` dan ingin memperbaruinya ke **`0.3.0`**. Agen Windows **tidak** memiliki fitur pembaruan otomatis (*self-update*), sehingga pembaruan dilakukan dengan menjalankan MSI baru secara manual atau lewat alat distribusi organisasi.
 - **Cadangan wajib:** Data pendaftaran perangkat di `C:\ProgramData\Cendoryx\agent-state.json` dipertahankan oleh installer. Anda tidak perlu membuat cadangan server khusus untuk pembaruan agen, namun disarankan menyalin daftar PC uji dan menyimpan MSI agen versi lama (`0.2.9`) jika perlu kembali.
 - **Berapa layanan yang berhenti:** **1 layanan** berhenti sementara di masing-masing PC (`CendoryxAgent`) selama beberapa detik ketika MSI dijalankan, lalu menyala kembali otomatis.
-- **Titik di mana masih bisa mundur:** Kapan saja pada masing-masing PC dengan memasang ulang MSI agen versi `0.2.9` (atau mendaftarkan ulang PC jika MSI lama tidak tersedia).
+- **Titik di mana masih bisa mundur:** Kapan saja pada masing-masing PC dengan melakukan **uninstall** agen `0.3.0` terlebih dahulu (MSI menolak *downgrade* langsung), lalu memasang ulang MSI agen versi `0.2.9`. Data pendaftaran di `C:\ProgramData\Cendoryx\agent-state.json` tetap utuh selama *uninstall* biasa.
 
 Catatan status uji: prosedur pembaruan MSI agen Windows di bawah disusun dari definisi installer dan **belum diuji langsung pada PC target**.
 
@@ -44,13 +44,16 @@ Layanan `CendoryxAgent` akan berhenti sejenak lalu menyala kembali dengan pendaf
 
 ## 5. Rollback
 
-Untuk kembali ke versi `0.2.9` pada suatu PC:
+Untuk kembali ke versi `0.2.9` pada suatu PC, **uninstall** agen `0.3.0` terlebih dahulu (karena installer menolak *downgrade* langsung dan opsi `/qn` akan gagal diam tanpa pesan), lalu pasang MSI `0.2.9`:
 
 ```powershell
+# 1. Uninstall Cendoryx Agent 0.3.0 (agent-state.json tetap utuh)
+msiexec /x cendoryx-agent-0.3.0-x64.msi /qn
+# 2. Pasang MSI agen 0.2.9
 msiexec /i cendoryx-agent-0.2.9-x64.msi /qn
 ```
 
-Jika MSI lama tidak tersedia, daftarkan ulang PC tersebut menggunakan token pendaftaran baru. *Uninstall* biasa tidak menghapus `C:\ProgramData\Cendoryx\agent-state.json`; hapus berkas itu hanya jika Anda memang ingin mendaftarkan ulang PC dari nol.
+Langkah *downgrade* agen Windows ini **belum diuji di PC nyata**. Jika MSI lama tidak tersedia, daftarkan ulang PC tersebut menggunakan token pendaftaran baru. *Uninstall* biasa tidak menghapus `C:\ProgramData\Cendoryx\agent-state.json`; hapus berkas itu hanya jika Anda memang ingin mendaftarkan ulang PC dari nol.
 
 ## 6. Masalah umum
 

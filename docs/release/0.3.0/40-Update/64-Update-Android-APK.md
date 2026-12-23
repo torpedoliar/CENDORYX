@@ -10,7 +10,7 @@ Catatan status uji: pembaruan APK `0.3.0` dari `0.2.9` **belum diuji di perangka
 ## 1. Prasyarat
 
 - Berkas `01-INSTALLER/Agent/Android/cendoryx-agent-0.3.0.apk` (`versionCode = 21`, `versionName = "0.3.0"`).
-- Ditandatangani dengan sertifikat rilis yang **sama persis** dengan 0.2.9 (`CN=Cendoryx Release, OU=Mobile Device Management, O=C=ID`, sidik jari SHA-256 diawali `5a239e5e...`). Perbedaan sertifikat akan memicu `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, sedangkan perangkat *Device Owner* tidak dapat di-uninstall biasa.
+- Ditandatangani dengan sertifikat rilis yang **sama persis** dengan 0.2.9 (`CN=Cendoryx Release, OU=Mobile Device Management, O=Cendoryx, C=ID`, sidik jari SHA-256 diawali `5a239e5e...`). Perbedaan sertifikat akan memicu `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, sedangkan perangkat *Device Owner* tidak dapat di-uninstall biasa.
 - `versionCode` baru harus lebih tinggi (`21 > 20`).
 - Perangkat sudah terdaftar, kredensial valid, dan terhubung ke server MDM.
 - Anda masuk ke dashboard MDM sebagai **admin instansi**. Server hanya menerima APK bertanda tangan skema v2 atau v3 (ukuran maksimal 100 MiB).

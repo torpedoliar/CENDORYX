@@ -12,7 +12,7 @@ Peringatan keamanan: jangan pernah membagikan frasa sandi Paket Pemulihan, kunci
   - Status tidak terjangkau (`unreachable`) atau ditolak: mencoba ulang setiap **1 jam**.
 - **Pemeriksaan manual:** klik tombol **Periksa sekarang** di kartu **Lisensi** pada dashboard MDM (dibatasi jeda minimal 10 detik antar-klik).
 - **Masa tenggang (*grace period*):**
-  - Hanya berlaku untuk **lisensi v2 (MDM sebelum 0.3.0)** selama **14 hari** setelah tanggal kedaluwarsa (`expires_at`). Selama masa tenggang, pengaturan MDM masih berjalan; setelah 14 hari, MDM berubah menjadi **hanya-baca**.
+  - Hanya berlaku untuk **lisensi v2 (MDM sebelum 0.3.0, atau MDM 0.3.0 yang masih terhubung ke License Server 0.2.9)** selama **14 hari** setelah tanggal kedaluwarsa (`expires_at`). Selama masa tenggang, pengaturan MDM masih berjalan; setelah 14 hari, MDM berubah menjadi **hanya-baca**.
   - **Tidak ada masa tenggang untuk paket v3 (MDM 0.3.0).** Begitu paket melewati `expires_at`, paket langsung tidak dihitung.
 - **Aturan waktu penerbitan (*replacement floor*):** MDM menolak berkas lisensi yang nilai `issued_at`-nya lebih lama daripada lisensi yang sedang terpasang. Setelah **Void**, MDM hanya menerima lisensi baru yang diterbitkan setelah waktu pencabutan atau *check-in* terakhir.
 

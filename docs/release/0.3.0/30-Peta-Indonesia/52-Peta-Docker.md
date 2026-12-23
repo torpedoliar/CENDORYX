@@ -4,13 +4,13 @@ Panduan ini menjelaskan cara memasang atau memperbarui paket peta Indonesia pada
 
 ## 1. Prasyarat
 
-- Stack MDM Docker sudah berjalan (`docker compose ... ps` menampilkan layanan `api` dalam keadaan aktif).
+- Stack MDM Docker sudah berjalan (`docker compose --env-file .env -f compose.prod.yml ps` menampilkan layanan `api` dalam keadaan aktif).
 - Berkas `.env` sudah memuat nilai `CENDORYX_API_IMAGE` (skrip memanfaatkan image `api` tersebut untuk menyalin peta ke volume).
 - Folder paket peta Indonesia sudah tersalin utuh di server atau media lokal.
 
 ## 2. Memasang paket peta
 
-**Dari Linux (terminal SSH):** masuk ke server lewat SSH (misalnya `ssh user@alamat-server`; ganti sesuai akun dan IP server Anda), pindah ke folder `deploy/` tempat `compose.prod.yml` dan `.env` berada, lalu jalankan (ganti `/media/peta/package` dengan lokasi folder paket peta Anda):
+**Dari Linux (terminal SSH):** masuk ke server lewat SSH (misalnya `ssh user@alamat-server`; ganti sesuai akun dan IP server Anda), pindah ke folder Docker (tempat `compose.prod.yml`, `.env`, dan `docker-install-maps.sh` berada — disalin dari `01-INSTALLER/MDM-Server/Docker/`), lalu jalankan (ganti `/media/peta/package` dengan lokasi folder paket peta Anda):
 
 ```bash
 ./docker-install-maps.sh /media/peta/package
@@ -18,13 +18,13 @@ Panduan ini menjelaskan cara memasang atau memperbarui paket peta Indonesia pada
 MAPS_SRC=/media/peta/package ./docker-install-maps.sh
 ```
 
-**Dari Windows (PowerShell Administrator pada host Docker):** buka PowerShell, pindah ke folder yang berisi `deploy/`, lalu jalankan perintah dengan melewati kebijakan eksekusi untuk satu kali perintah saja (ganti `E:\Peta\package` sesuai lokasi Anda):
+**Dari Windows (PowerShell Administrator pada host Docker):** buka PowerShell, pindah ke folder Docker tersebut (tempat `compose.prod.yml`, `.env`, dan `docker-install-maps.ps1` berada), lalu jalankan perintah dengan melewati kebijakan eksekusi untuk satu kali perintah saja (ganti `E:\Peta\package` sesuai lokasi Anda):
 
 ```powershell
-pwsh -ExecutionPolicy Bypass -File deploy/docker-install-maps.ps1 -Path E:\Peta\package
+pwsh -ExecutionPolicy Bypass -File .\docker-install-maps.ps1 -Path E:\Peta\package
 ```
 
-*(Jika PC Anda memakai Windows PowerShell 5.1 dan belum memiliki `pwsh`, ganti `pwsh` dengan `powershell`.)* Tanpa argumen jalur, skrip mencari otomatis di folder `deploy/` (`Peta-Indonesia/package`, lalu `peta/package`).
+*(Jika PC Anda memakai Windows PowerShell 5.1 dan belum memiliki `pwsh`, ganti `pwsh` dengan `powershell`.)* Tanpa argumen jalur, skrip mencari otomatis di folder Docker saat ini (`Peta-Indonesia/package`, lalu `peta/package`).
 
 Ringkasan yang dilakukan skrip: memeriksa keutuhan paket peta, membandingkan dengan versi yang sudah ada di volume (versi sama atau lebih baru dilewati), menyalin ke folder sementara lalu memeriksa ulang, memasukkan isi ke volume sebagai `root`, mengubah pemilik ke `10001:10001` dengan izin `u=rwX,go=rX`, mengisi `CENDORYX_MAP_PUBLIC_KEY` di `.env` dari `map-public-key.txt` bila masih kosong, lalu menjalankan ulang kontainer `api`.
 

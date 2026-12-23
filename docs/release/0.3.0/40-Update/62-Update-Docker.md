@@ -32,10 +32,9 @@ License Server:
 cd /opt/cendoryx-license/deploy
 docker compose --env-file .env.license-server -f compose.license-server.yml ps
 curl -fsS http://127.0.0.1:18800/readyz
+curl -fsS http://127.0.0.1:18800/v1/version
 docker compose --env-file .env.license-server -f compose.license-server.yml logs central | grep listening | tail -n 1
 ```
-
-*(Catatan: pada License Server, `/v1/version` mengembalikan halaman web HTML, bukan teks JSON versi; baca versi dari log `listening`.)*
 
 MDM:
 
@@ -61,7 +60,14 @@ Atau periksa tanda tangan manifest `r1` penuh di `50-Manifest/` (`../80-Verifika
 ## 4. Cadangan wajib sebelum mulai
 
 1. Pastikan **Paket Pemulihan Terenkripsi** License Server sudah tersimpan *offline*.
-2. Buat cadangan terenkripsi kedua stack lalu salin ke penyimpanan di luar server:
+2. Siapkan berkas frasa sandi (minimal 12 karakter) dengan izin ketat `0600` (pakai `sudo` jika akun Anda bukan `root`):
+
+```bash
+sudo sh -c 'umask 077; read -r -s -p "Frasa sandi backup: " p; echo; printf "%s\n" "$p" > /root/cdx-passphrase'
+sudo chmod 600 /root/cdx-passphrase
+```
+
+3. Buat cadangan terenkripsi kedua stack lalu salin ke penyimpanan di luar server:
 
 ```bash
 # License Server
@@ -70,7 +76,7 @@ bash backup-license-server.sh --passphrase-file /root/cdx-passphrase
 
 # MDM (volume peta cendoryx_maps tidak ikut backup)
 cd /opt/cendoryx/deploy
-CENDORYX_BACKUP_PASSPHRASE_FILE=/root/cdx-passphrase bash backup.sh
+bash backup.sh --passphrase-file /root/cdx-passphrase
 ```
 
 Salin folder `backups/` beserta salinan `.env` dan `.env.license-server` (berisi `CENDORYX_MASTER_KEY`) ke tempat aman di luar server.
@@ -179,19 +185,21 @@ Berkas `compose.prod.yml` standar tidak menyertakan layanan `updater` (dashboard
 ## 6. Rollback dan batas kembali 0.3.0 ke 0.2.9
 
 - **Otomatis:** `docker-update.sh` dan `docker-update-license-server.sh` mengembalikan image, database, dan volume bila migrasi atau pemeriksaan kesehatan gagal.
-- **Manual kembali ke 0.2.9:** migrasi database `0.3.0` bersifat menambah saja (*expand-only*), dan *check-in* pertama MDM 0.3.0 sudah mengubah status lisensi ke v3 di License Server. Untuk kembali bersih ke 0.2.9, lakukan *restore* cadangan pra-update di **kedua sisi**:
+- **Manual kembali ke 0.2.9:** migrasi database `0.3.0` bersifat menambah saja (*expand-only*), dan *check-in* pertama MDM 0.3.0 sudah mengubah status lisensi ke v3 di License Server. Untuk kembali bersih ke 0.2.9: **pasang/aktifkan kembali *image* 0.2.9 terlebih dahulu (tanpa `docker compose down -v` atau menghapus volume), lalu lakukan *restore* cadangan pra-update di kedua sisi**:
 
 ```bash
-# License Server
+# 1. License Server: kembalikan digest image 0.2.9 di .env.license-server (atau lewat docker load 0.2.9),
+#    lalu jalankan restore cadangan pra-update
 cd /opt/cendoryx-license/deploy
 bash restore-license-server.sh backups/cendoryx-license-docker-<ts>.tar.gz --passphrase-file /root/cdx-passphrase
 
-# MDM
+# 2. MDM: kembalikan digest image 0.2.9 di .env (atau lewat docker load 0.2.9),
+#    lalu jalankan restore cadangan pra-update
 cd /opt/cendoryx/deploy
 bash restore.sh backups/cendoryx-docker-<ts>.tar.gz --passphrase-file /root/cdx-passphrase
 ```
 
-Lihat juga `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md). Bila volume peta sempat hilang setelah *restore*, pasang ulang peta (`../30-Peta-Indonesia/52-Peta-Docker.md`).
+Langkah *rollback* 0.3.0 ke 0.2.9 ini **belum diuji di mesin nyata**. Lihat juga `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md). Bila volume peta sempat hilang setelah *restore*, pasang ulang peta (`../30-Peta-Indonesia/52-Peta-Docker.md`).
 
 ## 7. Masalah umum
 

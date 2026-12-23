@@ -22,7 +22,7 @@
 Jika Anda tidak yakin cara pemasangan server saat ini, cek dengan salah satu perintah berikut:
 - Windows: `Get-Service Cendoryx` (MDM) atau `Get-Service CendoryxLicenseServer` (License Server)
 - Linux: `systemctl status cendoryx` atau `systemctl status cendoryx-license-server`
-- Docker: `docker compose ps` di folder *deployment*
+- Docker: `docker compose --env-file .env -f compose.prod.yml ps` di folder *deployment* MDM (atau `--env-file .env.license-server -f compose.license-server.yml` untuk License Server)
 
 ## Perubahan utama dari 0.2.9 ke 0.3.0
 
@@ -42,7 +42,7 @@ Jika Anda tidak yakin cara pemasangan server saat ini, cek dengan salah satu per
 
 ## Batas rollback dari 0.3.0 ke 0.2.9
 
-Migrasi database 0.3.0 tidak dibatalkan otomatis saat program diturunkan. Untuk kembali bersih ke 0.2.9, lakukan *restore* cadangan pra-update di **kedua sisi** (MDM dan License Server). Sisa masa tenggang v2 yang hangus tidak kembali karena rollback. Jika terpaksa menjalankan biner MDM 0.2.9 di atas data yang sudah v3 dengan lebih dari satu paket aktif, jalur mundur sementara adalah mencabut (*void*) semua paket selain `base` di License Server sehingga MDM lama kembali menerima v2 dari paket `base` (paket tambahan hilang). MDM 0.3.0 yang sudah memasang set v3 menolak turun ke v2. Rincian lengkap ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
+Migrasi database 0.3.0 tidak dibatalkan otomatis saat program diturunkan, dan perintah `restore` menjalankan ulang migrasi dari program yang terpasang. Untuk kembali bersih ke 0.2.9, **pasang ulang program 0.2.9 terlebih dahulu tanpa `PURGE`/`--purge` (khusus License Server Windows wajib *uninstall* dulu karena MSI menolak *downgrade*), baru *restore* cadangan pra-update di kedua sisi** (MDM dan License Server). Sisa masa tenggang v2 yang hangus tidak kembali karena rollback. Jika terpaksa menjalankan biner MDM 0.2.9 di atas data yang sudah v3 dengan lebih dari satu paket aktif, jalur mundur sementara adalah mencabut (*void*) semua paket selain `base` di License Server sehingga MDM lama kembali menerima v2 dari paket `base` (paket tambahan hilang). MDM 0.3.0 yang sudah memasang set v3 menolak turun ke v2. Langkah *rollback* 0.3.0 ke 0.2.9 ini **belum diuji di mesin nyata**. Rincian lengkap ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
 
 ## Pemeriksaan prasyarat (Windows)
 
@@ -53,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File .\Cek-Prasyarat-Update.ps1 -Product lic
 powershell -ExecutionPolicy Bypass -File .\Cek-Prasyarat-Update.ps1 -Product mdm -Msi ..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.3.0-x64.msi -MinFreeMB 2560
 ```
 
-Kode keluar `0` berarti seluruh pemeriksaan prasyarat lulus, termasuk kecocokan SHA-256 MSI dan ruang kosong minimal **2,4 GB** untuk verifikasi peta Indonesia.
+Kode keluar `0` berarti pemeriksaan prasyarat (termasuk ruang kosong minimal **2,4 GB** untuk verifikasi peta Indonesia) lulus. Skrip ini **hanya mencetak** nilai SHA-256 berkas MSI dan **tidak** membandingkannya otomatis — Anda tetap wajib mencocokkan nilai tersebut secara manual dengan `..\01-INSTALLER\SHA256SUMS.txt`.
 
 ## Kunci lisensi dan peta Indonesia
 

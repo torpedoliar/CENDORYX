@@ -153,14 +153,86 @@ function Write-Summary([string]$artRoot) {
     ToUtf8 (Join-Path $artRoot 'RINGKASAN-ARTEFAK.md') ($lines -join "`n")
 }
 
+function Assert-PublicKeyFile([string]$path) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "missing required map-public-key.txt (public map key needed by docker-install-maps; pass -MapPublicKeyFile or place in <Source>/map-public-key.txt)"
+    }
+    $raw = [IO.File]::ReadAllText($path, [Text.UTF8Encoding]::new($false))
+    if ($raw -match 'PRIVATE KEY|-----BEGIN ') {
+        throw "map-public-key.txt rejected: appears to contain a private key or PEM block: $path"
+    }
+    $lines = @($raw -split "\r?\n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+    if ($lines.Count -ne 1) {
+        throw "map-public-key.txt rejected: expected a single '<key_id>:<base64>' line, found $($lines.Count): $path"
+    }
+    if ($lines[0] -notmatch '^[A-Za-z0-9._-]+:([A-Za-z0-9+/=]+)$') {
+        throw "map-public-key.txt rejected: invalid '<key_id>:<base64>' format: $path"
+    }
+    try { $bytes = [Convert]::FromBase64String($Matches[1]) } catch {
+        throw "map-public-key.txt rejected: base64 payload is invalid: $path"
+    }
+    if ($bytes.Length -ne 32) {
+        throw "map-public-key.txt rejected: decoded Ed25519 public key must be 32 bytes, got $($bytes.Length): $path"
+    }
+}
+
+function Assert-MapPackageSafe([string]$dir) {
+    if (-not (Test-Path -LiteralPath (Join-Path $dir 'manifest.json') -PathType Leaf)) {
+        throw "map package has no manifest.json: $dir"
+    }
+    foreach ($f in Get-ChildItem -LiteralPath $dir -File -Recurse) {
+        if ($f.Name -match '^\.env(\..+)?$' -or $f.Name -match '\.(key|pem|p12|pfx)$' -or $f.Name -match '(?i)private') {
+            throw "map package contains forbidden secret/env file: $($f.FullName)"
+        }
+        if ($f.Length -le 1MB -and $f.Extension -notin '.png', '.jpg', '.jpeg', '.webp', '.pbf', '.pmtiles', '.gz', '.zip') {
+            $head = [IO.File]::ReadAllText($f.FullName, [Text.UTF8Encoding]::new($false))
+            if ($head -match 'PRIVATE KEY|-----BEGIN [A-Z0-9 ]*PRIVATE') {
+                throw "map package contains private key material: $($f.FullName)"
+            }
+        }
+    }
+}
+
+$sentinel = Join-Path $Dest '.assembling'
 if (-not $SkipCopy) {
-    if (Test-Path -LiteralPath $Dest) {
+    # Validate all required inputs BEFORE creating $Dest or copying any file.
+    $docker = Join-Path $Source 'docker'
+    $requiredDockerArchives = @(
+        "cendoryx-docker-api-$Version-linux-amd64.tar.gz",
+        "cendoryx-docker-web-$Version-linux-amd64.tar.gz",
+        "cendoryx-docker-migrate-$Version-linux-amd64.tar.gz",
+        "cendoryx-docker-license-server-$Version-linux-amd64.tar.gz",
+        "cendoryx-docker-migrate-central-$Version-linux-amd64.tar.gz"
+    )
+    $missingDocker = @($requiredDockerArchives | Where-Object { -not (Test-Path -LiteralPath (Join-Path $docker $_) -PathType Leaf) })
+    if ($missingDocker.Count -gt 0) {
+        throw ("missing required Docker image archive(s) in {0}: {1}" -f $docker, ($missingDocker -join ', '))
+    }
+    $pgSrc = if ($PostgresArchive) { $PostgresArchive } else { Join-Path $docker 'postgres-16-linux-amd64.tar.gz' }
+    if (-not (Test-Path -LiteralPath $pgSrc -PathType Leaf)) {
+        throw "missing required postgres-16-linux-amd64.tar.gz (save with 'docker save postgres:16' without --platform; pass -PostgresArchive or place in <Source>/docker/)"
+    }
+    $mapKeySrc = if ($MapPublicKeyFile) { $MapPublicKeyFile } else { Join-Path $Source 'map-public-key.txt' }
+    Assert-PublicKeyFile $mapKeySrc
+    $map = ''
+    if ($MapPackage) {
+        $map = (Resolve-Path -LiteralPath $MapPackage).Path
+        Assert-MapPackageSafe $map
+    }
+
+    $destExisted = Test-Path -LiteralPath $Dest
+    if ($destExisted) {
         if (Test-Path -LiteralPath (Join-Path $Dest '01-INSTALLER')) {
             throw "destination already contains 01-INSTALLER; remove the assembled tree first: $Dest"
+        }
+        if (Test-Path -LiteralPath $sentinel) {
+            throw "destination contains incomplete assembly marker (.assembling); remove it first: $Dest"
         }
     } else {
         New-Item -ItemType Directory -Force -Path $Dest | Out-Null
     }
+    [IO.File]::WriteAllText($sentinel, "assembling`n", [Text.UTF8Encoding]::new($false))
+    try {
 
     # --- 1. Documentation (the numbered tree), one copy at the top level -------------------
     $docCount = Copy-Tree $DocsRoot $Dest
@@ -177,9 +249,7 @@ if (-not $SkipCopy) {
     else { $script:skipped.Add('release-signing.pub (copy it from the owner keys folder)') }
 
     # --- 3. Map package folder (whole folder, never into MSI/tarball) ----------------------
-    if ($MapPackage) {
-        $map = (Resolve-Path -LiteralPath $MapPackage).Path
-        if (-not (Test-Path -LiteralPath (Join-Path $map 'manifest.json'))) { throw "map package has no manifest.json: $map" }
+    if ($map) {
         $n = Copy-Tree $map (Join-Path $Dest '30-Peta-Indonesia/Peta-Indonesia/package')
         Write-Output "peta Indonesia: $n berkas"
         # The public key/package notes travel with it (public key + fingerprint only).
@@ -207,15 +277,12 @@ if (-not $SkipCopy) {
     if (-not $apk) { $apk = Get-ChildItem -LiteralPath (Join-Path $Source "bundle-cendoryx-$Version") -File -Filter '*.apk' -ErrorAction SilentlyContinue | Select-Object -First 1 }
     if ($apk) { Copy-Verified $apk.FullName (Join-Path $art "Agent/Android/$($apk.Name)") }
     else { $script:skipped.Add('APK cendoryx-agent') }
-    # Docker OCI archives.
-    $docker = Join-Path $Source 'docker'
-    if (Test-Path -LiteralPath $docker -PathType Container) {
-        foreach ($f in Get-ChildItem -LiteralPath $docker -File -Filter "*-$Version-*.tar.gz") {
-            $destDir = if ($f.Name -like '*license-server*' -or $f.Name -like '*migrate-central*') { 'License-Server/Docker' } else { 'MDM-Server/Docker' }
-            Copy-Verified $f.FullName (Join-Path $art "$destDir/$($f.Name)")
-        }
-        Copy-Optional (Join-Path $docker 'build.log') (Join-Path $art 'MDM-Server/Docker/build.log') | Out-Null
+    # Docker OCI archives (required set already validated before copying anything).
+    foreach ($f in Get-ChildItem -LiteralPath $docker -File -Filter "*-$Version-*.tar.gz") {
+        $destDir = if ($f.Name -like '*license-server*' -or $f.Name -like '*migrate-central*') { 'License-Server/Docker' } else { 'MDM-Server/Docker' }
+        Copy-Verified $f.FullName (Join-Path $art "$destDir/$($f.Name)")
     }
+    Copy-Optional (Join-Path $docker 'build.log') (Join-Path $art 'MDM-Server/Docker/build.log') | Out-Null
     # Minimal Docker offline runtime files (no build files, no private keys, no active .env).
     $mdmDocker = Join-Path $art 'MDM-Server/Docker'
     $lsDocker = Join-Path $art 'License-Server/Docker'
@@ -228,21 +295,25 @@ if (-not $SkipCopy) {
     foreach ($rel in 'compose.license-server.yml', '.env.license-server.example', 'backup-license-server.sh', 'restore-license-server.sh', 'docker-update-license-server.sh', 'lib/docker-common.sh') {
         Copy-TextLF (Join-Path $PSScriptRoot $rel) (Join-Path $lsDocker $rel)
     }
-    # Required public map signing key (trust anchor for docker-install-maps, never a private key).
-    $mapKeySrc = if ($MapPublicKeyFile) { $MapPublicKeyFile } else { Join-Path $Source 'map-public-key.txt' }
-    if (-not (Test-Path -LiteralPath $mapKeySrc -PathType Leaf)) {
-        throw "missing required map-public-key.txt (public map key needed by docker-install-maps; pass -MapPublicKeyFile or place in <Source>/map-public-key.txt)"
-    }
+    # Required public map signing key and pinned PostgreSQL 16 archive (validated before copy).
     Copy-TextLF $mapKeySrc (Join-Path $mdmDocker 'map-public-key.txt')
-    # Required pinned PostgreSQL 16 OCI archive (exact digest used by compose.prod.yml and compose.license-server.yml).
-    $pgSrc = if ($PostgresArchive) { $PostgresArchive } else { Join-Path $docker 'postgres-16-linux-amd64.tar.gz' }
-    if (-not (Test-Path -LiteralPath $pgSrc -PathType Leaf)) {
-        throw "missing required postgres-16-linux-amd64.tar.gz (save with 'docker save postgres:16' without --platform; pass -PostgresArchive or place in <Source>/docker/)"
-    }
     Copy-Verified $pgSrc (Join-Path $mdmDocker 'postgres-16-linux-amd64.tar.gz')
     Copy-Verified $pgSrc (Join-Path $lsDocker 'postgres-16-linux-amd64.tar.gz')
     Write-Summary $art
+    Remove-Item -LiteralPath $sentinel -Force
+    } catch {
+        if (-not $destExisted -and (Test-Path -LiteralPath $Dest)) {
+            Remove-Item -Recurse -Force -LiteralPath $Dest -ErrorAction SilentlyContinue
+        }
+        throw
+    }
 } else {
+    if (Test-Path -LiteralPath $sentinel) {
+        throw "cannot use -SkipCopy on an incomplete assembly (.assembling marker exists): $Dest"
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $Dest '01-INSTALLER') -PathType Container)) {
+        throw "cannot use -SkipCopy: 01-INSTALLER not found in $Dest"
+    }
     Notice '-SkipCopy: reusing the assembled tree'
 }
 

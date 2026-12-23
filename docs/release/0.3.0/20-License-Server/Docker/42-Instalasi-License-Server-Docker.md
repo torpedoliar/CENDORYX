@@ -110,7 +110,7 @@ Arti hasil yang benar:
 
 ## 7. Cadangan (backup), pembaruan, dan pemulihan
 
-Ganti `<ref>` dengan *digest* image tujuan, `<ts>` dengan stempel waktu berkas cadangan, dan sesuaikan jalur `/root/cdx-passphrase` dengan lokasi berkas frasa sandi Anda:
+Ganti `<ref>` dengan *digest* image tujuan, `<ts>` dengan stempel waktu berkas cadangan, dan sesuaikan jalur `/root/cdx-passphrase` dengan lokasi berkas frasa sandi Anda (minimal 12 karakter, buat dengan `sudo sh -c 'umask 077; read -r -s -p "Frasa sandi: " p; echo; printf "%s\n" "$p" > /root/cdx-passphrase'` dan pastikan izin `chmod 600`):
 
 ```bash
 bash backup-license-server.sh --passphrase-file /root/cdx-passphrase

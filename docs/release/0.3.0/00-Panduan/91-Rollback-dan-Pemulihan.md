@@ -60,9 +60,10 @@ Jika perintah terakhir berhasil, tidak muncul pesan kesalahan (atau muncul jawab
 Masuk ke folder Docker (berisi `compose.prod.yml` dan `.env`). Catat dulu *digest* (kode pengenal unik) image lama sebelum pembaruan, lalu jalankan skrip dengan mengganti `<digest-lama>` sesuai catatan Anda:
 
 ```bash
-# catat image lama, lalu jalankan skrip dengan digest lama
-docker inspect --format '{{.Config.Image}}' $(docker compose ps -q api)
-bash docker-update.sh --api-image <digest-lama> --web-image <digest-lama> --migrate-image <digest-lama> --env-file .env
+# catat masing-masing digest image lama, lalu jalankan skrip dengan digest yang sesuai
+docker inspect --format '{{.Config.Image}}' $(docker compose --env-file .env -f compose.prod.yml ps -q api)
+docker inspect --format '{{.Config.Image}}' $(docker compose --env-file .env -f compose.prod.yml ps -q web)
+bash docker-update.sh --api-image <digest-api-lama> --web-image <digest-web-lama> --migrate-image <digest-migrate-lama> --env-file .env
 ```
 
 Jika Anda tidak mengetahui *digest* image lama, jangan menebak nilainya; gunakan jalur *restore* penuh pada bagian 3.
@@ -139,14 +140,17 @@ Jika kunci otoritas ikut perlu dipulihkan, siapkan Paket Pemulihan Terenkripsi (
 
 | Gejala | Tindakan |
 |---|---|
-| Muncul `postgres did not become healthy` saat restore Docker | Tambahkan opsi `--use-local-env` atau reset volume database sesuai petunjuk operator. |
+| Muncul `postgres did not become healthy` saat restore Docker | Tambahkan opsi `--use-local-env` atau (khusus **MDM**) periksa/reset volume database sesuai petunjuk operator. **Jangan pernah mereset volume database pada License Server produksi** karena kunci otoritas `k1` akan hilang. |
 | Frasa sandi ditolak | Periksa kembali frasa sandi asli. Tanpa frasa sandi yang benar, arsip terenkripsi tidak dapat dibuka. |
 | Versi program lebih lama daripada skema database | Pulihkan juga database dari arsip cadangan yang sama, jangan hanya mengganti biner. |
 | Kunci otoritas berbeda setelah restore | Pulihkan Paket Pemulihan License Server yang benar melalui **Opsi B: Pulihkan dari Paket Pemulihan Lama (DR)** saat wizard awal sebelum setup selesai. Jangan hapus bersih (*wipe* atau *purge*) License Server produksi. |
 
 ## 7. Batas rollback dari 0.3.0 ke 0.2.9 (lisensi bertumpuk)
 
-Perubahan migrasi 0.3.0 (migrasi License Server `0015` serta migrasi MDM `0067` dan `0068`) hanya menambah tabel dan kolom, sehingga *rollback* biner tidak membatalkannya. Jika Anda perlu kembali ke kondisi 0.2.9 secara bersih, lakukan *restore* cadangan pra-update (bagian 3 dan 4) pada **keduanya**, yakni MDM dan License Server.
+Perubahan migrasi 0.3.0 (migrasi License Server `0015` serta migrasi MDM `0067` dan `0068`) hanya menambah tabel dan kolom, dan perintah `restore` selalu menjalankan ulang migrasi milik program yang sedang terpasang. Karena itu, **jangan** langsung menjalankan `restore` saat program masih 0.3.0. Jika Anda perlu kembali ke kondisi 0.2.9 secara bersih, **pasang ulang program 0.2.9 terlebih dahulu tanpa `PURGE`/`--purge` (atau aktifkan kembali *image* Docker 0.2.9 tanpa `down -v`), baru lakukan *restore* cadangan pra-update (bagian 3 dan 4) pada keduanya**, yakni MDM dan License Server:
+- **License Server Windows:** *uninstall* 0.3.0 dulu tanpa `PURGE=1` (MSI License Server menolak *downgrade* langsung), pasang MSI 0.2.9 tanpa `PURGE=1`, lalu jalankan `restore`.
+- **MDM Windows:** boleh langsung pasang MSI 0.2.9 tanpa `PURGE=1`, lalu jalankan `restore`.
+- **Linux & Docker:** pasang ulang paket atau aktifkan *digest* image 0.2.9 terlebih dahulu tanpa menghapus data/volume, lalu jalankan `restore`.
 
 Konversi lisensi v2 ke v3 terjadi di kedua sisi sekaligus: License Server mencatat set v3 dan MDM memasangnya. Memulihkan cadangan MDM saja tidak mengembalikan catatan di License Server, begitu pula sebaliknya. Sisa masa tenggang v2 yang sudah hangus tidak akan kembali hanya karena *rollback*; bila lisensi sudah melewati `expires_at`, perpanjang lisensi di License Server.
 
