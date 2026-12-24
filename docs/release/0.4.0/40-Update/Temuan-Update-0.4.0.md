@@ -12,11 +12,11 @@ Catatan teknis. Ditulis saat panduan 0.4.0 disusun (2026-12-24), dari kode pada 
 | Keadaan "server belum tercatat" pada lisensi tanpa internet, kode aktivasi, isian manual, dan pembatalan paket lewat layar 0.4.0 | **Tidak dicoba** saat panduan disusun |
 | Installer 0.4.0 di mesin atau VM nyata; pembaruan dari 0.3.0 dan 0.2.9 (Windows, Linux, Docker, dashboard); langkah mundur | **Belum diuji** |
 | Agen Android `versionCode` 22 dan agen Windows `0.4.0.0` di perangkat nyata | **Belum diuji** |
-| Perakitan paket, tanda tangan manifest, dan kunci yang tertanam pada program 0.4.0 | **Tidak diperiksa oleh penulis panduan** |
+| Perakitan paket, tanda tangan manifest, dan kunci yang tertanam pada program 0.4.0 | **Sudah diperiksa** pada paket rakitan: semua hash cocok, kedua manifest `VERIFIED`, MDM hanya menanam `k1` |
 
 ## Temuan A: tidak ada perubahan database sejak 0.3.0
 
-`server/migrations`, `server/migrations-central`, `server/dev/app-role.sql`, `deploy/`, dan `proto/` tidak berubah antara rilis 0.3.0 (`68c77db`) dan `e3e647f`. Daftar terakhir: License Server `0015`, MDM `0067` dan `0068`. Format lisensi tetap v2 dan v3. Kode `agent-android` dan `agent-windows` hanya berubah nomor versinya (`versionCode` 22, `0.4.0`).
+`server/migrations`, `server/migrations-central`, `server/dev/app-role.sql`, `deploy/`, dan `proto/` tidak berubah antara rilis 0.3.0 (`68c77db`) dan `e3e647f`. Sesudah itu, `deploy/` hanya berubah pada nomor versi, daftar berkas perakitan, dan skrip diagnosis `Cek-Peta.ps1`. Daftar terakhir: License Server `0015`, MDM `0067` dan `0068`. Format lisensi tetap v2 dan v3. Kode `agent-android` dan `agent-windows` hanya berubah nomor versinya (`versionCode` 22, `0.4.0`).
 
 ## Temuan B: perubahan perilaku yang menyentuh update
 

@@ -205,6 +205,8 @@ Untuk setiap perintah `msiexec` di bawah: kode keluar **`0`** berarti berhasil, 
 
 - **License Server Windows (wajib *uninstall* dulu — MSI menolak *downgrade* langsung):**
 
+  Jalankan dari folder `40-Update` di paket 0.4.0, karena perintah di bawah mencari installer lewat `..\01-INSTALLER`. Pindah dulu dengan `Set-Location` bila PowerShell sedang berada di folder lain.
+
 ```powershell
 & {
   New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
