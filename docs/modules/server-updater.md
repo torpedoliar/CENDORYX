@@ -25,3 +25,4 @@ Layanan pembaruan transaksional (`cmd/updater`, dipakai bersama oleh Cendoryx MD
 - `cmd/updater compose-self-up` menunggu 3 detik sebelum `ComposeUp(..., "updater")` agar respons `/v1/apply` sempat diterima container lama (`server/cmd/updater/main.go:54-57`).
 - Di `server/Dockerfile`, `postgresql16-client` (`pg_dump`) hanya di-install di target tertentu — pastikan target `api` vs `updater` sebelum mengandalkan backup UI di container (detail `server/Dockerfile` selain daftar target `FROM` belum dipastikan).
 - Stack Compose produksi (`deploy/compose.prod.yml` dan `deploy/compose.license-server.yml`) tidak menjalankan container self-updater; upgrade dilakukan manual lewat `deploy/docker-update.sh` / `deploy/docker-update-license-server.sh`.
+- Updater native tidak menjalankan installer: hak `cendoryx_backup` untuk tabel/sequence baru harus datang dari `server/dev/app-role.sql` (dipakai dari paket baru, `TestBackupRoleReadsAfterNativeUpdatePG`).

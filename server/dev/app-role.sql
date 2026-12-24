@@ -235,3 +235,19 @@ GRANT EXECUTE ON FUNCTION public.cendoryx_installation_device_count() TO cendory
 GRANT SELECT, INSERT, DELETE ON public.enrollment_rejection TO cendoryx_app;
 GRANT UPDATE (last_seen_at, attempt_count) ON public.enrollment_rejection TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
+-- In-app backup role (created by the installers, ADR 0027). The dashboard updater runs
+-- migrations without an installer, so new tables and sequences need their read grant here.
+-- Read-only, and skipped where the role does not exist.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_backup') THEN
+        GRANT USAGE ON SCHEMA public TO cendoryx_backup;
+        GRANT SELECT ON ALL TABLES IN SCHEMA public TO cendoryx_backup;
+        GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO cendoryx_backup;
+        IF to_regnamespace('cendoryx_deploy') IS NOT NULL THEN
+            GRANT USAGE ON SCHEMA cendoryx_deploy TO cendoryx_backup;
+            GRANT SELECT ON ALL TABLES IN SCHEMA cendoryx_deploy TO cendoryx_backup;
+            GRANT SELECT ON ALL SEQUENCES IN SCHEMA cendoryx_deploy TO cendoryx_backup;
+        END IF;
+    END IF;
+END $$;
