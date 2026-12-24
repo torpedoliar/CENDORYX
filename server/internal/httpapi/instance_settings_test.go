@@ -294,3 +294,17 @@ func TestInstanceSettingsAgentAPKCAPEM(t *testing.T) {
 		t.Fatalf("expected cleared row in backend, got %q", string(be.rows[settings.KeyAgentAPKCAPEM]))
 	}
 }
+
+// #10: the settings screen refuses the loopback device address the setup wizard refuses.
+func TestInstanceSettingsRefuseLoopbackAgentHost(t *testing.T) {
+	h, c, _ := instanceSettingsServer(t, true)
+	for _, host := range []string{"localhost:8443", "127.0.0.1", "0.0.0.0:8443", "[::1]:8443"} {
+		rr := settingsDo(h, c, http.MethodPut, "/v1/instance/settings", `{"agent_host":"`+host+`"}`, "http://localhost:5173")
+		if rr.Code != http.StatusBadRequest {
+			t.Errorf("agent_host %s = %d %s, want 400", host, rr.Code, rr.Body.String())
+		}
+	}
+	if rr := settingsDo(h, c, http.MethodPut, "/v1/instance/settings", `{"agent_host":"mdm.example:8443"}`, "http://localhost:5173"); rr.Code != http.StatusOK {
+		t.Fatalf("real host = %d %s", rr.Code, rr.Body.String())
+	}
+}

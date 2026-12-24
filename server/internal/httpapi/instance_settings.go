@@ -103,6 +103,13 @@ func handlePutInstanceSettings(w http.ResponseWriter, r *http.Request, svc *sett
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	// The wizard's loopback rule, for new values only: devices cannot reach such an address.
+	if in.AgentHost != nil {
+		if h := strings.TrimSpace(*in.AgentHost); h != "" && h != svc.Current().AgentHost && isLocalOrUnspecifiedHost(splitHostOptionalPort(h)) {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "agent host cannot be localhost, loopback, or an unspecified address"})
+			return
+		}
+	}
 	actor := store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID}
 	_, err := svc.Apply(ctx, settings.Patch{
 		SMTPAddr: in.SMTPAddr, SMTPFrom: in.SMTPFrom, SMTPUser: in.SMTPUser, SMTPPassword: in.SMTPPassword,
