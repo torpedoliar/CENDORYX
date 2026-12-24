@@ -89,7 +89,7 @@ type Store interface {
 	ListInstallationLicenses(ctx context.Context, instID string) ([]IssuedLicense, error)
 	ListLicenses(ctx context.Context, filter GlobalLicenseFilter, now time.Time) (GlobalLicensesPage, error)
 	GetLicense(ctx context.Context, id string) (IssuedLicense, error)
-	RevokeLicense(ctx context.Context, licenseID, reason string, signerV3 SetSigner, actorID, actorLabel string, now time.Time) (IssuedLicense, error)
+	RevokeLicense(ctx context.Context, licenseID, reason string, actorID, actorLabel string, now time.Time) (IssuedLicense, error)
 	ClearDuplicateWarning(ctx context.Context, instID, actorID, actorLabel string, now time.Time) error
 
 	// ADR 0066 v3 license sets & stacked packages.
@@ -1389,20 +1389,18 @@ func (s *PGStore) GetLicense(ctx context.Context, id string) (IssuedLicense, err
 	return l, mapPGErr(err)
 }
 
-func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason string, signerV3 SetSigner, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
+func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason string, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return IssuedLicense{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	// Lock the installation first: the revoke bookkeeping below (state, packages, empty
-	// revoke set) must serialize with concurrent issue/renew transactions.
-	var lastSeq int64
-	var mdmSeq *int64
-	var keyFP string
-	err = tx.QueryRow(ctx, `SELECT last_sequence, mdm_installed_sequence, key_fingerprint FROM license_installation WHERE id = (SELECT installation_id FROM license_issued WHERE id = $1::uuid) FOR UPDATE`, licenseID).
-		Scan(&lastSeq, &mdmSeq, &keyFP)
+	// Lock the installation first: the revoke bookkeeping below (state, packages)
+	// must serialize with concurrent issue/renew transactions.
+	var lockedID string
+	err = tx.QueryRow(ctx, `SELECT id::text FROM license_installation WHERE id = (SELECT installation_id FROM license_issued WHERE id = $1::uuid) FOR UPDATE`, licenseID).
+		Scan(&lockedID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return IssuedLicense{}, ErrNotFound
 	}
@@ -1433,6 +1431,15 @@ func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason string, s
 	lic.RevokedReason = reason
 	lic.RevokedBy = actorID
 
+	// A server on a v3 package set is licensed by that set; a license_issued row there is a
+	// leftover and revoking it touches only that row. Cancelling the whole server is done by
+	// voiding its packages.
+	var setFormat int
+	err = tx.QueryRow(ctx, `SELECT format_version FROM license_license_set WHERE installation_id = $1::uuid ORDER BY sequence DESC LIMIT 1`, lic.InstallationID).Scan(&setFormat)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return IssuedLicense{}, mapPGErr(err)
+	}
+
 	var latestID, latestTerm string
 	var latestExp, latestRev *time.Time
 	err = tx.QueryRow(ctx, `SELECT id::text, term, expires_at, revoked_at
@@ -1443,7 +1450,7 @@ func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason string, s
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return IssuedLicense{}, mapPGErr(err)
 	}
-	if err == nil && latestID == lic.ID {
+	if err == nil && latestID == lic.ID && setFormat < license.SetFormatVersion {
 		authState := computeAuthoritativeLicenseState(&IssuedLicense{
 			ID: latestID, Term: latestTerm, ExpiresAt: latestExp, RevokedAt: latestRev,
 		}, now)
@@ -1453,43 +1460,6 @@ func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason string, s
 		if _, err := tx.Exec(ctx, `UPDATE license_package SET ended_at = $2, ended_reason = 'void', ended_by = NULLIF($3, '')::uuid, updated_at = $2
 			WHERE installation_id = $1::uuid AND ended_at IS NULL`, lic.InstallationID, now, actorID); err != nil {
 			return IssuedLicense{}, mapPGErr(err)
-		}
-
-		// A latest v3 set must not survive the revoke: the MDM would keep receiving it
-		// and renew would revive the revoked seats. Issue an empty sequence+1 set.
-		// Revoking an older license only marks that license (no new set).
-		if signerV3 != nil {
-			var latestSetFile []byte
-			err = tx.QueryRow(ctx, `SELECT signed_file
-				FROM license_license_set WHERE installation_id = $1::uuid ORDER BY sequence DESC LIMIT 1`, lic.InstallationID).
-				Scan(&latestSetFile)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return IssuedLicense{}, mapPGErr(err)
-			}
-			if err == nil {
-				if sf, serr := decodeStoredSet(latestSetFile); serr == nil && sf.FormatVersion >= license.SetFormatVersion {
-					sf2, raw, keyID, serr := signerV3(lic.InstallationID, strings.ToLower(strings.TrimSpace(keyFP)), nil, NextSequence(lastSeq, mdmSeq), now)
-					if serr != nil {
-						return IssuedLicense{}, serr
-					}
-					rec := LicenseSetRecord{
-						ID: newUUIDString(), InstallationID: lic.InstallationID, Sequence: sf2.Set.Sequence,
-						KeyID: keyID, FormatVersion: license.SetFormatVersion, IssuedAt: sf2.Set.IssuedAt,
-						SignedFile: raw, SHA256: license.SetHash(sf2.Set), Reason: "revoke", IssuedBy: actorID, CreatedAt: now.UTC(),
-					}
-					if _, err := tx.Exec(ctx, `INSERT INTO license_license_set (id, installation_id, sequence, key_id, format_version, issued_at, signed_file, sha256, reason, issued_by, created_at)
-						VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8, $9, NULLIF($10, '')::uuid, $11)`,
-						rec.ID, rec.InstallationID, rec.Sequence, rec.KeyID, rec.FormatVersion, rec.IssuedAt, string(rec.SignedFile), rec.SHA256, rec.Reason, actorID, rec.CreatedAt); err != nil {
-						if mapPGErr(err) == ErrDuplicate {
-							return IssuedLicense{}, ErrSequenceConflict
-						}
-						return IssuedLicense{}, mapPGErr(err)
-					}
-					if _, err := tx.Exec(ctx, `UPDATE license_installation SET last_sequence = GREATEST(last_sequence, $2), updated_at = $3 WHERE id = $1::uuid`, lic.InstallationID, rec.Sequence, now); err != nil {
-						return IssuedLicense{}, mapPGErr(err)
-					}
-				}
-			}
 		}
 	}
 	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.revoke", "license", lic.ID, map[string]any{

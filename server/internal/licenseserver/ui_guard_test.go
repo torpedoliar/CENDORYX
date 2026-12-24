@@ -278,6 +278,37 @@ func TestUICustomerDetailCountsSetOnlyServer(t *testing.T) {
 `)
 }
 
+// A v2 record left on a package server stays listed and cancellable, and the dialog says
+// only that record is cancelled.
+func TestUIPackageServerKeepsOldLicenseRecord(t *testing.T) {
+	f := newGuardFixture(t, true)
+	ctx := context.Background()
+	inst, err := f.h.store.GetInstallation(ctx, f.instID, f.h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exp := f.h.now.AddDate(1, 0, 0)
+	if _, err := f.h.store.IssueLicense(ctx, IssuedLicense{
+		InstallationID: f.instID, KeyID: f.h.authority.ActiveKeyID(), FormatVersion: 2, Seats: 10, Edition: "enterprise",
+		Term: "annual", IssuedAt: f.h.now, ExpiresAt: &exp, SignedFile: []byte(`{}`),
+	}, inst.KeyFingerprint, "", "ops", f.h.now); err != nil {
+		t.Fatal(err)
+	}
+	f.run(t, f.h.opEmail, f.h.opPass, f.h.opTOTP, `
+  await click({ go: 'customer/' + CUST_ID });
+  await tick(30);
+  assert(!getEl('lic-hist-wrap').classList.contains('hidden'), 'old record hidden on a package server');
+  const msg = getEl('lic-hist-msg');
+  assert(msg.textContent.includes('catatan lisensi lama'), 'old record not explained: ' + msg.textContent);
+  assert(findAll(msg, (n) => n.tagName === 'BUTTON' && n.textContent === 'Buka paket lisensi').length === 1, 'package link missing');
+  const table = getEl('lic-hist-table');
+  assert(collectText(table).includes('diganti paket'), 'old record status: ' + collectText(table));
+  findAll(table, (n) => n.tagName === 'BUTTON' && n.textContent === 'Batalkan')[0].onclick({ stopPropagation() {} });
+  const warn = collectText(getEl('void-modal-warn-text'));
+  assert(warn.includes('tetap berlaku') && !warn.includes('Dicabut'), 'dialog: ' + warn);
+`)
+}
+
 // A reload or deep link reads the route before the data has arrived.
 func TestUICustomerPageSurvivesReload(t *testing.T) {
 	f := newGuardFixture(t, true)

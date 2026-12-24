@@ -2640,6 +2640,7 @@
     if (l.status === 'kedaluwarsa' || licExpired(l)) return pill('Kedaluwarsa', '');
     const d = licDelivery(l, inst);
     if (d === 'dicabut') return pill('Dibatalkan', 'bad');
+    if (inst && inst.latest_set_format >= 3) return pill('Tidak berlaku · diganti paket', '');
     return d === 'terpasang' ? pill('Aktif · terpasang', 'ok') : pill('Belum diambil MDM', 'warn');
   }
 
@@ -2699,6 +2700,8 @@
     const hist = state.licHist[state.licInst];
     let text = '';
     let label = ''; let run = null;
+    let legacy = false;
+    const v3 = insts.find((i) => i.id === state.licInst && i.aggregate && i.latest_set_format >= 3);
     if (!insts.length) {
       text = 'Belum ada lisensi. Lisensi menentukan berapa HP boleh dikelola pelanggan; sambungkan server MDM dulu.';
       if (canIssue()) { label = 'Buat Kode Koneksi'; run = () => openKoneksi(state.customerFilter); }
@@ -2706,12 +2709,15 @@
     else if (!canIssue()) text = 'Riwayat lisensi hanya tersedia untuk operator.';
     else if (!hist) text = 'Memuat riwayat lisensi…';
     else if (hist.status !== 'ready') text = 'Riwayat lisensi gagal dimuat. Muat ulang halaman atau coba lagi.';
-    else if (!hist.list.length && insts.some((i) => i.id === state.licInst && i.aggregate && i.latest_set_format >= 3)) {
+    else if (v3) {
       // A v3 set is kept as packages, not license records: renew and void live in the server detail.
-      const a = insts.find((i) => i.id === state.licInst).aggregate;
+      const a = v3.aggregate;
       text = (a.state === 'valid'
         ? `${cap(a.edition)} · ${a.seats_total} jatah · ${a.expires_at ? 'berlaku sampai ' + fmtDay(a.expires_at) : 'tanpa batas waktu'}.`
         : 'Tidak ada paket aktif.') + ' Perpanjang atau batalkan dari detail server.';
+      // Records from before the packages stay listed so they can be cancelled.
+      legacy = hist.list.length > 0;
+      if (legacy) text += ' Baris di bawah adalah catatan lisensi lama; membatalkannya tidak mengubah paket.';
       label = 'Buka paket lisensi';
       run = () => { state.selectedInstallTab = 'license'; openServer(state.customerFilter, state.licInst); };
     }
@@ -2722,9 +2728,9 @@
     }
     setEmpty(msg, text, label, run);
     // Packages stack, so the one-license rule does not apply to them.
-    $('lic-hist-note').classList.toggle('hidden', insts.some((i) => i.id === state.licInst && i.aggregate && i.latest_set_format >= 3));
-    $('lic-hist-wrap').classList.toggle('hidden', Boolean(text));
-    if (text) return;
+    $('lic-hist-note').classList.toggle('hidden', Boolean(v3));
+    $('lic-hist-wrap').classList.toggle('hidden', Boolean(text) && !legacy);
+    if (text && !legacy) return;
     const inst = insts.find((i) => i.id === state.licInst);
     hist.list.forEach((l, idx) => {
       const tr = el('tr', 'clickable-row' + (state.licDetailId === l.id ? ' selected' : ''));
@@ -2810,7 +2816,9 @@
     const modal = $('void-modal');
     if (!modal || !lic) return;
     const instObj = state.installations.find((x) => x.id === lic.installation_id) || inst;
-    const isLatest = !instObj || !instObj.latest_license || instObj.latest_license.id === lic.id;
+    // On a v3 server the packages are the license, so no license record is the one in force.
+    const isV3 = Boolean(instObj && instObj.latest_set_format >= 3);
+    const isLatest = !isV3 && (!instObj || !instObj.latest_license || instObj.latest_license.id === lic.id);
     state.voidTarget = { mode: 'legacy', lic, inst: instObj, isLatest };
     $('void-modal-title').textContent = 'Batalkan lisensi ' + licCode(lic.id);
     const expText = lic.expires_at ? 'berakhir ' + fmtDay(lic.expires_at) : 'permanen';

@@ -999,7 +999,7 @@ func (m *MemStore) GetLicense(_ context.Context, id string) (IssuedLicense, erro
 	return l, nil
 }
 
-func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason string, signerV3 SetSigner, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
+func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason string, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	lic, ok := m.licenses[licenseID]
@@ -1016,25 +1016,10 @@ func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason string, si
 		latest := m.latestLicenseLocked(lic.InstallationID)
 		isLatest = latest != nil && latest.ID == lic.ID
 	}
-	// A latest v3 set must not survive the revoke: the MDM would keep receiving it and
-	// renew would revive the revoked seats. Issue an empty sequence+1 set. Revoking an
-	// older license only marks that license (no new set). The set is signed before any
-	// state changes so a signer error leaves nothing half-applied.
-	var revokeSet *LicenseSetRecord
-	var revokeState LicenseSetInstallationState
-	if isLatest && signerV3 != nil {
-		if latestSet := m.latestLicenseSetLocked(lic.InstallationID); latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
-			revokeState = m.setInstStateLocked(lic.InstallationID)
-			sf, raw, keyID, err := signerV3(lic.InstallationID, strings.ToLower(strings.TrimSpace(inst.KeyFingerprint)), nil, NextSequence(revokeState.LastSequence, revokeState.MDMInstalledSequence), now)
-			if err != nil {
-				return IssuedLicense{}, err
-			}
-			revokeSet = &LicenseSetRecord{
-				ID: newUUIDString(), InstallationID: lic.InstallationID, Sequence: sf.Set.Sequence,
-				KeyID: keyID, FormatVersion: license.SetFormatVersion, IssuedAt: sf.Set.IssuedAt,
-				SignedFile: raw, SHA256: license.SetHash(sf.Set), Reason: "revoke", IssuedBy: actorID, CreatedAt: now.UTC(),
-			}
-		}
+	// On a v3 package set a license_issued row is a leftover: revoking it touches only
+	// that row. Cancelling the whole server is done by voiding its packages.
+	if set := m.latestLicenseSetLocked(lic.InstallationID); set != nil && set.FormatVersion >= license.SetFormatVersion {
+		isLatest = false
 	}
 
 	lic.RevokedAt = &now
@@ -1055,13 +1040,6 @@ func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason string, si
 					p.UpdatedAt = t
 					m.licensePackages[lic.InstallationID][pid] = p
 				}
-			}
-			if revokeSet != nil {
-				m.licenseSets[lic.InstallationID] = append(m.licenseSets[lic.InstallationID], *revokeSet)
-				if revokeSet.Sequence > revokeState.LastSequence {
-					revokeState.LastSequence = revokeSet.Sequence
-				}
-				m.setInstStateLockedSet(lic.InstallationID, revokeState)
 			}
 		}
 	}
