@@ -8,8 +8,8 @@
        msiexec /i cendoryx-server.msi PROXYIP=10.0.0.2 /qn /l*v install.log
        msiexec /x cendoryx-server.msi /qn            (keeps the data; PURGE=1 removes it)
 
-     A newer MSI over an older one backs up first (setup.ps1 -Mode preupgrade), replaces the
-     files, migrates and starts again. -->
+     A newer MSI over an older one backs up first (setup.ps1 -Mode preupgrade; a failed backup
+     stops the update), replaces the files, migrates and starts again. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
     Name="Cendoryx Server"
@@ -82,9 +82,15 @@
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup.ps1&quot; -Mode install -ProxyIp &quot;[PROXYIP]&quot; -DashboardPort [DASHBOARDPORT] -AgentPort [AGENTPORT] -MapSearchDir &quot;[SourceDir].&quot; -MapSource &quot;[MAPSOURCE]&quot;" />
     <CustomAction Id="RunSetup" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
 
+    <!-- A failed backup stops the update before any file is replaced. It runs before
+         InstallFiles, so setup.ps1 here is still the INSTALLED version's: the message lives
+         in this command line to also reach an update from an older release. Fresh install,
+         repair and removal never run it.
+         shortcut: an INSTALLFOLDER containing an apostrophe would break the quoting; no dialog
+         offers another folder. -->
     <SetProperty Id="RunPreUpgrade" Sequence="execute" Before="RunPreUpgrade"
-      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup.ps1&quot; -Mode preupgrade" />
-    <CustomAction Id="RunPreUpgrade" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;&amp; '[INSTALLFOLDER]setup.ps1' -Mode preupgrade; if ($LASTEXITCODE -ne 0) { $m = 'ERROR the update was stopped: the backup before it did not succeed, so nothing was replaced. Fix the cause logged above, then run the installer again.'; $m; Add-Content -Path (Join-Path $env:ProgramData 'Cendoryx\logs\setup.log') -Value $m; exit 1 }&quot;" />
+    <CustomAction Id="RunPreUpgrade" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
 
     <SetProperty Id="RunRollbackStart" Sequence="execute" Before="RunRollbackStart"
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup.ps1&quot; -Mode start" />

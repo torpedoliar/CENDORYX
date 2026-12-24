@@ -157,7 +157,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           pwsh -NoProfile -File deploy/windows/test/check-docker-install-maps.ps1
       # Builds the agent MSI and reads its tables; installs nothing.
-      - name: Windows installer sources (x64 agent MSI)
+      - name: Windows installer sources (x64 agent MSI, a failed backup stops the upgrade)
         working-directory: .
         run: |
           dotnet tool install --global wix --version 4.0.5

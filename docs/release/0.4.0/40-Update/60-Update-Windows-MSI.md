@@ -159,7 +159,9 @@ Tepat setelah pembaruan 0.4.0 selesai, catat nama persis cadangan pra-upgrade ya
 Get-ChildItem "$env:ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-*.zip" | Sort-Object LastWriteTime -Descending | Select-Object -First 1 LastWriteTime, FullName | Format-List
 ```
 
-Pastikan `LastWriteTime` sama dengan waktu pembaruan barusan. Jika waktunya lebih lama, cadangan otomatis gagal dibuat; jangan pakai berkas itu untuk *rollback*, gunakan cadangan manual yang Anda buat sebelum pembaruan.
+Pastikan `LastWriteTime` sama dengan waktu pembaruan barusan.
+
+Bila cadangan otomatis gagal dibuat, pembaruan MDM berhenti sebelum program diganti (kode keluar `1603`) dan versi lama tetap terpasang. `C:\ProgramData\Cendoryx\logs\setup.log` memuat alasannya, diikuti baris `ERROR the update was stopped`. Perbaiki penyebabnya (mis. ruang disk penuh atau PostgreSQL tidak jalan), lalu jalankan MSI lagi.
 
 Verifikasi MDM:
 

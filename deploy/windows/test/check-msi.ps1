@@ -1,5 +1,6 @@
 # Checks the Windows installer sources without installing anything (CI, job agent-windows):
-#   agent.wxs builds only as an x64 package, and the built MSI's tables say so.
+#   1. agent.wxs builds only as an x64 package, and the built MSI's tables say so;
+#   2. the MDM and License Server MSIs stop an upgrade when the backup before it fails.
 # Needs the WiX v4 tool (dotnet tool install --global wix --version 4.0.5) on PATH.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
@@ -49,6 +50,34 @@ try {
     Check 'old product removed inside the transaction, before the new one' ($rep -gt (Seq 'InstallInitialize') -and $rep -lt (Seq 'ProcessComponents')) True
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
 
+    # --- server MSIs: a failed pre-upgrade backup stops the upgrade ---------------------------
+    foreach ($name in 'cendoryx-server.wxs', 'cendoryx-license-server.wxs') {
+        [xml]$wxs = Get-Content -Raw (Join-Path $root "deploy/windows/$name")
+        $ca = $wxs.SelectNodes("//*[local-name()='CustomAction'][@Id='RunPreUpgrade']")
+        Check "$name RunPreUpgrade return code" $ca[0].Return 'check'
+        $step = $wxs.SelectNodes("//*[local-name()='Custom'][@Action='RunPreUpgrade']")
+        Check "$name RunPreUpgrade only on upgrade" $step[0].Condition 'WIX_UPGRADE_DETECTED AND NOT (REMOVE~="ALL")'
+    }
+
+    # The MDM command line itself, run against a stand-in setup.ps1: its exit code and message.
+    [xml]$wxs = Get-Content -Raw (Join-Path $root 'deploy/windows/cendoryx-server.wxs')
+    $line = $wxs.SelectNodes("//*[local-name()='SetProperty'][@Id='RunPreUpgrade']")[0].Value
+    $app = Join-Path $tmp 'Program Files\Cendoryx'
+    $log = Join-Path $tmp 'Cendoryx\logs\setup.log'
+    New-Item -ItemType Directory -Force -Path $app, (Split-Path -Parent $log) | Out-Null
+    $line = $line.Replace('[System64Folder]', [Environment]::SystemDirectory + '\').Replace('[INSTALLFOLDER]', "$app\")
+    if ($line -notmatch '^"([^"]+)"\s+(.*)$') { throw "unexpected RunPreUpgrade command line: $line" }
+    $exe = $Matches[1]; $arguments = $Matches[2]
+    $programData = $env:ProgramData
+    try {
+        $env:ProgramData = $tmp
+        foreach ($rc in 0, 1) {
+            Set-Content -Path (Join-Path $app 'setup.ps1') -Value "param([string]`$Mode) exit $rc"
+            $p = Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $tmp 'out.txt')
+            Check "pre-upgrade command exit code when setup.ps1 exits $rc" $p.ExitCode $rc
+            Check "stop message logged when setup.ps1 exits $rc" ([bool]((Test-Path $log) -and (Select-String -Path $log -Pattern 'update was stopped' -Quiet))) ([bool]$rc)
+        }
+    } finally { $env:ProgramData = $programData }
 } finally {
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

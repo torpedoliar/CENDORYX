@@ -89,7 +89,7 @@ Catatan: `setup.ps1` saat diberi `-ProxyIp` / `PROXYIP` membuat dua aturan firew
   ```
 
   Migrasi database bersifat *expand-only* dan tidak dibatalkan otomatis; lakukan restore backup bila perlu kembali ke skema database sebelumnya.
-- **Upgrade (CLI manual):** instal MSI versi lebih baru dengan cara yang sama (`setup.ps1 -Mode preupgrade` otomatis membuat backup `cendoryx-pre-upgrade-*.zip` terlebih dahulu).
+- **Upgrade (CLI manual):** instal MSI versi lebih baru dengan cara yang sama (`setup.ps1 -Mode preupgrade` otomatis membuat backup `cendoryx-pre-upgrade-*.zip` terlebih dahulu). Bila backup itu gagal, update berhenti sebelum file diganti (exit `1603`; alasannya di `%ProgramData%\Cendoryx\logs\setup.log`). Kalau instalasi lama memang rusak (mis. PostgreSQL tidak bisa jalan), salin dulu folder `%ProgramData%\Cendoryx`, uninstall (data tetap), lalu pasang versi baru.
 - **Uninstall:** `msiexec /x <msi> /qn` menghapus program namun tetap menyimpan database dan `%ProgramData%\Cendoryx` sehingga instal ulang tetap memakai data lama. Tambahkan `PURGE=1` untuk ikut menghapus seluruh data.
 - **Backup manual:** `powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode backup` (menulis arsip `cendoryx-manual-*.zip` ke `%ProgramData%\Cendoryx\backups\`).
 - **Restore:** untuk arsip dengan bootstrap terenkripsi (`cendoryx.conf.enc`), isi `CENDORYX_BACKUP_PASSPHRASE` lewat prompt aman (hindari menaruh frasa sandi di argumen CLI), lalu jalankan `setup.ps1 -Mode restore`:
