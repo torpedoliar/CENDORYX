@@ -181,6 +181,8 @@ jobs:
             echo "expected a non-zero exit"; exit 1
           fi
           grep 'no terminal' purge.log
+      - name: Web image nginx follows a moved api container
+        run: bash deploy/linux/test/check-web-nginx.sh
 
   proto:
     name: proto (buf lint, buf build)
