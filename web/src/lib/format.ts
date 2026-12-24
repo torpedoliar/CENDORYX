@@ -1,6 +1,6 @@
 import i18n from '../i18n'
 
-const locale = () => (i18n.language === 'id' ? 'id-ID' : 'en-US')
+export const locale = () => (i18n.language === 'id' ? 'id-ID' : 'en-US')
 
 export const fmtNum = (n: number) => n.toLocaleString(locale())
 

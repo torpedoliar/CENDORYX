@@ -1366,7 +1366,8 @@ export const id: Shape<typeof en> = {
     "title": "Pemegang perangkat",
     "subtitle": "Siapa memegang perangkat apa, dan kapan",
     "liveTitle": "Pemegang perangkat (data server)",
-    "liveHint": "Sesi shift nyata dari server, terbaru dulu. Explorer di bawah adalah mockup contoh.",
+    "liveHint": "Sesi shift nyata dari server, terbaru dulu.",
+    "durationValue": "{{h}}j {{m}}m",
     "sampleNote": "Mockup contoh di bawah (bukan data live)",
     "deviceId": "ID perangkat (UUID)",
     "deviceIdInvalid": "ID perangkat harus UUID (contoh 00000000-0000-0000-0000-000000000000).",
@@ -1717,6 +1718,7 @@ export const id: Shape<typeof en> = {
     "disabled": "Autentikasi dua faktor nonaktif. Login lagi dengan kata sandi."
   },
   "common": {
+    "clear": "Kosongkan",
     "save": "Simpan",
     "saved": "Tersimpan",
     "cancel": "Batal",
@@ -2009,7 +2011,7 @@ export const id: Shape<typeof en> = {
       "deleted": "{{name}} dihapus",
       "deleteInUse": "Operator ini punya riwayat pemegang perangkat dan tidak bisa dihapus. Nonaktifkan saja.",
       "invalid": "ID pegawai, nama, dan lokasi wajib diisi (ID pegawai 1-64 karakter).",
-      "error": "Gagal menghubungi server operator.",
+      "error": "Permintaan data operator tidak berhasil.",
       "created": "Operator terdaftar"
     },
     "title": "Operator & shift",
@@ -2139,6 +2141,7 @@ export const id: Shape<typeof en> = {
     "subtitle": "Domain dan kategori yang diblokir oleh filter DNS lokal di agent",
     "mockBanner": "KPI, kategori, jumlah hit, dan sakelar bypass di bawah adalah data contoh. Penegakannya nyata: aturan web_filter pada kebijakan terbit menggerakkan VPN DNS agent — tersalin di panel live di atas. Atur aturan di halaman Kebijakan.",
     "live": {
+      "subtitle": "Situs yang boleh atau tidak boleh dibuka perangkat di tiap grup",
       "title": "Aturan filter web aktif",
       "hint": "aturan web_filter dari kebijakan terbit — yang ditegakkan VPN DNS agent",
       "error": "Tidak bisa membaca kebijakan.",
@@ -2355,10 +2358,10 @@ export const id: Shape<typeof en> = {
     }
   },
   "commands": {
+    "readOnly": "Anda bisa membaca riwayat perintah. Hanya pemilik, admin, atau helpdesk yang bisa mengirim atau membatalkan perintah.",
     "title": "Perintah",
     "summaryScope": "Status perintah seluruh organisasi",
     "cancel": "Batalkan",
-    "readOnly": "Anda bisa membaca riwayat perintah. Hanya pemilik, admin, atau helpdesk yang bisa mengirim atau membatalkan perintah.",
     "cancelled": "{{type}} dibatalkan sebelum diambil perangkat",
     "cancelTooLate": "Sudah terlambat: perangkat sudah mengambil perintah ini",
     "summary": {"queued":"Dalam antrean","sent":"Terkirim","acknowledged":"Diterima","succeeded":"Berhasil","failed":"Gagal","cancelled":"Dibatalkan","expired":"Kedaluwarsa","total":"Total"},
@@ -2429,12 +2432,12 @@ export const id: Shape<typeof en> = {
   "enrollWizard": {
     "steps": {
       "check": "Cek syarat",
-      "choose": "Pilih HP",
+      "choose": "Pilih perangkat",
       "connect": "Sambungkan",
       "done": "Selesai"
     },
     "checkTitle": "Cek syarat dulu",
-    "checkHint": "Pastikan semua syarat siap sebelum menambahkan HP.",
+    "checkHint": "Pastikan semua syarat siap sebelum menambahkan perangkat.",
     "recheck": "Periksa ulang",
     "status": {
       "ready": "Siap",
@@ -2445,15 +2448,15 @@ export const id: Shape<typeof en> = {
       "groups": {
         "title": "Grup perangkat",
         "ok": "{{count}} grup tersedia",
-        "missing": "HP harus masuk ke minimal satu grup.",
+        "missing": "Perangkat harus masuk ke minimal satu grup.",
         "fix": "Buat grup",
         "contact": "Minta pemilik atau admin membuat grup terlebih dahulu."
       },
       "seats": {
         "title": "Jatah perangkat",
         "ok": "{{free}} dari {{total}} masih kosong",
-        "okUnlicensed": "Belum ada lisensi. HP masih bisa ditambahkan.",
-        "okNoLimit": "Jumlah HP tidak dibatasi.",
+        "okUnlicensed": "Belum ada lisensi. Perangkat masih bisa ditambahkan.",
+        "okNoLimit": "Jumlah perangkat tidak dibatasi.",
         "missingNoLicense": "Lisensi belum aktif.",
         "missingFull": "Jatah perangkat sudah penuh ({{used}} dari {{total}}).",
         "missingState": "Lisensi tidak aktif atau hanya bisa dilihat.",
@@ -2465,7 +2468,7 @@ export const id: Shape<typeof en> = {
       "server": {
         "title": "Alamat server dan sidik jari sertifikat",
         "ok": "{{url}} · sidik jari siap",
-        "missingUrl": "Alamat server untuk HP belum diatur dengan aman.",
+        "missingUrl": "Alamat server untuk perangkat belum diatur dengan aman.",
         "missingPins": "Sidik jari sertifikat server belum tersedia.",
         "fix": "Atur server",
         "contact": "Minta administrator instansi mengatur alamat server di Pengaturan."
@@ -2475,7 +2478,7 @@ export const id: Shape<typeof en> = {
         "ok": "Siap (versi {{version}})",
         "okNoVersion": "Siap dipasang di HP",
         "warnAdbOnly": "Siap untuk kabel USB / Windows. QR pabrik butuh HTTPS publik.",
-        "missing": "Aplikasi agent untuk HP belum siap di server.",
+        "missing": "Aplikasi agent untuk perangkat belum siap di server.",
         "fix": "Siapkan APK",
         "fixNetwork": "Atur alamat APK",
         "contact": "Minta administrator instansi menyiapkan APK agent di Pengaturan."
@@ -2485,7 +2488,7 @@ export const id: Shape<typeof en> = {
     "next": "Lanjut",
     "back": "Kembali",
     "returnToWizard": "Kembali ke panduan Tambah HP",
-    "chooseTitle": "Pilih HP yang akan ditambah",
+    "chooseTitle": "Pilih perangkat yang akan ditambah",
     "platformLabel": "Jenis perangkat",
     "android": "Android",
     "windows": "Windows",
@@ -2502,20 +2505,20 @@ export const id: Shape<typeof en> = {
       "3": "Arahkan kamera ke kode QR di samping.",
       "4": "Tunggu sampai HP selesai memasang aplikasi."
     },
-    "waitingTitle": "Menunggu HP tersambung ke server…",
-    "waitingHint": "Halaman ini memeriksa server otomatis. Langkah Selesai hanya terbuka setelah HP benar-benar terdaftar.",
+    "waitingTitle": "Menunggu perangkat tersambung ke server…",
+    "waitingHint": "Halaman ini memeriksa server otomatis. Langkah Selesai hanya terbuka setelah perangkat benar-benar terdaftar.",
     "checkStatus": "Periksa status",
     "checkingStatus": "Memeriksa…",
     "printQr": "Cetak lembar QR",
-    "addAnother": "Ganti HP / pengaturan",
+    "addAnother": "Ganti perangkat / pengaturan",
     "advancedTools": "Lanjutan: skrip USB, token, ekspor, dan progres",
     "advancedFromStart": "Lanjutan: token, skrip ADB, & daftar kode",
-    "doneTitle": "HP tersambung",
+    "doneTitle": "Perangkat tersambung",
     "doneBody": "{{serial}} sudah terdaftar di grup {{group}}.",
     "doneSeats": "Jatah perangkat terpakai: {{used}} dari {{total}}.",
-    "viewDevice": "Lihat HP",
+    "viewDevice": "Lihat perangkat",
     "configureGroup": "Atur aturan grup",
-    "addMore": "Tambah HP lagi"
+    "addMore": "Tambah perangkat lagi"
   },
   "enrollLive": {
     "listTitle": "Token pendaftaran",
@@ -2679,7 +2682,7 @@ export const id: Shape<typeof en> = {
       "readinessBlockedTitle": "Pendaftaran Windows belum siap",
       "readinessBlockedHint": "Pendaftaran Windows memerlukan alamat HTTPS agent yang bisa dijangkau (bukan localhost) dan sidik jari sertifikat server. Pengaturan APK Android tidak diperlukan.",
       "msiBlockerTitle": "Catatan penginstal MSI (belum ditandatangani)",
-      "msiBlockerBody": "cendoryx-agent.msi dari paket rilis internal saat ini belum ditandatangani (SmartScreen / AppLocker Windows dapat menampilkan peringatan \"Unknown publisher\") dan belum di-hosting di server karena menunggu sertifikat code-signing dari owner. Letakkan cendoryx-agent.msi di direktori kerja PowerShell sebelum menjalankan Langkah 1.",
+      "msiBlockerBody": "Penginstal Windows belum bertanda tangan digital, jadi Windows bisa menampilkan peringatan \"Unknown publisher\". Server ini tidak menyediakan unduhannya: salin cendoryx-agent-<versi>-x64.msi dari paket Cendoryx ke folder kerja PowerShell, lalu ganti namanya menjadi cendoryx-agent.msi sebelum menjalankan Langkah 1.",
       "group": "Grup tujuan",
       "ttl": "Berlaku selama",
       "ttl1h": "1 jam",
@@ -2951,6 +2954,7 @@ export const id: Shape<typeof en> = {
     "sitePlaceholder": "Pabrik Cikarang",
     "timeZone": "Zona waktu lokasi",
     "timeZoneHint": "Nama IANA, misalnya Asia/Jakarta.",
+    "timeZoneUnknown": "Zona waktu lokasi tidak dikenal. Pilih dari daftar, misalnya Asia/Jakarta.",
     "group": "Grup perangkat pertama",
     "groupPlaceholder": "Scanner gudang",
     "groupHint": "Perangkat mendaftar ke sebuah grup. Site dan grup lain bisa ditambah nanti.",
@@ -3546,7 +3550,12 @@ export const id: Shape<typeof en> = {
     },
     "reasons": {
       "domainNameInvalid": "Entri bukan nama domain yang valid. Gunakan nama host tanpa wildcard.",
-      "setupCodeInvalid": "Kode pengaturan tidak valid.",
+      "setupCodeInvalid": "Kode pengaturan tidak valid. Salin ulang dari log server atau berkas setup-code.txt.",
+      "editionLocked": "Fitur ini tidak termasuk dalam edisi lisensi Anda. Untuk memakainya, minta pemasok Cendoryx menaikkan edisi lisensi.",
+      "duplicateName": "Nama itu sudah dipakai. Gunakan nama lain.",
+      "duplicateApkVersion": "Versi aplikasi ini sudah ada di katalog. Unggah APK dengan nomor versi yang lebih tinggi.",
+      "duplicateEmployeeId": "ID karyawan itu sudah terdaftar. Gunakan ID lain.",
+      "duplicateEmail": "Sudah ada administrator dengan email itu. Gunakan email lain.",
       "apkNotSigned": "APK belum ditandatangani dengan APK Signature Scheme v2 atau v3.",
       "apkNotReadable": "Berkas yang diunggah bukan APK yang dapat dibaca.",
       "apkWrongPackage": "APK yang diunggah bukan paket agen Cendoryx.",

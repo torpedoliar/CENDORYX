@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { AssetTag, Badge, BatteryGauge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { NOW, devices, groupById, groups, siteById, sites, type Device, type SiteId } from '../../mock/data'
-import { fmtDateTime, fmtDay, fmtNum, fmtTime } from '../../lib/format'
+import { fmtDateTime, fmtDay, fmtNum, fmtTime, locale } from '../../lib/format'
 import { fetchCustodySessions, resolveApiBase, type ApiCustodySession } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
 import { CUSTODY_READ_ROLES, PEOPLE_MANAGE_ROLES } from '../../lib/roles'
@@ -30,7 +30,7 @@ const fromLocalInput = (v: string) => Date.parse(v + ':00Z') - 7 * HOUR
 function fmtSiteTime(ts: number, timeZone?: string): string {
   if (!timeZone) return fmtDateTime(ts)
   try {
-    return new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short', timeZone }).format(ts)
+    return new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(ts)
   } catch {
     return fmtDateTime(ts)
   }
@@ -91,7 +91,7 @@ function WhoHeld() {
             <label className="flex h-11 items-center gap-2.5 rounded-ctl border border-line-strong bg-surface px-3 focus-within:border-ink">
               <Search className="size-4 text-ink-3" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('custody.placeholder')} spellCheck={false} className="w-full bg-transparent text-[15px] outline-none placeholder:text-ink-3" />
-              {q && <button type="button" aria-label="Clear" onClick={() => { setQ(''); setAnswer(null) }}><X className="size-4 text-ink-3" /></button>}
+              {q && <button type="button" aria-label={t('common.clear')} onClick={() => { setQ(''); setAnswer(null) }}><X className="size-4 text-ink-3" /></button>}
             </label>
             <div className="flex gap-2">
               <label className="flex h-11 flex-1 items-center gap-2.5 rounded-ctl border border-line-strong bg-surface px-3 focus-within:border-ink">
@@ -541,7 +541,7 @@ function LiveCustodyPanel() {
                 const start = Date.parse(s.started_at)
                 const end = s.ended_at ? Date.parse(s.ended_at) : null
                 const mins = Math.max(0, Math.round(((end ?? Date.now()) - start) / 60000))
-                const durLabel = Math.floor(mins / 60) + 'h ' + String(mins % 60).padStart(2, '0') + 'm'
+                const durLabel = t('custody.durationValue', { h: Math.floor(mins / 60), m: String(mins % 60).padStart(2, '0') })
                 return (
                   <tr key={s.id} className="border-b border-line last:border-0">
                     <td className="px-5 py-2.5">

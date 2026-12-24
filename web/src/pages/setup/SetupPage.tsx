@@ -36,6 +36,18 @@ const ZONES: string[] = (() => {
   return intl.supportedValuesOf?.('timeZone') ?? ['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura', 'Asia/Singapore', 'UTC']
 })()
 
+/** The IANA spelling of a typed zone name, or null: the server refuses anything else at the last step. */
+function knownZone(raw: string): string | null {
+  const z = raw.trim()
+  try {
+    const canonical = new Intl.DateTimeFormat('en', { timeZone: z }).resolvedOptions().timeZone
+    if (/^[+-]/.test(z)) return null
+    return canonical.toLowerCase() === z.toLowerCase() ? canonical : z
+  } catch {
+    return null
+  }
+}
+
 function defaultZone(): string {
   const z = Intl.DateTimeFormat().resolvedOptions().timeZone
   return z && z !== 'UTC' ? z : 'Asia/Jakarta'
@@ -85,6 +97,9 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
     }
     if (step === 'org') {
       if (!f.organization.trim() || !f.site_name.trim() || !f.group_name.trim()) { setError(t('setup.required')); return }
+      const zone = knownZone(f.time_zone)
+      if (!zone) { setError(t('setup.timeZoneUnknown')); return }
+      setF((x) => ({ ...x, time_zone: zone }))
       setStep('admin'); return
     }
     if (step === 'admin') {
