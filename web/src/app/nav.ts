@@ -4,7 +4,8 @@ import {
 } from 'lucide-react'
 import type { SessionMode } from './AuthSession'
 import type { ApiAdmin } from '../lib/api'
-import { AUDIT_READ_ROLES, CUSTODY_READ_ROLES, PEOPLE_MANAGE_ROLES } from '../lib/roles'
+import { AUDIT_READ_ROLES, CUSTODY_READ_ROLES, ENROLLMENT_ISSUE_ROLES, PEOPLE_MANAGE_ROLES } from '../lib/roles'
+import { INTERNAL_SCREENS } from '../lib/build'
 
 export type NavItem = {
   to: string
@@ -43,7 +44,7 @@ export const navSections: { key: string; items: NavItem[] }[] = [
 /** Extra tab/sub-page entries searchable via Command Palette (Ctrl+K) without crowding the sidebar. */
 export const subPageNavItems: NavItem[] = [
   { to: '/alerts', key: 'allAlerts', icon: Bell, ready: true, keywords: ['peringatan', 'alert', 'alerts', 'masalah', 'semua peringatan'] },
-  { to: '/enrollment', key: 'enrollment', icon: QrCode, ready: true, keywords: ['enrollment', 'pendaftaran', 'tambah hp', 'add device', 'qr', 'adb', 'token', 'windows', 'spki', 'provision'] },
+  { to: '/enrollment', key: 'enrollment', icon: QrCode, ready: true, keywords: ['enrollment', 'pendaftaran', 'tambah hp', 'add device', 'qr', 'adb', 'token', 'windows', 'spki', 'provision'], requiresRoles: ENROLLMENT_ISSUE_ROLES },
   { to: '/custody', key: 'custody', icon: History, ready: true, keywords: ['custody', 'serah terima', 'pemegang', 'shift', 'orang', 'people'], requiresRoles: CUSTODY_READ_ROLES },
   { to: '/operators', key: 'operators', icon: Users, ready: true, keywords: ['operator', 'operators', 'shift', 'orang', 'karyawan', 'people', 'pegawai'], requiresRoles: PEOPLE_MANAGE_ROLES },
   { to: '/apps', key: 'appCatalog', icon: Package, ready: true, keywords: ['aplikasi', 'app', 'apps', 'apk', 'katalog', 'releases', 'rilis', 'kiosk'] },
@@ -56,6 +57,8 @@ export const subPageNavItems: NavItem[] = [
 ]
 
 const INTERNAL_KEYS = new Set(['agent', 'partner', 'design'])
+/** Simulator and style tile: developer and sample builds only. */
+const DEV_ONLY_KEYS = new Set(['agent', 'design'])
 const LEGACY_API_KEYS = new Set(['policies', 'kiosk'])
 
 export function isNavActive(path: string, item: NavItem): boolean {
@@ -64,7 +67,9 @@ export function isNavActive(path: string, item: NavItem): boolean {
 }
 
 export function visibleNavSections(mode: SessionMode) {
-  if (mode !== 'api') return navSections
+  if (mode !== 'api') {
+    return INTERNAL_SCREENS ? navSections : navSections.map((s) => ({ ...s, items: s.items.filter((it) => !DEV_ONLY_KEYS.has(it.key)) }))
+  }
   return navSections
     .map((s) => ({
       ...s,

@@ -2358,6 +2358,7 @@ export const id: Shape<typeof en> = {
     "title": "Perintah",
     "summaryScope": "Status perintah seluruh organisasi",
     "cancel": "Batalkan",
+    "readOnly": "Anda bisa membaca riwayat perintah. Hanya pemilik, admin, atau helpdesk yang bisa mengirim atau membatalkan perintah.",
     "cancelled": "{{type}} dibatalkan sebelum diambil perangkat",
     "cancelTooLate": "Sudah terlambat: perangkat sudah mengambil perintah ini",
     "summary": {"queued":"Dalam antrean","sent":"Terkirim","acknowledged":"Diterima","succeeded":"Berhasil","failed":"Gagal","cancelled":"Dibatalkan","expired":"Kedaluwarsa","total":"Total"},

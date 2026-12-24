@@ -2355,6 +2355,7 @@ export const en = {
     "title": "Commands",
     "summaryScope": "Organization-wide command status",
     "cancel": "Cancel",
+    "readOnly": "You can read the command history. Only an owner, admin or helpdesk can send or cancel commands.",
     "cancelled": "{{type}} cancelled before the device picked it up",
     "cancelTooLate": "Too late to cancel: the device already picked the command up",
     "summary": {"queued":"Queued","sent":"Sent","acknowledged":"Acknowledged","succeeded":"Succeeded","failed":"Failed","cancelled":"Cancelled","expired":"Expired","total":"Total"},

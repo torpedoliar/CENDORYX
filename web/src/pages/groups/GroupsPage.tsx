@@ -12,7 +12,7 @@ import {
 } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
 import { fmtNum } from '../../lib/format'
-import { ORG_MANAGE_ROLES } from '../../lib/roles'
+import { ENROLLMENT_ISSUE_ROLES, ORG_MANAGE_ROLES } from '../../lib/roles'
 import { useMediaQuery } from '../../lib/useMediaQuery'
 import { useSession } from '../../app/AuthSession'
 import { GroupsTabs } from '../../app/AppTabs'
@@ -406,9 +406,9 @@ function LiveGroupsPage() {
                                 <Link to="/groups/$groupId" params={{ groupId: g.id }} search={{ tab: 'kiosk' }} className="inline-flex items-center gap-1 font-medium text-ink hover:underline">
                                   {t('groups.openHub')}<ArrowRight className="size-3" />
                                 </Link>
-                                <Link to="/enrollment" className="inline-flex items-center gap-1 font-medium text-ink-2 hover:text-ink hover:underline">
+                                {admin != null && ENROLLMENT_ISSUE_ROLES.has(admin.role) && <Link to="/enrollment" className="inline-flex items-center gap-1 font-medium text-ink-2 hover:text-ink hover:underline">
                                   {t('nav.enrollment')}<ArrowRight className="size-3" />
-                                </Link>
+                                </Link>}
                               </div>
                             </td>
                             {canManage && (

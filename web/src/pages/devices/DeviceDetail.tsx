@@ -348,6 +348,8 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         <LiveCommandsPanel
           base={base}
           deviceId={deviceId}
+          platform={d?.platform}
+          readOnly={mode === 'api' && !canCommand}
           refreshKey={commandsRevision}
           onChanged={() => { void load(); setSummaryRevision((n) => n + 1) }}
           onCommandsLoaded={setLiveCommands}
