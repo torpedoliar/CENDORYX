@@ -4,6 +4,7 @@
 # cendoryx_maps volume, pin the key in .env when empty, restart api.
 #
 #   pwsh -File deploy/docker-install-maps.ps1 -Path E:\Peta\package
+#   (Windows PowerShell 5.1 works too: powershell -File ...)
 #   ([string]$Path = '') uses the package found beside this script
 param(
     [string]$Path = '',
@@ -19,7 +20,7 @@ if (-not $ComposeFile) { $ComposeFile = Join-Path $here 'compose.prod.yml' }
 $MapsMount = '/var/lib/cendoryx/maps'
 
 function Say([string]$m) { Write-Host "==> $m" }
-function Die([string]$m) { Write-Error $m; exit 1 }
+function Die([string]$m) { [Console]::Error.WriteLine("error: $m"); exit 1 }
 function EnvVar([string]$key) {
     if (-not (Test-Path -LiteralPath $EnvFile)) { return '' }
     $m = Select-String -Path $EnvFile -Pattern ("^\s*" + [regex]::Escape($key) + "=(.*)$") | Select-Object -Last 1
@@ -45,7 +46,10 @@ if (-not $apiImage) { Die "CENDORYX_API_IMAGE is not set in $EnvFile" }
 
 $cid = (& docker @compose 'ps' '-a' '-q' 'api' | Select-Object -First 1)
 if (-not $cid) { Die 'no api container found; start the stack first (docker compose up -d)' }
-$mapsVol = (& docker inspect --format "{{range .Mounts}}{{if eq .Destination `"$MapsMount`"}}{{.Name}}{{end}}{{end}}" $cid)
+# JSON, not a Go template with quotes in it: PowerShell 5.1 drops those quotes. Two steps,
+# because 5.1 hands a JSON array down the pipeline as one object.
+$mounts = (& docker inspect --format '{{json .Mounts}}' $cid | Out-String) | ConvertFrom-Json
+$mapsVol = ($mounts | Where-Object { $_.Destination -eq $MapsMount }).Name
 if (-not $mapsVol) { Die "could not resolve the Docker volume mounted at $MapsMount" }
 
 $installed = (& docker run --rm -v "${mapsVol}:/maps:ro" --entrypoint sh $apiImage -c 'cat /maps/manifest.json 2>/dev/null' | Out-String)
@@ -61,20 +65,25 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 try {
     Copy-Item -Recurse -Force (Join-Path $src '*') $stage
     if (-not (Test-MapPackage $stage)) { Die 'staged copy does not match the manifest' }
-    $tar = Join-Path $stage '..' ("cdx-maps-" + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tar')
-    & tar -C $stage -cf $tar .
-    if ($LASTEXITCODE -ne 0) { Die 'tar failed' }
+    Say "Copying the map package (version $version) into volume $mapsVol"
+    # docker cp streams from disk. Piping a tar through PowerShell reads it into memory (it
+    # fails above 2 GB), and Windows PowerShell 5.1 cannot pipe bytes at all.
+    $inVolume = @('run', '--rm', '--user', '0:0', '-v', "${mapsVol}:/target", '--entrypoint', 'sh', $apiImage, '-c')
+    & docker @inVolume 'rm -rf /target/* /target/.[!.]* /target/..?*'
+    if ($LASTEXITCODE -ne 0) { Die "emptying the volume $mapsVol failed" }
+    $helper = 'cdx-maps-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    & docker create --name $helper --user 0:0 -v "${mapsVol}:/target" --entrypoint sh $apiImage -c 'chown -R 10001:10001 /target && chmod -R u=rwX,go=rX /target' | Out-Null
+    if ($LASTEXITCODE -ne 0) { Die 'creating the copy container failed' }
     try {
-        Say "Copying the map package (version $version) into volume $mapsVol"
-        Get-Content -Raw -AsByteStream $tar | & docker run --rm -i --user 0:0 -v "${mapsVol}:/target" --entrypoint sh $apiImage -c @'
-set -eu
-rm -rf /target/* /target/.[!.]* /target/..?* 2>/dev/null || true
-tar -C /target -xf -
-chown -R 10001:10001 /target
-chmod -R u=rwX,go=rX /target
-'@
-        if ($LASTEXITCODE -ne 0) { Die 'copying the package into the volume failed' }
-    } finally { Remove-Item -Force $tar -ErrorAction SilentlyContinue }
+        & docker cp (Join-Path $stage '.') "${helper}:/target"
+        $ok = $LASTEXITCODE -eq 0
+        if ($ok) { & docker start -a $helper; $ok = $LASTEXITCODE -eq 0 }
+        if (-not $ok) {
+            # Without a manifest the next run does not take the half-copied package as installed.
+            & docker @inVolume 'rm -f /target/manifest.json'
+            Die "copying the package into the volume $mapsVol failed (see the docker message above; check the free space of the Docker disk), then run this script again"
+        }
+    } finally { & docker rm -f $helper | Out-Null }
 } finally { Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue }
 
 # The signing key is a trust anchor of the installer: from map-public-key.txt, only when empty.

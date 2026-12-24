@@ -155,6 +155,23 @@ map_hashes_ok "$tmp/multi" && ok 'multi-glyph package passes' || bad 'multi-glyp
 printf 'glyphX' >"$tmp/multi/glyphs/Noto Sans Regular/256-511.pbf"
 map_hashes_ok "$tmp/multi" && bad 'a changed LAST glyph passed' || ok 'a changed last glyph is refused'
 
+# A real package has hundreds of glyphs: verifying it must not start a process per file
+# (on Git Bash that hung the Docker map installer for minutes).
+make_pkg "$tmp/many" '2026.12.16-z15' 'many-tiles'
+list=""
+for i in $(seq 1 30); do
+  cp "$tmp/many/glyphs/Noto Sans Regular/0-255.pbf" "$tmp/many/glyphs/Noto Sans Regular/g$i.pbf"
+  list="$list,\"Noto Sans Regular/g$i.pbf\":\"$g1\""
+done
+sed -i "s|\"glyphs\":{[^}]*}|\"glyphs\":{${list#,}}|" "$tmp/many/manifest.json"
+sha256sum() { echo run >>"$tmp/sha256sum.runs"; command sha256sum "$@"; }
+map_hashes_ok "$tmp/many" && ok 'a many-glyph package passes' || bad 'a many-glyph package was refused'
+unset -f sha256sum
+check 'sha256sum runs for 32 assets' "$(wc -l <"$tmp/sha256sum.runs" | tr -d ' ')" 1
+# A hash that is not a hash must fail the package, not drop the file from the check.
+sed -i "s|\"Noto Sans Regular/g7.pbf\":\"$g1\"|\"Noto Sans Regular/g7.pbf\":\"bukan-hash\"|" "$tmp/many/manifest.json"
+map_hashes_ok "$tmp/many" && bad 'a malformed hash passed' || ok 'a malformed hash is refused'
+
 # Explicit source wins over auto-detect.
 MAPS_SRC="$tmp/media/package"
 make_pkg "$MAPS_SRC" '2026.12.17-z15' 'explicit-tiles'

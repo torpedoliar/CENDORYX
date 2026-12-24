@@ -150,6 +150,12 @@ jobs:
       # The suite uses a fake platform: it never locks, messages or reboots the runner.
       - name: go test
         run: go test ./... -count=1
+      - name: Docker map installer (Windows PowerShell 5.1 and PowerShell 7)
+        working-directory: .
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File deploy/windows/test/check-docker-install-maps.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          pwsh -NoProfile -File deploy/windows/test/check-docker-install-maps.ps1
 
   linux-installer:
     name: linux installer (install.sh on a real systemd host)
@@ -183,6 +189,8 @@ jobs:
           grep 'no terminal' purge.log
       - name: Web image nginx follows a moved api container
         run: bash deploy/linux/test/check-web-nginx.sh
+      - name: Map package helpers
+        run: bash deploy/linux/test/check-basemap-dir.sh
 
   proto:
     name: proto (buf lint, buf build)

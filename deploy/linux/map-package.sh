@@ -56,28 +56,25 @@ map_manifest_paths() {
   { printf '%s' "$glyphs" | tr ',' '
 '; echo; } |
     sed -n 's/^[[:space:]]*"\([^"]*\)"[[:space:]]*:[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1\t\2/p' |
-    while IFS="$(printf '\t')" read -r f h; do
-      [ -n "$f" ] && [ -n "$h" ] && printf '%s/%s\t%s\n' "$gd" "$f" "$h"
-    done
+    GD="$gd" awk -F '\t' '$1 != "" && $2 != "" { print ENVIRON["GD"] "/" $1 "\t" $2 }'
 }
 
 # map_hashes_ok DIR: true when the manifest is readable and every asset it names is a
-# regular file whose SHA-256 matches.
+# regular file whose SHA-256 matches. One sha256sum run for the whole list: a process per
+# file takes minutes on Git Bash, where a package has hundreds of glyphs.
 map_hashes_ok() {
-  local dir="$1" rel want got
+  local dir="$1" rel want paths sums=""
   [ -n "${dir:-}" ] || return 1
   [ -f "$dir/manifest.json" ] || return 1
   [ ! -L "$dir/manifest.json" ] || return 1
-  map_manifest_paths "$dir" >/dev/null || return 1
-  while IFS="$(printf '\t')" read -r rel want; do
+  paths="$(map_manifest_paths "$dir")" || return 1
+  while IFS=$'\t' read -r rel want; do
     [ -n "$rel" ] || continue
     manifest_safe_path "$dir" "$rel" || return 1
-    got="$(sha256sum "$dir/$rel" 2>/dev/null | awk '{print $1}')"
-    [ "$got" = "$want" ] || return 1
-  done <<EOF2
-$(map_manifest_paths "$dir")
-EOF2
-  return 0
+    sums+="$want *$rel"$'\n'
+  done <<<"$paths"
+  # --strict: a line sha256sum cannot parse is a failure, not a skipped file.
+  printf '%s' "$sums" | (cd "$dir" && sha256sum --check --strict --status)
 }
 
 # map_package_version DIR prints the manifest version ("" when unreadable).
