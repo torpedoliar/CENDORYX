@@ -839,6 +839,20 @@ func deriveActionKind(cur IssuedLicense, prevSeats *int, prevEdition string) str
 	return "perpanjang"
 }
 
+// packageActionKind names what a v3 package row in the global license list added.
+func packageActionKind(kind string) string {
+	switch kind {
+	case license.PackageKindSeats:
+		return "tambah_seat"
+	case license.PackageKindEdition:
+		return "tambah_edisi"
+	case license.PackageKindTrial:
+		return LicenseKindTrial
+	default:
+		return "baru"
+	}
+}
+
 func licenseDeliveryState(l IssuedLicense, status string, installedIssuedAt *time.Time) string {
 	switch status {
 	case "dicabut":

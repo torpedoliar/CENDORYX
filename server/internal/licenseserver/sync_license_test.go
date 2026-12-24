@@ -64,7 +64,7 @@ func runSyncLicenseSuite(t *testing.T, st revokeSetStore, now time.Time) {
 		}
 		got := 0
 		for _, l := range list.Licenses {
-			if l.InstallationID == instID {
+			if l.InstallationID == instID && l.FormatVersion == 2 {
 				got++
 			}
 		}

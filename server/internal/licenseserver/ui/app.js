@@ -2922,6 +2922,7 @@
       case 'baru': return 'Baru';
       case 'ubah_edisi': return 'Ubah edisi';
       case 'tambah_seat': return 'Tambah jatah';
+      case 'tambah_edisi': return 'Tambah edisi';
       case 'perpanjang': return 'Perpanjang';
       default: return l.kind === 'trial' ? 'Uji coba' : 'Baru';
     }
@@ -3037,6 +3038,12 @@
   }
 
   async function openGlobalLicenseDetail(l) {
+    // A package has no license record of its own: it is managed from the server detail.
+    if (l.format_version >= 3) {
+      state.selectedInstallTab = 'license';
+      openServer(l.customer_id, l.installation_id);
+      return;
+    }
     navigate('customer/' + l.customer_id);
     state.licInst = l.installation_id;
     state.licDetailId = l.id;

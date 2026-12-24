@@ -1217,7 +1217,14 @@ func (s *PGStore) ListLicenses(ctx context.Context, filter GlobalLicenseFilter, 
 	graceCutoff := nowUTC.Add(-LicenseGraceWindow)
 	soonCutoff := nowUTC.Add(ExpiringSoonWindow)
 
-	const cte = `WITH ranked AS (
+	// A package (v3) server is listed by its packages; its older license records are history.
+	const cte = `WITH packaged AS (
+		SELECT installation_id FROM (
+			SELECT DISTINCT ON (installation_id) installation_id, format_version
+			FROM license_license_set ORDER BY installation_id, sequence DESC
+		) latest_set WHERE format_version >= 3
+	),
+	ranked AS (
 		SELECT
 			l.id::text AS id,
 			l.installation_id::text AS installation_id,
@@ -1259,21 +1266,52 @@ func (s *PGStore) ListLicenses(ctx context.Context, filter GlobalLicenseFilter, 
 		LEFT JOIN license_operator op ON op.id = l.issued_by
 	),
 	computed AS (
-		SELECT *,
+		SELECT id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at,
+			maintenance_until, revoked_at, revoked_reason, revoked_by, issued_by, issued_by_label, kind,
+			created_at, installation_name, customer_id, customer_name, last_checkin_at,
 			CASE
 				WHEN revoked_at IS NOT NULL THEN 'dicabut'
-				WHEN NOT is_latest THEN 'digantikan'
+				WHEN NOT is_latest OR installation_id IN (SELECT installation_id::text FROM packaged) THEN 'digantikan'
 				WHEN term <> 'perpetual' AND expires_at IS NOT NULL AND expires_at < $2 THEN 'kedaluwarsa'
 				ELSE 'aktif'
 			END AS status,
 			CASE
 				WHEN revoked_at IS NOT NULL THEN 'dicabut'
-				WHEN NOT is_latest THEN 'digantikan'
+				WHEN NOT is_latest OR installation_id IN (SELECT installation_id::text FROM packaged) THEN 'digantikan'
 				WHEN term <> 'perpetual' AND expires_at IS NOT NULL AND expires_at < $2 THEN 'kedaluwarsa'
 				WHEN installed_issued_at IS NOT NULL AND issued_at <= installed_issued_at THEN 'terpasang'
 				ELSE 'terbit_belum_diambil'
-			END AS delivery_state
+			END AS delivery_state,
+			prev_seats, prev_edition, '' AS package_kind
 		FROM ranked
+		UNION ALL
+		SELECT p.id::text, p.installation_id::text, COALESCE(s.key_id, ''), 3, p.seats, p.edition, p.term, p.issued_at, p.expires_at,
+			p.maintenance_until,
+			CASE WHEN p.ended_reason = 'void' THEN p.ended_at END, '',
+			CASE WHEN p.ended_reason = 'void' THEN COALESCE(p.ended_by::text, '') ELSE '' END,
+			COALESCE(s.issued_by::text, ''), COALESCE(NULLIF(op.display_name, ''), op.email, ''),
+			CASE WHEN p.kind = 'trial' THEN 'trial' ELSE '' END,
+			p.created_at, i.name, i.customer_id::text, c.name, i.last_checkin_at,
+			CASE
+				WHEN p.ended_reason = 'void' THEN 'dicabut'
+				WHEN p.ended_at IS NOT NULL THEN 'digantikan'
+				WHEN p.term <> 'perpetual' AND p.expires_at IS NOT NULL AND p.expires_at < $1 THEN 'kedaluwarsa'
+				ELSE 'aktif'
+			END,
+			CASE
+				WHEN p.ended_reason = 'void' THEN 'dicabut'
+				WHEN p.ended_at IS NOT NULL THEN 'digantikan'
+				WHEN p.term <> 'perpetual' AND p.expires_at IS NOT NULL AND p.expires_at < $1 THEN 'kedaluwarsa'
+				WHEN i.mdm_installed_sequence >= i.last_sequence THEN 'terpasang'
+				ELSE 'terbit_belum_diambil'
+			END,
+			NULL, '', p.kind
+		FROM license_package p
+		JOIN packaged ON packaged.installation_id = p.installation_id
+		JOIN license_installation i ON i.id = p.installation_id
+		JOIN license_customer c ON c.id = i.customer_id
+		LEFT JOIN license_license_set s ON s.id = p.created_set_id
+		LEFT JOIN license_operator op ON op.id = s.issued_by
 	)`
 
 	// $1=nowUTC, $2=graceCutoff, $3=soonCutoff, $4=customerID, $5=status, $6=deliveryState, $7=expiring, $8=likePattern
@@ -1350,7 +1388,7 @@ func (s *PGStore) ListLicenses(ctx context.Context, filter GlobalLicenseFilter, 
 			issued_at, expires_at, maintenance_until, revoked_at, revoked_reason,
 			revoked_by, issued_by, issued_by_label, kind, created_at,
 			installation_name, customer_id, customer_name, last_checkin_at,
-			status, delivery_state, prev_seats, prev_edition
+			status, delivery_state, prev_seats, prev_edition, package_kind
 		FROM computed`+whereClause+`
 		ORDER BY created_at DESC, issued_at DESC, id DESC
 		LIMIT $9 OFFSET $10`, pageArgs...)
@@ -1362,17 +1400,21 @@ func (s *PGStore) ListLicenses(ctx context.Context, filter GlobalLicenseFilter, 
 	for rows.Next() {
 		var v GlobalLicenseView
 		var prevSeats *int
-		var prevEdition string
+		var prevEdition, packageKind string
 		if err := rows.Scan(
 			&v.ID, &v.InstallationID, &v.KeyID, &v.FormatVersion, &v.Seats, &v.Edition, &v.Term,
 			&v.IssuedAt, &v.ExpiresAt, &v.MaintenanceUntil, &v.RevokedAt, &v.RevokedReason,
 			&v.RevokedBy, &v.IssuedBy, &v.IssuedByLabel, &v.Kind, &v.CreatedAt,
 			&v.InstallationName, &v.CustomerID, &v.CustomerName, &v.LastCheckInAt,
-			&v.Status, &v.DeliveryState, &prevSeats, &prevEdition,
+			&v.Status, &v.DeliveryState, &prevSeats, &prevEdition, &packageKind,
 		); err != nil {
 			return GlobalLicensesPage{}, err
 		}
-		v.ActionKind = deriveActionKind(v.IssuedLicense, prevSeats, prevEdition)
+		if packageKind != "" {
+			v.ActionKind = packageActionKind(packageKind)
+		} else {
+			v.ActionKind = deriveActionKind(v.IssuedLicense, prevSeats, prevEdition)
+		}
 		page.Licenses = append(page.Licenses, v)
 	}
 	if err := rows.Err(); err != nil {
