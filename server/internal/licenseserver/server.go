@@ -2402,10 +2402,17 @@ func evaluateAuthorityKeyReadiness(ctx context.Context, st Store, key AuthorityK
 		Blockers:         []ReadinessInstallation{},
 	}
 	for _, inst := range installs {
-		if !inst.CustomerActive || inst.LatestLicense == nil {
+		if !inst.CustomerActive {
 			continue
 		}
-		authState := computeAuthoritativeLicenseState(inst.LatestLicense, now)
+		// A v3 server is licensed by its package set; it may have no license record at all.
+		var authState string
+		switch {
+		case inst.LatestSetFormat >= license.SetFormatVersion && inst.Aggregate != nil:
+			authState = inst.Aggregate.State
+		case inst.LatestLicense != nil:
+			authState = computeAuthoritativeLicenseState(inst.LatestLicense, now)
+		}
 		if authState != "valid" && authState != "grace" {
 			continue
 		}
