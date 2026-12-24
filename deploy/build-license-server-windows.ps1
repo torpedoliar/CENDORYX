@@ -3,7 +3,7 @@
 #
 #   pwsh -File deploy/build-license-server-windows.ps1 -Version 0.2.0 -PgZip E:\gotmp-k2\pg16-win.zip
 param(
-    [string]$Version = '0.3.0',
+    [string]$Version = '0.4.0',
     [Parameter(Mandatory = $true)][string]$PgZip
 )
 $ErrorActionPreference = 'Stop'

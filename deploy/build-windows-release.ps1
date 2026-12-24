@@ -6,7 +6,7 @@
 #   pwsh -File deploy/build-windows-release.ps1 -Version 0.2.0 -PgZip <postgresql-16.x-windows-x64-binaries.zip> [-AllowDevWithoutLicenseKeys]
 #   (run deploy/build-release.ps1 first, or pass -BuildWeb, so the dashboard is embedded)
 param(
-    [string]$Version = '0.3.0',
+    [string]$Version = '0.4.0',
     [Parameter(Mandatory = $true)][string]$PgZip,
     [switch]$BuildWeb,
     [switch]$AllowDevWithoutLicenseKeys
