@@ -111,7 +111,7 @@ sudo bash install.sh restore <backup.tar.gz>    # DB + data dir (CA, APK) + file
                                                 # (meminta frasa sandi interaktif bila cendoryx.conf.enc ada,
                                                 #  atau baca CENDORYX_BACKUP_PASSPHRASE dari environment)
 sudo bash install.sh uninstall                  # data dan database disimpan
-sudo bash install.sh uninstall --purge          # hapus semuanya (ketik DELETE)
+sudo bash install.sh uninstall --purge          # hapus semuanya (ketik DELETE; tanpa terminal pakai --unattended)
 ```
 
 Upgrade menyimpan backup di `/var/lib/cendoryx/backups/cendoryx-pre-upgrade-*.tar.gz` dan

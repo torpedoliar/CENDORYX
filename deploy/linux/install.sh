@@ -225,6 +225,11 @@ sync_bootstrap() {
     printf 'CENDORYX_COOKIE_SECURE=1\n' >>"$CONF"
     say "bootstrap file: session cookies will be Secure (dashboard is https)"
   fi
+  if ! grep -q '^CENDORYX_BACKUP_DATABASE_URL=' "$CONF"; then
+    load_backup_password
+    backup_url_line >>"$CONF"
+    say "bootstrap file: in-app backup uses a read-only backup role"
+  fi
   ensure_updater_config
 }
 
@@ -242,37 +247,13 @@ ensure_updater_config() {
     upw="$(sed -n 's|^CENDORYX_UPDATER_DATABASE_URL=postgres://cendoryx_updater:\([^@]*\)@.*|\1|p' "$UPDATER_CONF" | tail -1 || true)"
   fi
   [ -n "$upw" ] || upw="$(random_pw)"
-  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$upw" <<SQL
+  CDX_PW="$upw" as_pg psql -v ON_ERROR_STOP=1 -q <<'SQL'
+\set pw `printenv CDX_PW`
 SELECT format('CREATE ROLE cendoryx_updater SUPERUSER LOGIN PASSWORD %L', :'pw')
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_updater')
 \gexec
+ALTER ROLE cendoryx_updater WITH SUPERUSER PASSWORD :'pw';
 SQL
-  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$upw" <<<"ALTER ROLE cendoryx_updater WITH SUPERUSER PASSWORD :'pw';"
-  # In-app backup must read every table and sequence (pg_dump), including tenant tables
-  # protected by row-level security, while the API role deliberately cannot. A dedicated
-  # SELECT-only role with BYPASSRLS is the narrowest privilege that allows a full dump: no
-  # DDL, no writes, no role changes, and separate credentials from the API.
-  bpw=""
-  if [ -f "$CONF" ]; then
-    bpw="$(sed -n 's|^CENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup:\([^@]*\)@.*|\1|p' "$CONF" | tail -1 || true)"
-  fi
-  [ -n "$bpw" ] || bpw="$(random_pw)"
-  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$bpw" -d "$DB" <<SQL
-SELECT format('CREATE ROLE cendoryx_backup LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS', :'pw')
- WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_backup')
-\gexec
-ALTER ROLE cendoryx_backup WITH BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE;
-GRANT USAGE ON SCHEMA public TO cendoryx_backup;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO cendoryx_backup;
-GRANT USAGE ON SCHEMA cendoryx_deploy TO cendoryx_backup;
-GRANT SELECT ON ALL TABLES IN SCHEMA cendoryx_deploy TO cendoryx_backup;
-GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO cendoryx_backup;
-GRANT SELECT ON ALL SEQUENCES IN SCHEMA cendoryx_deploy TO cendoryx_backup;
-SQL
-  if [ -f "$CONF" ] && ! grep -q '^CENDORYX_BACKUP_DATABASE_URL=' "$CONF"; then
-    printf 'CENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup:%s@127.0.0.1:5432/%s?sslmode=disable\n' "$bpw" "$DB" >>"$CONF"
-    say "bootstrap file: in-app backup uses a read-only backup role"
-  fi
   (
     umask 077
     cat >"$UPDATER_CONF" <<EOF
@@ -495,15 +476,32 @@ app_password() {
   fi
 }
 
+# The in-app backup signs in with the URL in the bootstrap file, so migrate.sh has to give
+# the cendoryx_backup role exactly that password; a new one is made when there is no line yet.
+BACKUP_PW=""
+load_backup_password() {
+  [ -z "$BACKUP_PW" ] || return 0
+  [ ! -f "$CONF" ] || BACKUP_PW="$(sed -n 's|^CENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup:\([^@]*\)@.*|\1|p' "$CONF" | tail -1)"
+  [ -n "$BACKUP_PW" ] || BACKUP_PW="$(random_pw)"
+}
+
+backup_url_line() {
+  printf 'CENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup:%s@127.0.0.1:5432/%s?sslmode=disable\n' "$BACKUP_PW" "$DB"
+}
+
+# Returns non-zero when anything fails. Callers test it, which switches errexit off in here,
+# so every step is checked by hand. The passwords travel in the environment only.
+MIGRATE_FAILED="database migration failed (see the error above): fix the cause, then run the installer again"
 migrate() {
   local pw="$1"
+  load_backup_password
   say "applying database migrations"
   as_pg psql -v ON_ERROR_STOP=1 -qtAc "SELECT 1 FROM pg_database WHERE datname = '$DB'" | grep -q 1 ||
-    as_pg createdb "$DB"
-  (cd / && runuser -u postgres -- env PGDATABASE="$DB" CENDORYX_APP_DB_PASSWORD="$pw" \
-    CENDORYX_MIGRATIONS_DIR="$PREFIX/share/migrations" CENDORYX_APP_ROLE_SQL="$PREFIX/share/app-role.sql" \
-    bash "$PREFIX/share/migrate.sh") | grep -v '^skip ' || true
-  psql_db -tAc "SELECT count(*) FROM cendoryx_deploy.applied_migration" >/dev/null || die "migrations failed"
+    as_pg createdb "$DB" || return 1
+  (cd / &&
+    export PGDATABASE="$DB" CENDORYX_APP_DB_PASSWORD="$pw" CENDORYX_BACKUP_DB_PASSWORD="$BACKUP_PW" \
+      CENDORYX_MIGRATIONS_DIR="$PREFIX/share/migrations" CENDORYX_APP_ROLE_SQL="$PREFIX/share/app-role.sql" &&
+    runuser -u postgres -- bash "$PREFIX/share/migrate.sh") | { grep -v '^skip ' || true; }
 }
 
 write_bootstrap() {
@@ -527,6 +525,8 @@ CENDORYX_DATA_DIR=${DATA_DIR}
 CENDORYX_MAP_DIR=${MAP_DIR}
 CENDORYX_MASTER_KEY=$(random_b64 32)
 EOF
+  load_backup_password
+  backup_url_line >>"$CONF"
   # The Secure cookie flag is written only when the operator declared an https dashboard;
   # on plain-HTTP native installs it would make sign-in impossible.
   if [ -n "$DASHBOARD_HTTPS" ]; then
@@ -718,7 +718,7 @@ do_install() {
   local pw
   pw="$(app_password)"
   install_files
-  migrate "$pw"
+  migrate "$pw" || die "$MIGRATE_FAILED"
   write_bootstrap "$pw"
   install_map_package
   write_units
@@ -743,15 +743,25 @@ do_upgrade() {
   local change=0
   [ -n "$DASHBOARD_PORT$AGENT_PORT$PROXY_IP" ] && change=1
   systemctl stop "$SERVICE"
-  # An upgrade keeps the network settings unless new ones are given.
-  if [ "$change" -eq 1 ]; then UNATTENDED=1 choose_network; fi
+  # An upgrade keeps the network settings unless new ones are given. The ports are still read
+  # here: sync_bootstrap writes them back, and empty ones would leave the server unstartable.
+  if [ "$change" -eq 1 ]; then
+    UNATTENDED=1 choose_network
+  else
+    OLD_DASHBOARD_PORT="$(conf_port CENDORYX_LISTEN_ADDR)"; OLD_AGENT_PORT="$(conf_port CENDORYX_AGENT_LISTEN_ADDR)"
+    DASHBOARD_PORT="${OLD_DASHBOARD_PORT:-8080}"; AGENT_PORT="${OLD_AGENT_PORT:-8443}"
+  fi
   install_files
   # An upgrade always ensures the maps dir and its bootstrap line, not only when the
   # network settings changed: a pre-map install gains CENDORYX_MAP_DIR here.
   ensure_map_dir
   install_map_package
   ensure_map_key
-  migrate "$(app_password)"
+  if ! migrate "$(app_password)"; then
+    warn "the database migration failed: rolling the binaries back"
+    rollback_binaries "$bk"
+    die "$MIGRATE_FAILED"
+  fi
   # The bootstrap file always gets the current ports and map dir; the firewall and the
   # remembered proxy only change when the operator passed new network settings.
   sync_bootstrap
@@ -763,13 +773,18 @@ do_upgrade() {
     return
   fi
   warn "the new version did not become ready: rolling the binaries back"
+  rollback_binaries "$bk"
+  exit 1
+}
+
+rollback_binaries() {
+  local b
   for b in cendoryx cendoryx-admin; do
     [ -f "$PREFIX/bin/$b.old" ] && mv -f "$PREFIX/bin/$b.old" "$PREFIX/bin/$b"
   done
   systemctl restart "$SERVICE"
-  wait_ready && warn "rolled back to the previous binaries; the database was migrated forward (expand-only), restore $bk if needed" ||
-    die "rollback failed too: restore with: $0 restore $bk"
-  exit 1
+  wait_ready && warn "rolled back to the previous binaries; the database was migrated forward (expand-only), restore $1 if needed" ||
+    die "rollback failed too: restore with: $0 restore $1"
 }
 
 do_restore() {
@@ -798,7 +813,8 @@ do_restore() {
   # On a fresh machine the runtime role does not exist yet; the dump's grants need it.
   local pw
   pw="$(sed -n 's|^CENDORYX_DATABASE_URL=postgres://cendoryx_app:\([^@]*\)@.*|\1|p' "$tmp/cendoryx.conf")"
-  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$pw" <<'SQL'
+  CDX_PW="$pw" as_pg psql -v ON_ERROR_STOP=1 -q <<'SQL'
+\set pw `printenv CDX_PW`
 SELECT format('CREATE ROLE cendoryx_app LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT', :'pw')
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_app')
 \gexec
@@ -823,7 +839,7 @@ SQL
   firewall
   remember_network
   # The runtime role (cluster-wide) gets the password the restored bootstrap file names.
-  migrate "$(app_password)"
+  migrate "$(app_password)" || die "$MIGRATE_FAILED"
   write_units
   systemctl enable "$SERVICE" >/dev/null 2>&1
   systemctl restart "$SERVICE"
@@ -832,21 +848,23 @@ SQL
 }
 
 do_uninstall() {
+  if [ "$PURGE" -eq 1 ] && [ "$UNATTENDED" -eq 0 ]; then
+    local answer=""
+    read -r -p "Delete the database, $DATA_DIR (CAs, backups) and $CONF for good? Type DELETE: " answer ||
+      die "uninstall --purge needs a confirmation and there is no terminal to ask on; nothing was removed. Add --unattended to purge without asking"
+    [ "$answer" = "DELETE" ] || die "kept everything"
+  fi
   systemctl disable --now "$SERVICE" "$UPDATER_SERVICE" cendoryx-retention.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/$SERVICE.service /etc/systemd/system/$UPDATER_SERVICE.service /etc/systemd/system/cendoryx-retention.service /etc/systemd/system/cendoryx-retention.timer
   systemctl daemon-reload
   rm -rf "$PREFIX"
   if [ "$PURGE" -eq 1 ]; then
-    if [ "$UNATTENDED" -eq 0 ]; then
-      read -r -p "Delete the database, $DATA_DIR (CAs, backups) and $CONF for good? Type DELETE: " answer
-      [ "$answer" = "DELETE" ] || die "kept everything"
-    fi
     # The firewall rules this installer made go too.
     OLD_DASHBOARD_PORT="$(conf_port CENDORYX_LISTEN_ADDR)"; OLD_AGENT_PORT="$(conf_port CENDORYX_AGENT_LISTEN_ADDR)"
     OLD_PROXY_IP="$(remembered_proxy)"; PROXY_IP=""; DASHBOARD_PORT=""; AGENT_PORT=""
     [ -z "$OLD_PROXY_IP" ] || firewall 2>/dev/null || true
-    as_pg psql -qc "DROP DATABASE IF EXISTS $DB WITH (FORCE)" || true
-    as_pg psql -qc "DROP ROLE IF EXISTS cendoryx_app" || true
+    as_pg psql -qc "DROP DATABASE IF EXISTS $DB WITH (FORCE)" || warn "could not drop the database $DB; drop it by hand"
+    as_pg psql -qc "DROP ROLE IF EXISTS cendoryx_app" || warn "could not drop the role cendoryx_app"
     rm -rf "$DATA_DIR" "$CONF_DIR"
     userdel "$SVC_USER" 2>/dev/null || true
     say "Cendoryx and its data were removed"

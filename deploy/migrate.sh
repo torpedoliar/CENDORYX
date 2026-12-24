@@ -50,7 +50,9 @@ SQL
   fi
 done
 
-psql_run -v app_password="$CENDORYX_APP_DB_PASSWORD" <<'SQL'
+# Passwords reach psql through the environment (\set from printenv), never its argument list.
+psql_run <<'SQL'
+\set app_password `printenv CENDORYX_APP_DB_PASSWORD`
 SELECT format('CREATE ROLE cendoryx_app LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT', :'app_password')
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_app')
 \gexec
@@ -60,12 +62,14 @@ SQL
 # the narrowest privilege that allows a full dump. Its password comes from the same env file
 # as the other service passwords, so the API can be pointed at it.
 : "${CENDORYX_BACKUP_DB_PASSWORD:?CENDORYX_BACKUP_DB_PASSWORD is required}"
-psql_run -v backup_password="$CENDORYX_BACKUP_DB_PASSWORD" <<'SQL'
+psql_run <<'SQL'
+\set backup_password `printenv CENDORYX_BACKUP_DB_PASSWORD`
 SELECT format('CREATE ROLE cendoryx_backup LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS', :'backup_password')
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_backup')
 \gexec
 SQL
-psql_run -v backup_password="$CENDORYX_BACKUP_DB_PASSWORD" <<'SQL'
+psql_run <<'SQL'
+\set backup_password `printenv CENDORYX_BACKUP_DB_PASSWORD`
 ALTER ROLE cendoryx_backup WITH LOGIN BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE;
 ALTER ROLE cendoryx_backup PASSWORD :'backup_password';
 GRANT USAGE ON SCHEMA public TO cendoryx_backup;
@@ -76,7 +80,8 @@ GRANT SELECT ON ALL TABLES IN SCHEMA cendoryx_deploy TO cendoryx_backup;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA cendoryx_deploy TO cendoryx_backup;
 SQL
 psql_run -f "$APP_ROLE_SQL"
-psql_run -v app_password="$CENDORYX_APP_DB_PASSWORD" <<'SQL'
+psql_run <<'SQL'
+\set app_password `printenv CENDORYX_APP_DB_PASSWORD`
 ALTER ROLE cendoryx_app PASSWORD :'app_password';
 SQL
 echo "migrations and runtime role are up to date"

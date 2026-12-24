@@ -151,6 +151,30 @@ jobs:
       - name: go test
         run: go test ./... -count=1
 
+  linux-installer:
+    name: linux installer (install.sh on a real systemd host)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Assemble the package the way build-release.ps1 does
+        working-directory: server
+        run: |
+          pkg="$RUNNER_TEMP/pkg"; mkdir -p "$pkg"
+          CGO_ENABLED=0 go build -o "$pkg/cendoryx" ./cmd/cendoryx
+          CGO_ENABLED=0 go build -o "$pkg/cendoryx-admin" ./cmd/admin
+          CGO_ENABLED=0 go build -o "$pkg/cendoryx-updater" ./cmd/updater
+          cp -r migrations "$pkg/migrations"
+          cp dev/app-role.sql ../deploy/linux/install.sh ../deploy/linux/map-package.sh ../deploy/migrate.sh "$pkg/"
+      # Installs PostgreSQL-backed Cendoryx on the runner itself, breaks it, repairs it,
+      # upgrades it and purges it again.
+      - name: Install, repair, upgrade and purge with the real installer
+        run: sudo bash deploy/linux/test/install-migrate.sh "$RUNNER_TEMP/pkg"
+
   proto:
     name: proto (buf lint, buf build)
     runs-on: ubuntu-latest

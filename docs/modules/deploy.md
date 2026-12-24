@@ -18,11 +18,13 @@ Aset deployment produksi dan rilis: stack Docker Compose terpisah untuk MDM dan 
 - **Kontrak bersama:** variabel env di `deploy/.env.example` dan `deploy/.env.license-server.example` (jangan commit `.env` aktual); port dashboard `:8080` (di belakang proxy HTTPS `:443`) dan port agen `:8443` (TCP/TLS passthrough tanpa terminasi TLS di proxy).
 
 ## Perintah tes
+- Installer Linux nyata (job CI `linux-installer`, mesin systemd sekali pakai): `sudo bash deploy/linux/test/install-migrate.sh <folder-paket>`.
 - Validasi sintaks & build image lokal (sesuai CI):
   - `cd server && docker build --build-arg ALLOW_DEV_WITHOUT_LICENSE_KEYS=true -t cendoryx-api:ci .` (tanpa arg tersebut, build wajib gagal closed).
   - Validasi `docker compose config` dengan file env contoh: belum dipastikan dijalankan di repo.
 
 ## Jebakan terbukti dari kode
+- **Kontrak `migrate.sh`:** pemanggil wajib mengirim `CENDORYX_APP_DB_PASSWORD` **dan** `CENDORYX_BACKUP_DB_PASSWORD` lewat environment (bukan argumen). Sandi backup harus sama dengan yang dipakai API: Docker memakai variabel itu, Linux native mengambilnya dari `CENDORYX_BACKUP_DATABASE_URL` di `cendoryx.conf` (dibuat bila belum ada). `migrate.sh` satu-satunya pembuat peran `cendoryx_backup` di Linux/Docker; kegagalannya menghentikan `install.sh` (upgrade juga mengembalikan binary lama). Menjalankan ulang `install.sh` memulihkan grant dan sandi peran.
 - **Konflik dokumentasi:** `docs/dev-environment.md:19-22` menyatakan `deploy/compose.prod.yml` khusus dev/lab karena `CENDORYX_DATA_DIR` tidak diset dan memakai updater sidecar. Faktanya `deploy/compose.prod.yml:5-11,85` menyetel `CENDORYX_DATA_DIR: /var/lib/cendoryx/data`, mewajibkan `@sha256:`, dan **tanpa** updater sidecar (selaras dengan `README.md:55-58`).
 - Port agen `:8443` **tidak boleh** diterminasi TLS di reverse proxy agar mTLS perangkat tetap sampai ke proses `api` (`README.md:53`, `deploy/compose.prod.yml:23-24`).
 - Paket basemap dipasang ke volume terpisah `cendoryx_maps:/var/lib/cendoryx/maps:ro` agar backup volume data tidak membawa gigabyte tile peta (`deploy/compose.prod.yml:118-120`).
