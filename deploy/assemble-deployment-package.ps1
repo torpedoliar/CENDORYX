@@ -14,7 +14,7 @@
 #   <Source>/bundle-cendoryx-license-server-<V>/
 #   <Source>/manifests/cendoryx-<V>.manifest.json, ...-license-server-<V>.manifest.json
 #   <Source>/release-cli.exe
-#   <Source>/docker/                        optional OCI archives + build.log
+#   <Source>/docker/                        OCI archives
 #   <Source>/cendoryx-agent-<V>-x64.msi      optional Windows agent MSI
 # Anything optional that is missing is skipped with a notice; nothing is invented.
 # The map package (-MapPackage) is a folder with manifest.json; it is copied whole under
@@ -287,7 +287,6 @@ if (-not $SkipCopy) {
         $destDir = if ($f.Name -like '*license-server*' -or $f.Name -like '*migrate-central*') { 'License-Server/Docker' } else { 'MDM-Server/Docker' }
         Copy-Verified $f.FullName (Join-Path $art "$destDir/$($f.Name)")
     }
-    Copy-Optional (Join-Path $docker 'build.log') (Join-Path $art 'MDM-Server/Docker/build.log') | Out-Null
     # Minimal Docker offline runtime files (no build files, no private keys, no active .env).
     $mdmDocker = Join-Path $art 'MDM-Server/Docker'
     $lsDocker = Join-Path $art 'License-Server/Docker'

@@ -34,7 +34,7 @@ Seluruh installer berada di dalam folder `01-INSTALLER/`. Untuk Linux (berkas `.
 |---|---|---|
 | Server MDM di Windows | `01-INSTALLER/MDM-Server/Windows/cendoryx-server-0.4.0-x64.msi` | `10-Instalasi-MDM/Windows/10-Instalasi-MDM-Windows-MSI.md` |
 | Server MDM di Linux | `01-INSTALLER/MDM-Server/Linux/cendoryx-0.4.0-linux-<arch>-<online\|offline>.tar.gz` | `10-Instalasi-MDM/Linux/20-Instalasi-MDM-Linux.md` |
-| Server MDM di Docker | `01-INSTALLER/MDM-Server/Docker/` (arsip image `*.tar.gz` dan `build.log`) | `10-Instalasi-MDM/Docker/30-Instalasi-MDM-Docker.md` |
+| Server MDM di Docker | `01-INSTALLER/MDM-Server/Docker/` (arsip image `*.tar.gz`) | `10-Instalasi-MDM/Docker/30-Instalasi-MDM-Docker.md` |
 | License Server di Windows | `01-INSTALLER/License-Server/Windows/cendoryx-license-server-0.4.0-x64.msi` | `20-License-Server/Windows/40-Instalasi-License-Server-Windows.md` |
 | License Server di Linux | `01-INSTALLER/License-Server/Linux/cendoryx-license-server-0.4.0-linux-<arch>-<online\|offline>.tar.gz` | `20-License-Server/Linux/41-Instalasi-License-Server-Linux.md` |
 | License Server di Docker | `01-INSTALLER/License-Server/Docker/` (arsip image `*.tar.gz`) | `20-License-Server/Docker/42-Instalasi-License-Server-Docker.md` |
