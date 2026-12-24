@@ -1,6 +1,6 @@
 # Instalasi server MDM di Windows (MSI)
 
-Panduan ini ditujukan bagi administrator Windows yang akan memasang server Cendoryx MDM versi 0.3.0 menggunakan berkas `cendoryx-server-0.3.0-x64.msi` dari folder `01-INSTALLER/MDM-Server/Windows/`. Setelah menyelesaikan semua langkah, Anda akan memiliki tiga layanan Cendoryx yang berjalan, port dashboard yang merespons pemeriksaan kesehatan, dan kode setup sekali pakai untuk melanjutkan ke wizard web. Alur pemasangan MSI 0.3.0 belum diuji langsung di mesin atau mesin virtual nyata, jadi periksa hasil setiap langkah verifikasi di bawah ini sebelum mendaftarkan perangkat.
+Panduan ini ditujukan bagi administrator Windows yang akan memasang server Cendoryx MDM versi 0.4.0 menggunakan berkas `cendoryx-server-0.4.0-x64.msi` dari folder `01-INSTALLER/MDM-Server/Windows/`. Setelah menyelesaikan semua langkah, Anda akan memiliki tiga layanan Cendoryx yang berjalan, port dashboard yang merespons pemeriksaan kesehatan, dan kode setup sekali pakai untuk melanjutkan ke wizard web. Alur pemasangan MSI 0.4.0 belum diuji langsung di mesin atau mesin virtual nyata, jadi periksa hasil setiap langkah verifikasi di bawah ini sebelum mendaftarkan perangkat.
 
 ## Yang harus disiapkan
 
@@ -10,22 +10,22 @@ Sebelum menjalankan installer, pastikan server memenuhi syarat berikut:
 - Akun **Administrator** lokal pada server tersebut.
 - Ruang disk yang cukup untuk aplikasi, database PostgreSQL bawaan, data, cadangan, serta paket peta Indonesia sekitar 2,4 GB bila dipasang.
 - Port TCP 8080 (dashboard) dan 8443 (perangkat) belum dipakai program lain, atau Anda sudah menyiapkan port pengganti beserta catatan dari formulir data instalasi.
-- Akses ke folder `01-INSTALLER/MDM-Server/Windows/` yang berisi `cendoryx-server-0.3.0-x64.msi`, serta berkas `01-INSTALLER/SHA256SUMS.txt` (dua folder di atasnya).
+- Akses ke folder `01-INSTALLER/MDM-Server/Windows/` yang berisi `cendoryx-server-0.4.0-x64.msi`, serta berkas `01-INSTALLER/SHA256SUMS.txt` (dua folder di atasnya).
 
 ## 1. Periksa keutuhan berkas MSI
 
 Karena installer Windows pada rilis ini belum memakai tanda tangan Authenticode (`NotSigned`), pemeriksaan hash SHA-256 adalah cara utama untuk memastikan berkas tidak rusak atau berubah saat disalin.
 
 1. Klik tombol Start di pojok kiri bawah Windows, ketik `PowerShell`, klik kanan **Windows PowerShell**, lalu pilih **Run as administrator** (klik **Yes** bila muncul jendela konfirmasi).
-2. Pindah ke folder tempat Anda menyimpan `cendoryx-server-0.3.0-x64.msi` menggunakan perintah `cd`, misalnya `cd "D:\Cendoryx-Deployment-0.3.0\01-INSTALLER\MDM-Server\Windows"` (ganti jalur Drive dan folder sesuai lokasi Anda).
+2. Pindah ke folder tempat Anda menyimpan `cendoryx-server-0.4.0-x64.msi` menggunakan perintah `cd`, misalnya `cd "D:\Cendoryx-Deployment-0.4.0\01-INSTALLER\MDM-Server\Windows"` (ganti jalur Drive dan folder sesuai lokasi Anda).
 3. Jalankan perintah berikut untuk menghitung hash (deretan huruf dan angka penanda isi berkas) dan membaca daftar pembandingnya:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\cendoryx-server-0.3.0-x64.msi
-Select-String -Path ..\..\SHA256SUMS.txt -Pattern 'cendoryx-server-0.3.0-x64.msi'
+Get-FileHash -Algorithm SHA256 .\cendoryx-server-0.4.0-x64.msi
+Select-String -Path ..\..\SHA256SUMS.txt -Pattern 'cendoryx-server-0.4.0-x64.msi'
 ```
 
-Perintah pertama menampilkan kolom `Hash` berisi 64 karakter huruf dan angka. Bandingkan deretan itu (abaikan perbedaan huruf besar dan kecil) dengan baris `MDM-Server/Windows/cendoryx-server-0.3.0-x64.msi` yang dicetak dari `..\..\SHA256SUMS.txt` (atau pada `50-Manifest/cendoryx-0.3.0.manifest.json` bila Anda ingin memvalidasi manifest rilis). Keduanya harus persis sama. Jika ada satu karakter saja yang berbeda atau berkas tidak ditemukan, jangan jalankan installer; salin ulang berkas dari media rilis asli lalu periksa kembali.
+Perintah pertama menampilkan kolom `Hash` berisi 64 karakter huruf dan angka. Bandingkan deretan itu (abaikan perbedaan huruf besar dan kecil) dengan baris `MDM-Server/Windows/cendoryx-server-0.4.0-x64.msi` yang dicetak dari `..\..\SHA256SUMS.txt` (atau pada `50-Manifest/cendoryx-0.4.0.manifest.json` bila Anda ingin memvalidasi manifest rilis). Keduanya harus persis sama. Jika ada satu karakter saja yang berbeda atau berkas tidak ditemukan, jangan jalankan installer; salin ulang berkas dari media rilis asli lalu periksa kembali.
 
 ## 2. Siapkan folder peta Indonesia (opsional)
 
@@ -33,7 +33,7 @@ Jika Anda ingin dashboard langsung menampilkan peta Indonesia setelah instalasi,
 
 ```text
 D:\Peta\
-├── cendoryx-server-0.3.0-x64.msi
+├── cendoryx-server-0.4.0-x64.msi
 └── Peta-Indonesia\
     └── package\            (manifest.json, basemap.pmtiles, style.json, glyphs\)
 ```
@@ -48,7 +48,7 @@ Anda dapat memasang melalui tampilan wizard atau lewat baris perintah senyap.
 
 ### Pilihan A: menggunakan wizard
 
-1. Klik dua kali `cendoryx-server-0.3.0-x64.msi` dan ikuti alur layar dari **Welcome** ke halaman **Network**.
+1. Klik dua kali `cendoryx-server-0.4.0-x64.msi` dan ikuti alur layar dari **Welcome** ke halaman **Network**.
 2. Pada halaman **Network**, isi tiga kolom berikut:
    - **Dashboard port**: port untuk akses dashboard web (bawaan 8080; *reverse proxy*, yaitu server perantara HTTPS di depan MDM, akan meneruskan trafik HTTPS ke port ini).
    - **Device port**: port untuk koneksi agen perangkat (bawaan 8443; trafik TLS perangkat diteruskan langsung ke port ini).
@@ -62,7 +62,7 @@ Anda dapat memasang melalui tampilan wizard atau lewat baris perintah senyap.
 Gunakan opsi ini jika Anda ingin menetapkan jalur peta secara eksplisit atau menyimpan log pemasangan terperinci untuk pemeriksaan. Sebelum menjalankan, ganti `D:\Peta\package` dengan folder paket peta Anda dan `10.0.0.2` dengan alamat IP *reverse proxy* Anda (atau hapus bagian `PROXYIP=10.0.0.2` bila ingin membiarkan akses jaringan lokal).
 
 ```powershell
-$p = Start-Process msiexec -ArgumentList '/i "cendoryx-server-0.3.0-x64.msi" MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v "install.log"' -Wait -PassThru
+$p = Start-Process msiexec -ArgumentList '/i "cendoryx-server-0.4.0-x64.msi" MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v "install.log"' -Wait -PassThru
 $p.ExitCode
 ```
 
@@ -99,10 +99,10 @@ Get-Content "C:\Program Files\Cendoryx\VERSION"
 Ganti `8080` bila Anda memilih port dashboard lain. Periksa keluaran masing-masing perintah:
 - `Get-Service` harus menampilkan tiga baris (`Cendoryx`, `CendoryxPostgreSQL`, `CendoryxUpdater`) dengan kolom `Status` tertulis `Running`. Jika tertulis `Stopped` atau muncul galat merah layanan tidak ditemukan, periksa bagian 7.
 - `Invoke-WebRequest` harus menampilkan `StatusCode` bernilai `200`. Jika muncul pesan tidak dapat terhubung atau nilai `503`, layanan belum siap atau port salah.
-- `Invoke-RestMethod` dan `Get-Content` harus menampilkan versi `0.3.0`. Jika angkanya berbeda, berkas lama masih terpasang atau belum diperbarui.
+- `Invoke-RestMethod` dan `Get-Content` harus menampilkan versi `0.4.0`. Jika angkanya berbeda, berkas lama masih terpasang atau belum diperbarui.
 
 2. Buka `http://localhost:8080` di peramban server, selesaikan wizard awal, lalu masuk ke dashboard.
-3. Buka menu **Pengaturan**, lalu periksa bagian **Lisensi** (status lisensi aktif atau menunggu lisensi) serta bagian **Autentikasi dua faktor** (2FA).
+3. Buka menu **Pengaturan**. Di **Lisensi**, lihat status lisensinya (belum terhubung, menunggu, atau aktif). Di **Organisasi**, ada kartu **Autentikasi dua faktor** (2FA). Untuk menyambungkan lisensi dan menambah HP pertama, ikuti `../../01-MULAI-CEPAT.md` mulai bagian B.
 4. Jika Anda menyertakan paket peta pada langkah 2 atau 3, periksa log pemasangan peta dengan perintah berikut:
 
 ```powershell

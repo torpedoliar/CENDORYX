@@ -33,7 +33,7 @@ Gunakan langkah ini hanya jika *rollback* otomatis gagal atau Anda sengaja ingin
 
 ### Windows
 
-Buka PowerShell sebagai Administrator, ganti `<versi-sebelumnya>` dengan angka versi lama (misalnya `0.2.9`), lalu jalankan:
+Buka PowerShell sebagai Administrator, ganti `<versi-sebelumnya>` dengan angka versi lama (misalnya `0.3.0`), lalu jalankan. Perintah ini untuk server MDM; License Server menolak pemasangan versi lama di atas versi baru, jadi ikuti bagian 7:
 
 ```powershell
 $p = Start-Process msiexec -ArgumentList "/i `"$env:ProgramData\Cendoryx\data\updater-cache\cendoryx-server-<versi-sebelumnya>-x64.msi`" /qn /l*v `"rollback.log`"" -Wait -PassThru
@@ -75,35 +75,37 @@ Jika Anda tidak mengetahui *digest* image lama, jangan menebak nilainya; gunakan
 
 ## 3. Restore backup penuh (server MDM)
 
+Bila Anda sedang mundur versi, pasang program lama **dulu** (bagian 7), baru jalankan *restore*.
+
 Peringatan: proses *restore* akan menimpa data dan database saat ini dengan isi berkas cadangan. Perubahan yang masuk setelah waktu cadangan tersebut akan hilang. Pastikan berkas cadangan pra-update tersedia dan Anda mengetahui frasa sandinya bila cadangan terenkripsi.
 
 ### Windows
 
-Di PowerShell sebagai Administrator, ganti `<ts-pra-030>` dengan nama persis berkas cadangan yang dibuat **sebelum** pembaruan (catat namanya sebelum memasang ulang versi lama, jangan memilih yang "terbaru"). Saat diminta `Passphrase backup`, ketik frasa sandinya (karakter tidak akan tampil di layar, itu normal):
+Di PowerShell sebagai Administrator, ganti `<ts-pra-040>` dengan nama persis berkas cadangan yang dibuat **sebelum** pembaruan (catat namanya sebelum memasang ulang versi lama, jangan memilih yang "terbaru"). Saat diminta `Passphrase backup`, ketik frasa sandinya (karakter tidak akan tampil di layar, itu normal):
 
 ```powershell
 $sec = Read-Host -Prompt "Passphrase backup" -AsSecureString
 $env:CENDORYX_BACKUP_PASSPHRASE = [Net.NetworkCredential]::new('', $sec).Password
 try {
-  powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup "C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts-pra-030>.zip"
+  powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup "C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts-pra-040>.zip"
 } finally { Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue }
 ```
 
 ### Linux
 
-Di terminal SSH pada folder tempat `install.sh` berada, ganti `<ts-pra-030>` dengan nama persis berkas cadangan **sebelum** pembaruan (jangan memilih yang "terbaru"). Jika `cendoryx.conf` disegel dengan frasa sandi, tambahkan `--passphrase-file /root/backup-passphrase.txt`:
+Di terminal SSH pada folder tempat `install.sh` berada, ganti `<ts-pra-040>` dengan nama persis berkas cadangan **sebelum** pembaruan (jangan memilih yang "terbaru"). Jika `cendoryx.conf` disegel dengan frasa sandi, tambahkan `--passphrase-file /root/backup-passphrase.txt`:
 
 ```bash
-sudo bash install.sh restore /var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts-pra-030>.tar.gz
+sudo bash install.sh restore /var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts-pra-040>.tar.gz
 # bila cendoryx.conf disegel: --passphrase-file /root/backup-passphrase.txt
 ```
 
 ### Docker
 
-Di folder Docker Anda, ganti `<ts-pra-030>` dan sesuaikan lokasi `/root/cdx-passphrase` dengan berkas frasa sandi Anda (pakai `sudo` karena skrip membaca berkas di `/root`):
+Di folder Docker Anda, ganti `<ts-pra-040>` dan sesuaikan lokasi `/root/cdx-passphrase` dengan berkas frasa sandi Anda (pakai `sudo` karena skrip membaca berkas di `/root`):
 
 ```bash
-sudo bash restore.sh backups/cendoryx-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase \
+sudo bash restore.sh backups/cendoryx-docker-<ts-pra-040>.tar.gz --passphrase-file /root/cdx-passphrase \
   && sudo chown "$USER" .env
 ```
 
@@ -112,7 +114,7 @@ sudo bash restore.sh backups/cendoryx-docker-<ts-pra-030>.tar.gz --passphrase-fi
 Setelah *restore* selesai:
 1. Pasang ulang paket peta Indonesia karena peta tidak ikut tersimpan di dalam cadangan.
 2. Periksa `/readyz` dan versi aplikasi.
-3. Masuk ke dashboard, lalu periksa bagian **Lisensi** di menu **Pengaturan**, status 2FA, dan koneksi satu perangkat uji.
+3. Masuk ke dashboard, buka **Pengaturan**, **Lisensi**, lalu periksa juga status 2FA dan koneksi satu perangkat uji.
 
 ## 4. Restore License Server
 
@@ -129,9 +131,9 @@ Di Linux atau Docker (terminal SSH):
 
 ```bash
 # Linux
-sudo bash install-license-server.sh restore /var/lib/cendoryx-license-server/snapshots/<snapshot-pra-030>.local.tar.gz --use-local-conf
+sudo bash install-license-server.sh restore /var/lib/cendoryx-license-server/snapshots/<snapshot-pra-040>.local.tar.gz --use-local-conf
 # Docker (pakai sudo karena membaca berkas di /root; chown menjaga akses tanpa sudo dengan izin tetap 0600)
-sudo bash restore-license-server.sh backups/cendoryx-license-docker-<ts-pra-030>.tar.gz --passphrase-file /root/cdx-passphrase \
+sudo bash restore-license-server.sh backups/cendoryx-license-docker-<ts-pra-040>.tar.gz --passphrase-file /root/cdx-passphrase \
   && sudo chown "$USER" .env.license-server
 ```
 
@@ -152,17 +154,28 @@ Jika kunci otoritas ikut perlu dipulihkan, siapkan Paket Pemulihan Terenkripsi (
 | Muncul `postgres did not become healthy` saat restore Docker | Tambahkan opsi `--use-local-env` atau (khusus **MDM**) periksa/reset volume database sesuai petunjuk operator. **Jangan pernah mereset volume database pada License Server produksi** karena kunci otoritas `k1` akan hilang. |
 | Frasa sandi ditolak | Periksa kembali frasa sandi asli. Tanpa frasa sandi yang benar, arsip terenkripsi tidak dapat dibuka. |
 | Versi program lebih lama daripada skema database | Pulihkan juga database dari arsip cadangan yang sama, jangan hanya mengganti biner. |
-| Kunci otoritas berbeda setelah restore | Pulihkan Paket Pemulihan License Server yang benar melalui **Opsi B: Pulihkan dari Paket Pemulihan Lama (DR)** saat wizard awal sebelum setup selesai. Jangan hapus bersih (*wipe* atau *purge*) License Server produksi. |
+| Kunci otoritas berbeda setelah restore | Pulihkan Paket Pemulihan License Server yang benar lewat wizard awal (**Sudah punya paket pemulihan lama? Pulihkan di sini**) sebelum setup selesai. Jangan hapus bersih (*wipe* atau *purge*) License Server produksi. |
 
-## 7. Batas rollback dari 0.3.0 ke 0.2.9 (lisensi bertumpuk)
+## 7. Kembali dari 0.4.0 ke 0.3.0
 
-Perubahan migrasi 0.3.0 (migrasi License Server `0015` serta migrasi MDM `0067` dan `0068`) hanya menambah tabel dan kolom, dan perintah `restore` selalu menjalankan ulang migrasi milik program yang sedang terpasang. Karena itu, **jangan** langsung menjalankan `restore` saat program masih 0.3.0. **Catat nama persis berkas cadangan yang dibuat sebelum naik ke 0.3.0 terlebih dahulu** (memasang ulang 0.2.9 dapat membuat *snapshot* baru yang berisi data 0.3.0 — jangan memilih berkas "terbaru"). Jika Anda perlu kembali ke kondisi 0.2.9 secara bersih, **pasang ulang program 0.2.9 terlebih dahulu tanpa `PURGE`/`--purge` (atau aktifkan kembali *image* Docker 0.2.9 tanpa `down -v`), baru lakukan *restore* memakai cadangan pra-update tersebut (bagian 3 dan 4) pada keduanya**, yakni MDM dan License Server:
-- **License Server Windows:** *uninstall* 0.3.0 dulu tanpa `PURGE=1` (MSI License Server menolak *downgrade* langsung), pasang MSI 0.2.9 tanpa `PURGE=1`, lalu jalankan `restore`.
-- **MDM Windows:** boleh langsung pasang MSI 0.2.9 tanpa `PURGE=1`, lalu jalankan `restore`.
-- **Linux & Docker:** pasang ulang paket atau aktifkan *digest* image 0.2.9 terlebih dahulu tanpa menghapus data/volume, lalu jalankan `restore`.
+Versi 0.4.0 tidak menambah migrasi database dan tidak mengubah format lisensi dibanding 0.3.0. Urutannya tetap sama: **catat nama persis cadangan yang dibuat sebelum pembaruan**, pasang program 0.3.0 tanpa `PURGE`/`--purge` (atau aktifkan lagi *image* 0.3.0 tanpa `down -v`), baru jalankan `restore`. Data yang masuk sesudah cadangan itu dibuat akan hilang.
+
+- **License Server Windows:** *uninstall* 0.4.0 dulu tanpa `PURGE=1` (MSI License Server menolak *downgrade* langsung), pasang MSI 0.3.0, lalu `restore`.
+- **MDM Windows:** pasang MSI 0.3.0 langsung tanpa `PURGE=1`, lalu `restore`.
+- **Linux dan Docker:** pasang paket atau *image* 0.3.0, lalu `restore`.
+
+Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Langkah mundur ini belum diuji di mesin nyata.
+
+## 8. Batas rollback ke 0.2.9 (lisensi bertumpuk)
+
+Bagian ini berlaku bila versi asal Anda 0.2.9. Migrasi yang masuk di 0.3.0 (License Server `0015`, MDM `0067` dan `0068`) hanya menambah tabel dan kolom, dan `restore` selalu menjalankan ulang migrasi milik program yang sedang terpasang. Karena itu **jangan** menjalankan `restore` saat program masih 0.3.0 atau 0.4.0. Catat nama persis cadangan yang dibuat sebelum naik dari 0.2.9 (memasang ulang program lama dapat membuat *snapshot* baru berisi data versi baru, jadi jangan memilih berkas "terbaru"). Pasang dulu program 0.2.9 tanpa `PURGE`/`--purge`, baru pulihkan **kedua sisi**:
+
+- **License Server Windows:** *uninstall* dulu tanpa `PURGE=1`, pasang MSI 0.2.9, lalu `restore`.
+- **MDM Windows:** pasang MSI 0.2.9 langsung tanpa `PURGE=1`, lalu `restore`.
+- **Linux dan Docker:** pasang paket atau aktifkan *digest* image 0.2.9 tanpa menghapus data atau volume, lalu `restore`.
 
 Konversi lisensi v2 ke v3 terjadi di kedua sisi sekaligus: License Server mencatat set v3 dan MDM memasangnya. Memulihkan cadangan MDM saja tidak mengembalikan catatan di License Server, begitu pula sebaliknya. Sisa masa tenggang v2 yang sudah hangus tidak akan kembali hanya karena *rollback*; bila lisensi sudah melewati `expires_at`, perpanjang lisensi di License Server.
 
-Jika biner MDM 0.2.9 dijalankan di atas data instalasi yang sudah v3, MDM lama tidak dapat memverifikasi set v3. Bila ada lebih dari satu paket aktif, License Server tidak mengirim lisensi dan menandai `legacy_mdm_on_v3`, sehingga MDM lama berubah menjadi `invalid` (hanya-baca). Jalur mundur sementara bila terpaksa memakai MDM lama: **void** semua paket selain `base` di License Server. Pada pemeriksaan lisensi (*check-in*) berikutnya, MDM lama akan menerima format v2 dari paket `base` dan kembali `valid`, tetapi semua paket tambahan hilang.
+Jika biner MDM 0.2.9 dijalankan di atas data instalasi yang sudah v3, MDM lama tidak dapat memverifikasi set v3. Bila ada lebih dari satu paket aktif, License Server tidak mengirim lisensi dan menandai `legacy_mdm_on_v3`, sehingga MDM lama berubah menjadi `invalid` (hanya-baca). Jalur mundur sementara bila terpaksa memakai MDM lama: batalkan semua paket selain paket Utama di License Server (tombol **Batalkan lisensi**). Pada pemeriksaan lisensi (*check-in*) berikutnya, MDM lama akan menerima format v2 dari paket `base` dan kembali `valid`, tetapi semua paket tambahan hilang.
 
-MDM 0.3.0 yang sudah memasang set v3 menolak menerima format v2, jadi jangan mencoba menurunkan lisensinya di MDM 0.3.0. Jalur *restore* cadangan MDM ditambah biner 0.2.9 setelah License Server 0.3.0 sempat memegang set v3, serta *rollback* melalui installer MSI, Docker, dan Linux di mesin nyata, belum diuji langsung.
+MDM 0.3.0 dan 0.4.0 yang sudah memasang set v3 menolak format v2, jadi jangan mencoba menurunkan lisensinya di sana. Jalur *restore* cadangan MDM ditambah biner 0.2.9 setelah License Server sempat memegang set v3, serta *rollback* melalui installer MSI, Docker, dan Linux di mesin nyata, belum diuji langsung.

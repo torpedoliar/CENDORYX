@@ -4,7 +4,7 @@
 
 Cendoryx menyediakan dua lapisan pemeriksaan:
 - **Pemeriksaan cepat (cukup untuk kebanyakan orang):** cocokkan nilai *hash* SHA-256 berkas installer dengan baris di `01-INSTALLER/SHA256SUMS.txt` (lihat `../80-Verifikasi/71-Memverifikasi-Paket.md`). Hash adalah deretan 64 huruf dan angka unik; satu byte saja berubah atau terpotong saat disalin, hash-nya langsung berbeda.
-- **Pemeriksaan penuh (bukti keaslian dari vendor):** verifikasi berkas *manifest* bertanda tangan digital (`cendoryx-0.3.0.manifest.json` dan `cendoryx-license-server-0.3.0.manifest.json`) memakai alat `release-cli.exe` dan kunci publik `release-signing.pub` di folder ini.
+- **Pemeriksaan penuh (bukti keaslian dari vendor):** verifikasi berkas *manifest* bertanda tangan digital (`cendoryx-0.4.0.manifest.json` dan `cendoryx-license-server-0.4.0.manifest.json`) memakai alat `release-cli.exe` dan kunci publik `release-signing.pub` di folder ini.
 
 ## 1. Tiga kunci berbeda
 
@@ -20,33 +20,33 @@ Menandatangani manifest rilis dengan kunci `r1` tidak membuat lisensi diterima: 
 
 ## 2. Isi berkas manifest
 
-Berkas `cendoryx-0.3.0.manifest.json` (untuk MDM dan agen) serta `cendoryx-license-server-0.3.0.manifest.json` (untuk License Server) memuat informasi rilis dan daftar seluruh berkas artefak: nama berkas, ukuran dalam byte, hash SHA-256, jenis (`msi`, `linux`, `android`, `docker`), serta rincian APK Android (`version_code`, `version_name`, `signature_checksum`). Manifest ditandatangani dengan algoritma Ed25519; kunci publik `r1` untuk memeriksanya tersimpan di `release-signing.pub`.
+Berkas `cendoryx-0.4.0.manifest.json` (untuk MDM dan agen) serta `cendoryx-license-server-0.4.0.manifest.json` (untuk License Server) memuat informasi rilis dan daftar seluruh berkas artefak: nama berkas, ukuran dalam byte, hash SHA-256, jenis (`msi`, `linux`, `android`, `docker`), serta rincian APK Android (`version_code`, `version_name`, `signature_checksum`). Manifest ditandatangani dengan algoritma Ed25519; kunci publik `r1` untuk memeriksanya tersimpan di `release-signing.pub`.
 
 ## 3. Memverifikasi manifest secara offline memakai `release-cli.exe`
 
 Alat `release-cli.exe verify -dir` mensyaratkan seluruh berkas artefak berada di dalam **satu folder datar** (tanpa subfolder). Padahal paket rilis ini menyimpannya di dalam subfolder `01-INSTALLER/MDM-Server/`, `01-INSTALLER/License-Server/`, dan `01-INSTALLER/Agent/`. Karena itu, salin sementara berkas installer ke satu folder datar terlebih dahulu, jalankan pemeriksaan, lalu hapus folder sementara tersebut.
 
 1. Klik tombol Start Windows, ketik `PowerShell`, klik kanan **Windows PowerShell**, lalu pilih **Run as administrator**.
-2. Jalankan perintah berikut (ganti `D:\Cendoryx-Deployment-0.3.0` dengan lokasi folder paket rilis Anda):
+2. Jalankan perintah berikut (ganti `D:\Cendoryx-Deployment-0.4.0` dengan lokasi folder paket rilis Anda):
 
 ```powershell
-$rel = "D:\Cendoryx-Deployment-0.3.0"
-$tmp = Join-Path $env:TEMP "cdx-verify-030"
+$rel = "D:\Cendoryx-Deployment-0.4.0"
+$tmp = Join-Path $env:TEMP "cdx-verify-040"
 if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
 New-Item -ItemType Directory -Path $tmp | Out-Null
 Get-ChildItem "$rel\01-INSTALLER" -Recurse -File | Where-Object { $_.Extension -in '.msi','.gz','.apk' } | ForEach-Object { Copy-Item $_.FullName -Destination (Join-Path $tmp $_.Name) }
-& "$rel\50-Manifest\release-cli.exe" verify -manifest "$rel\50-Manifest\cendoryx-0.3.0.manifest.json" -dir $tmp -pub "$rel\50-Manifest\release-signing.pub"
-& "$rel\50-Manifest\release-cli.exe" verify -manifest "$rel\50-Manifest\cendoryx-license-server-0.3.0.manifest.json" -dir $tmp -pub "$rel\50-Manifest\release-signing.pub"
+& "$rel\50-Manifest\release-cli.exe" verify -manifest "$rel\50-Manifest\cendoryx-0.4.0.manifest.json" -dir $tmp -pub "$rel\50-Manifest\release-signing.pub"
+& "$rel\50-Manifest\release-cli.exe" verify -manifest "$rel\50-Manifest\cendoryx-license-server-0.4.0.manifest.json" -dir $tmp -pub "$rel\50-Manifest\release-signing.pub"
 Remove-Item -Recurse -Force $tmp
 ```
 
 Parameter `-pub` menerima format `<key_id>:<base64>` atau jalur ke berkas `.pub`.
 
-**Keluaran yang benar** (teruji langsung terhadap paket rilis 0.3.0):
+**Keluaran yang diharapkan (jumlah artefak diambil dari manifest 0.4.0; perintah ini belum dijalankan terhadap paket rilis 0.4.0 yang sudah dirakit):**
 
 ```text
-VERIFIED product=cendoryx version=0.3.0 artifacts=15 key_id=r1
-VERIFIED product=cendoryx-license-server version=0.3.0 artifacts=9 key_id=r1
+VERIFIED product=cendoryx version=0.4.0 artifacts=15 key_id=r1
+VERIFIED product=cendoryx-license-server version=0.4.0 artifacts=9 key_id=r1
 ```
 
 Baris pertama memastikan keaslian tanda tangan dan keutuhan seluruh 15 artefak MDM beserta agen, sedangkan baris kedua memastikan seluruh 9 artefak License Server. Folder sementara `$tmp` otomatis dihapus oleh baris terakhir.

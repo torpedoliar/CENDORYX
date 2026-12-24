@@ -33,7 +33,7 @@ Keluaran yang benar memuat baris `TcpTestSucceeded : True`. Jika tertulis `False
 
 ### Mengisi alamat proxy tepercaya di dashboard MDM
 
-Setelah proxy aktif dan Anda masuk ke dashboard MDM, buka menu **Pengaturan**, pilih **Jaringan**, lalu isi kolom proxy tepercaya (**Proxy tepercaya (IP atau CIDR)**) dengan alamat IP internal *reverse proxy* (misalnya `127.0.0.1/32` jika proxy satu mesin dengan MDM, atau `10.0.0.2`). Tanpa pengaturan ini, *cookie* HTTPS dan alamat IP asli pengguna tidak dipercaya sehingga pembatas percobaan login bisa menganggap semua admin berasal dari satu alamat IP yang sama.
+Setelah proxy aktif dan Anda masuk ke dashboard MDM, buka menu **Pengaturan**, pilih **Server**, lalu **Jaringan**, lalu isi kolom proxy tepercaya (**Proxy tepercaya (IP atau CIDR)**) dengan alamat IP internal *reverse proxy* (misalnya `127.0.0.1/32` jika proxy satu mesin dengan MDM, atau `10.0.0.2`), dan tekan **Simpan**. Tanpa pengaturan ini, *cookie* HTTPS dan alamat IP asli pengguna tidak dipercaya sehingga pembatas percobaan login bisa menganggap semua admin berasal dari satu alamat IP yang sama.
 
 ---
 
@@ -79,5 +79,5 @@ Arahkan dashboard dengan `reverse_proxy 127.0.0.1:8080` (atau `:8902` untuk Dock
 |---|---|---|
 | Dashboard menampilkan kode `502` | Proxy mengarah ke port yang salah | Arahkan ke `8080` (Windows/Linux) atau `8902` (Docker web). |
 | Perangkat gagal terhubung (galat TLS) | Proxy membuka dan memutus enkripsi TLS di port `8443` | Ubah aturan port `8443` menjadi TCP *passthrough* tanpa terminasi TLS. |
-| Admin terus keluar (*logout*) otomatis saat login | *Cookie* aman atau header proxy tidak dipercaya | Isi daftar proxy tepercaya di menu **Pengaturan**, lalu **Jaringan**, dan pastikan proxy mengirim header `X-Forwarded-Proto: https`. |
+| Admin terus keluar (*logout*) otomatis saat login | *Cookie* aman atau header proxy tidak dipercaya | Isi daftar proxy tepercaya di **Pengaturan**, **Server**, **Jaringan**, dan pastikan proxy mengirim header `X-Forwarded-Proto: https`. |
 | Fitur lihat layar (WebSocket) gagal | Dukungan WebSocket belum aktif | Aktifkan dukungan WebSocket pada aturan HTTP proxy dashboard. |

@@ -1,109 +1,115 @@
-# Alur lengkap lisensi: daftar, terbitkan, ambil, cabut, dan periksa
+# Alur lengkap lisensi: sambungkan, beri, ambil, batalkan, dan periksa
 
-Panduan ini disusun untuk operator vendor (pengelola License Server) dan administrator server MDM. Pada Cendoryx, lisensi **selalu ditarik oleh server MDM** melalui pemeriksaan berkala (*check-in*) yang bertanda tangan digital; License Server tidak pernah mendorong data secara paksa ke MDM. Jalur utama adalah koneksi online otomatis, sedangkan mode offline (mengunggah berkas lisensi) hanya dipakai sebagai cadangan bila server MDM tidak dapat menjangkau License Server. Satu instalasi MDM memiliki satu lisensi aktif.
+Panduan ini untuk operator **License Server** (penjual lisensi) dan admin **MDM** (pelanggan). Hasil akhirnya: server MDM pelanggan tersambung dan berlisensi. Siapkan akun License Server dengan aplikasi pengaman di ponsel, akun admin MDM, dan alamat HTTPS License Server yang bisa dibuka dari server MDM.
 
-Langkah dan perilaku di bawah disusun berdasarkan kode program serta pengujian otomatis, dan belum dicoba langsung pada database PostgreSQL maupun server License Server dan MDM yang terpisah secara nyata. Perilaku *check-in* segera, status menunggu (`pending_license`), masa uji coba (*trial*) sekali pakai, serta sinkronisasi alasan pencabutan (*void*) hanya tersedia pada rilis 0.3.0 (dan kandidat akhir 0.2.9). Server MDM yang dibuat sebelum perbaikan tersebut tetap berjalan, tetapi mengambil lisensi baru paling cepat pada *check-in* terjadwal berikutnya (hingga 24 jam) dan License Server belum dapat menandainya sebagai **Terpasang di MDM**.
+MDM yang selalu mengambil lisensi; License Server tidak pernah mengirim sendiri. Jalur utama lewat internet dengan **Kode Koneksi**. Berkas lisensi hanya dipakai bila MDM tidak bisa menjangkau License Server.
 
-## Peta menu antarmuka 0.3.0
+Alur utama dan alur tanpa internet sudah dicoba pada server uji di satu komputer. Keduanya belum dicoba pada dua mesin terpisah lewat jaringan nyata.
 
-**License Server** memiliki tujuh menu di bilah samping:
-- **Operasional:** **Ringkasan** (indikator utama, daftar perlu perhatian, grafik penyaluran, dan aktivitas), **Pelanggan** (klik pelanggan untuk membuka tab **Instalasi**, **Lisensi (riwayat)**, dan **Kode**), serta **Lisensi** (daftar seluruh lisensi dari semua pelanggan). Tombol **Terbitkan Lisensi** membuka wizard 4 langkah.
-- **Keamanan dan Rilis:** **Keamanan** (pengelolaan operator, Kunci Publik Otoritas, dan Fingerprint Otoritas) serta **Rilis**.
-- **Sistem:** **Pengaturan** (keamanan 2FA saya, Paket Pemulihan, backup, dan pembaruan mandiri) serta **Log Audit**.
+## Istilah
 
-**Dashboard MDM:** buka menu **Pengaturan**, lalu pilih **Lisensi**. Di sini terdapat kartu status, tombol **Hubungkan ke License Server**, tautan **Mode offline…**, dan tombol **Periksa sekarang**.
+- **Jatah perangkat:** jumlah HP yang boleh dikelola.
+- **Kode Koneksi:** satu teks yang berawalan `CDX1.`, berisi alamat License Server, kode sekali pakai, dan sidik jari.
+- **Sidik jari:** deretan huruf dan angka penanda kunci License Server.
+- **Kode 6 angka:** kode dari aplikasi pengaman di ponsel. Satu kode hanya bisa dipakai sekali.
+- **Status penyaluran:** **Belum terbit** (belum ada lisensi), **Belum diambil MDM** (sudah dibuat, menunggu MDM), **Terpasang di MDM** (sudah dipakai), dan **Dibatalkan**.
 
-## Istilah penting
+Terbiasa dengan menu lama? Lihat [Menu lama ke menu baru](Menu-Lama-ke-Baru.md).
 
-- **Check-in:** proses server MDM menghubungi License Server secara bertanda tangan untuk melaporkan kondisi serta waktu penerbitan lisensi yang sedang terpasang (`installed_issued_at`), lalu menerima lisensi terbaru atau status pencabutan (*void*) bila ada.
-- **Menunggu lisensi (`pending_license`):** License Server sudah merespons, tetapi operator belum menerbitkan lisensi untuk instalasi tersebut. Ini bukan gangguan jaringan.
-- **Status penyaluran (`delivery_state`):** penanda alur lisensi pada License Server, terdiri atas **Belum terbit** (`belum_terbit`), **Terbit, belum diambil MDM** (`terbit_belum_diambil`), **Terpasang di MDM** (`terpasang`), dan **Dicabut** (`dicabut`).
+## 1. Tambah pelanggan
 
-## 1. Persiapan di License Server (operator vendor)
+1. Masuk ke License Server dengan peramban (Chrome atau Edge).
+2. Buka **Pelanggan**, tekan **Tambah Pelanggan**, isi **Nama pelanggan**. **Nama kontak**, **Email kontak**, dan **Catatan** boleh kosong. Tekan **Simpan Pelanggan**.
+3. Klik nama pelanggan untuk membuka halamannya.
 
-1. Masuk ke dashboard License Server melalui peramban.
-2. Buka menu **Pelanggan**. Jika organisasi pelanggan belum terdaftar, klik **Tambah Pelanggan** lalu lengkapi datanya.
-3. Klik baris nama pelanggan untuk membuka halaman detail, lalu buka tab **Kode** (atau buka menu **Keamanan**). Salin **Fingerprint Otoritas Saat Ini** (deretan 64 karakter huruf dan angka SHA-256). Kirimkan nilai ini kepada administrator MDM melalui jalur terpercaya (misalnya telepon atau pesan kerja terverifikasi), bukan melalui email biasa yang mudah dipalsukan.
-4. Masih di tab **Kode**, isi formulir **Kode registrasi** dengan **Masa berlaku** (antara 5 sampai 1440 menit) dan **Label** bila perlu, lalu klik **Buat Kode Registrasi**. Kode ini hanya muncul satu kali. Kirimkan kode tersebut beserta alamat URL HTTPS License Server (`https://...`) kepada administrator MDM.
-   Untuk jaringan terisolasi yang tidak bisa terhubung langsung ke License Server, gunakan **Buat kode aktivasi…** di tab **Kode** atau melalui tautan pada langkah pertama wizard. Kode aktivasi tetap membutuhkan MDM yang dapat menjangkau License Server, dan ditolak oleh MDM yang sudah berlisensi v3 (lisensi lamanya tidak berubah); tanpa koneksi, pakai [mode offline](#cadangan-mode-offline-jika-mdm-tidak-dapat-menjangkau-license-server).
+## 2. Buat Kode Koneksi
 
-## 2. Menghubungkan MDM ke License Server (administrator MDM)
+1. Di halaman pelanggan, tekan **Buat Kode Koneksi**.
+2. **Nama server MDM** boleh diisi, misalnya nama pabrik. Masa berlaku bawaan 30 menit; di **Lanjutan** bisa diubah antara 5 sampai 1440 menit.
+3. Tekan **Buat Kode Koneksi**, lalu **Salin Kode Koneksi**. Kode hanya tampil sekali.
+4. Kirim lewat jalur yang Anda percaya, misalnya telepon atau chat yang sudah dikenal. Siapa pun yang memegang kode ini bisa menyambungkan server atas nama pelanggan.
 
-1. Masuk ke dashboard MDM, buka menu **Pengaturan**, lalu pilih **Lisensi**.
-2. Klik **Hubungkan ke License Server**. Jika Anda menerima kode aktivasi sekali pakai, klik **Punya kode aktivasi? Aktifkan dengan kode**. Jika server sudah pernah terhubung dan Anda ingin berpindah server, klik **Ganti server…** di bagian bawah kartu.
-3. Pada jalur utama (**Kode registrasi**), ikuti tiga langkah wizard:
-   - **Langkah 1 (Alamat server):** masukkan alamat URL HTTPS License Server dari operator vendor.
-   - **Langkah 2 (Kode registrasi):** masukkan kode registrasi sekali pakai dari bagian 1.
-   - **Langkah 3 (Verifikasi dan hubungkan):** masukkan **Fingerprint otoritas** yang diterima lewat jalur terpercaya, pastikan sama persis dengan nilai di menu **Keamanan** License Server, centang persetujuan, lalu klik **Hubungkan**.
-4. Setelah berhasil, MDM menyimpan koneksi dan langsung melakukan *check-in* di latar belakang (dibatasi sekitar satu kali per 20 detik). Instalasi MDM akan muncul di License Server (halaman detail pelanggan, tab **Instalasi**) dengan status **Belum terbit**.
-5. Selama lisensi belum diterbitkan, kartu MDM menampilkan **Menunggu lisensi** dan akan mencoba memeriksa ulang setiap 15 menit secara otomatis.
+Bila tombolnya bertuliskan **Buat kode registrasi saja (isi manual)**, alamat publik License Server belum diisi atau bukan `https`. Isi di **Pengaturan**, **Server & pemberitahuan**, lalu buat ulang.
 
-## 3. Menerbitkan lisensi lewat wizard 4 langkah (operator vendor)
+## 3. Sambungkan MDM
 
-Klik tombol **Terbitkan Lisensi** (di header **Ringkasan**, **Pelanggan**, detail pelanggan, atau **Lisensi**), atau klik tombol **Terbitkan** / **Perpanjang** pada tab **Instalasi**:
+1. Masuk ke MDM, buka **Pengaturan**, lalu **Lisensi**.
+2. Tempel kode di kolom **Kode Koneksi**, tekan **Periksa kode**.
+3. Pada **Cek dulu sebelum tersambung**, periksa **Alamat License Server**. Bila tidak Anda kenal, tekan **Bukan, batal** dan tanyakan ke penjual lewat telepon.
+4. Bila benar, centang pernyataannya, lalu tekan **Ya, sambungkan**.
+5. MDM menampilkan **Menunggu lisensi**, dan memeriksa sendiri tiap 15 menit.
 
-1. **Langkah 1 (Pelanggan dan instalasi):** pilih organisasi pelanggan dan instalasi MDM tujuan.
-2. **Langkah 2 (Jenis lisensi):** pilih salah satu opsi yang aktif (opsi yang tidak berlaku tampil redup beserta alasannya):
-   - **Baru:** untuk instalasi yang belum memiliki lisensi, sudah dicabut (*void*), atau sudah kedaluwarsa.
-   - **Perpanjang:** menyambung masa berlaku dari tanggal berakhir saat ini (jumlah *seat* atau kuota perangkat dan edisi dapat disesuaikan). Jika memperpanjang **Trial**, lisensi baru otomatis berubah menjadi lisensi reguler.
-   - **Tambah seat:** menaikkan kuota perangkat saat ini sebagai lisensi baru.
-   - **Ubah edisi:** menaikkan tingkatan edisi (`Essential`, ke `Professional`, lalu ke `Enterprise`).
-   - **Trial 1 bulan:** lisensi uji coba satu bulan berlabel `TRIAL`. Opsi ini **hanya tersedia satu kali** per instalasi dan **hanya untuk instalasi yang belum pernah memiliki lisensi**.
-3. **Langkah 3 (Seat, edisi, dan masa berlaku):** atur jumlah perangkat (*seat*), edisi, dan durasi (atau pilih *Permanen* dengan pemeliharaan 12 bulan untuk lisensi **Baru**).
-4. **Langkah 4 (Ringkasan dan terbit):** periksa tabel perbandingan antara lisensi sekarang dan lisensi baru, lalu klik **Terbitkan lisensi**.
-5. Status penyaluran berubah menjadi **Terbit, belum diambil MDM**. Layar selesai menyediakan tombol untuk melihat detail, menyalin ID lisensi, dan mengunduh berkas `.json`.
+**Isian manual** (dipakai bila MDM tidak punya kolom Kode Koneksi, misalnya MDM versi lama):
 
-## 4. Pengambilan lisensi oleh MDM dan check-in manual
+1. Di License Server, pada jendela kode, buka **Lanjutan: isi manual di MDM**. Ada **Alamat**, **Kode registrasi**, dan **Sidik jari server lisensi**.
+2. Di MDM, buka **Cara lain**, tekan **Hubungkan ke License Server**, lalu pada tab **Kode registrasi** isi alamat, kode, dan sidik jari, sambil menekan **Lanjut** di tiap langkah. Centang persetujuan, lalu tekan **Hubungkan**. Pada MDM 0.3.0 atau lebih lama, tombol **Hubungkan ke License Server** ada langsung di kartu **Lisensi**.
 
-- **Otomatis:** MDM mengecek paling lama setiap **15 menit** saat berstatus **Menunggu lisensi**, atau setiap **24 jam** setelah lisensi terpasang (berubah menjadi setiap 1 jam jika terjadi gagal jaringan atau penolakan). Membuka halaman **Pengaturan**, lalu **Lisensi** saat status menunggu atau gagal juga memicu *check-in* otomatis (dibatasi sekitar satu kali per 20 detik).
-- **Manual:** klik tombol **Periksa sekarang** di kartu **Pengaturan**, lalu **Lisensi** (`POST /v1/instance/license/check-now`). Permintaan ini selesai paling lama dalam 25 detik dan dibatasi paling sering satu kali per 10 detik (HTTP 429).
-- Segera setelah lisensi baru diterima dan lolos pemeriksaan tanda tangan digital Ed25519 oleh MDM, MDM langsung melakukan *check-in* sekali lagi untuk melaporkan `installed_issued_at`. Status di License Server pun berubah menjadi **Terpasang di MDM**.
-- Satu instalasi hanya memiliki satu lisensi aktif; lisensi lama pada riwayat otomatis berubah status menjadi **Digantikan**. Lisensi dengan tanda tangan salah, bukan untuk instalasi ini, atau lebih lama dari yang sudah terpasang akan ditolak (`rejected`), dan lisensi lama tetap berlaku.
+**Kode aktivasi** adalah jalur lain bagi MDM yang bisa menjangkau License Server. Di License Server, buka **Beri lisensi**, **Cara lain**, **Buat kode aktivasi**, isi jatah, edisi, dan masa berlaku, lalu salin kodenya. Di MDM, buka **Cara lain**, lalu **Punya kode aktivasi? Aktifkan dengan kode**. Kode aktivasi ditolak MDM yang sudah berlisensi format v3, dan lisensi lamanya tidak berubah.
 
-## 5. Halaman Lisensi global dan panel detail
+## 4. Beri lisensi
 
-Menu **Lisensi** menampilkan seluruh lisensi dari semua pelanggan. Anda dapat menyaring berdasarkan **Status penyaluran**, **Masa berlaku** (kurang dari atau sama dengan 30 hari, kedaluwarsa, atau permanen), maupun mencari kode `LIC-...`, nama pelanggan, atau nama instalasi.
+1. Di License Server, muat ulang halaman pelanggan (tombol `F5`). Server baru tampil di kotak **Server MDM** dengan status **Belum terbit**.
+2. Tekan **Beri lisensi** di baris server itu. Bisa juga memakai tombol **Beri lisensi** di kanan atas, lalu memilih pelanggan dan server.
+3. Pilih jenis. Pilihan yang tidak berlaku tidak ditampilkan; alasannya ada di **Kenapa pilihan lain tidak ada?**
 
-Klik baris lisensi mana pun (dari menu **Lisensi** atau tab **Lisensi (riwayat)** pelanggan) untuk membuka panel detail berisi informasi lengkap, riwayat perubahan, status penyaluran, tombol **Salin ID lisensi**, **Unduh berkas lisensi**, dan **Void lisensi…**.
+| Jenis | Kapan dipakai |
+|---|---|
+| **Baru** | lisensi pertama, atau setelah lisensi lama dibatalkan atau habis |
+| **Perpanjang** | memperlama masa berlaku; jatah dan edisi bisa disesuaikan |
+| **Tambah jatah perangkat** | menambah jumlah HP |
+| **Tambah edisi** | menaikkan edisi |
+| **Ganti (MDM<0.3.0)** | mengganti lisensi pada MDM lama |
+| **Uji coba 1 bulan** | sekali saja, untuk server yang belum pernah berlisensi |
 
-## 6. Void (pencabutan lisensi secara permanen)
+4. Isi **Jatah perangkat**, **Edisi** (Essential, Profesional, atau Enterprise), dan **Masa berlaku**.
+5. Periksa tabel **Yang akan terjadi**, yang muncul sendiri. Bandingkan kolom **Sekarang** dengan **Sesudah**. Bila diminta, centang persetujuan penurunan jatah atau edisi.
+6. Isi **Kata sandi Anda** dan **Kode 6 angka dari aplikasi pengaman**, lalu tekan **Beri lisensi**. Bila muncul pesan untuk menekan sekali lagi, periksa ringkasan dan tekan lagi.
+7. Layar selesai menampilkan status **Belum diambil MDM**, tombol untuk melihat detail server, dan tombol mengunduh berkas.
 
-Peringatan: **Void bersifat permanen dan tidak ada fitur untuk membatalkannya.** Operator atau pemilik dapat mencabut lisensi yang belum dicabut melalui tombol **Void** di tabel **Lisensi (riwayat)** (untuk baris aktif) atau tombol **Void lisensi…** di panel detail lisensi (untuk lisensi aktif, digantikan, maupun kedaluwarsa).
+## 5. MDM mengambil lisensi
 
-Dialog **Void lisensi** mewajibkan Anda mengisi:
-1. **Alasan void** (teks bebas 1 sampai 500 karakter, akan tercatat di **Log Audit**).
-2. **Kata sandi** operator.
-3. **Kode TOTP** (6 digit dari aplikasi autentikator).
-4. Centang konfirmasi pencabutan.
+- Tekan **Periksa lagi** (atau **Periksa sekarang**) di halaman **Lisensi** MDM, atau tunggu. MDM memeriksa tiap 15 menit saat menunggu lisensi dan tiap 24 jam setelah aktif.
+- Hasil yang benar: **Lisensi aktif**, jumlah jatah, edisi, dan masa berlaku sesuai.
+- Di License Server, status server berubah menjadi **Terpasang di MDM** dan **Terakhir terhubung** terisi waktu terbaru. Halaman tidak berubah sendiri; muat ulang dengan `F5`.
+- MDM menolak lisensi dengan tanda tangan salah, untuk server lain, atau lebih lama daripada yang sudah terpasang. Lisensi lama tetap berlaku.
 
-Akibat jika yang dicabut adalah lisensi terbaru atau aktif:
-- Pada format v3, License Server menerbitkan set kosong bernomor urut `sequence+1` (`reason: "revoke"`). Instalasi tidak otomatis kembali ke lisensi lama; statusnya menjadi **Dicabut** tanpa lisensi aktif, dan layar menawarkan tombol **Terbitkan lisensi baru untuk instalasi ini**.
-- Status **Dicabut** bertahan pada *check-in* MDM lama maupun v3 sampai paket atau lisensi baru diterbitkan. Mencabut lisensi lama di riwayat hanya menandai baris itu tanpa mengubah set aktif.
-- Pada *check-in* berikutnya (atau setelah MDM offline dihubungkan ke License Server), kartu MDM menampilkan **Dicabut**, alasan operator, dan tanggal pencabutan.
-- Perangkat yang sudah terdaftar tetap berjalan normal, tetapi pengelolaan di dashboard berubah menjadi **hanya-baca** (`403`) dan **penambahan perangkat baru diblokir** tanpa masa tenggang baru sampai lisensi baru terpasang.
+Setelah aktif, tombol **Tambah HP pertama** membawa Anda ke langkah menambah HP. Lihat [Mulai cepat](../01-MULAI-CEPAT.md).
 
-## 7. Memeriksa keberhasilan
+## 6. Batalkan lisensi
 
-- **Di MDM (menu Pengaturan, lalu Lisensi):** status utama tertulis `Aktif` (`Berhasil — lisensi terbaru sudah terpasang`), jumlah *seat*, edisi, masa berlaku, dan waktu **Terakhir diperiksa** sesuai. Nilai `issued_at` pada `GET /v1/license` cocok dengan lisensi yang diterbitkan.
-- **Di License Server (detail pelanggan, tab Instalasi):** kolom **Status penyaluran** menampilkan `Terpasang di MDM` dan **Check-in terakhir** terisi waktu terbaru.
-- **Di License Server (menu Lisensi):** baris `LIC-...` terkait berstatus `Terpasang di MDM`.
+Peringatan: **pembatalan tidak bisa diurungkan.**
 
-Arti nilai hasil pemeriksaan (`last_result`): `ok` (lisensi terbaru terpasang), `pending_license` (menunggu terbit), `revoked` (dicabut), `rejected` (ditolak karena tanda tangan, format, atau kesalahan HTTP 4xx), dan `unreachable` (License Server tidak dapat dijangkau; dicoba ulang tiap jam).
+1. Di License Server, buka halaman pelanggan, klik server, lalu pilih tab **Lisensi**.
+2. Pada paket yang dimaksud, tekan **Batalkan**.
+3. Isi **Alasan pembatalan**, **Kata sandi Anda**, dan **Kode 6 angka dari aplikasi pengaman**, centang konfirmasi, lalu tekan **Batalkan lisensi**.
 
-## 8. Penanganan kendala umum
+Setelah MDM memeriksa lagi:
 
-| Gejala | Penyebab umum | Tindakan |
+- MDM 0.3.0 ke atas: bila ada paket lain, jatah berkurang. Bila tidak ada lagi, status **Kedaluwarsa** dan dashboard hanya bisa dibaca.
+- MDM sebelum 0.3.0: status **Dicabut**, dengan alasan dan tanggalnya.
+- HP yang sudah terdaftar tetap terhubung. HP baru tidak bisa ditambah sampai ada lisensi baru.
+
+## 7. Halaman Lisensi
+
+Menu **Lisensi** berisi tab **Semua lisensi**, **Segera habis**, dan **Kode**. Daftar bisa dicari dengan nomor lisensi atau nama pelanggan, serta disaring menurut status penyaluran dan masa berlaku. Klik satu baris untuk melihat rinciannya, termasuk **Salin nomor lisensi**, **Unduh berkas lisensi**, dan **Batalkan lisensi…**. Tab **Kode** memuat kode aktivasi.
+
+## 8. Bila MDM tidak bisa menjangkau License Server
+
+1. Di MDM, buka **Pengaturan**, **Lisensi**, **Cara lain**, **Mode offline…**, lalu **Unduh permintaan offline**.
+2. Pindahkan berkas itu ke komputer yang bisa membuka License Server.
+3. Di License Server, tekan **Beri lisensi**, pilih pelanggan, lalu **Tanpa internet (pakai file)** (di dalam **Cara lain** bila server sudah pernah tersambung). Pilih pelanggan, masukkan berkas permintaan, lalu isi jatah, edisi, jenis, dan durasi.
+4. Tekan **Periksa isian**. Belum ada yang ditandatangani. Baca ringkasannya; untuk server yang sudah tercatat, jatah yang Anda isi hanya untuk paket utama dan bulan ditambahkan ke sisa masanya.
+5. Isi kata sandi dan kode 6 angka, centang persetujuan bila turun, lalu tekan **Beri lisensi (buat file)** dan **Unduh lisensi**.
+6. Di MDM, unggah berkas itu lewat **Unggah berkas lisensi bertanda tangan digital**.
+
+Untuk server yang databasenya baru dipulihkan, baca dulu bagian 3E pada [Panduan operasional lisensi](Operasional-Lisensi.md).
+
+## 9. Kendala umum
+
+| Yang terjadi | Kemungkinan penyebab | Yang dilakukan |
 |---|---|---|
-| MDM terus menampilkan `Menunggu lisensi` (`pending_license`) | Lisensi belum diterbitkan untuk instalasi tersebut | Terbitkan lisensi lewat wizard (bagian 3), lalu tunggu maksimal 15 menit atau klik **Periksa sekarang**. |
-| `Terbit, belum diambil MDM` terlalu lama | Server MDM mati, terputus dari jaringan, atau masih memakai versi lama tanpa `installed_issued_at` | Periksa **Check-in terakhir** di License Server, lalu klik **Periksa sekarang** di MDM. |
-| `unreachable` | Alamat URL, jaringan, *reverse proxy*, atau sertifikat HTTPS ke License Server bermasalah | Minta tim jaringan memeriksa akses DNS, firewall, *reverse proxy*, dan sertifikat HTTPS menuju URL License Server. |
-| `rejected` | Sidik jari (*fingerprint*) atau kunci otoritas tidak cocok, atau lisensi lebih lama dari yang terpasang | Periksa kecocokan kunci di `Memahami-Kunci.md`, atau terbitkan ulang lisensi yang lebih baru. |
-| MDM menampilkan `Dicabut` setelah void | Lisensi aktif telah dicabut operator | Terbitkan lisensi baru di License Server, lalu klik **Periksa sekarang** di MDM. |
-
-### Cadangan mode offline (jika MDM tidak dapat menjangkau License Server)
-
-1. Di dashboard MDM, buka **Pengaturan**, lalu **Lisensi**, klik **Mode offline…**, lalu pilih **Unduh permintaan offline**.
-2. Pindahkan berkas permintaan itu ke komputer yang dapat membuka License Server.
-3. Di License Server, buka halaman **Aktivasi lewat kode atau file offline**, klik **File offline**, lalu unggah berkas permintaan tersebut. Jangan memakai kode aktivasi untuk jalur ini.
-4. Klik **Periksa isian** dan baca ringkasannya: untuk server yang sudah tercatat, isian hanya untuk paket dasar dan bulan ditambahkan ke sisa masa berlaku. Lalu masukkan **kata sandi** dan **kode TOTP** operator dan klik **Tanda tangani file**. Jika lisensi baru menurunkan jumlah *seat* atau edisi, centang kotak **konfirmasi penurunan**.
-5. Unduh berkas lisensi bertanda tangan, lalu kembali ke dashboard MDM dan unggah pada bagian **Atau unggah berkas lisensi bertanda tangan**.
+| MDM tetap **Menunggu lisensi** | lisensi belum diberikan untuk server itu | Beri lisensi (bagian 4), lalu tekan **Periksa lagi**. |
+| Status **Belum diambil MDM** lama | server MDM mati atau terputus | Lihat **Terakhir terhubung**, lalu tekan **Periksa sekarang** di MDM. |
+| MDM tidak bisa menghubungi License Server | alamat, jaringan, atau sertifikat HTTPS bermasalah | Minta tim jaringan memeriksa DNS, firewall, *reverse proxy* (server perantara HTTPS), dan sertifikat. |
+| Lisensi ditolak MDM | sidik jari atau kunci tidak cocok, atau berkas lebih lama | Lihat [Memahami kunci](Memahami-Kunci.md), atau beri lisensi baru. |
+| MDM **Dicabut** atau **Kedaluwarsa** setelah pembatalan | paket dibatalkan | Beri lisensi baru, lalu tekan **Periksa sekarang**. |

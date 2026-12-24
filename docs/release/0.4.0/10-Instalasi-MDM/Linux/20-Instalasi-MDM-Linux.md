@@ -1,8 +1,8 @@
 # Instalasi MDM di Linux
 
-Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.3.0 di server Linux menggunakan berkas paket `cendoryx-0.3.0-linux-<arch>-<online|offline>.tar.gz` dari folder `01-INSTALLER/MDM-Server/Linux/`. Arsip `.tar.gz` adalah berkas terkompresi mirip `.zip`. Ganti teks `<arch>` dan `<online|offline>` sesuai jenis server Anda.
+Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.4.0 di server Linux menggunakan berkas paket `cendoryx-0.4.0-linux-<arch>-<online|offline>.tar.gz` dari folder `01-INSTALLER/MDM-Server/Linux/`. Arsip `.tar.gz` adalah berkas terkompresi mirip `.zip`. Ganti teks `<arch>` dan `<online|offline>` sesuai jenis server Anda.
 
-Instalasi 0.3.0 di mesin atau mesin virtual Linux nyata belum dijalankan langsung pada tahap perakitan, jadi pastikan Anda memeriksa setiap hasil perintah pada bagian 7.
+Instalasi 0.4.0 di mesin atau mesin virtual Linux nyata belum dijalankan langsung pada tahap perakitan, jadi pastikan Anda memeriksa setiap hasil perintah pada bagian 7.
 
 ## 1. Memilih satu paket yang sesuai
 
@@ -29,10 +29,10 @@ Jangan memasang dua paket berbeda secara bersamaan. Distro yang didukung penuh a
 Salin berkas `.tar.gz` pilihan Anda (beserta `01-INSTALLER/SHA256SUMS.txt` dari dua folder di atasnya) ke server Linux menggunakan WinSCP atau perintah `scp`. Di terminal SSH, pindah ke folder tempat berkas itu disimpan, lalu jalankan (ganti nama berkas sesuai pilihan Anda):
 
 ```bash
-sha256sum cendoryx-0.3.0-linux-amd64-online.tar.gz
-grep cendoryx-0.3.0-linux-amd64-online.tar.gz SHA256SUMS.txt
-tar -xzf cendoryx-0.3.0-linux-amd64-online.tar.gz
-cd cendoryx-0.3.0-linux-amd64-online
+sha256sum cendoryx-0.4.0-linux-amd64-online.tar.gz
+grep cendoryx-0.4.0-linux-amd64-online.tar.gz SHA256SUMS.txt
+tar -xzf cendoryx-0.4.0-linux-amd64-online.tar.gz
+cd cendoryx-0.4.0-linux-amd64-online
 ```
 
 *(Catatan: `sha256sum -c SHA256SUMS.txt` hanya berjalan bila susunan folder `MDM-Server/Linux/` ikut dipertahankan dari dalam folder `01-INSTALLER/`.)* Bandingkan deretan 64 huruf dan angka dari perintah pertama dengan baris hasil `grep`. Keduanya harus persis sama; jika berbeda, jangan melanjutkan pemasangan dan salin ulang berkas dari media rilis asli. Perintah `tar` mengekstrak isi arsip, lalu `cd` memindahkan Anda ke dalam folder hasil ekstraksi. Jangan mengekstrak di komputer lain lalu menyalin folder hasilnya karena izin eksekusi berkas bisa berubah.
@@ -77,7 +77,7 @@ Jalankan perintah berikut di terminal SSH (ganti `8080` bila Anda memilih port d
 ```bash
 sudo systemctl status cendoryx --no-pager
 curl -fsS http://127.0.0.1:8080/readyz
-curl -fsS http://127.0.0.1:8080/v1/version      # 0.3.0
+curl -fsS http://127.0.0.1:8080/v1/version      # 0.4.0
 grep -E 'CENDORYX_(LISTEN_ADDR|MAP_DIR)' /etc/cendoryx/cendoryx.conf
 sudo journalctl -u cendoryx -n 50 --no-pager
 ```
@@ -85,7 +85,7 @@ sudo journalctl -u cendoryx -n 50 --no-pager
 Arti keluaran yang benar:
 - `systemctl status` menampilkan status `active (running)`. Jika tertulis `failed` atau `inactive`, layanan gagal berjalan.
 - `curl` ke `/readyz` selesai tanpa pesan kesalahan.
-- `curl` ke `/v1/version` menampilkan versi `0.3.0`.
+- `curl` ke `/v1/version` menampilkan versi `0.4.0`.
 - `grep` menampilkan baris alamat dengar (`CENDORYX_LISTEN_ADDR`) dan folder peta (`CENDORYX_MAP_DIR`).
 - `journalctl` menampilkan 50 baris log terbaru tanpa pesan galat berulang di bagian akhir.
 

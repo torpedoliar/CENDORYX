@@ -774,7 +774,7 @@ if ($confMapKeyLen -eq 0) {
 } elseif ($expectedKeyPrefix -and ($confMapKeyPrefix -ne $expectedKeyPrefix)) {
     Add-Suspect 90 'TINGGI' 'Awalan CENDORYX_MAP_PUBLIC_KEY tidak cocok dengan kunci installer' `
         "Awalan di conf '$confMapKeyPrefix...' berbeda dari kunci installer '$expectedKeyPrefix...'." `
-        'Samakan CENDORYX_MAP_PUBLIC_KEY di cendoryx.conf dengan kunci publik m1 resmi dari rilis 0.2.9 lalu restart layanan.'
+        'Samakan CENDORYX_MAP_PUBLIC_KEY di cendoryx.conf dengan kunci publik m1 resmi dari paket rilis lalu restart layanan.'
 }
 if ($lastFailReason -match 'signature') {
     Add-Suspect 92 'TINGGI' 'Verifikasi tanda tangan manifest gagal' `
@@ -801,15 +801,16 @@ if ($lastFailReason -match 'hash|unsafe|external|incomplete') {
         'Salin ulang dan pasang paket peta asli yang lolos verifikasi SHA-256 menggunakan Pasang-Peta.cmd.'
 }
 
-# Cek: Versi MDM lama (sebelum ab47221 / 0.2.9 terbaru)
-if ($mdmVersion -and ($mdmVersion -notmatch '0\.2\.9')) {
-    Add-Suspect 85 'TINGGI' 'Versi MDM belum 0.2.9' `
+# Cek: Versi MDM lama (sebelum 0.2.9)
+$mdmNumber = ($mdmVersion -replace '^[vV]', '' -replace '[^0-9.].*$', '') -as [version]
+if ($mdmNumber -and ($mdmNumber -lt [version]'0.2.9')) {
+    Add-Suspect 85 'TINGGI' 'Versi MDM lebih lama dari 0.2.9' `
         "Berkas VERSION mencatat versi '$mdmVersion'." `
-        'Perbarui server MDM ke rilis 0.2.9 terbaru memakai installer MSI resmi.'
+        'Perbarui server MDM ke rilis terbaru memakai installer MSI resmi.'
 } elseif (-not $hasNewSetupMapFix -and (Test-PathSafe $InstallDir)) {
     Add-Suspect 75 'SEDANG' 'Skrip instalasi tidak memuat SecureMapsDir (kemungkinan build lama)' `
         'setup.ps1 tidak memiliki fungsi SecureMapsDir.' `
-        'Jalankan update MSI MDM 0.2.9 terbaru sebagai Administrator agar biner dan ACL peta diperbarui.'
+        'Jalankan update MSI MDM rilis terbaru sebagai Administrator agar biner dan ACL peta diperbarui.'
 }
 
 # Cek: Snapshot 0 byte di maps-cache atau loop verifikasi berulang
@@ -818,12 +819,12 @@ if ($lastFinishIdx -ge 0 -and $lastFinishIdx -gt $lastFailIdx -and $lastFinishSt
     if (-not $snapNames) { $snapNames = "$($cacheItems.Count) berkas (total 0 byte)" }
     Add-Suspect 94 'TINGGI' 'Snapshot peta di maps-cache berukuran 0 byte padahal layanan ready' `
         "Verifikasi terakhir berstatus state=ready (layanan running=$svcRunning), namun snapshot ($snapNames) tercatat 0 byte di $cacheDir." `
-        'Perbarui server MDM ke build perbaikan 0.2.9 terbaru (memperbaiki stamp glif & sinkronisasi handle snapshot Windows), lalu restart layanan dan pastikan ukuran snapshot sesuai arsip sumber.'
+        'Perbarui server MDM ke rilis terbaru (memperbaiki stamp glif & sinkronisasi handle snapshot Windows), lalu restart layanan dan pastikan ukuran snapshot sesuai arsip sumber.'
 }
 if ($verifyFinishCount -ge 3 -or $verifyStartCount -ge 3) {
     Add-Suspect 92 'TINGGI' 'Verifikasi paket peta berulang terus (looping)' `
         "Ditemukan $verifyStartCount kali started dan $verifyFinishCount kali finished dalam 40 baris log peta terakhir." `
-        'Perbarui server MDM ke build perbaikan 0.2.9 terbaru agar stamp paket deterministik dan tidak memicu verifikasi ulang tiap polling /v1/maps/config.'
+        'Perbarui server MDM ke rilis terbaru agar stamp paket deterministik dan tidak memicu verifikasi ulang tiap polling /v1/maps/config.'
 }
 
 # Cek: Verifikasi masih berjalan N%
@@ -845,7 +846,7 @@ if ($lastFailReason -match 'timed out' -or ((-not $fastFinish) -and $defenderRea
 if ($tempLeftovers.Count -gt 0) {
     Add-Suspect 55 'INFO' 'Ditemukan sisa snapshot peta lama di folder Temp sistem' `
         "Ada $($tempLeftovers.Count) sisa berkas ($(Format-Bytes $tempLeftoverBytes)) di $TempDir (tanda build lama atau proses terhenti)." `
-        'Pastikan MDM memakai build 0.2.9 terbaru dan hapus sisa cendoryx-mapsnapshot-* lama di Temp saat layanan berhenti bila ruang sistem penuh.'
+        'Pastikan MDM memakai rilis terbaru dan hapus sisa cendoryx-mapsnapshot-* lama di Temp saat layanan berhenti bila ruang sistem penuh.'
 }
 
 if ($styleCheckIssue) {

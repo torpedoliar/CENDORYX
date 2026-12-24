@@ -1,74 +1,81 @@
-# Update Cendoryx 0.2.9 ke 0.3.0: indeks
+# Update Cendoryx ke 0.4.0: indeks
 
-- **Apakah saya perlu dokumen ini?** Ya, jika Anda sudah menjalankan Cendoryx **0.2.9** (Windows MSI, Linux, Docker, atau agen perangkat) dan akan menaikkan ke **0.3.0**. Untuk pemasangan baru, mulai dari `00-MULAI-DI-SINI.md`.
-- **Cadangan wajib:** Simpan **Paket Pemulihan Terenkripsi** License Server secara *offline* beserta frasa sandinya, serta buat cadangan (*backup*) terbaru License Server dan MDM sebelum memulai. Salin cadangan ke luar server.
-- **Berapa layanan yang berhenti:** Tergantung jenis pemasangan; tiap panduan di bawah menyebutkan daftar layanan yang berhenti sementara saat pembaruan.
-- **Titik di mana masih bisa mundur:** Selama Anda belum menaikkan MDM ke 0.3.0 (dan belum ada konversi lisensi ke v3), rollback jauh lebih sederhana. Setelah MDM 0.3.0 terhubung ke License Server 0.3.0, kembali bersih ke 0.2.9 memerlukan *restore* cadangan pra-update di **kedua** sisi (License Server dan MDM).
+- **Apakah saya perlu dokumen ini?** Ya, jika Anda sudah menjalankan Cendoryx **0.3.0** atau **0.2.9** dan akan naik ke **0.4.0**. Untuk pemasangan baru, mulai dari `00-MULAI-DI-SINI.md`.
+- **Cadangan wajib:** Simpan **Paket Pemulihan Terenkripsi** License Server di luar server beserta frasa sandinya, lalu cadangkan License Server dan MDM. Salin cadangan ke luar server.
+- **Berapa layanan yang berhenti:** Tergantung cara pasang; tiap panduan menyebut layanan yang berhenti sementara.
+- **Titik di mana masih bisa mundur:** Dari 0.3.0 tidak ada perubahan database atau format lisensi. Dari 0.2.9, begitu MDM 0.4.0 memeriksa ke License Server 0.4.0, lisensi berubah ke format v3 dan kembali ke 0.2.9 memerlukan pemulihan cadangan di kedua sisi.
 
-> **Baca lebih dulu: [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md).** Pembaruan ke 0.3.0 mengubah format lisensi dari v2 ke v3 pada *check-in* pertama MDM 0.3.0 ke License Server 0.3.0, dan **sisa masa tenggang 14 hari pada lisensi v2 langsung hangus**. Periksa instalasi berstatus *Masa tenggang* sebelum memperbarui MDM.
+> **Versi asal 0.2.9?** Baca dulu [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md). Sisa masa tenggang 14 hari pada lisensi lama langsung hangus saat konversi.
 
 ## Pilih dokumen sesuai cara server dipasang
 
-| Server atau agen yang diperbarui | Dokumen | Siapa yang menjalankan |
+| Yang diperbarui | Dokumen | Siapa yang menjalankan |
 |---|---|---|
-| Windows (MSI) — License Server dan MDM | [60-Update-Windows-MSI.md](60-Update-Windows-MSI.md) | Operator penerbit / Administrator server |
-| Linux (`install-license-server.sh` dan `install.sh`) | [61-Update-Linux.md](61-Update-Linux.md) | Operator penerbit / Admin server (`sudo`) |
-| Docker Compose (License Server dan MDM) | [62-Update-Docker.md](62-Update-Docker.md) | Admin host Docker |
-| Dashboard web (**Pengaturan instalasi → Pembaruan**) | [63-Update-dari-Web.md](63-Update-dari-Web.md) | Admin instansi |
+| Windows (MSI): License Server dan MDM | [60-Update-Windows-MSI.md](60-Update-Windows-MSI.md) | Operator / admin server |
+| Linux | [61-Update-Linux.md](61-Update-Linux.md) | Operator / admin server (`sudo`) |
+| Docker Compose | [62-Update-Docker.md](62-Update-Docker.md) | Admin host Docker |
+| Dashboard web | [63-Update-dari-Web.md](63-Update-dari-Web.md) | Admin instansi |
 | Agen Android (APK) | [64-Update-Android-APK.md](64-Update-Android-APK.md) | Admin instansi |
 | Agen Windows (MSI) | [65-Update-Windows-Agent.md](65-Update-Windows-Agent.md) | Admin IT |
-| Dampak lisensi bertumpuk (v2 ke v3), contoh seat, dan rollback | [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md) | Operator License Server & admin MDM |
+| Dampak pada lisensi dan cara mundur | [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md) | Operator License Server dan admin MDM |
 
 Jika Anda tidak yakin cara pemasangan server saat ini, cek dengan salah satu perintah berikut:
+
 - Windows: `Get-Service Cendoryx` (MDM) atau `Get-Service CendoryxLicenseServer` (License Server)
 - Linux: `systemctl status cendoryx` atau `systemctl status cendoryx-license-server`
-- Docker: `docker compose --env-file .env -f compose.prod.yml ps` di folder *deployment* MDM (atau `--env-file .env.license-server -f compose.license-server.yml` untuk License Server)
+- Docker: `docker compose --env-file .env -f compose.prod.yml ps` di folder MDM (atau `--env-file .env.license-server -f compose.license-server.yml` untuk License Server)
 
-## Perubahan utama dari 0.2.9 ke 0.3.0
+## Yang berubah di 0.4.0
 
-- **Lisensi bertumpuk (format v3):** satu set bertanda tangan berisi beberapa paket (paket dasar `base`, tambahan `seats`, `edition`, atau `trial`). Operator dapat menambah paket, memperpanjang, atau mencabut (*void*) satu paket; penurunan jumlah *seat* atau edisi memerlukan konfirmasi tambahan. **Paket v3 tidak memiliki masa tenggang.** Sebagai gantinya, muncul pengingat 60, 30, 14, 7, dan 1 hari sebelum kedaluwarsa. Kelebihan perangkat dibanding jumlah *seat* membuat dashboard menjadi hanya-baca (hapus/pensiun perangkat tetap diizinkan).
-- **Dashboard MDM:** kartu paket lisensi, banner pengingat, dan pemberitahuan konversi v2 ke v3 di menu **Pengaturan → Lisensi**.
-- **Kompatibilitas:** MDM 0.2.9 tetap dapat terhubung ke License Server 0.3.0 (menerima format v2 satu paket). MDM 0.3.0 yang terhubung ke License Server 0.2.9 tetap memakai format v2 lama.
-- **Agen Android:** `versionCode` 21 (`0.3.0`), ditandatangani sertifikat rilis yang sama sehingga dapat menimpa versi 0.2.9.
-- **Database:** migrasi bersifat menambah saja (*expand-only*): License Server `0015`, MDM `0067` dan `0068`.
+- **Tampilan baru** di License Server dan MDM. Lihat [Menu lama ke menu baru](../00-Panduan/Menu-Lama-ke-Baru.md).
+- **Kode Koneksi:** satu kode dari License Server yang ditempel di MDM.
+- **Tambah HP** kini empat langkah: Cek syarat, Pilih HP, Sambungkan, Selesai.
+- **Lisensi tanpa internet** setelah License Server dipulihkan diperbaiki (format v3, diperiksa dulu sebelum dibuat).
+- **Agen Android** `versionCode` 22 (`0.4.0`) dan **agen Windows** `0.4.0`. Isinya tidak berubah dari 0.3.0 selain nomor versi.
+- **Database:** tidak ada perubahan sejak 0.3.0. Dari 0.2.9, pembaruan tetap menjalankan perubahan database milik 0.3.0.
+- **Peta Indonesia** tetap `2026.12.16-z15` dan tidak perlu dipasang ulang.
 
 ## Urutan yang selalu berlaku
 
-1. **License Server dulu ke 0.3.0, baru MDM ke 0.3.0.** Pastikan License Server sehat (`/readyz`, versi `0.3.0`, dan sidik jari kunci otoritas `k1` tetap `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`) sebelum menaikkan MDM. Jangan dibalik.
-2. **Periksa instalasi berstatus *Masa tenggang*** sebelum menaikkan MDM ([Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md)).
-3. **Buat cadangan terlebih dahulu dan simpan di luar server**, termasuk Paket Pemulihan Terenkripsi License Server.
-4. **Jangan menghapus bersih (*wipe* atau *purge*)** database, volume Docker (`down -v`), atau folder data pada server produksi.
-5. **Satu pembaruan pada satu waktu.** Jangan menjalankan dua installer atau skrip pembaruan bersamaan.
+1. **License Server dulu, baru MDM.** Sebelum memperbarui MDM, pastikan License Server sehat (`/readyz`, versi `0.4.0`, dan sidik jari kunci `k1` tetap `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`).
+2. Dari 0.2.9, periksa lisensi berstatus **Masa tenggang** ([Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md)).
+3. **Buat cadangan dulu** dan simpan di luar server.
+4. **Jangan menghapus bersih** database, volume Docker (`down -v`), atau folder data server produksi.
+5. **Satu pembaruan pada satu waktu.**
 
-## Batas rollback dari 0.3.0 ke 0.2.9
+## Bila hanya satu sisi yang diperbarui
 
-Migrasi database 0.3.0 tidak dibatalkan otomatis saat program diturunkan, dan perintah `restore` menjalankan ulang migrasi dari program yang terpasang. Untuk kembali bersih ke 0.2.9, **pasang ulang program 0.2.9 terlebih dahulu tanpa `PURGE`/`--purge` (khusus License Server Windows wajib *uninstall* dulu karena MSI menolak *downgrade*), baru *restore* cadangan pra-update di kedua sisi** (MDM dan License Server). Sisa masa tenggang v2 yang hangus tidak kembali karena rollback. Jika terpaksa menjalankan biner MDM 0.2.9 di atas data yang sudah v3 dengan lebih dari satu paket aktif, jalur mundur sementara adalah mencabut (*void*) semua paket selain `base` di License Server sehingga MDM lama kembali menerima v2 dari paket `base` (paket tambahan hilang). MDM 0.3.0 yang sudah memasang set v3 menolak turun ke v2. Langkah *rollback* 0.3.0 ke 0.2.9 ini **belum diuji di mesin nyata**. Rincian lengkap ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
+| Keadaan | Yang terjadi |
+|---|---|
+| Hanya License Server 0.4.0 | MDM lama tetap berjalan. MDM lama tidak punya kolom **Kode Koneksi**; untuk server baru, pakai **Lanjutan: isi manual di MDM** pada jendela kode. |
+| Hanya MDM 0.4.0 | Sambungan lama tetap berjalan. License Server lama tidak bisa membuat Kode Koneksi; di MDM buka **Cara lain**, **Hubungkan ke License Server**, lalu isi manual. |
+
+Sesudah memperbarui License Server, buka **Pengaturan**, **Server & pemberitahuan**, dan pastikan **URL Publik Server Lisensi** diawali `https://`. Tanpa itu, **Kode Koneksi** tidak bisa dibuat.
+
+## Kembali ke versi lama
+
+Pasang program versi lama **dulu**, baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Catat nama persis berkasnya; jangan memilih yang "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang. License Server Windows harus di-*uninstall* dulu (tanpa `PURGE=1`) karena installernya menolak diturunkan. Langkah mundur ini **belum diuji di mesin nyata**. Rincian: `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
 
 ## Pemeriksaan prasyarat (Windows)
 
-Dari folder `40-Update\`, jalankan skrip *read-only* berikut di PowerShell (tidak mengubah server):
+Dari folder `40-Update\`, jalankan skrip yang hanya membaca ini di PowerShell (server tidak diubah):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\Cek-Prasyarat-Update.ps1 -Product license-server
-powershell -ExecutionPolicy Bypass -File .\Cek-Prasyarat-Update.ps1 -Product mdm -Msi ..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.3.0-x64.msi -MinFreeMB 2560
+powershell -ExecutionPolicy Bypass -File .\Cek-Prasyarat-Update.ps1 -Product mdm -Msi ..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.4.0-x64.msi -MinFreeMB 2560
 ```
 
-Kode keluar `0` berarti pemeriksaan prasyarat (termasuk ruang kosong minimal **2,4 GB** untuk verifikasi peta Indonesia) lulus. Skrip ini **hanya mencetak** nilai SHA-256 berkas MSI dan **tidak** membandingkannya otomatis — Anda tetap wajib mencocokkan nilai tersebut secara manual dengan `..\01-INSTALLER\SHA256SUMS.txt`.
+Kode keluar `0` berarti lulus, termasuk ruang kosong minimal **2,4 GB** untuk memeriksa peta. Skrip hanya **mencetak** SHA-256 berkas MSI; cocokkan sendiri dengan `..\01-INSTALLER\SHA256SUMS.txt`.
 
-## Kunci lisensi dan peta Indonesia
-
-- **Kunci otoritas (`k1`):** paket 0.3.0 menanam kunci publik `k1` yang sama persis dengan 0.2.9 (`53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`). Selama License Server tidak dihapus bersih, semua lisensi pelanggan 0.2.9 tetap valid.
-- **Peta Indonesia (`2026.12.16-z15`):** tidak berubah dari 0.2.9 dan **tidak perlu dipasang ulang**. Saat MDM menyala, sistem memverifikasi ulang peta di latar belakang dan membutuhkan ruang kosong minimal **2,4 GB** di drive data untuk `maps-cache`.
-
-## Isi folder `01-INSTALLER/` pada paket 0.3.0
+## Isi folder `01-INSTALLER/` pada paket 0.4.0
 
 | Folder | Isi |
 |---|---|
-| `01-INSTALLER/MDM-Server/Windows/` | MSI server MDM Windows x64 (`cendoryx-server-0.3.0-x64.msi`) |
+| `01-INSTALLER/MDM-Server/Windows/` | `cendoryx-server-0.4.0-x64.msi` |
 | `01-INSTALLER/MDM-Server/Linux/` | Tarball MDM Linux online dan offline (`amd64` dan `arm64`) |
-| `01-INSTALLER/MDM-Server/Docker/` | Arsip image Docker MDM `amd64` (`api`, `web`, `migrate`, `updater`), arsip `postgres-16-linux-amd64.tar.gz`, `compose.prod.yml`, `.env.example`, `map-public-key.txt`, dan skrip operasi (lihat catatan perakitan akhir di dokumen 30 dan 62) |
-| `01-INSTALLER/License-Server/` | Installer License Server untuk Windows MSI, Linux online/offline (`amd64`/`arm64`), serta Docker `amd64` (`license-server`, `migrate-central`, `postgres-16-linux-amd64.tar.gz`, compose, dan skrip operasi) |
-| `01-INSTALLER/Agent/Windows/` | MSI agen Windows (`cendoryx-agent-0.3.0-x64.msi`) |
-| `01-INSTALLER/Agent/Android/` | APK agen Android (`cendoryx-agent-0.3.0.apk`, `versionCode` 21) |
+| `01-INSTALLER/MDM-Server/Docker/` | Arsip image Docker MDM `amd64` (`api`, `web`, `migrate`, `updater`), `postgres-16-linux-amd64.tar.gz`, berkas compose dan contoh `.env`, serta skrip operasi |
+| `01-INSTALLER/License-Server/` | Installer License Server untuk Windows, Linux, dan Docker |
+| `01-INSTALLER/Agent/Windows/` | `cendoryx-agent-0.4.0-x64.msi` |
+| `01-INSTALLER/Agent/Android/` | `cendoryx-agent-0.4.0.apk` (`versionCode` 22) |
 
-Catatan status uji: proses pembaruan penuh **0.2.9 ke 0.3.0** lewat installer Windows MSI dan Linux di mesin nyata/VM belum diuji; lihat `Temuan-Update-0.3.0.md` untuk cakupan pengujian yang sudah dijalankan.
+Pembaruan ke 0.4.0 lewat installer di mesin nyata belum diuji; lihat `Temuan-Update-0.4.0.md`.

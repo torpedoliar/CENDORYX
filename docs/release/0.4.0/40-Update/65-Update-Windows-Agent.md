@@ -1,15 +1,15 @@
-# Update agen Windows dari 0.2.9 ke Cendoryx 0.3.0
+# Update agen Windows ke Cendoryx 0.4.0 (dari 0.3.0 atau 0.2.9)
 
-- **Apakah saya perlu dokumen ini?** Ya, jika Anda mengelola PC Windows yang sudah terdaftar dengan agen `CendoryxAgent` versi `0.2.9` dan ingin memperbaruinya ke **`0.3.0`**. Agen Windows **tidak** memiliki fitur pembaruan otomatis (*self-update*), sehingga pembaruan dilakukan dengan menjalankan MSI baru secara manual atau lewat alat distribusi organisasi.
-- **Cadangan wajib:** Data pendaftaran perangkat di `C:\ProgramData\Cendoryx\agent-state.json` dipertahankan oleh installer. Anda tidak perlu membuat cadangan server khusus untuk pembaruan agen, namun disarankan menyalin daftar PC uji dan menyimpan MSI agen versi lama (`0.2.9`) jika perlu kembali.
+- **Apakah saya perlu dokumen ini?** Ya, jika Anda mengelola PC Windows yang sudah terdaftar dengan agen `CendoryxAgent` versi `0.3.0` atau `0.2.9` dan ingin memperbaruinya ke **`0.4.0`**. Isinya sama dengan 0.3.0 selain nomor versi. Agen Windows **tidak** memiliki fitur pembaruan otomatis (*self-update*), sehingga pembaruan dilakukan dengan menjalankan MSI baru secara manual atau lewat alat distribusi organisasi.
+- **Cadangan wajib:** Data pendaftaran perangkat di `C:\ProgramData\Cendoryx\agent-state.json` dipertahankan oleh installer. Anda tidak perlu membuat cadangan server khusus untuk pembaruan agen, namun disarankan menyalin daftar PC uji dan menyimpan MSI agen versi lama jika perlu kembali.
 - **Berapa layanan yang berhenti:** **1 layanan** berhenti sementara di masing-masing PC (`CendoryxAgent`) selama beberapa detik ketika MSI dijalankan, lalu menyala kembali otomatis.
-- **Titik di mana masih bisa mundur:** Kapan saja pada masing-masing PC dengan melakukan **uninstall** agen `0.3.0` terlebih dahulu (MSI menolak *downgrade* langsung), lalu memasang ulang MSI agen versi `0.2.9`. Data pendaftaran di `C:\ProgramData\Cendoryx\agent-state.json` tetap utuh selama *uninstall* biasa.
+- **Titik di mana masih bisa mundur:** Kapan saja pada masing-masing PC dengan melakukan **uninstall** agen `0.4.0` terlebih dahulu (MSI menolak *downgrade* langsung), lalu memasang ulang MSI agen versi lama. Data pendaftaran di `C:\ProgramData\Cendoryx\agent-state.json` tetap utuh selama *uninstall* biasa.
 
 Catatan status uji: prosedur pembaruan MSI agen Windows di bawah disusun dari definisi installer dan **belum diuji langsung pada PC target**.
 
 ## 1. Prasyarat
 
-- Berkas `01-INSTALLER/Agent/Windows/cendoryx-agent-0.3.0-x64.msi`.
+- Berkas `01-INSTALLER/Agent/Windows/cendoryx-agent-0.4.0-x64.msi`.
 - PC Windows yang sudah terdaftar dan akses PowerShell sebagai **Administrator**.
 - Installer menggunakan `MajorUpgrade` sehingga versi baru menimpa versi lama sambil mempertahankan berkas `C:\ProgramData\Cendoryx\agent-state.json`.
 
@@ -18,19 +18,19 @@ Catatan status uji: prosedur pembaruan MSI agen Windows di bawah disusun dari de
 Berkas `01-INSTALLER\SHA256SUMS.txt` menyimpan jalur relatif dari folder `01-INSTALLER\`. Dari folder `40-Update\`:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 ..\01-INSTALLER\Agent\Windows\cendoryx-agent-0.3.0-x64.msi
-Select-String -Path ..\01-INSTALLER\SHA256SUMS.txt -Pattern 'cendoryx-agent-0.3.0-x64.msi'
+Get-FileHash -Algorithm SHA256 ..\01-INSTALLER\Agent\Windows\cendoryx-agent-0.4.0-x64.msi
+Select-String -Path ..\01-INSTALLER\SHA256SUMS.txt -Pattern 'cendoryx-agent-0.4.0-x64.msi'
 ```
 
 Pastikan nilai `Hash` cocok persis dengan baris pada `SHA256SUMS.txt`.
 
-## 3. Pasang MSI agen 0.3.0
+## 3. Pasang MSI agen 0.4.0
 
 Jalankan perintah berikut di PowerShell Administrator pada PC target (sesuaikan jalur berkas MSI):
 
 ```powershell
 & {
-  $p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent-0.3.0-x64.msi" /qn' -Wait -PassThru
+  $p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent-0.4.0-x64.msi" /qn' -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Pemasangan agen gagal: $($p.ExitCode)" }
   Get-Service CendoryxAgent
@@ -43,23 +43,23 @@ Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; 
 ## 4. Verifikasi keberhasilan
 
 - `Get-Service CendoryxAgent` menampilkan status `Running`.
-- Log `C:\ProgramData\Cendoryx\agent.log` memuat baris `Cendoryx agent 0.3.0-windows starting as a service` tanpa galat baru.
-- Di dashboard MDM → **Perangkat**, versi agen tampil sebagai `0.3.0-windows` dengan *heartbeat* terbaru.
+- Log `C:\ProgramData\Cendoryx\agent.log` memuat baris `Cendoryx agent 0.4.0-windows starting as a service` tanpa galat baru.
+- Di dashboard MDM → **Perangkat**, versi agen tampil sebagai `0.4.0-windows` dengan *heartbeat* terbaru.
 
 ## 5. Rollback
 
-Untuk kembali ke versi `0.2.9` pada suatu PC, **uninstall** agen `0.3.0` terlebih dahulu (karena installer menolak *downgrade* langsung dan opsi `/qn` akan gagal diam tanpa pesan), lalu pasang MSI `0.2.9`:
+Untuk kembali ke versi `0.3.0` pada suatu PC (bila versi asalnya `0.2.9`, ganti nama berkas MSI lama), **uninstall** agen `0.4.0` terlebih dahulu (karena installer menolak *downgrade* langsung dan opsi `/qn` akan gagal diam tanpa pesan), lalu pasang MSI lama:
 
 ```powershell
 & {
-  # 1. Uninstall Cendoryx Agent 0.3.0 (agent-state.json tetap utuh)
-  $p = Start-Process msiexec -ArgumentList '/x "cendoryx-agent-0.3.0-x64.msi" /qn' -Wait -PassThru
+  # 1. Uninstall Cendoryx Agent 0.4.0 (agent-state.json tetap utuh)
+  $p = Start-Process msiexec -ArgumentList '/x "cendoryx-agent-0.4.0-x64.msi" /qn' -Wait -PassThru
   $p.ExitCode
-  if ($p.ExitCode -notin 0, 3010) { throw "Uninstall agen 0.3.0 gagal: $($p.ExitCode)" }
-  # 2. Pasang MSI agen 0.2.9
-  $p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent-0.2.9-x64.msi" /qn' -Wait -PassThru
+  if ($p.ExitCode -notin 0, 3010) { throw "Uninstall agen 0.4.0 gagal: $($p.ExitCode)" }
+  # 2. Pasang MSI agen 0.3.0
+  $p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent-0.3.0-x64.msi" /qn' -Wait -PassThru
   $p.ExitCode
-  if ($p.ExitCode -notin 0, 3010) { throw "Pasang agen 0.2.9 gagal: $($p.ExitCode)" }
+  if ($p.ExitCode -notin 0, 3010) { throw "Pasang agen 0.3.0 gagal: $($p.ExitCode)" }
 }
 ```
 
@@ -72,4 +72,4 @@ Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; 
 | Kode gagal `1603` | Izinkan folder program di antivirus/EDR, lalu ulangi dengan tambahan `/l*v agent-upgrade.log` untuk membaca rincian |
 | Layanan tidak `Running` | Periksa `Get-Content "$env:ProgramData\Cendoryx\agent.log" -Tail 50` dan pastikan koneksi ke port `8443` server MDM terbuka |
 | Galat `401/403` | Kredensial perangkat tidak valid; daftarkan ulang (`../10-Instalasi-MDM/Windows/12-Pendaftaran-Agent-Windows.md`) |
-| Versi tidak berubah | Pastikan berkas yang dijalankan adalah MSI `0.3.0` dan tidak ada instalasi duplikat di folder lain |
+| Versi tidak berubah | Pastikan berkas yang dijalankan adalah MSI `0.4.0` dan tidak ada instalasi duplikat di folder lain |

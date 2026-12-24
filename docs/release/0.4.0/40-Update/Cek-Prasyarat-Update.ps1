@@ -1,14 +1,14 @@
 # Cek-Prasyarat-Update.ps1
-# Pemeriksaan prasyarat SEBELUM update Cendoryx (0.2.9 -> 0.3.0). Hanya membaca: tidak mengubah berkas,
+# Pemeriksaan prasyarat SEBELUM update Cendoryx (0.2.9 atau 0.3.0 -> 0.4.0). Hanya membaca: tidak mengubah berkas,
 # layanan, registry, atau database; tidak menyimpan apa pun.
 #
 #   powershell -ExecutionPolicy Bypass -File Cek-Prasyarat-Update.ps1 -Product mdm
 #   powershell -ExecutionPolicy Bypass -File Cek-Prasyarat-Update.ps1 -Product license-server
 #   powershell -ExecutionPolicy Bypass -File Cek-Prasyarat-Update.ps1 -Product agent
-#   powershell -ExecutionPolicy Bypass -File Cek-Prasyarat-Update.ps1 -Product mdm -Msi C:\rilis\cendoryx-server-0.3.0-x64.msi
+#   powershell -ExecutionPolicy Bypass -File Cek-Prasyarat-Update.ps1 -Product mdm -Msi C:\rilis\cendoryx-server-0.4.0-x64.msi
 #   powershell -ExecutionPolicy Bypass -File Cek-Prasyarat-Update.ps1 -Product mdm -MapSource D:\Peta\package
 #
-# Pemeriksaan peta (0.3.0): paket peta di -MapSource atau di samping MSI, paket yang sudah terpasang
+# Pemeriksaan peta: paket peta di -MapSource atau di samping MSI, paket yang sudah terpasang
 # di folder maps, CENDORYX_MAP_DIR, CENDORYX_MAP_PUBLIC_KEY di konfigurasi, dan ruang kosong >= 2.4 GB
 # di drive data untuk snapshot verifikasi peta (maps-cache). Peta bersifat opsional:
 # paket atau kunci yang tidak ada hanya PERINGATAN (instalasi tetap berjalan tanpa peta).

@@ -1,53 +1,48 @@
 # Mengaktifkan 2FA dengan kode QR di License Server
 
-Panduan ini berlaku untuk ketiga cara pemasangan License Server (Windows MSI, Linux, dan Docker). Konsol License Server mewajibkan **autentikasi dua faktor (2FA)** menggunakan kode sekali pakai 6 digit (**TOTP**) dari aplikasi autentikator di ponsel (seperti Google Authenticator atau Microsoft Authenticator) bagi akun pemilik (*owner*) maupun operator.
+Panduan ini berlaku untuk ketiga cara pemasangan License Server (Windows MSI, Linux, dan Docker). License Server mewajibkan **autentikasi dua faktor (2FA)**, di layar disebut **kode pengaman**, menggunakan kode sekali pakai 6 digit (**TOTP**) dari aplikasi autentikator di ponsel (seperti Google Authenticator atau Microsoft Authenticator) bagi akun pemilik (*owner*) maupun operator.
 
 Setiap layar yang menampilkan kunci teks (*secret*) juga menampilkan **kode QR** di sampingnya. Kode QR dibuat langsung di dalam peramban Anda (*offline*), sehingga server tanpa koneksi internet tetap dapat menampilkannya.
 
 ## 1. Tempat kode QR muncul
 
-| Layar | Waktu kemunculan |
+| Layar | Kapan |
 |---|---|
-| Wizard setup pertama | Saat mendaftarkan 2FA TOTP untuk akun pemilik (*owner*) |
-| Pendaftaran mandiri | Saat akun lama yang belum memiliki 2FA pertama kali masuk |
-| Menu **Pengaturan**, bagian **Keamanan 2FA saya** | Saat pemilik mengaktifkan 2FA untuk akunnya sendiri |
-| Menu **Keamanan**, aktivasi 2FA | Saat mengaktifkan 2FA untuk operator yang sudah ada |
-| Menu **Keamanan**, operator baru | Saat menambahkan operator baru dengan 2FA |
+| Setup awal, **Langkah 1 Akun Pemilik** | mendaftarkan kode pengaman akun Pemilik |
+| **Pasang kode pengaman (wajib)** | akun yang belum punya kode pengaman saat masuk pertama |
+| **Pengaturan**, **Keamanan**, kartu **Kode pengaman saya** | Pemilik yang melewati kode pengaman saat setup |
+| **Pengaturan**, **Keamanan**, **Tambah Operator** atau **Daftar Operator** (**Pasang kode pengaman**) | menambah atau memasang untuk operator |
 
 ## 2. Langkah memindai kode QR
 
-1. Buka aplikasi autentikator di ponsel Anda (Google Authenticator, Microsoft Authenticator, atau sejenisnya).
-2. Pilih tombol tambah atau **Scan QR code** / **Pindai kode QR**, lalu arahkan kamera ke kode QR di layar komputer.
-3. Jika kamera ponsel tidak bisa membaca layar, pilih opsi ketik manual di aplikasi lalu masukkan deretan teks **secret** yang tampil di bawah kode QR.
-4. Aplikasi akan menampilkan kode 6 digit yang berubah setiap 30 detik. Ketik kode tersebut ke kolom verifikasi di layar, lalu klik tombol verifikasi atau aktifkan.
-5. Setelah 2FA aktif, sesi Anda saat ini akan diakhiri otomatis. Masuk kembali menggunakan email, kata sandi, dan kode 6 digit dari ponsel.
+1. Buka aplikasi pengaman di ponsel (Google Authenticator, Microsoft Authenticator, atau sejenisnya).
+2. Pilih **Scan QR code** / **Pindai kode QR**, lalu arahkan kamera ke kode QR di layar komputer.
+3. Bila kamera tidak bisa membaca layar, pilih ketik manual di aplikasi, lalu masukkan deretan teks rahasia yang tampil di dekat kode QR.
+4. Aplikasi menampilkan kode 6 angka yang berubah tiap 30 detik. Ketik di layar, lalu tekan tombol verifikasi (misalnya **Verifikasi & aktifkan**).
+5. Sesudah aktif, sesi Anda bisa diakhiri. Masuk lagi dengan email, kata sandi, dan kode 6 angka. Satu kode hanya bisa dipakai sekali; bila ditolak, tunggu kode berikutnya.
 
-Peringatan cadangan: catat dan simpan teks **secret** di tempat aman di luar server (misalnya brankas kata sandi atau catatan fisik terkunci) untuk berjaga-jaga jika ponsel autentikator hilang. Jangan menyimpannya di dalam server.
+Simpan teks rahasia itu di tempat aman di luar server (misalnya brankas kata sandi), untuk berjaga bila ponsel hilang.
 
-## 3. Saat menjalankan wizard setup pertama
+## 3. Saat setup awal
 
-1. Buat akun pemilik (*owner*) dengan memasukkan email dan kata sandi.
-2. Pada bagian **2FA TOTP Wajib untuk akun Owner**, layar menampilkan kode QR dan teks *secret*.
-3. Pindai kode QR mengikuti bagian 2, masukkan kode 6 digit, lalu lanjutkan ke tahap berikutnya.
-4. Selesaikan pengaturan kunci otoritas: untuk server baru pilih **Opsi A: Unduh Paket Pemulihan Baru** dan simpan berkasnya secara offline; untuk server pengganti atau pemulihan bencana pilih **Opsi B: Pulihkan dari Paket Pemulihan Lama (DR)** (baca `../00-Panduan/Memahami-Kunci.md`).
-5. Anda dapat memilih **Lewati untuk sekarang**, tetapi hal ini **tidak disarankan**. Selama 2FA belum aktif, seluruh operasi sensitif (seperti ekspor Paket Pemulihan, rotasi kunci, *rekey*, dan pengelolaan 2FA akun lain) tetap dikunci oleh sistem.
+Kotak **Akun Pemilik wajib memakai kode 6 angka dari aplikasi pengaman** sudah tercentang. Ada pilihan **Lewati untuk sekarang**, tetapi **tidak disarankan**: selama kode pengaman belum aktif, tindakan sensitif (paket pemulihan, ganti kunci, ganti identitas server, dan mengatur akun lain) tetap terkunci.
 
-## 4. Pengaturan 2FA untuk operator
+## 4. Operator
 
-- **Operator baru:** saat pemilik membuat akun operator baru, kode QR untuk operator tersebut hanya tampil satu kali. Operator wajib memindainya saat masuk pertama kali.
-- **Operator kehilangan akses 2FA:** pemilik lain dapat meresetnya dari menu **Keamanan**, bagian daftar **Operator**, melalui aksi reset 2FA (`reset_2fa`). Tindakan ini memerlukan konfirmasi keamanan (*step-up*, yakni kata sandi dan kode 2FA pemilik). Kunci *secret* lama tidak pernah ditampilkan kembali ke layar.
+- **Operator baru:** saat Pemilik menambahkannya, kode QR operator itu hanya tampil satu kali. Operator memindainya saat itu juga.
+- **Operator kehilangan ponsel:** Pemilik menekan **Reset kode pengaman** di **Daftar Operator**, lalu mengisi kata sandi dan kode Pemilik. Operator memasang kode pengaman baru saat masuk berikutnya. Teks rahasia lama tidak bisa ditampilkan lagi.
 
-## 5. Cara memastikan 2FA berhasil aktif
+## 5. Cara memastikan berhasil
 
-- Saat masuk kembali, konsol meminta kode 6 digit dari aplikasi autentikator.
-- Pada menu **Keamanan**, daftar **Operator** menampilkan status 2FA aktif untuk akun terkait.
-- Jika pernah dilakukan reset, menu **Log Audit** mencatat entri `operator.2fa_reset`.
+- Saat masuk lagi, License Server meminta kode 6 angka.
+- **Daftar Operator** menunjukkan kode pengaman sudah aktif untuk akun itu.
+- Reset dan perubahan lain tercatat di **Pengaturan**, **Riwayat aktivitas**.
 
-## 6. Jika mengalami kendala
+## 6. Bila ada kendala
 
-| Gejala | Tindakan |
+| Yang terjadi | Yang dilakukan |
 |---|---|
-| Kode QR tidak terbaca kamera | Perbesar tampilan peramban, atau masukkan teks **secret** secara manual ke aplikasi autentikator. |
-| Kode 6 digit selalu ditolak | Periksa pengaturan tanggal dan waktu otomatis di ponsel Anda (jam yang meleset membuat kode tidak cocok), lalu masukkan kode terbaru yang baru muncul. |
-| Perangkat 2FA hilang total | Minta pemilik lain mereset 2FA dari menu **Keamanan**. Jika tidak ada pemilik lain, hubungi operator untuk memulihkan server dari cadangan database beserta Paket Pemulihan. |
-| Operasi sensitif tidak dapat diklik | Aktifkan 2FA terlebih dahulu melalui menu **Pengaturan**, bagian **Keamanan 2FA saya**. Pesan di layar menjelaskan syarat yang masih belum terpenuhi. |
+| Kode QR tidak terbaca kamera | Perbesar tampilan peramban, atau ketik teks rahasia secara manual. |
+| Kode 6 angka selalu ditolak | Aktifkan tanggal dan waktu otomatis di ponsel, pastikan jam server benar, lalu pakai kode yang baru muncul. |
+| Ponsel hilang | Minta Pemilik lain mereset. Bila tidak ada Pemilik lain, pulihkan server dari cadangan beserta Paket Pemulihan. |
+| Tombol tindakan sensitif terkunci | Aktifkan dulu di **Pengaturan**, **Keamanan**, **Kode pengaman saya**. Pesan di layar menyebut syarat yang belum dipenuhi. |

@@ -1,6 +1,6 @@
 # Menelusuri masalah umum (semua jenis installer)
 
-Panduan ini membantu administrator IT mendiagnosis gangguan yang paling sering ditemui pada server Cendoryx versi 0.3.0, baik di Windows, Linux, maupun Docker. Tujuannya agar Anda dapat menemukan penyebab masalah dengan aman tanpa mengubah database atau hak akses terlebih dahulu. Sebelum mulai mengubah konfigurasi, siapkan akses administrator ke server. Di Windows, klik Start, ketik `PowerShell`, klik kanan **Windows PowerShell**, lalu pilih **Run as administrator**. Di Linux atau Docker, masuk ke server lewat SSH (program terminal dari komputer Anda, misalnya dengan mengetik `ssh user@alamat-server` lalu mengganti `user` dan `alamat-server` dengan akun serta IP server Anda). Saat menyelidiki gangguan, lakukan pemeriksaan berurutan: pastikan layanan berjalan, uji endpoint `/readyz` (alamat pengecekan kesiapan server), periksa versi yang terpasang, lalu baca log terbaru. Langkah perbaikan di bawah baru dilakukan setelah penyebabnya terlihat.
+Panduan ini membantu administrator IT mendiagnosis gangguan yang paling sering ditemui pada server Cendoryx versi 0.4.0, baik di Windows, Linux, maupun Docker. Tujuannya agar Anda dapat menemukan penyebab masalah dengan aman tanpa mengubah database atau hak akses terlebih dahulu. Sebelum mulai mengubah konfigurasi, siapkan akses administrator ke server. Di Windows, klik Start, ketik `PowerShell`, klik kanan **Windows PowerShell**, lalu pilih **Run as administrator**. Di Linux atau Docker, masuk ke server lewat SSH (program terminal dari komputer Anda, misalnya dengan mengetik `ssh user@alamat-server` lalu mengganti `user` dan `alamat-server` dengan akun serta IP server Anda). Saat menyelidiki gangguan, lakukan pemeriksaan berurutan: pastikan layanan berjalan, uji endpoint `/readyz` (alamat pengecekan kesiapan server), periksa versi yang terpasang, lalu baca log terbaru. Langkah perbaikan di bawah baru dilakukan setelah penyebabnya terlihat.
 
 ## A. Dashboard tidak bisa dibuka
 
@@ -46,11 +46,13 @@ Keluaran yang benar dimulai dengan `HTTP/1.1 200 OK`. Jika muncul pesan tidak bi
 
 | Pesan atau kondisi | Arti | Tindakan |
 |---|---|---|
-| `license key_id is not trusted by this binary` atau pesan "kunci otoritas tidak dipercaya" saat registrasi | Kunci publik milik License Server berbeda dari kunci `k1` yang tertanam di biner MDM. *Fingerprint* (sidik jari SHA-256 penanda keaslian kunci) untuk paket ini adalah `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`. | Bandingkan keluaran `GET /v1/authority/info` pada License Server dengan nilai *fingerprint* tersebut dan dengan kunci tertanam di MDM. Jika berbeda, pulihkan Paket Pemulihan yang benar (pilih **Opsi B: Pulihkan dari Paket Pemulihan Lama (DR)** saat wizard awal sebelum setup selesai) atau bangun ulang MDM. Jangan hapus bersih (*wipe* atau *purge*) License Server produksi; rujuk `00-Panduan/Memahami-Kunci.md`. |
-| `license is expired` | Masa berlaku lisensi sudah habis. | Perpanjang lisensi di License Server, lalu ambil ulang dari dashboard MDM. Pada versi 0.3.0 (format v3), tidak ada masa tenggang setelah tanggal berakhir. |
+| `license key_id is not trusted by this binary` atau pesan "kunci otoritas tidak dipercaya" saat registrasi | Kunci publik milik License Server berbeda dari kunci `k1` yang tertanam di biner MDM. *Fingerprint* (sidik jari SHA-256 penanda keaslian kunci) untuk paket ini adalah `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`. | Bandingkan keluaran `GET /v1/authority/info` pada License Server dengan nilai *fingerprint* tersebut dan dengan kunci tertanam di MDM. Jika berbeda, pulihkan Paket Pemulihan yang benar (di wizard awal, **Sudah punya paket pemulihan lama? Pulihkan di sini**, sebelum setup selesai) atau bangun ulang MDM. Jangan hapus bersih (*wipe* atau *purge*) License Server produksi; rujuk `00-Panduan/Memahami-Kunci.md`. |
+| `license is expired` | Masa berlaku lisensi sudah habis. | Perpanjang lisensi di License Server, lalu ambil ulang dari dashboard MDM. Pada lisensi format v3 (MDM 0.3.0 ke atas), tidak ada masa tenggang setelah tanggal berakhir. |
 | Muncul `override_ignored` di `GET /v1/license` | Berkas konfigurasi masih memuat baris `CENDORYX_LICENSE_PUBLIC_KEY` yang kini diabaikan. | Hapus baris tersebut dari `cendoryx.conf`, lalu mulai ulang layanan. |
+| **Kode Koneksi** ditolak atau sudah tidak berlaku | Kode hanya sekali pakai dan berlaku 30 menit (bawaan). | Buat kode baru di halaman pelanggan. |
+| Jendela kode di License Server hanya menawarkan **Buat kode registrasi saja (isi manual)** | Alamat publik License Server belum diisi atau bukan `https`. | Isi di **Pengaturan**, **Server & pemberitahuan**, lalu buat ulang. |
 
-Anda dapat memeriksa identitas kunci tanpa membuka berkas rahasia dengan melihat bagian **Kunci Publik Otoritas** di menu **Keamanan** pada License Server serta nilai `key_id` dari `GET /v1/license`.
+Anda dapat memeriksa identitas kunci tanpa membuka berkas rahasia dengan melihat **Sidik jari server lisensi** di **Pengaturan**, **Keamanan** pada License Server serta nilai `key_id` dari `GET /v1/license`.
 
 ## D. Kendala autentikasi dua faktor (2FA)
 
@@ -58,7 +60,7 @@ Anda dapat memeriksa identitas kunci tanpa membuka berkas rahasia dengan melihat
 |---|---|
 | Kode 6 digit selalu ditolak | Sinkronkan jam server dan jam ponsel melalui NTP, masukkan kode terbaru, dan pastikan *secret* TOTP dimasukkan utuh. |
 | Kode QR tidak terbaca kamera | Pilih opsi input manual dan ketik *secret* yang ditampilkan. |
-| Ponsel autentikator hilang | Pada License Server, minta owner lain mereset 2FA melalui menu **Keamanan**. Pada MDM, pulihkan dari cadangan atau hubungi vendor. |
+| Ponsel autentikator hilang | Pada License Server, minta akun Pemilik lain menekan **Reset kode pengaman** di **Pengaturan**, **Keamanan**, **Daftar Operator**. Pada MDM, pulihkan dari cadangan atau hubungi vendor. |
 | Aksi ditolak karena "2FA belum aktif" | Aktifkan 2FA terlebih dahulu karena License Server mewajibkannya untuk tindakan sensitif. |
 
 ## E. Peta Indonesia tidak tampil
@@ -70,8 +72,8 @@ Anda dapat memeriksa identitas kunci tanpa membuka berkas rahasia dengan melihat
 | Nilai `state` bukan `ready` | Verifikasi tanda tangan `manifest.json` gagal. | Gunakan paket peta resmi yang ditandatangani dengan kunci `m1`. |
 | Peta hilang setelah pemulihan atau pindah mesin virtual | Paket peta tidak ikut tersimpan di dalam arsip cadangan. | Salin ulang paket peta dari media rilis. |
 | Dashboard menampilkan status "sedang diverifikasi" (`state` bernilai `verifying`) | Layanan memverifikasi hash seluruh berkas paket (sekitar 2,4 GB) dan menyalin *snapshot* (salinan lokal siap pakai) ke folder `maps-cache` di dalam `DATA_DIR`. | Tunggu 1 sampai 4 menit (bisa lebih lama pada disk lambat). Dashboard menampilkan persentase progres, `GET /v1/maps/config` memuat `progress_bytes` dan `total_bytes`, serta log mencatat `map package verification progress` hingga `verification finished`. Pastikan tersedia minimal 2,4 GB ruang bebas pada drive data (`C:\ProgramData\Cendoryx\data` di Windows, atau nilai `CENDORYX_DATA_DIR` di Linux dan Docker); jika ruang kurang, status menjadi `invalid`. Jangan hapus atau ganti berkas peta selama verifikasi berlangsung. |
-| Status terus mengulang `verifying` atau folder `maps-cache` terbaca `0 byte` padahal log mencatat `finished state=ready` | Masalah ini pernah terjadi pada build 0.2.9 sebelum perbaikan di Windows akibat perhitungan penanda paket yang tidak konsisten dan pembacaan ukuran berkas sebelum pegangan tulis ditutup. | Pastikan Anda sudah memakai rilis 0.3.0. Jika masih terjadi, jalankan `30-Peta-Indonesia\Cek-Peta.ps1` untuk memeriksa peringatan ukuran `0 byte` atau pengulangan verifikasi, lalu klik **Periksa ulang peta** di dashboard. |
-| Peta hanya menampilkan siluet daratan tanpa jalan atau nama tempat, atau pin menumpuk jauh di luar Indonesia | Masalah konfigurasi style peta, protokol PMTiles, dan pengelompokan pin pada build 0.2.9 sebelumnya. | Perbarui server ke 0.3.0 tanpa perlu memasang ulang paket peta. Untuk memastikannya, buka tampilan peta lalu perbesar ke **Surabaya**; jalan dan nama tempat seharusnya tampil jelas. Bila belum, jalankan `powershell -ExecutionPolicy Bypass -File .\Cek-Peta.ps1` sebagai Administrator dan kirim `C:\Cendoryx-Cek-Peta.txt` ke vendor. |
+| Status terus mengulang `verifying` atau folder `maps-cache` terbaca `0 byte` padahal log mencatat `finished state=ready` | Masalah ini pernah terjadi pada build 0.2.9 sebelum perbaikan di Windows akibat perhitungan penanda paket yang tidak konsisten dan pembacaan ukuran berkas sebelum pegangan tulis ditutup. | Pastikan Anda sudah memakai rilis 0.3.0 atau lebih baru. Jika masih terjadi, jalankan `30-Peta-Indonesia\Cek-Peta.ps1` untuk memeriksa peringatan ukuran `0 byte` atau pengulangan verifikasi, lalu klik **Periksa ulang peta** di dashboard. |
+| Peta hanya menampilkan siluet daratan tanpa jalan atau nama tempat, atau pin menumpuk jauh di luar Indonesia | Masalah konfigurasi style peta, protokol PMTiles, dan pengelompokan pin pada build 0.2.9 sebelumnya. | Perbarui server ke versi terbaru tanpa perlu memasang ulang paket peta. Untuk memastikannya, buka tampilan peta lalu perbesar ke **Surabaya**; jalan dan nama tempat seharusnya tampil jelas. Bila belum, jalankan `powershell -ExecutionPolicy Bypass -File .\Cek-Peta.ps1` sebagai Administrator dan kirim `C:\Cendoryx-Cek-Peta.txt` ke vendor. |
 | Status berubah menjadi `invalid` setelah verifikasi lama | Verifikasi memiliki batas waktu 30 menit dan selalu berakhir ke status akhir agar tidak menggantung di `verifying`. | Bebaskan minimal 2,4 GB ruang di drive data atau tambahkan pengecualian antivirus untuk folder peta, lalu klik **Periksa ulang peta** di dashboard (atau mulai ulang layanan). *Snapshot* lama yang rusak di `maps-cache` dibersihkan otomatis saat layanan dimulai ulang. |
 
 ### Mengambil laporan diagnosis peta di Windows (`Cek-Peta.ps1`)
@@ -82,7 +84,7 @@ Skrip `Cek-Peta.ps1` hanya membaca status sistem, tidak mengubah konfigurasi, da
 2. Pindah ke folder `30-Peta-Indonesia` di dalam paket rilis (ganti `D:\` dengan huruf drive atau lokasi folder tempat Anda mengekstrak paket):
 
 ```powershell
-cd "D:\Cendoryx-Deployment-0.3.0\30-Peta-Indonesia"
+cd "D:\Cendoryx-Deployment-0.4.0\30-Peta-Indonesia"
 ```
 
 3. Izinkan eksekusi skrip hanya untuk sesi PowerShell ini:

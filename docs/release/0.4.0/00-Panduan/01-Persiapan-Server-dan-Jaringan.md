@@ -1,6 +1,6 @@
 # Persiapan server dan jaringan
 
-Panduan ini disusun untuk administrator IT maupun penanggung jawab non-jaringan yang akan memasang Cendoryx versi 0.3.0. Setelah mengisinya, Anda memiliki satu daftar data lengkap untuk dimasukkan ke wizard pemasangan dan permintaan yang jelas untuk tim jaringan. Siapkan formulir ini sebelum membuka berkas installer agar tidak terjadi salah ketik saat proses berjalan.
+Panduan ini disusun untuk administrator IT maupun penanggung jawab non-jaringan yang akan memasang Cendoryx versi 0.4.0. Setelah mengisinya, Anda memiliki satu daftar data lengkap untuk dimasukkan ke wizard pemasangan dan permintaan yang jelas untuk tim jaringan. Siapkan formulir ini sebelum membuka berkas installer agar tidak terjadi salah ketik saat proses berjalan.
 
 ## 1. Formulir data instalasi
 
@@ -25,6 +25,7 @@ Isi tabel berikut lalu simpan di tempat aman. Jangan menuliskan kata sandi, kode
 | 15 | Lokasi backup di luar server | NAS \\nas01\backup-mdm | |
 | 16 | Kunci otoritas `k1` milik License Server vendor | fingerprint `53e39545...`; Paket Pemulihan disimpan offline (lihat `Memahami-Kunci.md`) | |
 | 17 | Port License Server (bila Anda memasang License Server sendiri) | 18800 | |
+| 18 | Alamat HTTPS License Server (dipakai di Kode Koneksi) | https://lisensi.perusahaan.com | |
 
 Angka `8080`, `8443`, dan `18800` adalah nilai bawaan. Anda boleh memilih angka lain selama port tersebut belum dipakai program lain.
 
@@ -97,7 +98,7 @@ Keluaran yang benar menampilkan alamat IP *reverse proxy* perusahaan Anda. Jika 
 - WinSCP atau perintah `scp` jika server Anda memakai Linux, untuk menyalin berkas installer ke server.
 - Program `adb` (Android SDK Platform-Tools) dan kabel USB data jika Anda akan mendaftarkan perangkat Android.
 - Aplikasi autentikator di ponsel (seperti Google Authenticator atau Microsoft Authenticator) untuk autentikasi dua faktor (2FA).
-- Kode aktivasi lisensi dari vendor (boleh menyusul setelah server terpasang).
+- **Kode Koneksi** dari penjual lisensi. Mintalah saat akan menyambungkan, karena kode itu hanya berlaku 30 menit.
 
 ## 6. Perangkat uji
 

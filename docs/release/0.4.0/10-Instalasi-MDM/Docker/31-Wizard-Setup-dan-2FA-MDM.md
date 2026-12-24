@@ -1,6 +1,6 @@
 # Wizard setup pertama dan 2FA dengan QR (MDM, Docker)
 
-Panduan ini dijalankan setelah stack Docker selesai dijalankan (`30-Instalasi-MDM-Docker.md`). Anda akan membuat organisasi pertama, akun administrator utama, dan mengaktifkan autentikasi dua faktor (2FA, kode keamanan 6 digit dari aplikasi di ponsel). Menjalankan wizard pada instalasi nyata 0.3.0 belum dilakukan pada tahap perakitan.
+Panduan ini dijalankan setelah stack Docker selesai dijalankan (`30-Instalasi-MDM-Docker.md`). Anda akan membuat organisasi pertama, akun administrator utama, dan mengaktifkan autentikasi dua faktor (2FA, kode keamanan 6 digit dari aplikasi di ponsel). Wizard ini belum dijalankan pada instalasi nyata 0.4.0.
 
 ## 1. Membuka dashboard dan membaca kode setup
 
@@ -19,7 +19,7 @@ Salin kode yang tampil di layar. Berkas kode ini otomatis dihapus setelah wizard
 2. **Organisasi:** isi nama organisasi, lokasi (*site*) pertama, zona waktu (misalnya `Asia/Jakarta`), dan nama grup perangkat pertama.
 3. **Admin pertama:** isi nama lengkap, email (dipakai untuk masuk dashboard), kata sandi (**minimal 12 karakter**), lalu ulangi kata sandi.
 4. **2FA (opsional, bisa dinyalakan sekarang):** centang **Nyalakan login dua faktor sekarang**. Kode QR akan tampil di layar (lihat bagian 3).
-5. **Alamat:** isi URL dashboard (misalnya `https://mdm.perusahaan.com`) dan alamat perangkat dalam format `host:port` (misalnya `mdm-agent.perusahaan.com:8443`). Alamat perangkat **tidak boleh** memakai `localhost`.
+5. **Alamat:** (bisa diubah nanti di **Pengaturan**, **Server**, lalu **Jaringan**, walau layar wizard masih menyebut "Pengaturan → Jaringan") isi URL dashboard (misalnya `https://mdm.perusahaan.com`) dan alamat perangkat dalam format `host:port` (misalnya `mdm-agent.perusahaan.com:8443`). Alamat perangkat **tidak boleh** memakai `localhost`.
 6. **Periksa** ringkasan isian Anda, lalu klik **Selesaikan setup**.
 7. Masuk menggunakan akun administrator baru tersebut. Jika 2FA sudah dinyalakan, sistem akan meminta kode 6 digit setelah kata sandi.
 
@@ -39,7 +39,7 @@ Catatan penting:
 
 ## 4. Mengaktifkan atau menonaktifkan 2FA setelah setup
 
-Autentikasi dua faktor bersifat pilihan (*opt-in*) bagi admin MDM; setiap akun mengaturnya sendiri. Buka menu **Pengaturan**, lalu cari kartu **Autentikasi dua faktor**:
+Autentikasi dua faktor bersifat pilihan (*opt-in*) bagi admin MDM; setiap akun mengaturnya sendiri. Buka menu **Pengaturan**, pilih **Organisasi**, lalu cari kartu **Autentikasi dua faktor**:
 
 - **Aktifkan 2FA:** masukkan kata sandi saat ini, tunggu kode QR dan teks *secret* muncul, pindai dengan ponsel, masukkan kode 6 digit, lalu konfirmasi. Sesi Anda akan diakhiri dan Anda diminta masuk ulang menggunakan kode 6 digit.
 - **Nonaktifkan 2FA:** masukkan kata sandi saat ini untuk konfirmasi. Sesi Anda juga akan diakhiri setelah perubahan.
@@ -47,7 +47,7 @@ Autentikasi dua faktor bersifat pilihan (*opt-in*) bagi admin MDM; setiap akun m
 ## 5. Cara memastikan berhasil
 
 - Saat masuk ulang, sistem meminta kode 6 digit (bila 2FA diaktifkan).
-- Kartu **Autentikasi dua faktor** di menu **Pengaturan** menampilkan status **Aktif**.
+- Kartu **Autentikasi dua faktor** di **Pengaturan**, **Organisasi** menampilkan status **Aktif**.
 - Perintah `curl -fsS http://127.0.0.1:8080/readyz` berhasil tanpa pesan kesalahan (kode HTTP `200`).
 
 ## 6. Jika mengalami kegagalan

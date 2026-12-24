@@ -1,6 +1,6 @@
 # Peta Indonesia: panduan utama
 
-Panduan ini menjelaskan fungsi, isi, dan cara merawat paket peta Indonesia pada Cendoryx 0.3.0. Anda tidak perlu membongkar isi folder peta; cukup mengetahui di mana ia disimpan, kapan perlu dipasang ulang, dan cara menjalankan skrip pemeriksaan cepat jika peta tidak tampil di dashboard.
+Panduan ini menjelaskan fungsi, isi, dan cara merawat paket peta Indonesia pada Cendoryx 0.4.0. Anda tidak perlu membongkar isi folder peta; cukup mengetahui di mana ia disimpan, kapan perlu dipasang ulang, dan cara menjalankan skrip pemeriksaan cepat jika peta tidak tampil di dashboard.
 
 Paket peta adalah **folder terpisah** berisi berkas peta (*PMTiles*), gaya tampilan (*style*), dan font label (*glyphs*). Keasliannya ditandatangani menggunakan kunci peta **`m1`** (berbeda dari kunci rilis `r1` dan kunci lisensi `k1`). Kunci publik peta dibawa oleh installer, bukan oleh folder paket peta, agar peta palsu tidak bisa lolos.
 
@@ -46,7 +46,7 @@ Installer akan mencoba memasang peta satu kali saat server pertama kali dipasang
 | Linux | `51-Peta-Linux.md` |
 | Docker | `52-Peta-Docker.md` |
 
-## 5. Cara kerja verifikasi peta di latar belakang (0.3.0)
+## 5. Cara kerja verifikasi peta di latar belakang (0.4.0)
 
 Setiap kali layanan server Cendoryx menyala, paket peta diperiksa ulang di latar belakang (menghitung hash seluruh berkas lalu menyiapkan salinan arsip):
 - Selama status masih `verifying`, proses memerlukan waktu sekitar 1 sampai 4 menit. Dashboard menampilkan **persentase kemajuan**, dan alamat `GET /v1/maps/config` memuat nilai `progress_bytes` serta `total_bytes`. Log server mencatat baris `map package verification started`, `... progress`, lalu `... finished` atau `... failed` beserta durasinya (`elapsed`).
@@ -61,7 +61,7 @@ Skrip `Cek-Peta.ps1` di folder ini hanya membaca status sistem (tidak mengubah b
 2. Pindah ke folder `30-Peta-Indonesia` di paket rilis (ganti `D:\` sesuai huruf drive atau lokasi folder paket Anda):
 
 ```powershell
-cd "D:\Cendoryx-Deployment-0.3.0\30-Peta-Indonesia"
+cd "D:\Cendoryx-Deployment-0.4.0\30-Peta-Indonesia"
 ```
 
 3. Jalankan skrip diagnosis dengan melewati kebijakan eksekusi PowerShell untuk satu kali proses ini saja (tidak mengubah kebijakan komputer secara permanen):

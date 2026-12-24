@@ -1,8 +1,8 @@
 # Instalasi MDM dengan Docker Compose
 
-Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.3.0 di dalam kontainer Docker (wadah aplikasi siap pakai yang terisolasi dari program lain). Mulai revisi perakit paket 0.3.0, berkas arsip image, `postgres-16-linux-amd64.tar.gz`, `compose.prod.yml`, `.env.example`, `map-public-key.txt`, skrip operasi (`backup.sh`, `restore.sh`, `docker-update.sh`, `docker-install-maps.sh`, `docker-install-maps.ps1`), folder `lib/`, `linux/`, `windows/`, dan `caddy/Caddyfile.example` seluruhnya disatukan di dalam `01-INSTALLER/MDM-Server/Docker/` sehingga pemasangan bisa dilakukan tanpa internet. (Folder `release/Cendoryx-Deployment-0.3.0` sendiri baru memuat susunan ini setelah perakitan akhir.)
+Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.4.0 di dalam kontainer Docker (wadah aplikasi siap pakai yang terisolasi dari program lain). Arsip image, `postgres-16-linux-amd64.tar.gz`, `compose.prod.yml`, `.env.example`, `map-public-key.txt`, skrip operasi (`backup.sh`, `restore.sh`, `docker-update.sh`, `docker-install-maps.sh`, `docker-install-maps.ps1`), serta folder `lib/`, `linux/`, `windows/`, dan `caddy/Caddyfile.example` berada di `01-INSTALLER/MDM-Server/Docker/`, sehingga pemasangan bisa dilakukan tanpa internet.
 
-Status uji: pemasangan *offline* tanpa jaringan (`--network none`, penyimpanan image kosong) sudah diuji dengan Docker-in-Docker menggunakan `docker:29-dind` (Docker 29.10.2, `io.containerd.snapshotter.v1` bawaan) dan `docker:28-dind` (Docker 28.5.2 dengan `containerd-snapshotter` aktif di `/etc/docker/daemon.json`): seluruh kontainer sehat (`postgres`, `migrate` selesai 0, `api`, `web`), `/readyz` HTTP 200, `/nginx-health` `ok`, dan `/v1/version` mengembalikan `{"version":"0.3.0"}`. Uji pada `docker:28-dind` klasik (`overlay2` tanpa *containerd image store*) **gagal** saat `compose up --pull never` karena `docker load` tidak menyimpan *digest* (`No such image: postgres:16@sha256:1beaa3084eee...`). Uji penuh di server Linux fisik/VM tanpa internet belum dijalankan.
+Status uji: pemasangan tanpa jaringan di Docker-in-Docker sudah diuji pada rilis 0.3.0 dengan `containerd image store` (berhasil) dan tanpa fitur itu (gagal pada `compose up --pull never`). Berkas pemasangan Docker tidak berubah di 0.4.0, tetapi arsip image 0.4.0 belum diuji ulang dengan cara yang sama.
 
 ## 1. Prasyarat
 
@@ -17,13 +17,13 @@ docker info --format '{{.DriverStatus}}'
   - **Cara mengaktifkan pada server baru (kosong):** buat atau ubah `/etc/docker/daemon.json` menjadi `{"features":{"containerd-snapshotter":true}}`, lalu mulai ulang layanan Docker (`systemctl restart docker`), dan ulangi perintah cek di atas. (Cara ini sudah diuji pada `docker:28-dind` dan langsung mengaktifkan `io.containerd.snapshotter.v1`.)
   - **Peringatan penting:** jangan mengaktifkan `containerd-snapshotter` di server yang **sudah menjalankan kontainer lain**, karena pergantian penyimpanan tersebut membuat image dan kontainer lama tidak terlihat lagi (gunakan server baru atau pindahkan ke Docker 29+ terpisah).
 - Isi folder `01-INSTALLER/MDM-Server/Docker/` di paket rilis (setelah perakitan akhir):
-  - `cendoryx-docker-api-0.3.0-linux-amd64.tar.gz`
-  - `cendoryx-docker-web-0.3.0-linux-amd64.tar.gz`
-  - `cendoryx-docker-migrate-0.3.0-linux-amd64.tar.gz`
+  - `cendoryx-docker-api-0.4.0-linux-amd64.tar.gz`
+  - `cendoryx-docker-web-0.4.0-linux-amd64.tar.gz`
+  - `cendoryx-docker-migrate-0.4.0-linux-amd64.tar.gz`
   - `postgres-16-linux-amd64.tar.gz` (image PostgreSQL 16 `amd64`, ~152 MB terkompresi, *digest* sama persis dengan `compose.prod.yml`)
   - `compose.prod.yml`, `.env.example`, `map-public-key.txt` (wajib untuk verifikasi paket peta Indonesia)
   - `backup.sh`, `restore.sh`, `docker-update.sh`, `docker-install-maps.sh`, `docker-install-maps.ps1`, `lib/docker-common.sh`, `linux/map-package.sh`, `windows/map-package.ps1`, `caddy/Caddyfile.example`
-  *(Arsip `cendoryx-docker-updater-0.3.0-linux-amd64.tar.gz` juga tersedia di folder yang sama bila pembaru mandiri dipakai.)*
+  *(Arsip `cendoryx-docker-updater-0.4.0-linux-amd64.tar.gz` juga tersedia di folder yang sama bila pembaru mandiri dipakai.)*
 - Ruang disk mencukupi untuk database, cadangan (*backup*), dan paket peta Indonesia (sekitar **2,4 GB**).
 - Jika Anda tidak mengelola DNS, *reverse proxy*, atau sertifikat HTTPS, minta tim jaringan menyiapkan domain dashboard menuju port `8902` dan domain perangkat TCP *passthrough* menuju port `8443` (lihat `../33-Reverse-Proxy.md`).
 
@@ -35,24 +35,24 @@ docker info --format '{{.DriverStatus}}'
 ```bash
 cd /opt/cendoryx
 docker load -i postgres-16-linux-amd64.tar.gz
-docker load -i cendoryx-docker-api-0.3.0-linux-amd64.tar.gz
-docker load -i cendoryx-docker-web-0.3.0-linux-amd64.tar.gz
-docker load -i cendoryx-docker-migrate-0.3.0-linux-amd64.tar.gz
+docker load -i cendoryx-docker-api-0.4.0-linux-amd64.tar.gz
+docker load -i cendoryx-docker-web-0.4.0-linux-amd64.tar.gz
+docker load -i cendoryx-docker-migrate-0.4.0-linux-amd64.tar.gz
 docker images | grep -E 'cendoryx|postgres'
 ```
 
-Keluaran yang benar menampilkan `Loaded image: postgres:16`, `Loaded image: cendoryx-api:0.3.0-amd64`, `Loaded image: cendoryx-web:0.3.0-amd64`, dan `Loaded image: cendoryx-migrate:0.3.0-amd64`. Arsip PostgreSQL menyertakan *index digest* `sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c` agar cocok dengan `compose.prod.yml` tanpa mengunduh dari internet.
+Keluaran yang benar menampilkan `Loaded image: postgres:16`, `Loaded image: cendoryx-api:0.4.0-amd64`, `Loaded image: cendoryx-web:0.4.0-amd64`, dan `Loaded image: cendoryx-migrate:0.4.0-amd64`. Arsip PostgreSQL menyertakan *index digest* `sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c` agar cocok dengan `compose.prod.yml` tanpa mengunduh dari internet.
 
 3. Pastikan *digest* PostgreSQL terbaca dan ambil *digest* tetap (`repo@sha256:...`) ketiga image Cendoryx yang diwajibkan oleh `compose.prod.yml` serta skrip pembaruan:
 
 ```bash
 docker image inspect postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c --format '{{.Id}}'
-docker image inspect cendoryx-api:0.3.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
-docker image inspect cendoryx-web:0.3.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
-docker image inspect cendoryx-migrate:0.3.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
+docker image inspect cendoryx-api:0.4.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
+docker image inspect cendoryx-web:0.4.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
+docker image inspect cendoryx-migrate:0.4.0-amd64 --format '{{range .RepoDigests}}{{println .}}{{end}}'
 ```
 
-Keluaran yang benar menampilkan ID image PostgreSQL serta satu baris masing-masing berformat `cendoryx-api@sha256:<64-huruf-dan-angka>`, `cendoryx-web@sha256:<64-huruf-dan-angka>`, dan `cendoryx-migrate@sha256:<64-huruf-dan-angka>` (teruji tanpa jaringan pada `docker:29-dind` dan `docker:28-dind` dengan `containerd-snapshotter`). Pada Docker lama dengan penyimpanan klasik (*overlay2* tanpa *containerd image store*), `docker load` tidak menyimpan *RepoDigests* sehingga `compose up` gagal; referensi *digest* tidak dilonggarkan — gunakan server Docker dengan *containerd image store* (lihat Prasyarat) atau *registry* lokal. Catat ketiga baris tersebut untuk langkah berikutnya.
+Keluaran yang benar menampilkan ID image PostgreSQL serta satu baris masing-masing berformat `cendoryx-api@sha256:<64-huruf-dan-angka>`, `cendoryx-web@sha256:<64-huruf-dan-angka>`, dan `cendoryx-migrate@sha256:<64-huruf-dan-angka>`. Pada Docker lama dengan penyimpanan klasik (*overlay2* tanpa *containerd image store*), `docker load` tidak menyimpan *RepoDigests* sehingga `compose up` gagal; referensi *digest* tidak dilonggarkan — gunakan server Docker dengan *containerd image store* (lihat Prasyarat) atau *registry* lokal. Catat ketiga baris tersebut untuk langkah berikutnya.
 
 ## 3. Menyiapkan berkas `.env`
 
@@ -107,13 +107,13 @@ Dari folder `/opt/cendoryx`, jalankan perintah berikut:
 docker compose --env-file .env -f compose.prod.yml ps
 curl -fsS http://127.0.0.1:8080/readyz
 curl -fsS http://127.0.0.1:8902/nginx-health
-curl -fsS http://127.0.0.1:8080/v1/version      # 0.3.0
+curl -fsS http://127.0.0.1:8080/v1/version      # 0.4.0
 ```
 
 Arti keluaran yang benar:
 - `ps` menampilkan layanan berstatus `running` atau `healthy` (bukan `Restarting` atau `Exited`).
 - `curl` ke `/readyz` dan `/nginx-health` selesai tanpa pesan kesalahan.
-- `curl` ke `/v1/version` menampilkan versi `0.3.0`.
+- `curl` ke `/v1/version` menampilkan versi `0.4.0`.
 
 Setelah itu, masuk melalui dashboard web dan periksa status lisensi, 2FA, serta tampilan peta.
 

@@ -15,7 +15,7 @@ Contoh susunan folder yang langsung dikenali tanpa opsi tambahan:
 
 ```text
 D:\Peta\
-├── cendoryx-server-0.3.0-x64.msi
+├── cendoryx-server-0.4.0-x64.msi
 └── Peta-Indonesia\
     └── package\           <- manifest.json, basemap.pmtiles, style.json, glyphs\
 ```
@@ -23,10 +23,10 @@ D:\Peta\
 Jika Anda ingin menentukan lokasi peta secara eksplisit lewat perintah senyap (ganti `D:\Peta\package` dengan folder paket peta Anda dan `10.0.0.2` dengan IP *reverse proxy* Anda):
 
 1. Klik tombol Start Windows, ketik `PowerShell`, klik kanan **Windows PowerShell**, lalu pilih **Run as administrator**.
-2. Pindah ke folder tempat berkas `cendoryx-server-0.3.0-x64.msi` disimpan, lalu jalankan:
+2. Pindah ke folder tempat berkas `cendoryx-server-0.4.0-x64.msi` disimpan, lalu jalankan:
 
 ```powershell
-$p = Start-Process msiexec -ArgumentList '/i "cendoryx-server-0.3.0-x64.msi" MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v "install.log"' -Wait -PassThru
+$p = Start-Process msiexec -ArgumentList '/i "cendoryx-server-0.4.0-x64.msi" MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v "install.log"' -Wait -PassThru
 $p.ExitCode
 ```
 

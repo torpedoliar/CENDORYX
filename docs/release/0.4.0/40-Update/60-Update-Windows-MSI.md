@@ -1,13 +1,13 @@
-# Update Windows (MSI) dari 0.2.9 ke Cendoryx 0.3.0
+# Update Windows (MSI) ke Cendoryx 0.4.0 (dari 0.3.0 atau 0.2.9)
 
-- **Apakah saya perlu dokumen ini?** Ya, jika server License Server atau MDM Cendoryx **0.2.9** Anda dipasang di Windows memakai berkas installer `.msi`. Untuk pemasangan baru, gunakan `../10-Instalasi-MDM/Windows/10-Instalasi-MDM-Windows-MSI.md` atau `../20-License-Server/Windows/40-Instalasi-License-Server-Windows.md`.
-- **Cadangan wajib:** (1) Paket Pemulihan Terenkripsi License Server yang disimpan *offline* beserta frasa sandinya, (2) cadangan manual terenkripsi License Server (`setup-license-server.ps1 -Mode backup`), dan (3) cadangan manual MDM (`setup.ps1 -Mode backup`). Salin semua hasil cadangan ke luar server.
-- **Berapa layanan yang berhenti:** **3 layanan per server** berhenti sementara saat masing-masing MSI dijalankan: pada License Server (`CendoryxLicenseServer`, `CendoryxLicenseServerPG`, `CendoryxLicenseUpdater`), lalu pada MDM (`Cendoryx`, `CendoryxPostgreSQL`, `CendoryxUpdater`).
-- **Titik di mana masih bisa mundur:** Sebelum menjalankan MSI MDM, Anda cukup me-restore snapshot License Server bila terjadi kendala. Setelah MDM 0.3.0 berjalan dan melakukan *check-in* ke License Server 0.3.0 (konversi v2 ke v3), kembali bersih ke 0.2.9 mengharuskan *restore* cadangan pra-update di **kedua sisi** (License Server dan MDM).
+- **Apakah saya perlu dokumen ini?** Ya, jika License Server atau MDM Anda (**0.3.0** atau **0.2.9**) dipasang di Windows memakai berkas `.msi`. Untuk pemasangan baru, gunakan `../10-Instalasi-MDM/Windows/10-Instalasi-MDM-Windows-MSI.md` atau `../20-License-Server/Windows/40-Instalasi-License-Server-Windows.md`.
+- **Cadangan wajib:** (1) Paket Pemulihan Terenkripsi License Server yang disimpan di luar server beserta frasa sandinya, (2) cadangan License Server (`setup-license-server.ps1 -Mode backup`), dan (3) cadangan MDM (`setup.ps1 -Mode backup`). Salin semuanya ke luar server.
+- **Berapa layanan yang berhenti:** **3 layanan per server** berhenti sementara: pada License Server (`CendoryxLicenseServer`, `CendoryxLicenseServerPG`, `CendoryxLicenseUpdater`), pada MDM (`Cendoryx`, `CendoryxPostgreSQL`, `CendoryxUpdater`).
+- **Titik di mana masih bisa mundur:** Lihat bagian 7. Dari 0.2.9, setelah MDM 0.4.0 memeriksa ke License Server 0.4.0, lisensi berformat v3 dan kembali ke 0.2.9 memerlukan pemulihan cadangan di **kedua sisi**.
 
-> **Prasyarat lisensi:** sebelum menaikkan MDM, baca [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md). *Check-in* pertama MDM 0.3.0 ke License Server 0.3.0 mengonversi lisensi v2 ke v3 dan **menghanguskan sisa masa tenggang v2**. Periksa instalasi berstatus *Masa tenggang* terlebih dahulu.
+> **Versi asal 0.2.9?** Baca dulu [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md): sisa masa tenggang lisensi lama hangus saat konversi. Versi asal 0.3.0 tidak terdampak.
 
-Catatan status uji: alur pembaruan MSI 0.2.9 ke 0.3.0 di bawah disusun dari skrip installer dan **belum diuji di mesin Windows nyata atau VM**. Berkas MSI juga belum ditandatangani Authenticode, sehingga wajib mencocokkan SHA-256 sebelum dijalankan.
+Catatan status uji: alur di bawah disusun dari skrip installer dan **belum diuji di mesin Windows nyata atau VM** untuk 0.4.0. Berkas MSI juga belum ditandatangani Authenticode, sehingga SHA-256 wajib dicocokkan.
 
 ## 1. Prasyarat
 
@@ -21,13 +21,13 @@ Catatan status uji: alur pembaruan MSI 0.2.9 ke 0.3.0 di bawah disusun dari skri
 Jalankan pemeriksaan prasyarat *read-only* dari folder `40-Update\` di PowerShell Administrator:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Cek-Prasyarat-Update.ps1 -Product license-server -Msi ..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.3.0-x64.msi
-powershell -ExecutionPolicy Bypass -File .\Cek-Prasyarat-Update.ps1 -Product mdm -Msi ..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.3.0-x64.msi -MinFreeMB 2560
+powershell -ExecutionPolicy Bypass -File .\Cek-Prasyarat-Update.ps1 -Product license-server -Msi ..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.4.0-x64.msi
+powershell -ExecutionPolicy Bypass -File .\Cek-Prasyarat-Update.ps1 -Product mdm -Msi ..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.4.0-x64.msi -MinFreeMB 2560
 ```
 
 Pastikan keduanya keluar dengan kode `0`.
 
-## 2. Cek kondisi awal (0.2.9)
+## 2. Cek kondisi awal (versi lama)
 
 Periksa layanan dan versi License Server:
 
@@ -50,16 +50,16 @@ Invoke-RestMethod http://localhost:8080/v1/license
 
 Catat versi saat ini, nilai `key_id`, serta `state` lisensi (perhatikan bila masih `grace`).
 
-## 3. Cocokkan SHA-256 berkas MSI 0.3.0
+## 3. Cocokkan SHA-256 berkas MSI 0.4.0
 
 Berkas `01-INSTALLER\SHA256SUMS.txt` menyimpan jalur relatif dari folder `01-INSTALLER\`. Dari folder `40-Update\`, jalankan:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 ..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.3.0-x64.msi
-Select-String -Path ..\01-INSTALLER\SHA256SUMS.txt -Pattern 'cendoryx-license-server-0.3.0-x64.msi'
+Get-FileHash -Algorithm SHA256 ..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.4.0-x64.msi
+Select-String -Path ..\01-INSTALLER\SHA256SUMS.txt -Pattern 'cendoryx-license-server-0.4.0-x64.msi'
 
-Get-FileHash -Algorithm SHA256 ..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.3.0-x64.msi
-Select-String -Path ..\01-INSTALLER\SHA256SUMS.txt -Pattern 'cendoryx-server-0.3.0-x64.msi'
+Get-FileHash -Algorithm SHA256 ..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.4.0-x64.msi
+Select-String -Path ..\01-INSTALLER\SHA256SUMS.txt -Pattern 'cendoryx-server-0.4.0-x64.msi'
 ```
 
 Pastikan deretan karakter `Hash` cocok persis dengan baris pada `SHA256SUMS.txt`. Untuk verifikasi tanda tangan manifest `r1`, ikuti `../80-Verifikasi/71-Memverifikasi-Paket.md`.
@@ -68,7 +68,7 @@ Pastikan deretan karakter `Hash` cocok persis dengan baris pada `SHA256SUMS.txt`
 
 ### 4a. License Server
 
-1. Pastikan **Paket Pemulihan Terenkripsi** (`cendoryx-license-recovery-pack.json`) dan frasa sandinya sudah tersimpan di luar server. Jika perlu mengunduh ulang, buka UI License Server → **Pengaturan → Paket Pemulihan Terenkripsi**.
+1. Pastikan **Paket Pemulihan Terenkripsi** (`cendoryx-license-recovery-pack.json`) dan frasa sandinya sudah tersimpan di luar server. Jika perlu mengunduh ulang, buka License Server, menu **Pengaturan**, kartu **Paket Pemulihan Terenkripsi** (di 0.4.0 ada di **Pengaturan**, **Keamanan**).
 2. Buat berkas frasa sandi (minimal 12 karakter) dan batasi izin aksesnya agar `setup-license-server.ps1` tidak menolaknya karena izin `Users`/`Everyone`/`Authenticated Users` (perintah ini aman diulang dan **tidak** menimpa berkas yang sudah ada):
 
 ```powershell
@@ -108,19 +108,19 @@ Copy-Item "$env:ProgramData\Cendoryx\backups\cendoryx-manual-*.zip" \\nas\cendor
 
 ### 5a. Langkah 1 — Perbarui License Server lebih dulu
 
-Jalankan MSI License Server 0.3.0 sebagai Administrator (klik dua kali, atau mode senyap dengan log):
+Jalankan MSI License Server 0.4.0 sebagai Administrator (klik dua kali, atau mode senyap dengan log):
 
 ```powershell
 New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
-$p = Start-Process msiexec -ArgumentList '/i "..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.3.0-x64.msi" /qn /l*v "C:\Temp\ls-upgrade-029.log"' -Wait -PassThru
+$p = Start-Process msiexec -ArgumentList '/i "..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.4.0-x64.msi" /qn /l*v "C:\Temp\ls-upgrade-040.log"' -Wait -PassThru
 $p.ExitCode
 ```
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.
 
-Installer secara otomatis membuat snapshot lokal `C:\ProgramData\CendoryxLicenseServer\snapshots\cendoryx-license-pre-upgrade-<ts>.local.zip` saat pembaruan berjalan, menghentikan layanan, memasang program `0.3.0`, menjalankan migrasi `0015` (menambah tabel paket lisensi tanpa menghapus data atau kunci `k1`), lalu menyalakan kembali layanan.
+Installer secara otomatis membuat snapshot lokal `C:\ProgramData\CendoryxLicenseServer\snapshots\cendoryx-license-pre-upgrade-<ts>.local.zip` saat pembaruan berjalan, menghentikan layanan, memasang program `0.4.0`, lalu (dari 0.2.9) menjalankan perubahan database tanpa menghapus data atau kunci `k1`, lalu menyalakan kembali layanan.
 
-Tepat setelah pembaruan 0.3.0 selesai, catat nama persis snapshot pra-upgrade yang baru dibuat itu (akan dibutuhkan bila kelak harus *rollback*):
+Tepat setelah pembaruan 0.4.0 selesai, catat nama persis snapshot pra-upgrade yang baru dibuat itu (akan dibutuhkan bila kelak harus *rollback*):
 
 ```powershell
 Get-ChildItem "$env:ProgramData\CendoryxLicenseServer\snapshots\cendoryx-license-pre-upgrade-*.local.zip" | Sort-Object LastWriteTime -Descending | Select-Object -First 1 LastWriteTime, FullName | Format-List
@@ -137,23 +137,23 @@ Invoke-RestMethod http://localhost:18800/v1/version
 Get-Content "C:\Program Files\Cendoryx License Server\VERSION"
 ```
 
-Pastikan versi terbaca `0.3.0`. Masuk ke UI License Server, buka menu **Keamanan**, dan pastikan **Fingerprint Otoritas** tetap `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`. Periksa juga menu **Ringkasan**, **Pelanggan**, dan **Lisensi** untuk memastikan data lama utuh.
+Pastikan versi terbaca `0.4.0`. Masuk ke License Server, buka **Pengaturan**, **Keamanan**, dan pastikan **Sidik jari server lisensi** tetap `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`. Periksa juga **Beranda**, **Pelanggan**, dan **Lisensi** untuk memastikan data lama utuh. Lalu buka **Pengaturan**, **Server & pemberitahuan**, dan pastikan **URL Publik Server Lisensi** diawali `https://`; tanpa itu **Kode Koneksi** tidak bisa dibuat.
 
-### 5b. Langkah 2 — Perbarui MDM ke 0.3.0
+### 5b. Langkah 2 — Perbarui MDM ke 0.4.0
 
-Jalankan langkah ini **hanya setelah** License Server 0.3.0 sehat pada langkah 5a.
+Jalankan langkah ini **hanya setelah** License Server 0.4.0 sehat pada langkah 5a.
 
 ```powershell
 New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
-$p = Start-Process msiexec -ArgumentList '/i "..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.3.0-x64.msi" /qn /l*v "C:\Temp\mdm-upgrade-029.log"' -Wait -PassThru
+$p = Start-Process msiexec -ArgumentList '/i "..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.4.0-x64.msi" /qn /l*v "C:\Temp\mdm-upgrade-040.log"' -Wait -PassThru
 $p.ExitCode
 ```
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.
 
-Installer secara otomatis membuat cadangan `C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts>.zip` saat pembaruan berjalan, menghentikan tiga layanan MDM, memasang program `0.3.0`, menjalankan migrasi `0067` dan `0068`, mempertahankan folder peta `C:\ProgramData\Cendoryx\maps\`, dan menyalakan kembali layanan.
+Installer secara otomatis membuat cadangan `C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts>.zip` saat pembaruan berjalan, menghentikan tiga layanan MDM, memasang program `0.4.0`, (dari 0.2.9) menjalankan perubahan database, mempertahankan folder peta `C:\ProgramData\Cendoryx\maps\`, dan menyalakan kembali layanan.
 
-Tepat setelah pembaruan 0.3.0 selesai, catat nama persis cadangan pra-upgrade yang baru dibuat itu (akan dibutuhkan bila kelak harus *rollback*):
+Tepat setelah pembaruan 0.4.0 selesai, catat nama persis cadangan pra-upgrade yang baru dibuat itu (akan dibutuhkan bila kelak harus *rollback*):
 
 ```powershell
 Get-ChildItem "$env:ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-*.zip" | Sort-Object LastWriteTime -Descending | Select-Object -First 1 LastWriteTime, FullName | Format-List
@@ -170,15 +170,15 @@ Invoke-RestMethod http://localhost:8080/v1/version
 Get-Content "C:\Program Files\Cendoryx\VERSION"
 ```
 
-Pastikan `StatusCode` bernilai `200` dan versi terbaca `0.3.0`.
+Pastikan `StatusCode` bernilai `200` dan versi terbaca `0.4.0`.
 
-### 5c. Langkah 3 — Periksa lisensi dan klik Periksa sekarang
+### 5c. Langkah 3 — Periksa lisensi
 
-1. Buka dashboard MDM → **Pengaturan → Lisensi**.
+1. Buka dashboard MDM, pilih **Pengaturan**, lalu **Lisensi**.
 2. Klik tombol **Periksa sekarang**.
-3. Pastikan status menjadi **Aktif** (bila lisensi v2 belum melewati `expires_at`), dan hasil `Invoke-RestMethod http://localhost:8080/v1/license` menampilkan `format_version: 3`, `set_sequence >= 1`, serta `key_id: "k1"`.
-4. Jika status berubah menjadi **Kedaluwarsa** disertai pemberitahuan konversi, artinya masa tenggang v2 sudah berakhir saat konversi; perpanjang paket `base` di License Server lalu klik **Periksa sekarang** kembali (lihat [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md)).
-5. Di License Server (**Pelanggan → detail → tab Instalasi** dan menu **Lisensi**), pastikan status penyaluran terbaca **Terpasang di MDM**.
+3. Pastikan status **Aktif**, dengan jatah dan masa berlaku seperti sebelumnya. `Invoke-RestMethod http://localhost:8080/v1/license` menampilkan `format_version: 3`, `set_sequence >= 1`, serta `key_id: "k1"`.
+4. Jika status berubah menjadi **Kedaluwarsa** disertai pemberitahuan konversi, artinya masa tenggang v2 sudah berakhir saat konversi; perpanjang paket **Utama** di License Server lalu klik **Periksa sekarang** kembali (lihat [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md)).
+5. Di License Server, buka halaman pelanggan dan pastikan server terbaca **Terpasang di MDM**.
 
 ### 5d. Langkah 4 — Verifikasi peta Indonesia di latar belakang
 
@@ -189,15 +189,17 @@ Pastikan `StatusCode` bernilai `200` dan versi terbaca `0.3.0`.
 
 ### 5e. Agen Windows
 
-Agen Windows tidak memperbarui diri secara otomatis. Ikuti [65-Update-Windows-Agent.md](65-Update-Windows-Agent.md) untuk memasang `cendoryx-agent-0.3.0-x64.msi` di setiap PC.
+Agen Windows tidak memperbarui diri secara otomatis. Ikuti [65-Update-Windows-Agent.md](65-Update-Windows-Agent.md) untuk memasang `cendoryx-agent-0.4.0-x64.msi` di setiap PC.
 
 ## 6. Alternatif lewat dashboard
 
-Jika layanan `CendoryxUpdater` aktif, Anda dapat memperbarui MDM dari dashboard (**Pengaturan instalasi → Pembaruan**); ikuti [63-Update-dari-Web.md](63-Update-dari-Web.md). License Server tetap harus diperbarui ke 0.3.0 terlebih dahulu.
+Jika layanan `CendoryxUpdater` aktif, Anda dapat memperbarui MDM dari dashboard lama (menu **Pengaturan**, kartu **Pengaturan instalasi**, **Pembaruan**); ikuti [63-Update-dari-Web.md](63-Update-dari-Web.md). License Server tetap harus diperbarui ke 0.4.0 terlebih dahulu.
 
 ## 7. Rollback dan pemulihan
 
-Migrasi database 0.3.0 (`0015` di License Server, `0067` dan `0068` di MDM) bersifat menambah saja (*expand-only*), dan perintah `restore` selalu menjalankan ulang migrasi milik program yang sedang terpasang. Karena itu, **jangan** langsung menjalankan `restore` saat program masih 0.3.0. **Gunakan nama persis berkas cadangan/snapshot pra-upgrade yang Anda catat tepat setelah upgrade 0.3.0 selesai pada langkah 5a dan 5b**, karena memasang MSI 0.2.9 akan membuat *snapshot* baru yang berisi data 0.3.0 — **jangan** memilih berkas "terbaru".
+Urutannya: pasang program lama **dulu**, baru pulihkan cadangan sebelum pembaruan. **Jangan** menjalankan `restore` saat program masih 0.4.0. Pakai nama persis cadangan yang Anda catat tepat setelah pembaruan pada langkah 5a dan 5b; memasang MSI lama bisa membuat cadangan baru berisi data 0.4.0, jadi **jangan** memilih berkas "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang.
+
+Perintah di bawah untuk kembali ke **0.3.0**. Bila versi asal Anda 0.2.9, ganti `0.3.0` pada nama berkas MSI lama dengan `0.2.9`, dan pulihkan kedua sisi.
 
 Untuk setiap perintah `msiexec` di bawah: kode keluar **`0`** berarti berhasil, **`3010`** berarti berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**. Seluruh langkah dibungkus `& { ... }` agar kegagalan (`throw`) menghentikan langkah berikutnya walau ditempel sekaligus.
 
@@ -207,46 +209,46 @@ Untuk setiap perintah `msiexec` di bawah: kode keluar **`0`** berarti berhasil, 
 & {
   New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
   # 0. Isi nama persis snapshot yang dicatat tepat setelah langkah 5a (bukan yang terbaru nanti!)
-  $lsBackup = "C:\ProgramData\CendoryxLicenseServer\snapshots\cendoryx-license-pre-upgrade-<ts-pra-030>.local.zip"
-  # 1. Uninstall 0.3.0 TANPA PURGE=1 (database dan kunci k1 tetap ada)
-  $p = Start-Process msiexec -ArgumentList '/x "..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.3.0-x64.msi" /qn /l*v "C:\Temp\ls-uninstall-030.log"' -Wait -PassThru
+  $lsBackup = "C:\ProgramData\CendoryxLicenseServer\snapshots\cendoryx-license-pre-upgrade-<ts-pra-040>.local.zip"
+  # 1. Uninstall 0.4.0 TANPA PURGE=1 (database dan kunci k1 tetap ada)
+  $p = Start-Process msiexec -ArgumentList '/x "..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.4.0-x64.msi" /qn /l*v "C:\Temp\ls-uninstall-040.log"' -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Uninstall gagal: $($p.ExitCode)" }
-  # 2. Pasang MSI License Server 0.2.9 TANPA PURGE=1 (ganti <jalur-ke>)
-  $p = Start-Process msiexec -ArgumentList '/i "<jalur-ke>\cendoryx-license-server-0.2.9-x64.msi" /qn /l*v "C:\Temp\ls-downgrade-029.log"' -Wait -PassThru
+  # 2. Pasang MSI License Server 0.3.0 TANPA PURGE=1 (ganti <jalur-ke>)
+  $p = Start-Process msiexec -ArgumentList '/i "<jalur-ke>\cendoryx-license-server-0.3.0-x64.msi" /qn /l*v "C:\Temp\ls-downgrade-030.log"' -Wait -PassThru
   $p.ExitCode
-  if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.2.9 gagal: $($p.ExitCode)" }
+  if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.3.0 gagal: $($p.ExitCode)" }
   # 3. Restore snapshot pra-upgrade dari langkah 5a
   powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx License Server\setup-license-server.ps1" -Mode restore -Backup $lsBackup -UseLocalConf
 }
 ```
 
-- **MDM Windows (boleh langsung pasang MSI 0.2.9 tanpa *uninstall*):**
+- **MDM Windows (boleh langsung pasang MSI 0.3.0 tanpa *uninstall*):**
 
 ```powershell
 & {
   New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
   # 0. Isi nama persis cadangan yang dicatat tepat setelah langkah 5b (bukan yang terbaru nanti!)
-  $mdmBackup = "C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts-pra-030>.zip"
-  # 1. Pasang MSI MDM 0.2.9 TANPA PURGE=1 (ganti <jalur-ke>)
-  $p = Start-Process msiexec -ArgumentList '/i "<jalur-ke>\cendoryx-server-0.2.9-x64.msi" /qn /l*v "C:\Temp\mdm-downgrade-029.log"' -Wait -PassThru
+  $mdmBackup = "C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts-pra-040>.zip"
+  # 1. Pasang MSI MDM 0.3.0 TANPA PURGE=1 (ganti <jalur-ke>)
+  $p = Start-Process msiexec -ArgumentList '/i "<jalur-ke>\cendoryx-server-0.3.0-x64.msi" /qn /l*v "C:\Temp\mdm-downgrade-030.log"' -Wait -PassThru
   $p.ExitCode
-  if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.2.9 gagal: $($p.ExitCode)" }
+  if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.3.0 gagal: $($p.ExitCode)" }
   # 2. Restore cadangan pra-upgrade dari langkah 5b
   #    (jika arsip terenkripsi, set $env:CENDORYX_BACKUP_PASSPHRASE terlebih dahulu)
   powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup $mdmBackup
 }
 ```
 
-Langkah *rollback* 0.3.0 ke 0.2.9 di atas **belum diuji di mesin Windows nyata**. Rincian batas rollback lisensi bertumpuk dan prosedur lengkap ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.3.0.md](Migrasi-Lisensi-0.3.0.md).
+Langkah mundur di atas **belum diuji di mesin Windows nyata**. Rincian batas mundur dan prosedur lengkap ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md).
 
 ## 8. Masalah umum
 
 | Gejala | Penyebab | Tindakan |
 |---|---|---|
-| MSI gagal dengan kode `1603` | Antivirus/EDR memblokir program | Izinkan folder program di EDR; periksa `Get-Content C:\Temp\mdm-upgrade-029.log -Encoding Unicode \| Select-String 'WixQuietExec:'` |
+| MSI gagal dengan kode `1603` | Antivirus/EDR memblokir program | Izinkan folder program di EDR; periksa `Get-Content C:\Temp\mdm-upgrade-040.log -Encoding Unicode \| Select-String 'WixQuietExec:'` |
 | `pre-existing shared memory block is still in use` | Proses `postgres.exe` lama masih tersisa | Tunggu sebentar atau *restart* server, lalu ulangi |
 | `another MSI installation is in progress` | Ada instalasi MSI lain berjalan | Tunggu hingga instalasi tersebut selesai |
 | `insufficient disk space` | Ruang kosong kurang dari 128 MiB | Kosongkan ruang disk |
 | Peta berubah `invalid` | Ruang kosong drive data kurang dari 2,4 GB | Kosongkan minimal 2,4 GB lalu *restart* layanan `Cendoryx` |
-| Lisensi ditolak (`key_id is not trusted`) | License Server sempat dihapus bersih sehingga kunci berubah | Jangan *wipe*/*purge*; pulihkan Paket Pemulihan `k1` (`53e39545...`) lewat **Opsi B: Pulihkan dari Paket Pemulihan Lama (DR)** |
+| Lisensi ditolak (`key_id is not trusted`) | License Server sempat dihapus bersih sehingga kunci berubah | Jangan *wipe*/*purge*; pulihkan Paket Pemulihan `k1` (`53e39545...`) lewat wizard awal, **Sudah punya paket pemulihan lama? Pulihkan di sini** |
