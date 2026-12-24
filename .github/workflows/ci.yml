@@ -156,6 +156,12 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File deploy/windows/test/check-docker-install-maps.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
           pwsh -NoProfile -File deploy/windows/test/check-docker-install-maps.ps1
+      # Builds the agent MSI and reads its tables; installs nothing.
+      - name: Windows installer sources (x64 agent MSI)
+        working-directory: .
+        run: |
+          dotnet tool install --global wix --version 4.0.5
+          powershell -NoProfile -ExecutionPolicy Bypass -File deploy/windows/test/check-msi.ps1
 
   linux-installer:
     name: linux installer (install.sh on a real systemd host)

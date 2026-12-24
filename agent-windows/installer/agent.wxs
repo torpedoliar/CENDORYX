@@ -6,6 +6,11 @@
      The service waits until the device is enrolled: run `cendoryx-agent-windows enroll ...`
      elevated once (or from the deployment tool) and it reports on its next pass. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- The exe is x64 and installs under the 64-bit Program Files. Agent 0.3.0 and the first
+       0.4.0 were built without -arch and shipped as 32-bit packages; refuse to build one. -->
+  <?if $(sys.BUILDARCH) != x64 ?>
+    <?error agent.wxs is an x64 package: build it with "wix build -arch x64 agent.wxs" ?>
+  <?endif?>
   <Package
     Name="Cendoryx Agent"
     Manufacturer="Cendoryx"
@@ -13,7 +18,12 @@
     UpgradeCode="688C0EA6-0FDE-4F5A-85DB-3B7804A476DD"
     Language="1033"
     Scope="perMachine">
-    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Cendoryx Agent is already installed." />
+    <!-- The old product (also a 32-bit one) is removed completely before any new component is
+         installed: its uninstall deletes the CendoryxAgent service, so a later schedule would
+         delete the service this package just registered. Inside the transaction, so a failed
+         update puts the old agent back. Enrollment lives in ProgramData\Cendoryx, which no MSI
+         component owns. UpgradeCode must never change. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Cendoryx Agent is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Cendoryx Agent" />
@@ -24,7 +34,9 @@
   </Package>
   <Fragment>
     <ComponentGroup Id="AgentFiles" Directory="INSTALLFOLDER">
-      <Component Id="AgentExe" Guid="{63B94A6D-1B22-4E2D-9A6E-2F0A41C0D2B7}">
+      <!-- A 64-bit component is a different resource from the 32-bit one, so it has its own
+           GUID (the 32-bit packages used 63B94A6D-1B22-4E2D-9A6E-2F0A41C0D2B7). -->
+      <Component Id="AgentExe" Guid="{3368716D-9ADE-467D-84F0-03C6B721FFD9}">
         <File Id="AgentExeFile" Source="..\cendoryx-agent-windows.exe" KeyPath="yes" />
         <ServiceInstall
           Id="AgentService"

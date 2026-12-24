@@ -40,9 +40,12 @@ Jalankan perintah berikut di PowerShell Administrator pada PC target (sesuaikan 
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**. Layanan `CendoryxAgent` akan berhenti sejenak lalu menyala kembali dengan pendaftaran perangkat tetap utuh.
 
+MSI agen 0.3.0 (dan terbitan pertama 0.4.0) adalah paket 32-bit; MSI 0.4.0 sekarang paket x64. MSI baru menghapus paket lama lebih dulu, lalu memasang ke `C:\Program Files\Cendoryx Agent\`. Bila agen lama berada di `C:\Program Files (x86)\Cendoryx Agent\`, sesuaikan skrip atau pengecualian antivirus yang menunjuk jalur itu. Pendaftaran di `ProgramData` tidak berubah.
+
 ## 4. Verifikasi keberhasilan
 
 - `Get-Service CendoryxAgent` menampilkan status `Running`.
+- `(Get-CimInstance Win32_Service -Filter "Name='CendoryxAgent'").PathName` menunjuk `C:\Program Files\Cendoryx Agent\`, bukan `Program Files (x86)`.
 - Log `C:\ProgramData\Cendoryx\agent.log` memuat baris `Cendoryx agent 0.4.0-windows starting as a service` tanpa galat baru.
 - Di dashboard MDM → **Perangkat**, versi agen tampil sebagai `0.4.0-windows` dengan *heartbeat* terbaru.
 
