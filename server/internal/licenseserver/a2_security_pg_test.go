@@ -141,6 +141,11 @@ END $$;`, testPass, testPass)); err != nil {
 		t.Fatalf("ensure cendoryx_license role: %v", err)
 	}
 
+	// migrate-central and the installers keep their bookkeeping in this schema.
+	if _, err := pool.Exec(ctx, `CREATE SCHEMA cendoryx_deploy; CREATE TABLE cendoryx_deploy.applied_migration (name text PRIMARY KEY); REVOKE ALL ON SCHEMA cendoryx_deploy FROM PUBLIC`); err != nil {
+		t.Fatal(err)
+	}
+
 	roleSQL, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "license-server-role.sql"))
 	if err != nil {
 		t.Fatalf("read license-server-role.sql: %v", err)
@@ -174,6 +179,11 @@ END $$;`, testPass, testPass)); err != nil {
 			t.Fatalf("%s as cendoryx_license = %v, want SQLSTATE 42501", label, err)
 		}
 	}
+	// The in-app backup runs pg_dump as this role, so it must be able to read that schema.
+	if _, err := appConn.Exec(ctx, `BEGIN; LOCK TABLE cendoryx_deploy.applied_migration IN ACCESS SHARE MODE; COMMIT`); err != nil {
+		t.Fatalf("backup lock on cendoryx_deploy as cendoryx_license: %v", err)
+	}
+	assertDenied42501("write applied_migration", `INSERT INTO cendoryx_deploy.applied_migration (name) VALUES ('x')`)
 	assertDenied42501("UPDATE license_audit_log", `UPDATE license_audit_log SET action = 'tampered' WHERE id = $1`, id)
 	assertDenied42501("DELETE license_audit_log", `DELETE FROM license_audit_log WHERE id = $1`, id)
 	assertDenied42501("TRUNCATE license_audit_log", `TRUNCATE TABLE license_audit_log`)
