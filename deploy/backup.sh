@@ -81,7 +81,7 @@ apk_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/apk "${compose
 
 cdx_say "Archiving cendoryx_data volume ($data_vol)"
 docker run --rm --user 0:0 -v "${data_vol}:/src:ro" --entrypoint sh "$api_image" \
-  -c 'tar -C /src --exclude=./backups --exclude=./setup-code.txt -czf - .' > "$tmp/cendoryx_data.tar.gz"
+  -c 'tar -C /src --exclude=./backups --exclude=./setup-code.txt --exclude=./maps-cache -czf - .' > "$tmp/cendoryx_data.tar.gz"
 
 cdx_say "Archiving cendoryx_apk volume ($apk_vol)"
 docker run --rm --user 0:0 -v "${apk_vol}:/src:ro" --entrypoint sh "$api_image" \

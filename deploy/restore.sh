@@ -8,6 +8,10 @@
 #   deploy/restore.sh <backup.tar.gz> [-p <project>] [-f deploy/compose.prod.yml]
 #                     [--env-file deploy/.env] [--api-image <repo@sha256:...>]
 #                     [--passphrase-file <path> | --passphrase-fd <n>] [--use-local-env]
+#
+# Also takes a backup made from the dashboard (Settings -> Server -> Backup). That one has no
+# .env: install the new server first, then its settings and MASTER_KEY are copied into the
+# new server's env file. Map packages are never in a backup (run docker-install-maps).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,7 +41,7 @@ while [ $# -gt 0 ]; do
     --passphrase-file=*) pass_file="${1#--passphrase-file=}" ;;
     --passphrase-fd) pass_fd="${2:-}"; shift ;;
     --passphrase-fd=*) pass_fd="${1#--passphrase-fd=}" ;;
-    -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) cdx_die "unknown flag: $1" ;;
     *)
       [ -z "$backup_file" ] || cdx_die "unexpected extra argument: $1"
@@ -92,9 +96,15 @@ trap 'exit 129' HUP
 
 cdx_say "Validating backup archive structure (read-only)"
 cdx_validate_tar_gz_entries "$backup_file"
-tar -C "$tmp" -xzf "$backup_file"
+tar --numeric-owner -C "$tmp" -xzf "$backup_file"
 
 [ -f "$tmp/db.dump" ] || cdx_die "invalid backup archive: db.dump missing"
+dashboard_backup=0
+if [ -f "$tmp/data.tar.gz" ] && [ ! -f "$tmp/cendoryx_data.tar.gz" ]; then
+  dashboard_backup=1
+  mv "$tmp/data.tar.gz" "$tmp/cendoryx_data.tar.gz"
+  if [ -f "$tmp/apk.tar.gz" ]; then mv "$tmp/apk.tar.gz" "$tmp/cendoryx_apk.tar.gz"; fi
+fi
 [ -f "$tmp/cendoryx_data.tar.gz" ] && cdx_validate_tar_gz_entries "$tmp/cendoryx_data.tar.gz"
 [ -f "$tmp/cendoryx_apk.tar.gz" ] && cdx_validate_tar_gz_entries "$tmp/cendoryx_apk.tar.gz"
 
@@ -112,6 +122,32 @@ pass_tmp="$tmp/.pass"
 if [ "$use_local_env" -eq 1 ]; then
   cdx_check_secret_file_perms "$env_file" "local env file"
   cp "$env_file" "$tmp/.env.restored"
+elif [ "$dashboard_backup" -eq 1 ]; then
+  [ -f "$env_file" ] || cdx_die "a dashboard backup needs the env file of the installed server: $env_file"
+  cdx_check_secret_file_perms "$env_file" "local env file"
+  if [ -f "$tmp/cendoryx.conf.enc" ]; then
+    cdx_resolve_passphrase "decrypt backup (cendoryx.conf.enc)" "$pass_file" "$pass_fd" "$pass_tmp" 0
+    cdx_say "Decrypting cendoryx.conf.enc via cendoryx-admin"
+    (
+      export CENDORYX_BACKUP_PASSPHRASE
+      CENDORYX_BACKUP_PASSPHRASE="$(cat "$pass_tmp")"
+      docker run --rm -i -e CENDORYX_BACKUP_PASSPHRASE "$api_image" \
+        cendoryx-admin decrypt-bootstrap - - < "$tmp/cendoryx.conf.enc" > "$tmp/cendoryx.conf"
+    )
+  fi
+  [ -f "$tmp/cendoryx.conf" ] && [ -n "$(cdx_read_env_var "$tmp/cendoryx.conf" CENDORYX_MASTER_KEY)" ] ||
+    cdx_die "this backup has no MASTER_KEY (made without a backup passphrase); use --use-local-env with the original server's env file"
+  # Backed-up settings replace the new server's; its image refs, ports and database
+  # passwords stay. Single quotes keep compose from expanding '$' in a value.
+  keys="$(sed -n 's/^\(CENDORYX_[A-Z0-9_]*\)=.*/\1/p' "$tmp/cendoryx.conf" | grep -vE '(_IMAGE|_DB_PASSWORD|_PORT|_BIND|_SUBNET)$')"
+  awk -F= -v keys="$keys" 'BEGIN { n = split(keys, k, "\n"); for (i = 1; i <= n; i++) drop[k[i]] = 1 } !($1 in drop)' \
+    "$env_file" > "$tmp/.env.restored"
+  printf '\n' >> "$tmp/.env.restored"
+  for key in $keys; do
+    value="$(cdx_read_env_var "$tmp/cendoryx.conf" "$key")"
+    case "$value" in *\'*) quote='"' ;; *) quote="'" ;; esac
+    printf '%s=%s%s%s\n' "$key" "$quote" "$value" "$quote" >> "$tmp/.env.restored"
+  done
 else
   [ -f "$tmp/.env.enc" ] || cdx_die "encrypted .env.enc missing from backup archive (pass --use-local-env to keep local $env_file)"
   cdx_resolve_passphrase "decrypt backup (.env.enc)" "$pass_file" "$pass_fd" "$pass_tmp" 0
@@ -221,6 +257,9 @@ fi
 
 cdx_say "Restoring PostgreSQL database (pg_restore --clean --if-exists --exit-on-error)"
 cdx_ensure_pg_runtime_role "cendoryx_app" "$app_pw" "${compose_ops[@]}"
+# A stack that never ran migrate has no backup role for the dump's grants; migrate (below)
+# sets its real attributes and password.
+cdx_ensure_pg_runtime_role "cendoryx_backup" "$app_pw" "${compose_ops[@]}"
 db_mutated=1
 cdx_pg_restore_dump "cendoryx" "$tmp/db.dump" "${compose_ops[@]}" || cdx_die "pg_restore failed"
 
@@ -277,3 +316,4 @@ cdx_wait_http_200 "http://127.0.0.1:${api_port}/readyz" 30 2 || cdx_die "api /re
 cdx_wait_http_200 "http://127.0.0.1:${web_port}/nginx-health" 20 1 || cdx_die "web /nginx-health failed after restore"
 
 cdx_say "Restore completed and verified"
+cdx_say "Map packages are not part of a backup: on a new server run docker-install-maps.sh"

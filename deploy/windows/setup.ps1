@@ -736,8 +736,11 @@ function StartAll {
 # deliberately outside $DataDir, so a backup never carries gigabytes of map tiles; this
 # is the single place that decides what a backup contains.
 function CompressDataDir([string]$destination) {
-    if (Get-ChildItem -Force -Path $DataDir -ErrorAction SilentlyContinue) {
-        Compress-Archive -Path (Join-Path $DataDir '*') -DestinationPath $destination -Force
+    # Regenerable data (map snapshots, updater downloads) stays out of the backup.
+    $items = @(Get-ChildItem -Force -Path $DataDir -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notin 'backups', 'maps-cache', 'updater-cache' })
+    if ($items) {
+        Compress-Archive -LiteralPath $items.FullName -DestinationPath $destination -Force
     } else {
         # Create an empty zip archive if DataDir has no entries.
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -979,7 +982,7 @@ function DoRestore {
     if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
     if (-not (WaitReady)) { Fail 'the restored server did not become ready' }
     RememberSettings
-    Log 'restore complete'
+    Log 'restore complete (map packages are not part of a backup: reinstall the map package on a new server)'
 }
 
 # Dot-sourcing (deploy/windows/test/check-unelevated.ps1) loads the functions only.

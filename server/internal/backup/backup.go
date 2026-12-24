@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -115,7 +116,10 @@ type Runner struct {
 	DatabaseURL   string
 	PgDumpPath    string
 	DataDir       string
+	APKDir        string // archived separately when it lies outside DataDir (Docker volume)
+	MapDir        string // never archived: reinstalled from the package media
 	BootstrapPath string
+	BootstrapEnv  []byte // EnvBootstrap output, used when there is no bootstrap file (Docker)
 	DefaultDir    string
 	DumpFunc      func(ctx context.Context, outFile string) error
 	Store         Store
@@ -136,6 +140,56 @@ func (r *Runner) Running() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.running
+}
+
+// RestoreInfo tells the dashboard which restore instructions fit this installation and
+// what a backup taken now carries. Map packages are never included.
+type RestoreInfo struct {
+	InstallKind       string `json:"install_kind"` // docker, linux or windows
+	BootstrapIncluded bool   `json:"bootstrap_included"`
+	MapsIncluded      bool   `json:"maps_included"`
+}
+
+// RestoreInfo reports the current install kind and backup contents.
+func (r *Runner) RestoreInfo() RestoreInfo {
+	kind := runtime.GOOS
+	if _, err := os.Stat("/.dockerenv"); err == nil {
+		kind = "docker"
+	}
+	passphrase := r.PassphraseOverride
+	if passphrase == "" && r.Settings != nil {
+		passphrase = r.Settings.Current().BackupPassphrase
+	}
+	return RestoreInfo{InstallKind: kind, BootstrapIncluded: r.BootstrapPath != "" || (len(r.BootstrapEnv) > 0 && passphrase != "")}
+}
+
+// envBootstrapKeys are the deploy/.env values compose hands to the api container that a
+// restore on a new server must carry over. Image refs, ports and database passwords stay
+// those of the new server. restore.sh holds the same list.
+var envBootstrapKeys = []string{
+	"CENDORYX_MASTER_KEY", "CENDORYX_ALLOWED_ORIGINS", "CENDORYX_TRUSTED_PROXIES", "CENDORYX_TRUST_PROXY",
+	"CENDORYX_COOKIE_SECURE", "CENDORYX_SESSION_HOURS", "CENDORYX_AGENT_PUBLIC_URL", "CENDORYX_AGENT_SPKI_PINS",
+	"CENDORYX_AGENT_APK_URL", "CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM", "CENDORYX_AGENT_REQUIRE_MTLS",
+	"CENDORYX_ATTESTATION_ROOTS", "CENDORYX_LICENSE_PUBLIC_KEY", "CENDORYX_LICENSE_REJECT_V1",
+	"CENDORYX_LICENSE_STRICT_UNLICENSED", "CENDORYX_MAP_PUBLIC_KEY", "CENDORYX_ALERT_EMAIL_TO", "CENDORYX_SMTP_ADDR",
+	"CENDORYX_SMTP_FROM", "CENDORYX_SMTP_USER", "CENDORYX_SMTP_PASS", "CENDORYX_ALERT_TELEGRAM_CHAT_ID",
+	"CENDORYX_TELEGRAM_BOT_TOKEN",
+}
+
+// EnvBootstrap renders the bootstrap of an installation configured by environment only.
+// It returns nil without a master key. The result holds secrets: it is only ever written
+// into a backup sealed with the passphrase.
+func EnvBootstrap(getenv func(string) string) []byte {
+	if getenv("CENDORYX_MASTER_KEY") == "" {
+		return nil
+	}
+	var b strings.Builder
+	for _, k := range envBootstrapKeys {
+		if v := getenv(k); v != "" && !strings.ContainsAny(v, "\r\n") {
+			b.WriteString(k + "=" + v + "\n")
+		}
+	}
+	return []byte(b.String())
 }
 
 // DefaultDestination returns the default backup directory when backup.dir is empty.
@@ -257,7 +311,8 @@ func (r *Runner) RunNow(ctx context.Context, trigger, triggeredBy string) (store
 		return failRun(fmt.Errorf("prepare backup directory %s: %w", dest, err))
 	}
 
-	stage, err := os.MkdirTemp("", "cdx-bk-*")
+	// Staged next to the archive: the OS temp dir is a small tmpfs in Docker.
+	stage, err := os.MkdirTemp(dest, ".cdx-bk-stage-*")
 	if err != nil {
 		return failRun(fmt.Errorf("create staging directory: %w", err))
 	}
@@ -272,13 +327,21 @@ func (r *Runner) RunNow(ctx context.Context, trigger, triggeredBy string) (store
 		return failRun(err)
 	}
 
-	dataArchiveName := "data.tar.gz"
-	if runtime.GOOS == "windows" {
-		dataArchiveName = "data.zip"
+	useZip := runtime.GOOS == "windows"
+	suffix := ".tar.gz"
+	if useZip {
+		suffix = ".zip"
 	}
-	dataArchivePath := filepath.Join(stage, dataArchiveName)
-	if err := packDataDir(r.DataDir, dataArchivePath, runtime.GOOS == "windows"); err != nil {
+	dataArchivePath := filepath.Join(stage, "data"+suffix)
+	if err := packDataDir(r.DataDir, dataArchivePath, useZip, r.MapDir, dest); err != nil {
 		return failRun(fmt.Errorf("archive data directory: %w", err))
+	}
+	apkArchivePath := ""
+	if r.APKDir != "" && !within(r.DataDir, r.APKDir) {
+		apkArchivePath = filepath.Join(stage, "apk"+suffix)
+		if err := packDataDir(r.APKDir, apkArchivePath, useZip, r.MapDir, dest); err != nil {
+			return failRun(fmt.Errorf("archive APK directory: %w", err))
+		}
 	}
 
 	var confBytes []byte
@@ -287,8 +350,10 @@ func (r *Runner) RunNow(ctx context.Context, trigger, triggeredBy string) (store
 		if err != nil {
 			return failRun(fmt.Errorf("read bootstrap file: %w", err))
 		}
+	} else if len(r.BootstrapEnv) > 0 && snap.BackupPassphrase != "" {
+		confBytes = r.BootstrapEnv
 	} else {
-		confBytes = []byte("# Cendoryx bootstrap placeholder (started without -config)\n")
+		confBytes = []byte("# Cendoryx bootstrap placeholder: MASTER_KEY is NOT in this backup.\n# Set a backup passphrase to include it, or keep the original .env.\n")
 	}
 
 	confEntryName := "cendoryx.conf"
@@ -305,11 +370,7 @@ func (r *Runner) RunNow(ctx context.Context, trigger, triggeredBy string) (store
 	}
 
 	ts := startedAt.UTC().Format("20060102T150405Z")
-	ext := ".tar.gz"
-	if runtime.GOOS == "windows" {
-		ext = ".zip"
-	}
-	fileName := fmt.Sprintf("cendoryx-%s-%s%s", trigger, ts, ext)
+	fileName := fmt.Sprintf("cendoryx-%s-%s%s", trigger, ts, suffix)
 	finalPath := filepath.Join(dest, fileName)
 	tmpFile, err := os.CreateTemp(dest, ".cendoryx-bk-*")
 	if err != nil {
@@ -325,7 +386,10 @@ func (r *Runner) RunNow(ctx context.Context, trigger, triggeredBy string) (store
 	}()
 
 	entries := []string{dumpPath, confStagePath, dataArchivePath}
-	if runtime.GOOS == "windows" {
+	if apkArchivePath != "" {
+		entries = append(entries, apkArchivePath)
+	}
+	if useZip {
 		err = writeZipFiles(tmpPath, entries)
 	} else {
 		err = writeTarGzFiles(tmpPath, entries)
@@ -416,7 +480,18 @@ func (r *Runner) findPgDump() (string, error) {
 	return "", errors.New("pg_dump executable not found (set CENDORYX_PG_DUMP)")
 }
 
-func packDataDir(dataDir, destPath string, useZip bool) error {
+// within reports whether p is root or lies below it.
+func within(root, p string) bool {
+	if root == "" || p == "" {
+		return false
+	}
+	rel, err := filepath.Rel(root, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// packDataDir archives dataDir without regenerable data (backups, map packages and their
+// snapshots, updater downloads) and without the skip directories that lie below it.
+func packDataDir(dataDir, destPath string, useZip bool, skip ...string) error {
 	var files []string
 	if strings.TrimSpace(dataDir) != "" {
 		if _, err := os.Stat(dataDir); err == nil {
@@ -429,7 +504,9 @@ func packDataDir(dataDir, destPath string, useZip bool) error {
 					return err
 				}
 				slash := filepath.ToSlash(rel)
-				if slash == "backups" || strings.HasPrefix(slash, "backups/") || slash == "setup-code.txt" {
+				excluded := slices.Contains([]string{"backups", "_backups", "maps-cache", "updater-cache", "setup-code.txt"}, slash) ||
+					(d.IsDir() && (strings.HasPrefix(d.Name(), ".cdx-bk-") || slices.ContainsFunc(skip, func(s string) bool { return s != "" && filepath.Clean(s) == path })))
+				if excluded {
 					if d.IsDir() {
 						return filepath.SkipDir
 					}
@@ -575,6 +652,8 @@ func addFileToTar(tw *tar.Writer, srcPath, entryName string) error {
 		return err
 	}
 	hdr.Name = entryName
+	// Host tar looks owner names up, which hangs on Git Bash for unknown ones.
+	hdr.Uname, hdr.Gname = "", ""
 	if err := tw.WriteHeader(hdr); err != nil {
 		return err
 	}

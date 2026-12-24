@@ -724,7 +724,7 @@ backup() {
   chmod 0755 "$tmp"
   as_pg pg_dump -Fc -d "$DB" >"$tmp/db.dump"
   cp -a "$CONF" "$tmp/cendoryx.conf"
-  tar -C "$DATA_DIR" --exclude=./backups --exclude=./maps -czf "$tmp/data.tar.gz" .
+  tar -C "$DATA_DIR" --exclude=./backups --exclude=./maps --exclude=./maps-cache --exclude=./updater-cache -czf "$tmp/data.tar.gz" .
   tar -C "$tmp" -czf "$out" db.dump cendoryx.conf data.tar.gz
   chmod 0600 "$out"
   rm -rf "$tmp"
@@ -883,7 +883,7 @@ SQL
   systemctl enable "$SERVICE" >/dev/null 2>&1
   systemctl restart "$SERVICE"
   wait_ready || die "the restored server did not become ready"
-  say "restore complete"
+  say "restore complete (map packages are not part of a backup: reinstall the map package on a new server)"
 }
 
 do_uninstall() {

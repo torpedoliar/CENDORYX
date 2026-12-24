@@ -28,6 +28,9 @@ type fakeBackupRunner struct {
 
 func (f *fakeBackupRunner) Running() bool              { return f.running }
 func (f *fakeBackupRunner) DefaultDestination() string { return f.defaultDir }
+func (f *fakeBackupRunner) RestoreInfo() backup.RestoreInfo {
+	return backup.RestoreInfo{InstallKind: "docker", BootstrapIncluded: true}
+}
 func (f *fakeBackupRunner) RunNow(_ context.Context, trigger, triggeredBy string) (store.BackupRun, error) {
 	f.calls++
 	if f.err != nil {
@@ -139,7 +142,7 @@ func TestBackupEndpointsAndHealthResponse(t *testing.T) {
 		t.Fatalf("GET backups = %d %s", rr.Code, rr.Body.String())
 	}
 	var listResp backupsListResponse
-	if err := json.Unmarshal(rr.Body.Bytes(), &listResp); err != nil || len(listResp.Runs) != 1 || listResp.DefaultDir != runner.defaultDir {
+	if err := json.Unmarshal(rr.Body.Bytes(), &listResp); err != nil || len(listResp.Runs) != 1 || listResp.DefaultDir != runner.defaultDir || listResp.Restore == nil || listResp.Restore.InstallKind != "docker" {
 		t.Fatalf("backups body = %s, err=%v", rr.Body.String(), err)
 	}
 

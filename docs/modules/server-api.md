@@ -33,3 +33,4 @@ Binary utama Cendoryx MDM (`cmd/cendoryx`): konfigurasi bootstrap, dual listener
 - `mappack.Reader` wajib di-close oleh caller karena snapshot PMTiles memakai ref-counting; tiap versi snapshot memakan ruang disk sebesar arsip (`server/internal/mappack/mappack.go:20-25`).
 - `webui` hanya aktif bila hasil build dashboard sudah disalin ke `server/internal/webui/site/` sebelum `go build` (`webui.go:6-7`).
 - `docs/architecture.md` masih menyebut Connect-RPC/NATS/WebRTC Pion — tidak sesuai kode saat ini (REST JSON + `net/http` ServeMux + WebSocket relay).
+- `GET /v1/instance/backups` juga mengirim `restore: {install_kind: "docker"|"linux"|"windows", bootstrap_included, maps_included}` agar layar menampilkan petunjuk restore yang sesuai (`server/internal/backup/backup.go`, `RestoreInfo`).
