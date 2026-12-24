@@ -73,7 +73,14 @@ Perintah `chmod 600` memastikan hanya pemilik berkas yang bisa membaca kata sand
 | `CENDORYX_MIGRATOR_DB_PASSWORD`, `CENDORYX_APP_DB_PASSWORD`, `CENDORYX_BACKUP_DB_PASSWORD` | Tiga kata sandi acak yang berbeda dan kuat (misalnya dari `openssl rand -hex 32`) |
 | `CENDORYX_ALLOWED_ORIGINS` | Alamat dashboard HTTPS Anda, misalnya `https://mdm.perusahaan.com` |
 | `CENDORYX_TRUSTED_PROXIES` | Alamat IP atau CIDR *reverse proxy* dari tim jaringan |
-| `CENDORYX_AGENT_PUBLIC_URL`, `CENDORYX_AGENT_SPKI_PINS` | Alamat publik perangkat dan *pin* sertifikat perangkat |
+
+**Jangan isi `CENDORYX_AGENT_PUBLIC_URL` dan `CENDORYX_AGENT_SPKI_PINS` saat pasang baru**; biarkan keduanya tetap berawalan `#` seperti di `.env.example`. *Pin* (sidik jari sertifikat server yang dipakai HP untuk mengenali server) belum ada sebelum stack menyala: server membuat sertifikat perangkatnya sendiri pada saat pertama kali menyala. Alurnya:
+
+1. Nyalakan stack dengan kedua baris itu kosong (langkah 4).
+2. Di wizard setup, isi **alamat perangkat** dalam format `host:port`, misalnya `mdm-agent.perusahaan.com:8443` (`31-Wizard-Setup-dan-2FA-MDM.md`). Alamat ini bisa diubah nanti di **Pengaturan**, **Server**, **Jaringan**.
+3. *Pin* dipasang otomatis ke setiap QR dan token pendaftaran. Anda bisa melihatnya di halaman yang sama, bagian **Sertifikat**, baris **Pin di QR baru**.
+
+Kedua variabel itu hanya untuk pemasangan dengan sertifikat sendiri (`compose.static-tls.yml`), saat *pin* dihitung dari sertifikat Anda. Mengisi `CENDORYX_AGENT_PUBLIC_URL` tanpa `CENDORYX_AGENT_SPKI_PINS` membuat kontainer `api` berstatus `unhealthy` dengan pesan `CENDORYX_AGENT_PUBLIC_URL requires CENDORYX_AGENT_SPKI_PINS`.
 
 Variabel `CENDORYX_MAP_PUBLIC_KEY` boleh dibiarkan kosong saat pertama kali menyalakan stack; nilainya akan diisi otomatis ketika Anda memasang peta Indonesia (`../../30-Peta-Indonesia/52-Peta-Docker.md`). Docker Compose akan menolak menyala bila ada variabel wajib yang kosong.
 
@@ -128,6 +135,7 @@ Lihat `../../00-Panduan/91-Rollback-dan-Pemulihan.md` dan `../../40-Update/62-Up
 | `set CENDORYX_X_IMAGE ... in deploy/.env` | Ada variabel wajib yang masih kosong | Lengkapi variabel tersebut di dalam `.env`. |
 | `env file permissions (644) are too open` | Berkas `.env` bisa dibaca pengguna lain | Jalankan `chmod 600 .env` di dalam folder deployment. |
 | `postgres did not become healthy` | Kata sandi tidak cocok dengan volume lama | Gunakan `--use-local-env` saat *restore*, atau reset volume jika ini instalasi baru yang belum berisi data. |
+| Log `api` berisi `CENDORYX_AGENT_PUBLIC_URL requires CENDORYX_AGENT_SPKI_PINS` | Alamat perangkat diisi di `.env` tanpa *pin* | Hapus atau beri `#` pada `CENDORYX_AGENT_PUBLIC_URL`, jalankan `up -d` lagi, lalu isi alamat perangkat di wizard atau di **Pengaturan**. |
 | `migrate exited non-zero` | Migrasi database gagal | Baca log `migrate` terlebih dahulu dan jangan lanjut menyalakan layanan. |
 | `api /readyz check failed` | Aplikasi API belum siap atau bermasalah | Periksa `docker compose --env-file .env -f compose.prod.yml logs api`, atau lakukan *rollback* ke image lama. |
 | Dashboard tidak bisa dibuka | Kontainer web/nginx atau arah proxy salah | Jalankan `curl 127.0.0.1:8902/nginx-health`; pastikan *reverse proxy* mengarah ke port `8902`, bukan `8080`. |
