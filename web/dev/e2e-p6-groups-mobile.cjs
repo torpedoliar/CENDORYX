@@ -487,7 +487,7 @@ async function main() {
     assert.equal(await unsavedDlg.getByRole('button', { name: 'Batal' }).isDisabled(), true, 'Cancel button disabled during Simpan dulu')
     assert.equal(await unsavedDlg.getByRole('button', { name: 'Buang' }).isDisabled(), true, 'Discard button disabled during Simpan dulu')
     assert.equal(await unsavedDlg.getByRole('button', { name: 'Simpan dulu' }).isDisabled(), true, 'Save first button disabled during Simpan dulu')
-    assert.equal(await unsavedDlg.getByRole('button', { name: 'Close' }).isDisabled(), true, 'Close X button disabled during Simpan dulu')
+    assert.equal(await unsavedDlg.getByRole('button', { name: /^(Tutup|Close)$/ }).isDisabled(), true, 'Close X button disabled during Simpan dulu')
     await page.keyboard.press('Escape')
     assert.equal(await unsavedDlg.isVisible(), true, 'Escape must not close unsaved modal while Simpan dulu is busy')
     await page.mouse.click(10, 10)
