@@ -7,11 +7,13 @@
 # --recovery-pack, starts central, and verifies /readyz.
 #
 # Usage:
-#   deploy/restore-license-server.sh <backup.tar.gz> [-p <project>]
+#   deploy/restore-license-server.sh <backup.tar.gz|backup.zip> [-p <project>]
 #     [-f deploy/compose.license-server.yml] [--env-file deploy/.env.license-server]
 #     [--image <repo@sha256:...>] [--passphrase-file <path> | --passphrase-fd <n>]
 #     [--recovery-pack <file> [--recovery-passphrase-file <path> | --recovery-passphrase-fd <n>]]
 #     [--use-local-env]
+# A .zip made from the dashboard holds only the database, so it needs --use-local-env
+# (releases and settings files stay as they are on this host).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -124,10 +126,20 @@ if [ -n "$recovery_pack" ]; then
 fi
 
 cdx_say "Validating License Server backup archive (read-only)"
-cdx_validate_tar_gz_entries "$backup_file"
-tar -C "$tmp" -xzf "$backup_file"
+case "$backup_file" in
+  *.zip)
+    [ "$use_local_env" -eq 1 ] || cdx_die "a dashboard .zip backup carries no env file; pass --use-local-env"
+    command -v unzip >/dev/null || cdx_die "unzip is required to restore a dashboard .zip backup"
+    # Only the dump is taken, to a fixed path: no archive entry name reaches the filesystem.
+    unzip -p "$backup_file" db.dump > "$tmp/db.dump" || cdx_die "invalid backup archive: db.dump missing"
+    ;;
+  *)
+    cdx_validate_tar_gz_entries "$backup_file"
+    tar -C "$tmp" -xzf "$backup_file"
+    ;;
+esac
 
-[ -f "$tmp/db.dump" ] || cdx_die "invalid backup archive: db.dump missing"
+[ -s "$tmp/db.dump" ] || cdx_die "invalid backup archive: db.dump missing"
 [ -f "$tmp/data.tar.gz" ] && cdx_validate_tar_gz_entries "$tmp/data.tar.gz"
 
 if [ -f "$tmp/.env.license-server" ] && [ -f "$tmp/license-server.env.enc" ]; then

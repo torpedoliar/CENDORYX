@@ -99,7 +99,8 @@ CMD ["cendoryx-updater"]
 
 # Production Cendoryx License Server image (separate stack from MDM).
 FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS license-server
-RUN apk add --no-cache ca-certificates tzdata \
+# postgresql16-client provides pg_dump for the in-app backup; keep it on the database's major.
+RUN apk add --no-cache ca-certificates tzdata postgresql16-client \
  && addgroup -S -g 10001 cendoryx \
  && adduser -S -D -H -u 10001 -G cendoryx -s /sbin/nologin cendoryx \
  && mkdir -p /var/lib/cendoryx-license-server \

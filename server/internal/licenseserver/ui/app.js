@@ -96,6 +96,10 @@
   function translateLsError(status, code, reason) {
     const raw = String(reason || '').trim();
     const low = raw.toLowerCase();
+    if (code === 'backup_failed') {
+      if (low.includes('pg_dump binary not found')) return ['Backup gagal: alat pg_dump tidak ada di server ini.', 'Perbarui License Server ke image yang memuat klien PostgreSQL 16.'];
+      return ['Backup gagal.', 'Penyebab: ' + raw.slice(0, 300)];
+    }
     if (low.includes('recovery pack')) return ['Paket pemulihan belum diunduh.', 'Unduh paket pemulihan dulu, lalu selesaikan setup.'];
     if (low.includes('valid authenticator code is required') || low.includes('current authenticator code')) return ['Kode 6 angka ditolak.', 'Tunggu kode berikutnya di aplikasi pengaman, lalu ketik lagi. Pastikan jam ponsel otomatis.'];
     if (low.includes('current password is required')) return ['Kata sandi belum diisi.', 'Isi kata sandi akun Anda, lalu coba lagi.'];
