@@ -35,7 +35,7 @@ func (c *Channel) base(ctx context.Context) (string, error) {
 	}
 	base := c.ServerURL(ctx)
 	if base == "" {
-		return "", errors.New("this installation is not connected to a license server")
+		return "", ErrNotConnected
 	}
 	return base, nil
 }

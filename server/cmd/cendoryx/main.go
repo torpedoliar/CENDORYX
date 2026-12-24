@@ -553,6 +553,7 @@ func run(ctx context.Context) {
 				// A restart must resolve an upgrade task from the updater's own recorded outcome
 				// instead of assuming the worst (or worse, re-running it).
 				runner.UpdateRuns = reader
+				runner.CurrentID = func() string { return idHolder.Current().ID }
 				runner.Audit = func(c context.Context, outcome string, t central.Task) {
 					tenants, terr := reader.ExpiryTenants(c)
 					if terr != nil || len(tenants) == 0 {
