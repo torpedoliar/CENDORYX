@@ -440,6 +440,41 @@ func runOfflineKnownServerSuite(t *testing.T, newStore func(t *testing.T) Store)
 		}
 	})
 
+	t.Run("format changed since the preview", func(t *testing.T) {
+		// sign refuses the previewed format without spending the operator's code.
+		changed := func(e *drEnv, req OfflineLicenseRequest, previewed, now int) {
+			t.Helper()
+			step := e.h.withOpStepUp(map[string]any{"seats": 50, "expected_format_version": previewed})
+			e.refused(e.sign(req, step), http.StatusConflict, "plan_changed")
+			step["expected_format_version"] = now
+			if rec := e.sign(req, step); rec.Code != http.StatusCreated {
+				t.Fatalf("sign with format %d = %d %s", now, rec.Code, rec.Body.String())
+			}
+		}
+
+		// v2 -> v3: the old MDM was previewed, then the same server connected as 0.3.0.
+		e := newDREnv(t, newStore(t))
+		req := e.request(e.id, "0.2.9")
+		if out := e.previewed(req, nil); out.FormatVersion != 2 {
+			t.Fatalf("preview = %+v", out)
+		}
+		e.register(true)
+		changed(e, req, 2, 3)
+
+		// v3 -> v2: the record said v3, then the server checked in as an old MDM.
+		e = newDREnv(t, newStore(t))
+		e.register(true)
+		req = e.request(e.id, "0.2.9")
+		if out := e.previewed(req, nil); out.FormatVersion != 3 {
+			t.Fatalf("preview = %+v", out)
+		}
+		if _, err := e.st.RecordCheckInWithCaps(context.Background(), CheckInPayload{InstanceID: e.id.ID, KeyFingerprint: e.id.Fingerprint, ServerVersion: "0.2.9"},
+			"10.0.0.1", nil, nil, e.h.now, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		changed(e, req, 3, 2)
+	})
+
 	t.Run("preview of an unknown server writes nothing", func(t *testing.T) {
 		e := newDREnv(t, newStore(t))
 		req := e.request(e.id, "0.3.0")

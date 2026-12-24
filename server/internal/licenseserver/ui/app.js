@@ -2359,6 +2359,7 @@
 
   function resetOfflinePreview() {
     offlinePreview = null;
+    $('offline-ack-downgrade').checked = false; // consent belongs to the plan that was on screen
     $('offline-preview').classList.add('hidden');
     $('offline-submit').textContent = 'Periksa isian';
   }
@@ -4132,7 +4133,7 @@
       if (offlinePreview?.key !== key) {
         const seen = await api('POST', '/v1/offline/sign', { ...values, preview: true });
         if (requestGeneration !== generation) return;
-        offlinePreview = { key, hash: seen.data.plan?.plan_hash || '' };
+        offlinePreview = { key, format: seen.data.format_version, hash: seen.data.plan?.plan_hash || '' };
         showOfflinePreview(seen.data);
         return;
       }
@@ -4144,6 +4145,7 @@
         ...values,
         acknowledge_downgrade: $('offline-ack-downgrade').checked,
         expected_plan_hash: offlinePreview.hash,
+        expected_format_version: offlinePreview.format,
         password,
         totp_code: totp
       });

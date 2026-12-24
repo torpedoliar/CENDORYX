@@ -1133,6 +1133,7 @@ func NewHandler(opts Options) http.Handler {
 			MaintenanceMonths    int                   `json:"maintenance_months"`
 			AcknowledgeDowngrade bool                  `json:"acknowledge_downgrade"`
 			ExpectedPlanHash     string                `json:"expected_plan_hash"`
+			ExpectedFormat       int                   `json:"expected_format_version"`
 			ConfirmRekey         bool                  `json:"confirm_rekey"` // accepted for JSON compat and strictly ignored
 			RekeyReason          string                `json:"rekey_reason"`  // accepted for JSON compat and strictly ignored
 			Password             string                `json:"password"`
@@ -1164,7 +1165,18 @@ func NewHandler(opts Options) http.Handler {
 		}
 		// A 0.3.0+ MDM holds v3 sets and refuses v2, also after this database lost its row.
 		// server_version is covered by the request signature.
-		if (gErr == nil && existing.SupportsV3) || mdmSupportsV3(req.Request.ServerVersion) {
+		v3 := (gErr == nil && existing.SupportsV3) || mdmSupportsV3(req.Request.ServerVersion)
+		format := 2
+		if v3 {
+			format = license.SetFormatVersion
+		}
+		// The preview named one format. If the record changed since, refuse before step-up so the
+		// operator looks again.
+		if !req.Preview && req.ExpectedFormat != 0 && req.ExpectedFormat != format {
+			writeError(w, http.StatusConflict, "plan_changed", "status instalasi berubah setelah pratinjau; muat ulang pratinjau sebelum menerbitkan")
+			return
+		}
+		if v3 {
 			if gErr != nil {
 				if err := ValidateV2LicenseParams(req.Seats, req.Edition, req.Term, req.Months, req.MaintenanceMonths); err != nil {
 					writeError(w, http.StatusBadRequest, "invalid_request", err.Error())

@@ -45,7 +45,7 @@ Berlaku untuk MDM 0.3.0 ke atas (lisensi format v3). **Bila pelanggan tidak butu
 1. Perbarui dulu License Server ke versi yang memuat perbaikan ini. MDM tidak perlu diperbarui.
 2. Pastikan jam License Server benar (NTP). Nomor urut file offline diambil dari jam itu, dan MDM menolak file yang tanggal terbitnya lebih dari 5 menit di depan jamnya.
 3. Minta pelanggan mengunduh **file permintaan baru** dari MDM.
-4. Di License Server, buka **File offline**, pilih pelanggan, unggah file, isi formulir, lalu klik **Periksa isian**. Belum ada yang ditandatangani. Baca kalimat pertama di layar dan ikuti keadaan A atau B di bawah.
+4. Di License Server, buka pelanggan, **Kode aktivasi & pakai file**, lalu **Pakai file**; pilih pelanggan, unggah file, isi formulir, lalu klik **Periksa isian**. Belum ada yang ditandatangani. Baca kalimat pertama di layar dan ikuti keadaan A atau B di bawah.
 
 ### Keadaan A: layar menyebut "Server ini BELUM tercatat" (biasanya database kosong)
 
@@ -55,17 +55,17 @@ Berlaku untuk MDM 0.3.0 ke atas (lisensi format v3). **Bila pelanggan tidak butu
 
 ### Keadaan B: layar menyebut "Server ini sudah tercatat" (biasanya cadangan lama)
 
-**Jangan isi total.** Isian hanya mengubah paket dasar; paket tambahan yang tercatat tetap dihitung.
+**Jangan isi total.** Isian hanya mengubah paket utama; paket tambahan yang tercatat tetap dihitung.
 
-- **Jatah perangkat:** jatah paket dasar saja, yaitu total menurut kontrak dikurangi tambahan jatah yang tercantum di layar. Contoh: tercatat dasar 40 + tambahan 10 dan kontraknya 50, isi **40** (hasil 50). Mengisi 50 menghasilkan 60, mengisi 60 menghasilkan 70.
-- **Edisi:** edisi paket dasar. Paket tambahan edisi tetap berlaku.
-- **Durasi (bulan):** ditambahkan ke sisa masa paket dasar, bukan dihitung dari hari ini. Isian bawaannya 12; minimal 1, jadi menandatangani selalu memperpanjang paket dasar.
-- Cocokkan bagian **Setelah ditandatangani** dengan kontrak dan dengan halaman Lisensi di MDM pelanggan. Bila MDM punya paket yang tidak ada di **Tercatat sekarang** (terbit setelah cadangan dibuat), **jangan tanda tangani dulu**: terbitkan ulang paket itu lewat **Terbitkan Lisensi** pada server tersebut, lalu klik **Periksa isian** lagi. Tanpa itu, file baru menghapus paket tersebut dari MDM.
-- Bila layar menyebut paket dasar **diganti** (misalnya pindah antara berjangka dan permanen), masa berlaku dihitung dari hari ini.
+- **Jatah perangkat:** jatah paket utama saja, yaitu total menurut kontrak dikurangi tambahan jatah yang tercantum di layar. Contoh: tercatat utama 40 + tambahan 10 dan kontraknya 50, isi **40** (hasil 50). Mengisi 50 menghasilkan 60, mengisi 60 menghasilkan 70.
+- **Edisi:** edisi paket utama. Paket tambahan edisi tetap berlaku.
+- **Durasi (bulan):** ditambahkan ke sisa masa paket utama, bukan dihitung dari hari ini. Isian bawaannya 12; minimal 1, jadi menandatangani selalu memperpanjang paket utama.
+- Cocokkan bagian **Setelah file dibuat** dengan kontrak dan dengan halaman Lisensi di MDM pelanggan. Bila MDM punya paket yang tidak ada di **Tercatat sekarang** (terbit setelah cadangan dibuat), **jangan tanda tangani dulu**: terbitkan ulang paket itu lewat **Beri lisensi** pada server tersebut, lalu klik **Periksa isian** lagi. Tanpa itu, file baru menghapus paket tersebut dari MDM.
+- Bila layar menyebut paket utama **diganti** (misalnya pindah antara berjangka dan permanen), masa berlaku dihitung dari hari ini.
 
 ### Selesai
 
-5. Bila hasilnya sudah sesuai, isi kata sandi dan kode TOTP lalu klik **Tanda tangani file**.
+5. Bila hasilnya sudah sesuai, isi **Kata sandi Anda** dan **Kode 6 angka dari aplikasi pengaman** lalu klik **Beri lisensi (buat file)**.
 6. Bila layar menyebut format lama (v2), file permintaan berasal dari MDM sebelum 0.3.0; unduh ulang dari MDM yang benar.
 7. Jangan memakai kode aktivasi untuk MDM yang sudah berlisensi v3: hasilnya v2.
 
