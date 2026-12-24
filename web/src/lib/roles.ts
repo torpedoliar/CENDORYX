@@ -27,3 +27,6 @@ export const ORG_MANAGE_ROLES: ReadonlySet<string> = new Set(['owner', 'admin'])
 
 /** The roles the server grants admins.manage (rbac.go, pilot Task 6): owner only. */
 export const ADMINS_MANAGE_ROLES: ReadonlySet<string> = new Set(['owner'])
+
+/** The roles the server grants alerts.acknowledge (rbac.go): everyone but viewer. */
+export const ALERTS_ACK_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'operator_manager', 'helpdesk'])

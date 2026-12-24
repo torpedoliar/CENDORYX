@@ -390,6 +390,8 @@ export const id: Shape<typeof en> = {
       "pickGroup": "Pilih grup",
       "groupHint": "Satu perintah per perangkat di grup, masing-masing teraudit dan terlihat di daftar perintah perangkat itu.",
       "groupEmpty": "Grup itu belum punya perangkat.",
+      "uninstallConfirmTitle": "Hapus {{app}} dari grup {{group}}?",
+      "uninstallConfirm": "Aplikasi {{app}} akan dihapus dari semua perangkat di grup {{group}} ({{n}} perangkat). Data yang tersimpan di aplikasi itu pada perangkat tersebut akan hilang.",
       "groupResult": "Masuk antrean untuk {{queued}} dari {{total}} perangkat ({{failed}} gagal).",
       "dispatchFailed": "Perintah tidak bisa dikirim ke perangkat ini.",
       "readOnly": "Peran Anda dapat membaca katalog tetapi tidak mengunggah.",

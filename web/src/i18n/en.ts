@@ -387,6 +387,8 @@ export const en = {
       "pickGroup": "Choose a group",
       "groupHint": "One command per device in the group, each audited and visible in that device's command list.",
       "groupEmpty": "That group has no devices.",
+      "uninstallConfirmTitle": "Uninstall {{app}} from group {{group}}?",
+      "uninstallConfirm": "The app {{app}} will be removed from all devices in group {{group}}. Devices affected: {{n}}. Data stored in the app on those devices is lost.",
       "groupResult": "Queued for {{queued}} of {{total}} devices ({{failed}} failed).",
       "dispatchFailed": "The command could not be queued for this device.",
       "readOnly": "Your role can read the catalog but not upload.",

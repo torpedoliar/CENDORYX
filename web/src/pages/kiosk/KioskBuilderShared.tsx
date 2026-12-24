@@ -469,7 +469,8 @@ function AppsEditor({ draft, setItems, setPrerequisites, approvedReleases, readO
   )
   const activePkgs = new Set(manualPackagesOf(draft.items))
   const availableCategories = KIOSK_CATEGORIES.filter((c) => !activeCats.has(c.id))
-  const availableCatalog = catalog.filter((a) => !draft.items.some((it) => it.type === 'package' && (it.package === a.id || it.package === a.pkg)) && !activePkgs.has(a.pkg))
+  // The built-in catalog is sample data: only the demo builder (no custom packages) offers it.
+  const availableCatalog = allowCustomPkg ? [] : catalog.filter((a) => !draft.items.some((it) => it.type === 'package' && it.package === a.id) && !activePkgs.has(a.pkg))
 
   const overrideCounts = useMemo(() => {
     const counts: Partial<Record<KioskCategory, number>> = {}
@@ -621,13 +622,13 @@ function AppsEditor({ draft, setItems, setPrerequisites, approvedReleases, readO
             </div>
           )}
 
-          <div className="border-t border-line pt-3">
+          {!allowCustomPkg && <div className="border-t border-line pt-3">
             <MechLabel>{t('kiosk.catalogTitle')}</MechLabel>
             <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               <AnimatePresence initial={false}>
                 {availableCatalog.map((a) => (
                   <motion.button layout key={a.id} disabled={readOnly || singleAtLimit} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick, ease: snap }}
-                    onClick={() => setItems([...draft.items, { type: 'package', package: allowCustomPkg ? a.pkg : a.id }])}
+                    onClick={() => setItems([...draft.items, { type: 'package', package: a.id }])}
                     className="group flex items-center gap-2.5 rounded-ctl border border-line bg-surface px-2.5 py-2 text-left hover:border-line-strong disabled:opacity-50">
                     <span className="flex size-7 items-center justify-center rounded-[6px] text-white" style={{ background: a.tone }}><a.icon className="size-3.5" /></span>
                     <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{i18n.language === 'id' ? a.nameId : a.name}</span>
@@ -636,7 +637,7 @@ function AppsEditor({ draft, setItems, setPrerequisites, approvedReleases, readO
                 ))}
               </AnimatePresence>
             </div>
-          </div>
+          </div>}
         </div>
       </Section>
     </>
