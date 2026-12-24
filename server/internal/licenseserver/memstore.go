@@ -1443,6 +1443,7 @@ func (m *MemStore) expireTasksLocked(instID string, now time.Time) {
 		}
 		t.Status = TaskStatusExpired
 		m.remoteTasks[id] = t
+		m.discardTaskLicenseLocked(id, now)
 		expired++
 	}
 	if expired > 0 {
@@ -1477,6 +1478,7 @@ func (m *MemStore) CancelRemoteTask(_ context.Context, instID, taskID, actorID, 
 	prev := t.Status
 	t.Status = TaskStatusCancelled
 	m.remoteTasks[taskID] = t
+	m.discardTaskLicenseLocked(taskID, now)
 	m.appendAuditLocked(now, "operator", actorID, actorLabel, "task.cancel", "remote_task", taskID, map[string]any{
 		"previous_status": prev, "installation_id": instID,
 	})
@@ -1525,8 +1527,14 @@ func (m *MemStore) ReportRemoteTask(_ context.Context, report TaskReportRequest,
 		m.expireTaskLocked(t, now)
 		return RemoteTask{}, nil, ErrTaskExpired
 	}
-	if t.Status == report.Status {
-		return t, m.licenseForTaskLocked(t), nil
+	// The MDM also repeats "approved" while executing, which is how it fetches the license.
+	fetch := t.ActionType == TaskActionSyncLicense && t.Status == TaskStatusExecuting && report.Status == TaskStatusApproved
+	if t.Status == report.Status || fetch {
+		lic := m.licenseForTaskLocked(t)
+		if lic != nil && lic.RevokedAt != nil {
+			lic = nil
+		}
+		return t, lic, nil
 	}
 	next, ok := taskTransitions(t.Status, report.Status, t.RequiresApproval)
 	if !ok {
@@ -1560,7 +1568,8 @@ func (m *MemStore) ReportRemoteTask(_ context.Context, report TaskReportRequest,
 				cp := l
 				issued = &cp
 			}
-		} else {
+		} else if set := m.latestLicenseSetLocked(t.InstallationID); set == nil || set.FormatVersion < license.SetFormatVersion {
+			// A v2 license on a package server would cover its packages, so none is issued.
 			if issue == nil {
 				return RemoteTask{}, nil, errors.New("sync_license approval requires a license issuer")
 			}
@@ -1581,6 +1590,10 @@ func (m *MemStore) ReportRemoteTask(_ context.Context, report TaskReportRequest,
 		}
 	}
 	m.remoteTasks[t.ID] = t
+	if taskEndedUnsuccessfully(next) {
+		m.discardTaskLicenseLocked(t.ID, now)
+		t = m.remoteTasks[t.ID]
+	}
 	if action, ok := taskReportAudit[next]; ok {
 		m.appendAuditLocked(now, "installation", report.InstanceID, report.InstanceID, action, "remote_task", report.TaskID, map[string]any{
 			"installation_id": report.InstanceID, "status": next, "previous_status": prevStatus, "action_type": t.ActionType,
@@ -1601,6 +1614,28 @@ func (m *MemStore) ReportRemoteTask(_ context.Context, report TaskReportRequest,
 	return t, issued, nil
 }
 
+// discardTaskLicenseLocked mirrors discardTaskLicense.
+func (m *MemStore) discardTaskLicenseLocked(taskID string, now time.Time) {
+	t := m.remoteTasks[taskID]
+	lic, ok := m.licenses[t.LicenseID]
+	if !ok || lic.RevokedAt != nil {
+		return
+	}
+	inst := m.installations[lic.InstallationID]
+	if inst.InstalledIssuedAt != nil && !inst.InstalledIssuedAt.Before(lic.IssuedAt) {
+		return
+	}
+	delete(m.licenses, lic.ID)
+	t.LicenseID = ""
+	m.remoteTasks[taskID] = t
+	inst.LicenseState = computeAuthoritativeLicenseState(m.latestLicenseLocked(inst.ID), now)
+	inst.UpdatedAt = now
+	m.installations[inst.ID] = inst
+	m.appendAuditLocked(now, "system", "", "central", "license.discard", "license", lic.ID, map[string]any{
+		"installation_id": inst.ID, "task_id": taskID,
+	})
+}
+
 // licenseForTaskLocked returns the license referenced by a task, if it still exists.
 func (m *MemStore) licenseForTaskLocked(t RemoteTask) *IssuedLicense {
 	if t.LicenseID == "" {
@@ -1618,6 +1653,7 @@ func (m *MemStore) expireTaskLocked(t RemoteTask, now time.Time) {
 	t.Status = TaskStatusExpired
 	t.FinishedAt = &now
 	m.remoteTasks[t.ID] = t
+	m.discardTaskLicenseLocked(t.ID, now)
 	m.appendAuditLocked(now, "system", "", "central", "task.expired", "remote_task", t.ID, map[string]any{
 		"installation_id": t.InstallationID, "action_type": t.ActionType,
 	})

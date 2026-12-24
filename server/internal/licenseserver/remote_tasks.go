@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -116,22 +117,83 @@ func (s *PGStore) ListRemoteTasks(ctx context.Context, instID string, now time.T
 	return out, rows.Err()
 }
 
-// expireRemoteTasks marks undelivered/unfinished proposals past their deadline as expired. It
-// never touches a task that already reached a terminal state.
-func (s *PGStore) expireRemoteTasks(ctx context.Context, instID string, now time.Time) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE license_remote_task
-		SET status = 'expired', updated_at = $2
-		WHERE installation_id = $1::uuid AND expires_at <= $2
-			AND status NOT IN ('succeeded', 'failed', 'rejected', 'expired', 'cancelled',
-				'manual_check_required', 'manual_recovery_required')`, instID, now)
+// taskEndedUnsuccessfully reports the outcomes after which a license issued for the task must
+// not stay behind. manual_check/manual_recovery are excluded: their outcome is unknown.
+func taskEndedUnsuccessfully(status string) bool {
+	switch status {
+	case TaskStatusFailed, TaskStatusRejected, TaskStatusExpired, TaskStatusCancelled:
+		return true
+	}
+	return false
+}
+
+// discardTaskLicense removes the license a sync_license task issued when that task ended
+// without success and the MDM never reported installing it. Left in place, a v2 server would
+// still receive it at its next check-in.
+func discardTaskLicense(ctx context.Context, tx pgx.Tx, taskID string, now time.Time) error {
+	var licenseID, instID string
+	err := tx.QueryRow(ctx, `DELETE FROM license_issued l USING license_remote_task t, license_installation i
+		WHERE t.id = $1::uuid AND l.id = t.license_id AND i.id = l.installation_id AND l.revoked_at IS NULL
+			AND (i.installed_issued_at IS NULL OR i.installed_issued_at < l.issued_at)
+		RETURNING l.id::text, l.installation_id::text`, taskID).Scan(&licenseID, &instID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return mapPGErr(err)
 	}
-	if tag.RowsAffected() > 0 {
+	var latest *IssuedLicense
+	var l IssuedLicense
+	err = tx.QueryRow(ctx, `SELECT term, expires_at, revoked_at FROM license_issued WHERE installation_id = $1::uuid
+		ORDER BY issued_at DESC, created_at DESC, (revoked_at IS NULL) DESC, id DESC LIMIT 1`, instID).Scan(&l.Term, &l.ExpiresAt, &l.RevokedAt)
+	if err == nil {
+		latest = &l
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return mapPGErr(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE license_installation SET license_state = $2, updated_at = $3 WHERE id = $1::uuid`,
+		instID, computeAuthoritativeLicenseState(latest, now), now); err != nil {
+		return mapPGErr(err)
+	}
+	return insertAuditTx(ctx, tx, now, "system", "", "central", "license.discard", "license", licenseID, map[string]any{
+		"installation_id": instID, "task_id": taskID,
+	})
+}
+
+// expireRemoteTasks marks undelivered/unfinished proposals past their deadline as expired. It
+// never touches a task that already reached a terminal state.
+func (s *PGStore) expireRemoteTasks(ctx context.Context, instID string, now time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `UPDATE license_remote_task
+		SET status = 'expired', updated_at = $2
+		WHERE installation_id = $1::uuid AND expires_at <= $2
+			AND status NOT IN ('succeeded', 'failed', 'rejected', 'expired', 'cancelled',
+				'manual_check_required', 'manual_recovery_required')
+		RETURNING id::text`, instID, now)
+	if err != nil {
+		return mapPGErr(err)
+	}
+	expired, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return mapPGErr(err)
+	}
+	for _, id := range expired {
+		if err := discardTaskLicense(ctx, tx, id, now); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if len(expired) > 0 {
 		if err := s.RecordAudit(ctx, AuditEntry{
 			OccurredAt: now, ActorType: "system", ActorID: "", ActorLabel: "central",
 			Action: "task.expired", TargetType: "installation", TargetID: instID,
-			Details: mustJSON(map[string]any{"count": tag.RowsAffected()}),
+			Details: mustJSON(map[string]any{"count": len(expired)}),
 		}); err != nil {
 			return err
 		}
@@ -159,6 +221,9 @@ func (s *PGStore) CancelRemoteTask(ctx context.Context, instID, taskID, actorID,
 	}
 	if _, err := tx.Exec(ctx, `UPDATE license_remote_task SET status = 'cancelled', updated_at = $3
 		WHERE id = $1::uuid AND installation_id = $2::uuid`, taskID, instID, now); err != nil {
+		return RemoteTask{}, err
+	}
+	if err := discardTaskLicense(ctx, tx, taskID, now); err != nil {
 		return RemoteTask{}, err
 	}
 	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "task.cancel", "remote_task", taskID, map[string]any{
@@ -273,11 +338,16 @@ func (s *PGStore) ReportRemoteTask(ctx context.Context, report TaskReportRequest
 		return RemoteTask{}, nil, ErrTaskExpired
 	}
 	// A repeat of the current status is an idempotent acknowledgement (the MDM retried after
-	// a lost response). It changes nothing and returns any license already issued.
-	if t.Status == report.Status {
+	// a lost response). It changes nothing and returns any license already issued. The MDM
+	// also repeats "approved" while executing, which is how it fetches that license.
+	fetch := t.ActionType == TaskActionSyncLicense && t.Status == TaskStatusExecuting && report.Status == TaskStatusApproved
+	if t.Status == report.Status || fetch {
 		lic, lerr := s.issuedLicenseForTask(ctx, tx, report.TaskID, report.InstanceID)
 		if lerr != nil {
 			return RemoteTask{}, nil, lerr
+		}
+		if lic != nil && lic.RevokedAt != nil {
+			lic = nil
 		}
 		return t, lic, nil
 	}
@@ -322,9 +392,15 @@ func (s *PGStore) ReportRemoteTask(ctx context.Context, report TaskReportRequest
 		if lerr != nil {
 			return RemoteTask{}, nil, lerr
 		}
+		var setFormat int
+		if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT format_version FROM license_license_set
+			WHERE installation_id = $1::uuid ORDER BY sequence DESC LIMIT 1), 0)`, t.InstallationID).Scan(&setFormat); err != nil {
+			return RemoteTask{}, nil, mapPGErr(err)
+		}
 		if existing != nil {
 			issued = existing
-		} else {
+		} else if setFormat < license.SetFormatVersion {
+			// A v2 license on a package server would cover its packages, so none is issued.
 			if issue == nil {
 				return RemoteTask{}, nil, errors.New("sync_license approval requires a license issuer")
 			}
@@ -357,6 +433,12 @@ func (s *PGStore) ReportRemoteTask(ctx context.Context, report TaskReportRequest
 			}
 			t.LicenseID = lic.ID
 			issued = &lic
+		}
+	}
+
+	if taskEndedUnsuccessfully(status) {
+		if err := discardTaskLicense(ctx, tx, t.ID, now); err != nil {
+			return RemoteTask{}, nil, err
 		}
 	}
 
@@ -457,7 +539,10 @@ func expireTaskTx(ctx context.Context, tx pgx.Tx, t RemoteTask, now time.Time) e
 		(installation_id, customer_id, occurred_at, kind, summary, old_state, new_state, task_id)
 		VALUES ($1::uuid, $2::uuid, $3, 'task', $4, $5::jsonb, $6::jsonb, $7::uuid)`,
 		t.InstallationID, t.CustomerID, now, "Task "+t.ActionType+" expired", string(oldRaw), string(newRaw), t.ID)
-	return err
+	if err != nil {
+		return err
+	}
+	return discardTaskLicense(ctx, tx, t.ID, now)
 }
 
 // taskReportTransitions is the closed state machine for installation reports. Only forward

@@ -122,6 +122,7 @@
     if (code === 'edition_not_editable') return ['Edisi tidak bisa diubah pada tambahan jatah.', 'Ubah edisi pada lisensi utama.'];
     if (code === 'term_change_not_allowed') return ['Perpanjangan tidak bisa mengubah berjangka menjadi tanpa batas waktu, atau sebaliknya.', 'Batalkan lisensi lama, lalu beri lisensi Baru.'];
     if (code === 'no_change') return ['Belum ada yang diubah.', 'Ubah masa berlaku, jatah, atau edisi.'];
+    if (code === 'license_is_packaged') return ['Server ini memakai paket lisensi.', 'Paket terkirim otomatis saat server check-in; tidak perlu disinkronkan. Ubah lisensi lewat "Beri lisensi".'];
     if (code === 'package_voided') return ['Lisensi ini sudah dibatalkan.', 'Muat ulang halaman untuk melihat status terbaru.'];
     if (code === 'unauthenticated') return ['Sesi berakhir atau isian masuk ditolak.', 'Masuk lagi, lalu ulangi.'];
     if (code === 'forbidden') return ['Peran Anda tidak boleh melakukan ini.', 'Minta Pemilik melakukannya.'];
@@ -835,6 +836,16 @@
     const history = $('inst-tasks-history');
     const tbody = $('inst-tasks-table').querySelector('tbody');
     clearEl(tbody);
+
+    // A package server gets its license at check-in, so there is nothing to sync.
+    const packaged = state.selectedInstallation?.latest_set_format >= 3;
+    const sync = $('inst-task-action-sync');
+    sync.disabled = packaged;
+    sync.textContent = packaged ? 'Sinkronkan lisensi (tidak perlu: paket terkirim otomatis)' : 'Sinkronkan lisensi (perlu persetujuan pelanggan)';
+    if (packaged && $('inst-task-action').value === 'sync_license') {
+      $('inst-task-action').value = 'refresh_status';
+      syncTaskActionFields();
+    }
 
     if (state.installTasksStatus === 'loading') {
       host.textContent = 'Memuat tugas…';
