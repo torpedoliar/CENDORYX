@@ -491,7 +491,8 @@ migrate() {
     name="$(basename "$f")"
     done_already="$(psql_db -tA -v name="$name" <<<"SELECT count(*) FROM cendoryx_deploy.applied_migration WHERE name = :'name';")"
     if [ "$done_already" = "1" ]; then continue; fi
-    psql_db -1 -f "$f" -c "INSERT INTO cendoryx_deploy.applied_migration (name) VALUES ('$name')"
+    psql_db -1 -f "$f" -c "INSERT INTO cendoryx_deploy.applied_migration (name) VALUES ('$name')" ||
+      die "database migration $name failed (see the error above): fix the cause, then run the installer again"
   done
   as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$pw" <<SQL
 SELECT format('CREATE ROLE ${DB_ROLE} LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT', :'pw')
@@ -1114,7 +1115,7 @@ SQL
         find "$ddir" -mindepth 1 -maxdepth 1 -iname releases -exec rm -rf {} +
         rmdir "$ddir" 2>/dev/null || true
       done < <(find "$data_ext" -mindepth 1 -maxdepth 1 -type d -iname data -print0)
-      cp -a "$data_ext"/. "$DATA_DIR"/ 2>/dev/null || true
+      cp -a "$data_ext"/. "$DATA_DIR"/ || die "copying the restored data into $DATA_DIR failed"
     fi
     rm -f "$DATA_DIR/setup-code.txt"
     chown "$SVC_USER:$SVC_USER" "$DATA_DIR"
@@ -1152,20 +1153,22 @@ SQL
 }
 
 do_uninstall() {
+  if [ "$PURGE" -eq 1 ] && [ "$UNATTENDED" -eq 0 ]; then
+    local answer=""
+    read -r -p "Delete database $DB, $DATA_DIR and $CONF for good? Type DELETE: " answer ||
+      die "uninstall --purge needs a confirmation and there is no terminal to ask on; nothing was removed. Add --unattended to purge without asking"
+    [ "$answer" = "DELETE" ] || die "kept everything"
+  fi
   systemctl disable --now "$SERVICE" "$UPDATER_SERVICE" >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/$SERVICE.service /etc/systemd/system/$UPDATER_SERVICE.service
   systemctl daemon-reload
   rm -rf "$PREFIX"
   if [ "$PURGE" -eq 1 ]; then
-    if [ "$UNATTENDED" -eq 0 ]; then
-      read -r -p "Delete database $DB, $DATA_DIR and $CONF for good? Type DELETE: " answer
-      [ "$answer" = "DELETE" ] || die "kept everything"
-    fi
     OLD_PORT="$(conf_port CENDORYX_CENTRAL_LISTEN_ADDR)"
     OLD_PROXY_IP="$(remembered_proxy)"; PROXY_IP=""; PORT=""
     [ -z "$OLD_PROXY_IP" ] || firewall 2>/dev/null || true
-    as_pg psql -qc "DROP DATABASE IF EXISTS $DB WITH (FORCE)" || true
-    as_pg psql -qc "DROP ROLE IF EXISTS $DB_ROLE" || true
+    as_pg psql -qc "DROP DATABASE IF EXISTS $DB WITH (FORCE)" || warn "could not drop the database $DB; drop it by hand"
+    as_pg psql -qc "DROP ROLE IF EXISTS $DB_ROLE" || warn "could not drop the role $DB_ROLE"
     rm -rf "$DATA_DIR" "$CONF_DIR"
     userdel "$SVC_USER" 2>/dev/null || true
     say "Cendoryx License Server and its data were removed"

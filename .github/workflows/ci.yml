@@ -174,6 +174,13 @@ jobs:
       # upgrades it and purges it again.
       - name: Install, repair, upgrade and purge with the real installer
         run: sudo bash deploy/linux/test/install-migrate.sh "$RUNNER_TEMP/pkg"
+      # Asked without a terminal, --purge must say why it did nothing (it asks before removing).
+      - name: License Server --purge without a terminal explains itself
+        run: |
+          if sudo bash deploy/linux/install-license-server.sh uninstall --purge </dev/null >purge.log 2>&1; then
+            echo "expected a non-zero exit"; exit 1
+          fi
+          grep 'no terminal' purge.log
 
   proto:
     name: proto (buf lint, buf build)
