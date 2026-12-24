@@ -77,6 +77,9 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 		if pending && opts.Authority != nil {
 			resp.PublicKeys = opts.Authority.PublicKeys()
 		}
+		if pending {
+			resp.PublicURL = opts.PublicURL
+		}
 		writeJSON(w, http.StatusOK, resp)
 	})
 
@@ -336,6 +339,11 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 				return
 			}
 			sealedTOTP = sealed
+		}
+
+		// An empty field must not erase the address the installer configured.
+		if opts.PublicURL != "" && (req.PublicURL == nil || strings.TrimSpace(*req.PublicURL) == "") {
+			req.PublicURL = &opts.PublicURL
 		}
 
 		initialSettings, _, err := validateAndPrepareSettingsPatch(SettingsPatch{

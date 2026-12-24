@@ -70,6 +70,9 @@ type SetupStatus struct {
 	RecoveryPackDownloaded bool               `json:"recovery_pack_downloaded"`
 	OperatorCount          int                `json:"operator_count"`
 	PublicKeys             []AuthorityKeyInfo `json:"public_keys,omitempty"`
+	// PublicURL is the wizard's starting value (CENDORYX_CENTRAL_PUBLIC_URL), sent only while
+	// setup is pending.
+	PublicURL string `json:"public_url,omitempty"`
 }
 
 type BackupRun struct {
@@ -106,6 +109,9 @@ type ServerSettingsPublic struct {
 	UpdatesWindowEnabled bool       `json:"updates_window_enabled"`
 	UpdatesWindowTime    string     `json:"updates_window_time"`
 	UpdatesChannel       string     `json:"updates_channel"`
+	// Filled for GET /v1/settings only: the zone BackupTime is read in, and the next run.
+	ServerTimezone string     `json:"server_timezone,omitempty"`
+	NextBackupAt   *time.Time `json:"next_backup_at,omitempty"`
 }
 
 type SettingsPatch struct {
@@ -903,6 +909,26 @@ func pruneOldBackups(dir string, keep int) {
 	for _, old := range list[keep:] {
 		_ = os.Remove(filepath.Join(dir, old.name))
 	}
+}
+
+// describeBackupSchedule reads BackupTime the way StartBackupScheduler does: as wall clock
+// time in now's zone, which the caller sets to the server's local one.
+func describeBackupSchedule(s *ServerSettingsPublic, now time.Time) {
+	zone, _ := now.Zone()
+	s.ServerTimezone = "UTC" + now.Format("-07:00")
+	// Unnamed zones are abbreviated "+07", which the offset already says.
+	if zone != "UTC" && zone != "" && zone[0] != '+' && zone[0] != '-' {
+		s.ServerTimezone += " " + zone
+	}
+	at, err := time.Parse("15:04", s.BackupTime)
+	if !s.BackupEnabled || err != nil {
+		return
+	}
+	next := time.Date(now.Year(), now.Month(), now.Day(), at.Hour(), at.Minute(), 0, 0, now.Location())
+	if !next.After(now) {
+		next = next.AddDate(0, 0, 1)
+	}
+	s.NextBackupAt = &next
 }
 
 // StartBackupScheduler polls every 30s and runs a daily scheduled backup when enabled.

@@ -1705,6 +1705,7 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusInternalServerError, "error", "failed to read settings")
 			return
 		}
+		describeBackupSchedule(&s, opts.now().Local())
 		writeJSON(w, http.StatusOK, s)
 	}))
 	mux.Handle("PUT /v1/settings", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {

@@ -83,6 +83,7 @@
               <div class="field mt-md">
                 <label for="wiz-public-url">Alamat publik License Server (dipakai di Kode Koneksi)</label>
                 <input id="wiz-public-url" class="input-mono" type="url" placeholder="https://lisensi.perusahaan.id" />
+                <p id="wiz-public-url-warn" class="notice warn mt-sm hidden" role="alert">Alamat ini bukan https. Boleh disimpan, tetapi Kode Koneksi baru bisa dibuat bila alamatnya memakai https.</p>
               </div>
               <details class="adv">
                 <summary>Lanjutan</summary>
@@ -1300,6 +1301,7 @@
                     <div class="field">
                       <label for="set-public-url">URL Publik Server Lisensi</label>
                       <input id="set-public-url" class="input-mono" type="url" placeholder="https://license.perusahaan.id" />
+                      <p id="set-public-url-warn" class="notice warn mt-sm hidden" role="alert">Alamat ini bukan https. Boleh disimpan, tetapi Kode Koneksi baru bisa dibuat bila alamatnya memakai https.</p>
                     </div>
                     <details class="adv span-2">
                       <summary>Lanjutan</summary>
@@ -1363,6 +1365,7 @@
                     <div class="field">
                       <label for="set-backup-time">Jam Backup (HH:MM)</label>
                       <input id="set-backup-time" class="input-mono" type="text" placeholder="02:30" />
+                      <p id="set-backup-schedule" class="muted mt-sm"></p>
                     </div>
                     <div class="field">
                       <label for="set-backup-retention">Simpan Backup (jumlah)</label>

@@ -1556,6 +1556,9 @@
     if (!state.operator || state.operator.role !== 'owner' || !state.settings) return;
     const s = state.settings;
     $('set-public-url').value = s.public_url || '';
+    warnNonHttps('set-public-url');
+    $('set-backup-schedule').textContent = `Jam mengikuti zona waktu server: ${s.server_timezone || '—'}. ` +
+      (s.next_backup_at ? `Jadwal berikutnya: ${fmtDate(s.next_backup_at)} (waktu browser Anda).` : 'Backup terjadwal belum aktif.');
     $('set-trusted-proxies').value = s.trusted_proxies || '';
     $('set-release-dir').value = s.release_storage_dir || '';
     $('set-smtp-addr').value = s.smtp_addr || '';
@@ -1921,6 +1924,14 @@
     const skipRow = $('wiz-skip-2fa');
     if (skipRow) skipRow.closest('label').classList.toggle('hidden', !(statusData && statusData.totp_skip_available));
     if (statusData && statusData.recovery_pack_downloaded) setPackDone('Paket pemulihan tersimpan');
+    if (statusData && statusData.public_url && !$('wiz-public-url').value) $('wiz-public-url').value = statusData.public_url;
+    warnNonHttps('wiz-public-url');
+  }
+
+  // An http address is kept, but Kode Koneksi cannot be made with it.
+  function warnNonHttps(id) {
+    const v = ($(id).value || '').trim();
+    $(id + '-warn').classList.toggle('hidden', !v || isHttps(v));
   }
 
   function setPackDone(text) {
@@ -1994,6 +2005,8 @@
     }
   });
 
+  for (const id of ['wiz-public-url', 'set-public-url']) $(id).addEventListener('input', () => warnNonHttps(id));
+
   $('wiz-download-pack-btn').addEventListener('click', async () => {
     showWizMsg('', false);
     try {
@@ -2021,6 +2034,7 @@
       });
       if (res.data.public_url && !$('wiz-public-url').value) {
         $('wiz-public-url').value = res.data.public_url;
+        warnNonHttps('wiz-public-url');
       }
       setPackDone(`Dipulihkan (${res.data.restored_keys} kunci, aktif: ${res.data.active_key_id})`);
       showWizMsg('Kunci otoritas dipulihkan dari paket pemulihan.', false);
