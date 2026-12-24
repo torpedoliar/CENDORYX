@@ -74,6 +74,8 @@
     showFail(el, msg);
     el.className = 'alert ' + (isError ? 'error' : 'ok');
     el.classList.remove('hidden');
+    // The alert sits at the top of the page; a failed row action may be far below it.
+    if (isError) el.scrollIntoView?.({ block: 'nearest' });
   }
 
   function clearAlert() {
@@ -102,7 +104,7 @@
     }
     if (low.includes('recovery pack')) return ['Paket pemulihan belum diunduh.', 'Unduh paket pemulihan dulu, lalu selesaikan setup.'];
     if (low.includes('valid authenticator code is required') || low.includes('current authenticator code')) return ['Kode 6 angka ditolak.', 'Tunggu kode berikutnya di aplikasi pengaman, lalu ketik lagi. Pastikan jam ponsel otomatis.'];
-    if (low.includes('current password is required')) return ['Kata sandi belum diisi.', 'Isi kata sandi akun Anda, lalu coba lagi.'];
+    if (low.includes('current password is required')) return ['Kata sandi salah atau belum diisi.', 'Isi kata sandi akun Anda yang benar, lalu coba lagi.'];
     if (low.includes('invalid credentials')) return ['Email, kata sandi, atau kode 6 angka salah.', 'Periksa isiannya, tunggu kode berikutnya di aplikasi pengaman, lalu coba lagi.'];
     if (low.includes('license already revoked') || code === 'already_revoked') return ['Sudah dibatalkan sebelumnya.', 'Muat ulang halaman untuk melihat status terbaru.'];
     if (low.includes('customer is inactive') || code === 'customer_inactive') return ['Pelanggan sedang nonaktif.', 'Aktifkan kembali pelanggan, lalu coba lagi.'];
@@ -1423,9 +1425,11 @@
       const tdArt = document.createElement('td');
       for (const a of (r.artifacts || [])) {
         const row = document.createElement('div');
-        const link = document.createElement('a');
-        link.href = '/v1/releases/' + encodeURIComponent(r.id) + '/artifacts/' + encodeURIComponent(a.filename);
-        link.textContent = `${a.filename} (${Math.max(1, Math.round(a.size_bytes / 1024))} KiB)`;
+        // A Docker image is pulled from its registry; there is no file to download here.
+        const image = a.kind === 'docker';
+        const link = document.createElement(image ? 'span' : 'a');
+        if (!image) link.href = '/v1/releases/' + encodeURIComponent(r.id) + '/artifacts/' + encodeURIComponent(a.filename);
+        link.textContent = image ? `${a.filename} (image Docker)` : `${a.filename} (${Math.max(1, Math.round(a.size_bytes / 1024))} KiB)`;
         row.appendChild(link);
         const h = document.createElement('div');
         h.className = 'muted';
@@ -1916,10 +1920,13 @@
     $('setup-view').classList.remove('hidden');
     const skipRow = $('wiz-skip-2fa');
     if (skipRow) skipRow.closest('label').classList.toggle('hidden', !(statusData && statusData.totp_skip_available));
-    if (statusData && statusData.recovery_pack_downloaded) {
-      $('wiz-pack-status').className = 'pill ok';
-      $('wiz-pack-status').textContent = 'Paket pemulihan tersimpan';
-    }
+    if (statusData && statusData.recovery_pack_downloaded) setPackDone('Paket pemulihan tersimpan');
+  }
+
+  function setPackDone(text) {
+    $('wiz-pack-status').className = 'pill ok';
+    $('wiz-pack-status').textContent = text;
+    $('wiz-pack-hint').classList.add('hidden');
   }
 
   function showLoginView(notice) {
@@ -1996,8 +2003,7 @@
         public_url: $('wiz-public-url').value
       });
       triggerDownload(res.data.filename || 'cendoryx-license-recovery-pack.json', res.data.recovery_pack);
-      $('wiz-pack-status').className = 'pill ok';
-      $('wiz-pack-status').textContent = 'Paket pemulihan terunduh';
+      setPackDone('Paket pemulihan terunduh');
       showWizMsg('Paket pemulihan terenkripsi diunduh. Simpan di lokasi aman.', false);
     } catch (e) {
       showWizMsg(e, true);
@@ -2016,8 +2022,7 @@
       if (res.data.public_url && !$('wiz-public-url').value) {
         $('wiz-public-url').value = res.data.public_url;
       }
-      $('wiz-pack-status').className = 'pill ok';
-      $('wiz-pack-status').textContent = `Dipulihkan (${res.data.restored_keys} kunci, aktif: ${res.data.active_key_id})`;
+      setPackDone(`Dipulihkan (${res.data.restored_keys} kunci, aktif: ${res.data.active_key_id})`);
       showWizMsg('Kunci otoritas dipulihkan dari paket pemulihan.', false);
     } catch (e) {
       showWizMsg(e, true);
@@ -2272,7 +2277,21 @@
       'operator.bootstrap': 'Akun Pemilik pertama dibuat',
       'license.renew': `${actor} memperpanjang lisensi${forCust}`,
       'license.package_issue': `${actor} menambah paket lisensi${forCust}`,
-      'license.package_void': `${actor} membatalkan paket lisensi${forCust}`
+      'license.package_void': `${actor} membatalkan paket lisensi${forCust}`,
+      'license.discard': 'Lisensi dari tugas yang gagal dihapus',
+      'operator.2fa_enable': `${actor} mengaktifkan kode pengaman`,
+      'operator.2fa_disable': `${actor} menonaktifkan kode pengaman`,
+      'operator.2fa_reset': `${actor} mengatur ulang kode pengaman operator`,
+      'task.propose': `${actor} mengusulkan tugas jarak jauh`,
+      'task.cancel': `${actor} membatalkan tugas jarak jauh`,
+      'task.expired': 'Tugas jarak jauh kedaluwarsa',
+      'task.pending_customer_approval': `Tugas menunggu persetujuan pelanggan (${iname})`,
+      'task.customer_approved': `Tugas disetujui pelanggan (${iname})`,
+      'task.customer_rejected': `Tugas ditolak pelanggan (${iname})`,
+      'task.succeeded': `Tugas selesai di ${iname}`,
+      'task.failed': `Tugas gagal di ${iname}`,
+      'task.manual_check_required': `Tugas di ${iname} perlu diperiksa manual`,
+      'task.manual_recovery_required': `Tugas di ${iname} perlu dipulihkan manual`
     };
     return T[e.action] || e.action;
   }

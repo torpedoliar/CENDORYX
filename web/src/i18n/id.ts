@@ -56,7 +56,7 @@ export const id: Shape<typeof en> = {
         "server": "Server",
         "pill": { "active": "Aktif", "grace": "Masa tenggang", "pending": "Menunggu lisensi", "revoked": "Dicabut", "expired": "Kedaluwarsa", "invalid": "Tidak valid", "none": "Belum terhubung", "error": "Tidak tersedia" },
         "hero": {
-          "active": { "title": "Lisensi aktif", "desc": "Instalasi ini berlisensi penuh. Tidak ada tindakan yang diperlukan." },
+          "active": { "title": "Lisensi aktif", "desc": "Instalasi ini berlisensi penuh. Tidak ada tindakan yang diperlukan.", "descOverCapacity": "Lisensi aktif, tetapi jumlah perangkat melebihi kuota." },
           "grace": { "title": "Lisensi aktif (masa tenggang)", "desc": "Masa berlaku lisensi sudah berakhir tetapi masih dalam masa tenggang. Minta perpanjangan ke operator License Server." },
           "pending": { "title": "Menunggu lisensi", "desc": "MDM sudah terhubung, tetapi License Server belum menerbitkan lisensi untuk instalasi ini." },
           "revoked": { "title": "Lisensi dicabut", "desc": "Operator Server Lisensi mencabut lisensi ini. Perangkat yang ada tetap berjalan; pengelolaan hanya-baca dan perangkat baru tidak dapat ditambahkan sampai lisensi baru terpasang.", "descWithDate": "Lisensi dicabut oleh operator Server Lisensi pada {{date}}. Perangkat yang ada tetap berjalan; pengelolaan hanya-baca dan perangkat baru tidak dapat ditambahkan sampai lisensi baru terpasang." },
@@ -106,7 +106,7 @@ export const id: Shape<typeof en> = {
         "checking": "Memeriksa…",
         "checkWait": "Tunggu {{seconds}} dtk sebelum memeriksa lagi.",
         "checkNotConnected": "Instalasi ini tidak terhubung ke License Server (mode offline).",
-        "checkFailed": "Pemeriksaan tidak dapat dijalankan. Coba lagi sebentar lagi.",
+        "checkFailed": "Pemeriksaan tidak dapat dijalankan.",
         "offlineBtn": "Mode offline…",
         "disconnectBtn": "Putuskan koneksi",
         "changeServerBtn": "Ganti server…",
