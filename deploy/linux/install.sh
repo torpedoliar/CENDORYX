@@ -225,10 +225,12 @@ sync_bootstrap() {
     printf 'CENDORYX_COOKIE_SECURE=1\n' >>"$CONF"
     say "bootstrap file: session cookies will be Secure (dashboard is https)"
   fi
-  if ! grep -q '^CENDORYX_BACKUP_DATABASE_URL=' "$CONF"; then
+  if [ -z "$(conf_value CENDORYX_BACKUP_DATABASE_URL)" ]; then
     load_backup_password
     backup_url_line >>"$CONF"
     say "bootstrap file: in-app backup uses a read-only backup role"
+  else
+    complete_backup_url
   fi
   ensure_updater_config
 }
@@ -481,8 +483,41 @@ app_password() {
 BACKUP_PW=""
 load_backup_password() {
   [ -z "$BACKUP_PW" ] || return 0
-  [ ! -f "$CONF" ] || BACKUP_PW="$(sed -n 's|^CENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup:\([^@]*\)@.*|\1|p' "$CONF" | tail -1)"
+  if [ -f "$CONF" ]; then
+    # The server prefers CENDORYX_BACKUP_DB_PASSWORD over whatever the URL says.
+    BACKUP_PW="$(conf_value CENDORYX_BACKUP_DB_PASSWORD)"
+    if [ -z "$BACKUP_PW" ] && [[ "$(conf_value CENDORYX_BACKUP_DATABASE_URL)" =~ ^postgres(ql)?://cendoryx_backup:([^@]+)@ ]]; then
+      BACKUP_PW="${BASH_REMATCH[2]}"
+      [[ "$BACKUP_PW" != *%* ]] || BACKUP_PW="$(printf '%b' "${BACKUP_PW//%/\\x}")"   # URL-encoded
+    fi
+  fi
   [ -n "$BACKUP_PW" ] || BACKUP_PW="$(random_pw)"
+}
+
+# conf_value KEY: the value as the server reads it (trimmed, one pair of quotes removed).
+conf_value() {
+  local v
+  v="$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONF" | tail -1)"
+  v="${v%"${v##*[![:space:]]}"}"
+  case "$v" in \"*\"|\'*\') v="${v:1:${#v}-2}" ;; esac
+  printf '%s' "$v"
+}
+
+# A backup URL without a password (trust or .pgpass) gets the one the role was just given,
+# else the file and the database differ. Rewritten with builtins: no password in any argv.
+complete_backup_url() {
+  [ -z "$(conf_value CENDORYX_BACKUP_DB_PASSWORD)" ] || return 0
+  load_backup_password
+  [[ "$(conf_value CENDORYX_BACKUP_DATABASE_URL)" =~ ^(postgres(ql)?://cendoryx_backup):?@(.*)$ ]] || return 0
+  local line="CENDORYX_BACKUP_DATABASE_URL=${BASH_REMATCH[1]}:${BACKUP_PW}@${BASH_REMATCH[3]}" l out=""
+  while IFS= read -r l || [ -n "$l" ]; do
+    [[ ! "$l" =~ ^[[:space:]]*CENDORYX_BACKUP_DATABASE_URL[[:space:]]*= ]] || l="$line"
+    out+="$l"$'\n'
+  done <"$CONF"
+  cp -p "$CONF" "$CONF.new"   # keeps owner and mode; the master key is in this file
+  printf '%s' "$out" >"$CONF.new"
+  mv -f "$CONF.new" "$CONF"
+  say "bootstrap file: the backup URL now carries the backup role's password"
 }
 
 backup_url_line() {
@@ -779,9 +814,13 @@ do_upgrade() {
 
 rollback_binaries() {
   local b
-  for b in cendoryx cendoryx-admin; do
-    [ -f "$PREFIX/bin/$b.old" ] && mv -f "$PREFIX/bin/$b.old" "$PREFIX/bin/$b"
+  for b in cendoryx cendoryx-admin cendoryx-updater; do
+    # A package without an updater left its .old from an earlier upgrade: keep the current one.
+    [ "$b" != cendoryx-updater ] || [ -f "$PKG_DIR/$b" ] || continue
+    [ ! -f "$PREFIX/bin/$b.old" ] || mv -f "$PREFIX/bin/$b.old" "$PREFIX/bin/$b"
   done
+  [ ! -f "/etc/systemd/system/$UPDATER_SERVICE.service" ] || systemctl restart "$UPDATER_SERVICE" ||
+    warn "could not restart $UPDATER_SERVICE after the rollback"
   systemctl restart "$SERVICE"
   wait_ready && warn "rolled back to the previous binaries; the database was migrated forward (expand-only), restore $1 if needed" ||
     die "rollback failed too: restore with: $0 restore $1"

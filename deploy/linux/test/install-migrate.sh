@@ -75,15 +75,25 @@ check "upgrade keeps the listen ports" "$(grep -c -e '^CENDORYX_LISTEN_ADDR=0.0.
 check "upgrade writes the backup URL once" "$(grep -c '^CENDORYX_BACKUP_DATABASE_URL=' "$CONF")" 1
 check "dashboard backup after the upgrade" "$(dashboard_backup)" '"status":"succeeded"'
 
+# A backup URL without a password (trust/.pgpass) must end up matching the role.
+sed -i 's|^\(CENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup\):[^@]*@|\1@|' "$CONF"
+installer nopassword --unattended
+check "backup URL without a password: exit" "$?" 0
+check "it carries a password again" "$(grep -c '^CENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup:[^@]*@' "$CONF")" 1
+check "dashboard backup with it" "$(dashboard_backup)" '"status":"succeeded"'
+
 # A migration that fails must stop the installer and say so.
 broken="$LOG/broken"
 cp -a "$PKG" "$broken"
 echo 'SELECT * FROM cendoryx_no_such_table;' >"$broken/migrations/9999_broken.sql"
+echo newer >>"$broken/cendoryx-updater"   # still runs, but tells the two updaters apart
 good="$PKG"; PKG="$broken"
 installer broken-upgrade upgrade
 check "upgrade with a failing migration exits 1" "$?" 1
 check "upgrade says the migration failed" "$(grep -c 'database migration failed (see' "$LOG/broken-upgrade.log")" 1
 check "the previous version is running again" "$(ready)" yes
+check "the previous updater is back" "$(sha256sum /opt/cendoryx/bin/cendoryx-updater | cut -c1-64)" "$(sha256sum "$good/cendoryx-updater" | cut -c1-64)"
+check "the updater service runs" "$(systemctl is-active cendoryx-updater)" active
 installer broken-install --unattended
 check "install with a failing migration exits 1" "$?" 1
 check "install says the migration failed" "$(grep -c 'database migration failed (see' "$LOG/broken-install.log")" 1

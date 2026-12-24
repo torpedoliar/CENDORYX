@@ -312,12 +312,13 @@ ensure_updater_config() {
     upw="$(sed -n 's|^CENDORYX_UPDATER_DATABASE_URL=postgres://cendoryx_ls_updater:\([^@]*\)@.*|\1|p' "$UPDATER_CONF" | tail -1 || true)"
   fi
   [ -n "$upw" ] || upw="$(random_pw)"
-  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$upw" <<SQL
+  CDX_PW="$upw" as_pg psql -v ON_ERROR_STOP=1 -q <<SQL
+\set pw \`printenv CDX_PW\`
 SELECT format('CREATE ROLE cendoryx_ls_updater SUPERUSER LOGIN PASSWORD %L', :'pw')
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_ls_updater')
 \gexec
+ALTER ROLE cendoryx_ls_updater WITH SUPERUSER PASSWORD :'pw';
 SQL
-  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$upw" <<<"ALTER ROLE cendoryx_ls_updater WITH SUPERUSER PASSWORD :'pw';"
   (
     umask 077
     cat >"$UPDATER_CONF" <<EOF
@@ -494,13 +495,17 @@ migrate() {
     psql_db -1 -f "$f" -c "INSERT INTO cendoryx_deploy.applied_migration (name) VALUES ('$name')" ||
       die "database migration $name failed (see the error above): fix the cause, then run the installer again"
   done
-  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$pw" <<SQL
+  CDX_PW="$pw" as_pg psql -v ON_ERROR_STOP=1 -q <<SQL
+\set pw \`printenv CDX_PW\`
 SELECT format('CREATE ROLE ${DB_ROLE} LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT', :'pw')
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${DB_ROLE}')
 \gexec
 SQL
   psql_db -f "$PREFIX/share/license-server-role.sql"
-  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$pw" <<<"ALTER ROLE ${DB_ROLE} PASSWORD :'pw';"
+  CDX_PW="$pw" as_pg psql -v ON_ERROR_STOP=1 -q <<SQL
+\set pw \`printenv CDX_PW\`
+ALTER ROLE ${DB_ROLE} PASSWORD :'pw';
+SQL
 }
 
 write_bootstrap() {
@@ -1076,7 +1081,8 @@ EOF
   local pw
   pw="$(sed -n "s|^CENDORYX_CENTRAL_DATABASE_URL=postgres://${DB_ROLE}:\([^@]*\)@.*|\1|p" "$tmp/license-server.conf")"
   [ -n "$pw" ] || die "restored license-server.conf does not contain $DB_ROLE database URL"
-  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$pw" <<SQL
+  CDX_PW="$pw" as_pg psql -v ON_ERROR_STOP=1 -q <<SQL
+\set pw \`printenv CDX_PW\`
 SELECT format('CREATE ROLE ${DB_ROLE} LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT', :'pw')
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${DB_ROLE}')
 \gexec

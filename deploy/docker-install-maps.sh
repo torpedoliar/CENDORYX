@@ -70,9 +70,8 @@ tar -C "$stage" -cf - . | docker run --rm -i --user 0:0 -v "${maps_vol}:/target"
   set -eu
   rm -rf /target/* /target/.[!.]* /target/..?* 2>/dev/null || true
   # Without a manifest the next run does not take a half-copied package as installed.
-  tar -C /target -xf - || { rm -f /target/manifest.json; exit 1; }
-  chown -R 10001:10001 /target
-  chmod -R u=rwX,go=rX /target
+  tar -C /target -xf - && chown -R 10001:10001 /target && chmod -R u=rwX,go=rX /target ||
+    { rm -f /target/manifest.json; exit 1; }
 ' || cdx_die "copying the package into the volume $maps_vol failed (see the message above; check the free space of the Docker disk), then run this script again"
 
 # The signing key is a trust anchor of the installer, not of the package folder: take it
