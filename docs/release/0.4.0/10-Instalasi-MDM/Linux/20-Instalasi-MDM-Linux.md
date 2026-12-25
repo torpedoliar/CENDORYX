@@ -101,9 +101,10 @@ sudo ls /var/lib/cendoryx/maps
 
 Gejalanya: installer 0.2.9 atau 0.3.0 berakhir dengan `the server did not become ready`, atau layanan `cendoryx` terus menyala ulang dan log memuat `permission denied for table instance_settings`.
 
-Ekstrak paket 0.4.0 (langkah 3), masuk ke foldernya, lalu jalankan installer lagi. Jangan memakai `--purge`.
+Ekstrak paket 0.4.0 (langkah 3), masuk ke foldernya. Hentikan layanan lebih dulu supaya port-nya bebas, lalu jalankan installer lagi. Jangan memakai `--purge`. Bila port dashboard Anda bukan 8080, ganti angkanya pada perintah `curl`.
 
 ```bash
+sudo systemctl stop cendoryx
 sudo bash install.sh --unattended
 curl -fsS http://127.0.0.1:8080/readyz
 ```
