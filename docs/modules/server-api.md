@@ -34,3 +34,8 @@ Binary utama Cendoryx MDM (`cmd/cendoryx`): konfigurasi bootstrap, dual listener
 - `webui` hanya aktif bila hasil build dashboard sudah disalin ke `server/internal/webui/site/` sebelum `go build` (`webui.go:6-7`).
 - `docs/architecture.md` masih menyebut Connect-RPC/NATS/WebRTC Pion — tidak sesuai kode saat ini (REST JSON + `net/http` ServeMux + WebSocket relay).
 - `GET /v1/instance/backups` juga mengirim `restore: {install_kind: "docker"|"linux"|"windows", bootstrap_included, maps_included}` agar layar menampilkan petunjuk restore yang sesuai (`server/internal/backup/backup.go`, `RestoreInfo`).
+- `GET /v1/certificates`: `expiring_soon` dan `expiring_soon_days` (7) menggantikan `expiring_in_30_days`; sertifikat 30 hari diperpanjang otomatis, jadi yang dihitung hanya yang gagal diperpanjang (`store.CredentialSoonDays`).
+- `POST /v1/devices/{id}/commands` = 400 untuk `install_app`/`uninstall_app`/`clear_app_data` ke Windows, dan untuk `push_file` yang salah bentuk atau menyebut berkas yang belum diunggah.
+- `PUT /v1/instance/settings` menolak `agent_host` loopback baru (400). Di kontainer, `suggested_agent_host` wizard kosong.
+- `GET /v1/instance/updates` tanpa updater: `updater.configured=false`, tanpa `error`; di Docker `updater.mode="docker"` (perbarui dengan `deploy/docker-update.sh`).
+- Audit `device.remote.stop` mencatat admin, baik lewat `POST .../stop` maupun saat socket penonton ditutup.
