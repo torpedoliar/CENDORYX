@@ -9,6 +9,7 @@ import {
 } from '../../lib/api'
 import { fmtDateTime } from '../../lib/format'
 import { formatUserError } from '../../lib/errors'
+import { psQuote, shQuote } from '../../lib/windowsEnrollment'
 
 export type BackupDraftFields = {
   backup_enabled: boolean
@@ -45,7 +46,7 @@ function runTone(status: string): 'ok' | 'danger' | 'warn' {
   return 'warn'
 }
 
-const command = 'font-mono text-[11px] break-all'
+const command = 'font-mono text-[11px] break-all whitespace-pre-wrap'
 
 function RestoreGuide({ list }: { list: ApiBackupsList | null }) {
   const { t } = useTranslation()
@@ -56,8 +57,10 @@ function RestoreGuide({ list }: { list: ApiBackupsList | null }) {
   // The backup folder is the server's own, in its own path style; the fallbacks are the defaults.
   const dir = last?.destination || list?.default_dir
     || (kind === 'windows' ? 'C:\\ProgramData\\Cendoryx\\data\\backups' : kind === 'linux' ? '/var/lib/cendoryx/backups' : '/var/lib/cendoryx/data/backups')
-  const folder = dir.replace(/[\\/]+$/, '')
-  const archivePath = `${folder}${folder.includes('\\') ? '\\' : '/'}${archive}`
+  // A Linux folder name may itself hold a backslash, so a leading slash decides first.
+  const sep = !dir.startsWith('/') && dir.includes('\\') ? '\\' : '/'
+  const folder = dir.replace(sep === '/' ? /\/+$/ : /[\\/]+$/, '')
+  const archivePath = `${folder}${sep}${archive}`
   return (
     <>
       <p className="font-semibold">{t('instance.backup.restoreTitle')}</p>
@@ -72,11 +75,11 @@ function RestoreGuide({ list }: { list: ApiBackupsList | null }) {
       {kind === 'docker' ? (
         <ol className="list-decimal space-y-1 pl-4">
           <li>{t('instance.backup.dockerCopy')}
-            <p className={command}>docker compose --env-file .env -f compose.prod.yml cp api:{folder}/{archive} .</p>
+            <p className={command}>docker compose --env-file .env -f compose.prod.yml cp {shQuote(`api:${archivePath}`)} .</p>
           </li>
           <li>{t('instance.backup.dockerInstall')}</li>
           <li>{t('instance.backup.dockerRestore')}
-            <p className={command}>bash restore.sh {archive}</p>
+            <p className={command}>bash restore.sh {shQuote(archive)}</p>
           </li>
         </ol>
       ) : (
@@ -84,13 +87,13 @@ function RestoreGuide({ list }: { list: ApiBackupsList | null }) {
           {kind !== 'windows' && (
             <>
               <p>{t('instance.backup.nativeRestore')}</p>
-              <p className={command}>sudo bash install.sh restore "{archivePath}"</p>
+              <p className={command}>sudo bash install.sh restore {shQuote(archivePath)}</p>
             </>
           )}
           {kind !== 'linux' && (
             <>
               <p>{t('instance.backup.windowsRestore')}</p>
-              <p className={command}>powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup "{archivePath}" -Passphrase &lt;{t('instance.backup.passphrasePlaceholder')}&gt;</p>
+              <p className={command}>powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup {psQuote(archivePath)} -Passphrase &lt;{t('instance.backup.passphrasePlaceholder')}&gt;</p>
             </>
           )}
         </>

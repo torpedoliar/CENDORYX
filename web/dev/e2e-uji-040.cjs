@@ -21,9 +21,9 @@ const DEV_W = '00000000-0000-4000-8000-0000000000a2';
 const DEV_X = '00000000-0000-4000-8000-0000000000a3';
 const NOW = '2026-01-01T00:00:00Z';
 
-const state = { role: 'owner', commands: [], setup: false, restore: null, tasks: [] };
+const state = { role: 'owner', commands: [], setup: false, restore: null, dir: null, tasks: [] };
 // The backup folder of the install kind under test, as the server reports it.
-const backupDir = () => ({ windows: 'C:\\ProgramData\\Cendoryx\\data\\backups', linux: '/var/lib/cendoryx/backups' }[state.restore?.install_kind] ?? '/var/lib/cendoryx/data/backups');
+const backupDir = () => state.dir ?? ({ windows: 'C:\\ProgramData\\Cendoryx\\data\\backups', linux: '/var/lib/cendoryx/backups' }[state.restore?.install_kind] ?? '/var/lib/cendoryx/data/backups');
 
 // Every text field empty, every number 1, every flag off: enough for the settings card to render.
 const SETTINGS = {
@@ -237,9 +237,9 @@ function startStaticServer() {
     });
 
     for (const [kind, included, expected] of [
-      ['docker', false, ['NOT enough', 'Back up now', 'Maps are not', 'cp api:/var/lib/cendoryx/data/backups/cendoryx-manual-1.tar.gz .', 'bash restore.sh cendoryx-manual-1.tar.gz']],
-      ['linux', true, ['master key are included', 'Maps are not', 'sudo bash install.sh restore "/var/lib/cendoryx/backups/cendoryx-manual-1.tar.gz"']],
-      ['windows', true, ['-File "C:\\Program Files\\Cendoryx\\setup.ps1" -Mode restore -Backup "C:\\ProgramData\\Cendoryx\\data\\backups\\cendoryx-manual-1.tar.gz"']],
+      ['docker', false, ['NOT enough', 'Back up now', 'Maps are not', 'cp \'api:/var/lib/cendoryx/data/backups/cendoryx-manual-1.tar.gz\' .', 'bash restore.sh \'cendoryx-manual-1.tar.gz\'']],
+      ['linux', true, ['master key are included', 'Maps are not', 'sudo bash install.sh restore \'/var/lib/cendoryx/backups/cendoryx-manual-1.tar.gz\'']],
+      ['windows', true, ['-File "C:\\Program Files\\Cendoryx\\setup.ps1" -Mode restore -Backup \'C:\\ProgramData\\Cendoryx\\data\\backups\\cendoryx-manual-1.tar.gz\'']],
     ]) {
       await check(`restore guide on ${kind}`, async () => {
         state.restore = { install_kind: kind, bootstrap_included: included, maps_included: false };
@@ -252,6 +252,27 @@ function startStaticServer() {
         if (kind === 'windows') assert.doesNotMatch(text, /install\.sh/);
       });
     }
+
+    // A folder name with every character a shell would act on, plus a double space.
+    const posix = `/srv/it's  "a" $HOME \`id\``;
+    const posixQuoted = `/srv/it'\\''s  "a" $HOME \`id\``;
+    for (const [kind, dir, expected] of [
+      ['docker', posix, `cp 'api:${posixQuoted}/cendoryx-manual-1.tar.gz' .`],
+      ['linux', posix, `sudo bash install.sh restore '${posixQuoted}/cendoryx-manual-1.tar.gz'`],
+      ['windows', `D:\\it's  \u2019b $env:TEMP \`n`, `-Backup 'D:\\it''s  \u2019\u2019b $env:TEMP \`n\\cendoryx-manual-1.tar.gz' -Passphrase`],
+    ]) {
+      await check(`restore guide quotes a hard folder on ${kind}`, async () => {
+        state.restore = { install_kind: kind, bootstrap_included: true, maps_included: true };
+        state.dir = dir;
+        await goto('/devices');
+        await goto('/settings?tab=server');
+        await page.getByRole('radio', { name: 'Backups' }).click();
+        await page.getByText('cendoryx-manual-1.tar.gz', { exact: false }).first().waitFor();
+        const text = await page.locator('main').innerText();
+        assert.ok(text.includes(expected), `missing "${expected}" in\n${text}`);
+      });
+    }
+    state.dir = null;
 
     await check('Docker updates are explained, not reported as a failure', async () => {
       await goto('/settings?tab=server');

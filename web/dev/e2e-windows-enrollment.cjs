@@ -52,7 +52,7 @@ function runHelperSecurityChecks() {
 
   // 1. PowerShell single-quote escaping: neutralizes ', curly quotes, $(...), $var, backticks, ;
   assert.equal(lib.psSingleQuote("abc'def"), "'abc''def'");
-  assert.equal(lib.psSingleQuote("a\u2018b\u2019c"), "'a''b''c'");
+  assert.equal(lib.psSingleQuote("a\u2018b\u2019c"), "'a\u2018\u2018b\u2019\u2019c'");
   assert.equal(lib.psSingleQuote("$(calc.exe);$env:TEMP`id"), "'$(calc.exe);$env:TEMP`id'");
   assert.throws(() => lib.psSingleQuote("line1\nline2"), /control or line-break/i);
   assert.throws(() => lib.psSingleQuote("bad\rarg"), /control or line-break/i);

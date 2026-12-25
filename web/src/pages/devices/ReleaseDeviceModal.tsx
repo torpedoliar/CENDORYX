@@ -34,7 +34,8 @@ export function ReleaseDeviceModal({
   const { t } = useTranslation()
   const toast = useToast()
 
-  const defaultOption: ReleaseOption = initialOption ?? (canRetire ? 'retire' : 'lock')
+  const offered = initialOption === 'wipe' && device.platform === 'windows' ? undefined : initialOption
+  const defaultOption: ReleaseOption = offered ?? (canRetire ? 'retire' : 'lock')
   const [option, setOption] = useState<ReleaseOption>(defaultOption)
   const [typed, setTyped] = useState('')
   const [wipeCountdown, setWipeCountdown] = useState<number | null>(null)

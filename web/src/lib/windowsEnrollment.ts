@@ -109,8 +109,17 @@ export function psSingleQuote(value: string): string {
   if (CONTROL_OR_LINE_BREAK_RE.test(value)) {
     throw new Error('PowerShell argument contains control or line-break characters')
   }
-  const escaped = value.replace(/['\u2018\u2019\u201a\u201b]/g, "''")
-  return `'${escaped}'`
+  return psQuote(value)
+}
+
+// psQuote and shQuote keep the value as it is, for commands a person copies; they never throw.
+// PowerShell also reads the curly quotes as ', so each one is doubled with itself.
+export function psQuote(value: string): string {
+  return `'${value.replace(/['\u2018\u2019\u201a\u201b]/g, '$&$&')}'`
+}
+
+export function shQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`
 }
 
 export function validateWindowsServerAddress(raw: string): string {

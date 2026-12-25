@@ -117,6 +117,9 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - name: Restore command quoting in bash and PowerShell
+        run: node dev/shell-quote.test.cjs
+
       - name: i18n parity (en.ts vs id.ts)
         run: node dev/check-i18n.mjs
       - name: Type check
