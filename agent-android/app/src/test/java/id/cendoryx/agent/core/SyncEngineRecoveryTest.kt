@@ -283,6 +283,72 @@ class SyncEngineRecoveryTest {
         assertTrue(secondExecutor.actions.isEmpty())
         assertEquals(listOf(AckOutcome.Succeeded), secondApi.ackedOutcomes)
     }
+
+    @Test fun selfUpdateDowngradeAndSameVersionDoNotTrackPendingSelfUpdate() {
+        val ledger = AckLedger()
+        val downgrade = selfUpdateCommand("d-1", 21L)
+        val firstApi = FakeAgentApi().apply {
+            claimResponses.add(AgentResponse.Success(listOf(downgrade)))
+        }
+        val firstExecutor = StubExecutor().apply { dieDuringExecute = true }
+        try {
+            engine(firstApi, firstExecutor, ledger, installedVersionCode = { 22L }).sync(facts)
+        } catch (_: ProcessDiedError) {
+        }
+        assertTrue("downgrade must not record pendingSelfUpdates", ledger.pendingSelfUpdatesSnapshot().isEmpty())
+
+        // Restart without redelivery must not flush a fake succeeded ack.
+        val restored = restore(ledger)
+        val secondApi = FakeAgentApi()
+        val secondExecutor = StubExecutor()
+        engine(secondApi, secondExecutor, restored, installedVersionCode = { 22L }).sync(facts)
+        assertTrue("downgrade must not flush succeeded", secondApi.ackedOutcomes.isEmpty())
+
+        // Redelivery must fail clearly rather than report succeeded.
+        secondApi.claimResponses.add(AgentResponse.Success(listOf(downgrade)))
+        engine(secondApi, secondExecutor, restored, installedVersionCode = { 22L }).sync(facts)
+        assertTrue(secondExecutor.actions.isEmpty())
+        val acked = secondApi.ackedOutcomes.single()
+        assertEquals(AckOutcome.FAILED, acked.result)
+        assertTrue("reason must name 21 and 22: ${acked.reason}", acked.reason?.contains("21") == true && acked.reason?.contains("22") == true)
+
+        // Same-version install_app must not record pendingSelfUpdates either.
+        val sameVersionLedger = AckLedger()
+        val sameVersion = selfUpdateCommand("s-1", 22L)
+        val sameApi = FakeAgentApi().apply {
+            claimResponses.add(AgentResponse.Success(listOf(sameVersion)))
+        }
+        try {
+            engine(sameApi, StubExecutor().apply { dieDuringExecute = true }, sameVersionLedger, installedVersionCode = { 22L }).sync(facts)
+        } catch (_: ProcessDiedError) {
+        }
+        assertTrue("same-version must not record pendingSelfUpdates", sameVersionLedger.pendingSelfUpdatesSnapshot().isEmpty())
+    }
+
+    @Test fun legacyStartedSelfUpdateResolvesAgainstPayloadVersion() {
+        val cmd = selfUpdateCommand("legacy-1", 23L)
+
+        // Upgraded from legacy 0.3.0/0.4.0: only startedIds persisted, no pendingSelfUpdates.
+        val reachedLedger = AckLedger(startedIds = setOf("legacy-1"))
+        val reachedApi = FakeAgentApi().apply {
+            claimResponses.add(AgentResponse.Success(listOf(cmd)))
+        }
+        val reachedExecutor = StubExecutor()
+        engine(reachedApi, reachedExecutor, reachedLedger, installedVersionCode = { 23L }).sync(facts)
+        assertTrue(reachedExecutor.actions.isEmpty())
+        assertEquals(listOf(AckOutcome.Succeeded), reachedApi.ackedOutcomes)
+        assertEquals(AckOutcome.Succeeded, reachedLedger.ackOf("legacy-1"))
+
+        // Still on old version: reports clear version failure instead of "outcome unknown".
+        val unchangedLedger = AckLedger(startedIds = setOf("legacy-1"))
+        val unchangedApi = FakeAgentApi().apply {
+            claimResponses.add(AgentResponse.Success(listOf(cmd)))
+        }
+        engine(unchangedApi, StubExecutor(), unchangedLedger, installedVersionCode = { 22L }).sync(facts)
+        val failed = unchangedApi.ackedOutcomes.single()
+        assertEquals(AckOutcome.FAILED, failed.result)
+        assertTrue("reason must name 23 and 22: ${failed.reason}", failed.reason?.contains("23") == true && failed.reason?.contains("22") == true)
+    }
 }
 
 private class ProcessDiedError : Error("simulated process death")

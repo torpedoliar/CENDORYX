@@ -108,10 +108,10 @@ class AckLedger(
     /** Records id -> outcome; the newest outcome for an id wins. */
     fun record(id: String, outcome: AckOutcome) {
         if (id.isEmpty()) return
-        started.remove(id)
+        val wasStarted = started.remove(id)
         selfUpdates.remove(id)
-        if (seen.put(id, outcome) != null) {
-            // Already present: refresh outcome only, the FIFO position stays.
+        if (seen.put(id, outcome) != null || wasStarted) {
+            // Already present (recorded or started): refresh outcome only, FIFO position stays.
             return
         }
         order.addLast(id)

@@ -249,7 +249,7 @@ class SyncEngine(
                 // the running versionCode; other effects become a visible failure.
                 val unresolved = ledger.isStartedUnresolved(command.id)
                 val prior = if (unresolved) {
-                    resolveUnresolvedOutcome(command.id)
+                    resolveUnresolvedOutcome(command.id, command)
                 } else {
                     requireNotNull(ledger.ackOf(command.id))
                 }
@@ -570,11 +570,27 @@ class SyncEngine(
     private fun isSelfUpdate(action: CommandAction): Boolean =
         action is CommandAction.InstallApp && selfPackageName != null && action.packageName == selfPackageName
 
-    private fun resolveUnresolvedOutcome(commandId: String): AckOutcome {
-        val targetVersion = ledger.pendingSelfUpdateVersionOf(commandId)
-            ?: return AckOutcome.failed("outcome unknown after a restart; not repeated")
+    private fun resolveUnresolvedOutcome(commandId: String, command: AgentCommand? = null): AckOutcome {
+        val recordedTarget = ledger.pendingSelfUpdateVersionOf(commandId)
+        val targetVersion = if (recordedTarget != null) {
+            recordedTarget
+        } else {
+            val action = command?.let(CommandMapping::actionFor)
+            if (action != null && isSelfUpdate(action)) {
+                (action as CommandAction.InstallApp).versionCode
+            } else {
+                return AckOutcome.failed("outcome unknown after a restart; not repeated")
+            }
+        }
         val installed = installedVersionCode()
-        return if (installed != null && installed >= targetVersion) {
+        val reached = if (recordedTarget != null) {
+            installed != null && installed >= targetVersion
+        } else {
+            // Legacy started markers (0.3.0/0.4.0) have no recorded pre-install version:
+            // require an exact match so a crashed downgrade is never reported succeeded.
+            installed != null && installed == targetVersion
+        }
+        return if (reached) {
             AckOutcome.Succeeded
         } else {
             AckOutcome.failed(
@@ -690,8 +706,12 @@ class SyncEngine(
                 // between the effect and the final record, redelivery must not repeat it
                 // (agent-v1 §6 rule 1). Self-update install_app records its target version
                 // so the new process confirms succeeded/failed immediately (ADR 0015).
-                val selfUpdate = isSelfUpdate(action)
-                if (action is CommandAction.InstallApp && selfUpdate) {
+                val currentVersion = if (isSelfUpdate(action)) installedVersionCode() else null
+                val trackSelfUpdate = action is CommandAction.InstallApp &&
+                    isSelfUpdate(action) &&
+                    currentVersion != null &&
+                    action.versionCode > currentVersion
+                if (action is CommandAction.InstallApp && trackSelfUpdate) {
                     ledger.markSelfUpdateStarted(command.id, action.versionCode)
                 } else {
                     ledger.markStarted(command.id)
@@ -707,7 +727,7 @@ class SyncEngine(
                     is ExecutionResult.Succeeded -> AckOutcome.Succeeded
                     is ExecutionResult.Failed -> AckOutcome.failed(result.reason)
                 }
-                MappedOutcome(ack, executedSomething = true, trackPendingAck = selfUpdate)
+                MappedOutcome(ack, executedSomething = true, trackPendingAck = trackSelfUpdate)
             }
         }
     }
