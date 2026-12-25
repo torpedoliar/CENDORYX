@@ -362,6 +362,8 @@ jobs:
           for f in migrations/*.sql; do psql -v ON_ERROR_STOP=1 -q -f "$f"; done
           psql -v ON_ERROR_STOP=1 -q -f dev/app-role.sql
           go run ./cmd/seed
+          # System health is for the instance admin, as the first owner is on a real install.
+          psql -v ON_ERROR_STOP=1 -q -c "UPDATE admin_user SET instance_admin = true WHERE email = '$CENDORYX_ADMIN_EMAIL'"
       - name: Start the API (auth enabled, dashboard origin allowed)
         run: |
           set -euo pipefail

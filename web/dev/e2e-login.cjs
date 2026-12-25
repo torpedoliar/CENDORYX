@@ -8,6 +8,8 @@
 //           CENDORYX_LISTEN_ADDR=localhost:18778 \
 //           CENDORYX_ALLOWED_ORIGINS=http://localhost:5173 go run ./cmd/cendoryx
 //   web:    pnpm dev
+// The admin must be instance admin (System health), which the seed does not set:
+//   UPDATE admin_user SET instance_admin = true WHERE email = 'owner@sinarlogam.example';
 //
 // The dashboard and the API must share the host (localhost on both sides) because the
 // session cookie is SameSite=Strict, and the API must list the dashboard origin.
