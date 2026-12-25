@@ -1,17 +1,17 @@
-# Update APK agent Android ke Cendoryx 0.4.0 (versionCode 22)
+# Update APK agent Android ke Cendoryx 0.4.0 (versionCode 23)
 
-- **Apakah saya perlu dokumen ini?** Ya, jika Anda ingin memperbarui aplikasi agen Android (`id.cendoryx.agent`) pada perangkat yang sudah terdaftar dari versi `0.3.0` atau `0.2.9` ke **`0.4.0`** (`versionCode 22`). Dibanding 0.3.0, agen ini memperbaiki status perintah perbarui aplikasi dan restart yang bisa tertahan, serta menolak menurunkan versinya sendiri.
+- **Apakah saya perlu dokumen ini?** Ya, jika Anda ingin memperbarui aplikasi agen Android (`id.cendoryx.agent`) pada perangkat yang sudah terdaftar dari versi `0.3.0` atau `0.2.9` ke **`0.4.0`** (`versionCode 23`). Dibanding 0.3.0, agen ini memperbaiki status perintah perbarui aplikasi dan restart yang bisa tertahan, serta menolak menurunkan versinya sendiri.
 - **Cadangan wajib:** Cadangkan server MDM (mencakup katalog APK dan sertifikat CA) sebelum mengunggah APK baru. Data konfigurasi pada perangkat (server dan kredensial) tetap utuh selama tanda tangan sertifikat APK sama.
 - **Berapa layanan yang berhenti:** **0 layanan server** yang berhenti. Pada tiap perangkat Android, hanya proses aplikasi agen yang berhenti beberapa detik saat Android memasang versi baru.
-- **Titik di mana masih bisa mundur:** Sebelum rollout dinaikkan (atau saat persentase rollout masih kecil), Anda dapat menurunkan rollout ke `0%`. Perangkat yang **sudah** terpasang versi `22` tidak dapat diturunkan *in-place* karena Android menolak penurunan `versionCode`; pengembalian membutuhkan reset perangkat atau build baru dengan `versionCode` lebih tinggi.
+- **Titik di mana masih bisa mundur:** Sebelum rollout dinaikkan (atau saat persentase rollout masih kecil), Anda dapat menurunkan rollout ke `0%`. Perangkat yang **sudah** terpasang versi `23` tidak dapat diturunkan *in-place* karena Android menolak penurunan `versionCode`; pengembalian membutuhkan reset perangkat atau build baru dengan `versionCode` lebih tinggi.
 
 Catatan status uji: pembaruan APK ke `0.4.0` **belum diuji di perangkat Android nyata** (pembaruan mandiri sebelumnya pernah diuji di emulator).
 
 ## 1. Prasyarat
 
-- Berkas `01-INSTALLER/Agent/Android/cendoryx-agent-0.4.0.apk` (`versionCode = 22`, `versionName = "0.4.0"`).
+- Berkas `01-INSTALLER/Agent/Android/cendoryx-agent-0.4.0.apk` (`versionCode = 23`, `versionName = "0.4.0"`).
 - Ditandatangani dengan sertifikat rilis yang **sama persis** dengan 0.2.9 dan 0.3.0 (`CN=Cendoryx Release, OU=Mobile Device Management, O=Cendoryx, C=ID`, sidik jari SHA-256 diawali `5a239e5e...`). Perbedaan sertifikat akan memicu `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, sedangkan perangkat *Device Owner* tidak dapat di-uninstall biasa.
-- `versionCode` baru harus lebih tinggi (`22` lebih tinggi dari `21` di 0.3.0 dan `20` di 0.2.9).
+- `versionCode` baru harus lebih tinggi (`23` lebih tinggi dari `21` di 0.3.0 dan `20` di 0.2.9).
 - Perangkat sudah terdaftar, kredensial valid, dan terhubung ke server MDM.
 - Anda masuk ke dashboard MDM sebagai **admin instansi**. Server hanya menerima APK bertanda tangan skema v2 atau v3 (ukuran maksimal 100 MiB).
 
@@ -63,7 +63,7 @@ adb shell dumpsys package id.cendoryx.agent | Select-String 'versionCode'
 
 ## 5. Verifikasi keberhasilan
 
-- Perangkat melaporkan `versionCode=22` dan `versionName=0.4.0`.
+- Perangkat melaporkan `versionCode=23` dan `versionName=0.4.0`.
 - Di dashboard **Perangkat**, versi agen berubah menjadi `0.4.0` dengan waktu *heartbeat* kurang dari 20 menit.
 - Riwayat rilis APK menampilkan `0.4.0` pada kanal yang Anda pilih.
 
