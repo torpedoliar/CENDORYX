@@ -132,6 +132,9 @@ class SyncEngine(
     private val wipeIntentStore: WipeIntentStore = InMemoryWipeIntentStore(),
     private val wipeIntentTtlMs: Long = WIPE_INTENT_TTL_MS,
     private val wipeIntentMaxDelayMs: Long = WIPE_INTENT_MAX_DELAY_MS,
+    // Package name and running versionCode used to confirm self-update install_app after restart (ADR 0015).
+    private val selfPackageName: String? = null,
+    private val installedVersionCode: () -> Long? = { null },
 ) {
     fun enroll(token: String?, facts: DeviceFacts): EnrollReport {
         if (token.isNullOrBlank()) return EnrollReport(EnrollOutcome.NO_TOKEN, "no enrollment token")
@@ -218,19 +221,22 @@ class SyncEngine(
             is AgentResponse.Rejected -> return SyncReport(SyncOutcome.PERMANENT_FAILURE, detail = heartbeat.reason)
         }
 
+        val (flushedAcked, flushFailure) = flushPendingAcks(credential, applyResult)
+        if (flushFailure != null) return flushFailure
+
         val claim = retrier.run({ api.claimCommands(credential.secret, commandLimit) }, ::isRetryable)
         val commands = when (claim) {
             is AgentResponse.Success -> claim.value
             is AgentResponse.Unauthorized -> {
                 session.onUnauthorized("command claim refused (HTTP " + claim.status + ")")
-                return SyncReport(SyncOutcome.REENROLL_REQUIRED, heartbeat = true, detail = "credential rejected")
+                return SyncReport(SyncOutcome.REENROLL_REQUIRED, heartbeat = true, acked = flushedAcked, detail = "credential rejected")
             }
-            is AgentResponse.Retryable -> return SyncReport(SyncOutcome.RETRY_LATER, heartbeat = true, detail = claim.reason)
-            is AgentResponse.Rejected -> return SyncReport(SyncOutcome.PERMANENT_FAILURE, heartbeat = true, detail = claim.reason)
+            is AgentResponse.Retryable -> return SyncReport(SyncOutcome.RETRY_LATER, heartbeat = true, acked = flushedAcked, detail = claim.reason)
+            is AgentResponse.Rejected -> return SyncReport(SyncOutcome.PERMANENT_FAILURE, heartbeat = true, acked = flushedAcked, detail = claim.reason)
         }
 
         var executed = 0
-        var acked = 0
+        var acked = flushedAcked
         var skipped = 0
         var detail: String? = null
 
@@ -239,12 +245,11 @@ class SyncEngine(
                 // Already executed in an earlier pass whose ack may not have landed (a
                 // reboot, a crash). Re-ack with the recorded outcome; never execute again.
                 // A started-without-outcome entry means the previous process began the
-                // effect and died before it could record the result. Re-running it could
-                // double an effect that is not safe to repeat, and reporting success would
-                // assert a result that was never observed, so it becomes a visible failure.
+                // effect and died before it could record the result. Self-updates verify
+                // the running versionCode; other effects become a visible failure.
                 val unresolved = ledger.isStartedUnresolved(command.id)
                 val prior = if (unresolved) {
-                    AckOutcome.failed("outcome unknown after a restart; not repeated")
+                    resolveUnresolvedOutcome(command.id)
                 } else {
                     requireNotNull(ledger.ackOf(command.id))
                 }
@@ -254,13 +259,13 @@ class SyncEngine(
                         session.onUnauthorized("ack refused (HTTP " + ack.status + ")")
                         return SyncReport(
                             SyncOutcome.REENROLL_REQUIRED,
-                            heartbeat = true, claimed = commands.size, skipped = skipped + 1,
+                            heartbeat = true, claimed = commands.size, acked = acked, skipped = skipped + 1,
                             detail = "credential rejected",
                         )
                     }
                     is AgentResponse.Retryable -> return SyncReport(
                         SyncOutcome.RETRY_LATER,
-                        heartbeat = true, claimed = commands.size, skipped = skipped,
+                        heartbeat = true, claimed = commands.size, acked = acked, skipped = skipped,
                         detail = ack.reason,
                     )
                     else -> Unit // 200 (recorded/idempotent) or 404/409 (gone/conflict): done either way
@@ -270,8 +275,9 @@ class SyncEngine(
                 // next pass find neither a marker nor an outcome and execute the effect again.
                 if (unresolved) {
                     ledger.record(command.id, prior)
-                    if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
                 }
+                ledger.clearAckPending(command.id)
+                if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
                 skipped++
                 continue
             }
@@ -304,9 +310,16 @@ class SyncEngine(
             }
             val ackOutcome = outcome?.ack ?: AckOutcome.failed("command expired before execution")
             ledger.record(command.id, ackOutcome)
+            if (outcome?.trackPendingAck == true) ledger.markAckPending(command.id)
             if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
             when (val ack = retrier.run({ api.ack(credential.secret, command.id, ackOutcome) }, ::isRetryable)) {
-                is AgentResponse.Success -> acked++
+                is AgentResponse.Success -> {
+                    if (outcome?.trackPendingAck == true) {
+                        ledger.clearAckPending(command.id)
+                        if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
+                    }
+                    acked++
+                }
                 is AgentResponse.Unauthorized -> {
                     session.onUnauthorized("ack refused (HTTP " + ack.status + ")")
                     return SyncReport(
@@ -323,6 +336,10 @@ class SyncEngine(
                     detail = ack.reason,
                 )
                 is AgentResponse.Rejected -> {
+                    if (outcome?.trackPendingAck == true) {
+                        ledger.clearAckPending(command.id)
+                        if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
+                    }
                     detail = "ack rejected: " + ack.reason
                 }
             }
@@ -545,7 +562,68 @@ class SyncEngine(
         // The local marker could not be persisted, so nothing ran and nothing may be
         // recorded: the pass ends as a storage failure and the command is retried later.
         val storageFailed: Boolean = false,
+        // Retain the ack as pending until the server confirms it so reboot/self-update
+        // outcomes flush on restart without waiting for ClaimLease redelivery.
+        val trackPendingAck: Boolean = false,
     )
+
+    private fun isSelfUpdate(action: CommandAction): Boolean =
+        action is CommandAction.InstallApp && selfPackageName != null && action.packageName == selfPackageName
+
+    private fun resolveUnresolvedOutcome(commandId: String): AckOutcome {
+        val targetVersion = ledger.pendingSelfUpdateVersionOf(commandId)
+            ?: return AckOutcome.failed("outcome unknown after a restart; not repeated")
+        val installed = installedVersionCode()
+        return if (installed != null && installed >= targetVersion) {
+            AckOutcome.Succeeded
+        } else {
+            AckOutcome.failed(
+                "self-update did not reach version $targetVersion (installed ${installed ?: "unknown"})",
+            )
+        }
+    }
+
+    private fun flushPendingAcks(credential: AgentCredential, applyResult: PolicyApplyResult?): Pair<Int, SyncReport?> {
+        val pendingIds = (ledger.pendingAckIdsSnapshot() + ledger.pendingSelfUpdatesSnapshot().keys).toList()
+        var acked = 0
+        for (id in pendingIds) {
+            val isUnresolvedSelfUpdate = ledger.pendingSelfUpdateVersionOf(id) != null
+            val outcome = if (isUnresolvedSelfUpdate) {
+                resolveUnresolvedOutcome(id)
+            } else {
+                ledger.ackOf(id) ?: continue
+            }
+            when (val ack = retrier.run({ api.ack(credential.secret, id, outcome) }, ::isRetryable)) {
+                is AgentResponse.Unauthorized -> {
+                    session.onUnauthorized("ack refused (HTTP " + ack.status + ")")
+                    return acked to SyncReport(
+                        SyncOutcome.REENROLL_REQUIRED,
+                        heartbeat = true, acked = acked, appliedPolicy = applyResult,
+                        detail = "credential rejected",
+                    )
+                }
+                is AgentResponse.Retryable -> {
+                    return acked to SyncReport(
+                        SyncOutcome.RETRY_LATER,
+                        heartbeat = true, acked = acked, appliedPolicy = applyResult,
+                        detail = ack.reason,
+                    )
+                }
+                is AgentResponse.Success -> {
+                    if (isUnresolvedSelfUpdate) ledger.record(id, outcome)
+                    ledger.clearAckPending(id)
+                    if (!onLedgerChanged()) return acked to ledgerWriteFailure(0, 0, acked, 0)
+                    acked++
+                }
+                is AgentResponse.Rejected -> {
+                    if (isUnresolvedSelfUpdate) ledger.record(id, outcome)
+                    ledger.clearAckPending(id)
+                    if (!onLedgerChanged()) return acked to ledgerWriteFailure(0, 0, acked, 0)
+                }
+            }
+        }
+        return acked to null
+    }
 
     private fun executeAndMap(
         command: AgentCommand,
@@ -585,21 +663,24 @@ class SyncEngine(
             }
             is CommandAction.Reboot -> {
                 // agent-v1 §6: record the id as executed BEFORE the platform call. If the
-                // process dies mid-reboot, redelivery re-acks instead of rebooting again;
-                // if reboot() throws, the recorded outcome is corrected to failed.
+                // process dies mid-reboot, post-boot sync flushes SUCCEEDED without waiting
+                // for ClaimLease, and redelivery re-acks instead of rebooting again.
                 ledger.record(command.id, AckOutcome.SUCCEEDED)
+                ledger.markAckPending(command.id)
                 if (!onLedgerChanged()) {
+                    ledger.clearAckPending(command.id)
                     return MappedOutcome(AckOutcome.failed("reboot not attempted: could not persist command result"), executedSomething = false)
                 }
                 val result = safeExecute(action)
                 val ack = if (result is ExecutionResult.Failed) {
-                    ledger.record(command.id, AckOutcome.FAILED)
+                    val failed = AckOutcome.failed(result.reason)
+                    ledger.record(command.id, failed)
                     onLedgerChanged()
-                    AckOutcome.failed(result.reason)
+                    failed
                 } else {
                     AckOutcome.Succeeded
                 }
-                MappedOutcome(ack, executedSomething = true)
+                MappedOutcome(ack, executedSomething = true, trackPendingAck = true)
             }
             is CommandAction.Unsupported -> MappedOutcome(AckOutcome.failed(action.reason), executedSomething = false)
             is CommandAction.ShowMessage, is CommandAction.Lock, is CommandAction.Ring, is CommandAction.ResetPassword,
@@ -607,8 +688,14 @@ class SyncEngine(
             is CommandAction.RemoteSession, is CommandAction.ResumeKiosk -> {
                 // Write the local marker before the platform call: if the process dies
                 // between the effect and the final record, redelivery must not repeat it
-                // (agent-v1 §6 rule 1). The marker is never sent as an ack.
-                ledger.markStarted(command.id)
+                // (agent-v1 §6 rule 1). Self-update install_app records its target version
+                // so the new process confirms succeeded/failed immediately (ADR 0015).
+                val selfUpdate = isSelfUpdate(action)
+                if (action is CommandAction.InstallApp && selfUpdate) {
+                    ledger.markSelfUpdateStarted(command.id, action.versionCode)
+                } else {
+                    ledger.markStarted(command.id)
+                }
                 if (!onLedgerChanged()) {
                     // The marker must be durable before the effect; the store refused it,
                     // so the effect does not run and the next pass starts over. Nothing is
@@ -620,7 +707,7 @@ class SyncEngine(
                     is ExecutionResult.Succeeded -> AckOutcome.Succeeded
                     is ExecutionResult.Failed -> AckOutcome.failed(result.reason)
                 }
-                MappedOutcome(ack, executedSomething = true)
+                MappedOutcome(ack, executedSomething = true, trackPendingAck = selfUpdate)
             }
         }
     }

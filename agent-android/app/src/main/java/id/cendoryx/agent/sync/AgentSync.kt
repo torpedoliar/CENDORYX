@@ -142,6 +142,8 @@ object AgentSync {
             onLedgerChanged = { store.saveAckLedger(ledger) },
             // Wipe (ADR 0053): PENDING_ACK -> ACK_ATTEMPTED -> ACK_CONFIRMED via commit().
             wipeIntentStore = store.wipeIntentStore(),
+            selfPackageName = context.packageName,
+            installedVersionCode = { BuildConfig.VERSION_CODE.toLong() },
             // The heartbeat names the device's custody mode (ADR 0009): the status screen
             // offers named Check In only on shared_login groups.
             onHeartbeat = { reply ->

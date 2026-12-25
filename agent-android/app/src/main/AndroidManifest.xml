@@ -131,13 +131,14 @@
             </intent-filter>
         </activity>
 
-        <!-- One heartbeat after boot (ADR 0035 step 2). BOOT_COMPLETED is a protected broadcast. -->
+        <!-- One heartbeat after boot (ADR 0035 step 2) or self-update (ADR 0015). Both are protected broadcasts. -->
         <receiver
             android:name=".work.BootReceiver"
             android:directBootAware="false"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

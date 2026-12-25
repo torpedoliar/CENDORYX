@@ -83,6 +83,8 @@ class AgentStore(context: Context) {
                 .remove(KEY_DEVICE_MODE)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .remove(KEY_KIOSK_PREREQ_STATE)
+                .remove(KEY_ACK_PENDING)
+                .remove(KEY_ACK_SELF_UPDATES)
                 .apply()
             saveState(AgentStateMachine.Initial)
         }
@@ -261,6 +263,8 @@ class AgentStore(context: Context) {
                 .remove(KEY_DEVICE_MODE)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .remove(KEY_KIOSK_PREREQ_STATE)
+                .remove(KEY_ACK_PENDING)
+                .remove(KEY_ACK_SELF_UPDATES)
                 .apply()
         } else {
             writeCredential(credential)
@@ -697,12 +701,29 @@ class AgentStore(context: Context) {
         capacity = ACK_CAPACITY,
         initial = parseLedger(prefs.getString(KEY_ACK_IDS, null)),
         startedIds = parseStarted(prefs.getString(KEY_ACK_STARTED, null)),
+        pendingAckIds = parseStarted(prefs.getString(KEY_ACK_PENDING, null)),
+        pendingSelfUpdates = parseSelfUpdates(prefs.getString(KEY_ACK_SELF_UPDATES, null)),
     )
 
     fun saveAckLedger(ledger: AckLedger): Boolean = prefs.edit()
         .putString(KEY_ACK_IDS, Json.encode(ledger.snapshot().mapValues { (_, ack) -> mapOf("result" to ack.result, "reason" to ack.reason) }))
         .putString(KEY_ACK_STARTED, Json.encode(ledger.startedSnapshot().toList()))
+        .putString(KEY_ACK_PENDING, Json.encode(ledger.pendingAckIdsSnapshot().toList()))
+        .putString(KEY_ACK_SELF_UPDATES, Json.encode(ledger.pendingSelfUpdatesSnapshot()))
         .commit()
+
+    private fun parseSelfUpdates(raw: String?): Map<String, Long> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            val obj = Json.parseObject(raw)
+            obj.entries.mapNotNull { (id, value) ->
+                val version = (value as? Long) ?: (value as? Int)?.toLong() ?: return@mapNotNull null
+                id to version
+            }.toMap()
+        } catch (e: JsonException) {
+            emptyMap()
+        }
+    }
 
     private fun parseStarted(raw: String?): Set<String> {
         if (raw.isNullOrBlank()) return emptySet()
@@ -829,6 +850,8 @@ class AgentStore(context: Context) {
         const val KEY_CREDENTIAL_EXPIRES_AT = "credential_expires_at"
         const val KEY_ACK_IDS = "acked_command_ids"
         const val KEY_ACK_STARTED = "started_command_ids"
+        const val KEY_ACK_PENDING = "pending_ack_command_ids"
+        const val KEY_ACK_SELF_UPDATES = "pending_self_update_commands"
         const val KEY_PENDING_WIPE_ID = "pending_wipe_id"
         const val KEY_PENDING_WIPE_DEVICE = "pending_wipe_device"
         const val KEY_PENDING_WIPE_AT = "pending_wipe_at"

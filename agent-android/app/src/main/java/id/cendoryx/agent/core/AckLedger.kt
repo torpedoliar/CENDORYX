@@ -18,6 +18,8 @@ class AckLedger(
     capacity: Int = 512,
     initial: Map<String, AckOutcome> = emptyMap(),
     startedIds: Set<String> = emptySet(),
+    pendingAckIds: Set<String> = emptySet(),
+    pendingSelfUpdates: Map<String, Long> = emptyMap(),
 ) {
     private val max = capacity
     private val order = ArrayDeque<String>()
@@ -25,11 +27,17 @@ class AckLedger(
     // Ids whose platform effect this agent BEGAN but whose outcome is not recorded. Kept
     // apart from `seen` because an AckOutcome must be a final wire result.
     private val started = LinkedHashSet<String>()
+    // Ids with a recorded final outcome whose server ack has not landed yet (e.g. reboot).
+    private val pendingAcks = LinkedHashSet<String>()
+    // Self-update install_app commands awaiting post-restart version confirmation (ADR 0015).
+    private val selfUpdates = LinkedHashMap<String, Long>()
 
     init {
         require(capacity >= 1) { "capacity must be at least 1" }
         initial.forEach { (id, outcome) -> record(id, outcome) }
         startedIds.forEach { markStarted(it) }
+        pendingSelfUpdates.forEach { (id, target) -> markSelfUpdateStarted(id, target) }
+        pendingAckIds.forEach { if (seen.containsKey(it)) pendingAcks.add(it) }
     }
 
     val size: Int get() = order.size
@@ -42,12 +50,41 @@ class AckLedger(
     /** Persist BEFORE a platform effect; cleared by [record] once the outcome is known. */
     fun markStarted(id: String) {
         if (id.isEmpty() || seen.containsKey(id)) return
-        started.add(id)
-        order.addLast(id)
+        if (started.add(id)) {
+            order.addLast(id)
+            evictIfFull()
+        }
+    }
+
+    /** Persist BEFORE a self-update install_app so restart confirms [targetVersionCode]. */
+    fun markSelfUpdateStarted(id: String, targetVersionCode: Long) {
+        if (id.isEmpty() || seen.containsKey(id)) return
+        selfUpdates[id] = targetVersionCode
+        if (started.add(id)) {
+            order.addLast(id)
+            evictIfFull()
+        }
+    }
+
+    fun pendingSelfUpdateVersionOf(id: String): Long? = selfUpdates[id]
+
+    /** Marks a recorded outcome as still needing delivery to the server without redelivery. */
+    fun markAckPending(id: String) {
+        if (id.isEmpty() || !seen.containsKey(id)) return
+        pendingAcks.add(id)
+    }
+
+    fun clearAckPending(id: String) {
+        pendingAcks.remove(id)
+    }
+
+    private fun evictIfFull() {
         while (order.size > max) {
             val dropped = order.removeFirst()
             seen.remove(dropped)
             started.remove(dropped)
+            pendingAcks.remove(dropped)
+            selfUpdates.remove(dropped)
         }
     }
 
@@ -64,6 +101,7 @@ class AckLedger(
     fun clearStarted(id: String) {
         if (seen.containsKey(id)) return
         started.remove(id)
+        selfUpdates.remove(id)
         order.remove(id)
     }
 
@@ -71,12 +109,13 @@ class AckLedger(
     fun record(id: String, outcome: AckOutcome) {
         if (id.isEmpty()) return
         started.remove(id)
+        selfUpdates.remove(id)
         if (seen.put(id, outcome) != null) {
             // Already present: refresh outcome only, the FIFO position stays.
             return
         }
         order.addLast(id)
-        while (order.size > max) seen.remove(order.removeFirst())
+        evictIfFull()
     }
 
     /** Oldest first; persist this and restore it with the constructor. */
@@ -84,4 +123,10 @@ class AckLedger(
 
     /** Ids whose effect was begun without a recorded outcome; persisted alongside. */
     fun startedSnapshot(): Set<String> = LinkedHashSet(started)
+
+    /** Recorded ids whose server ack has not been confirmed yet. */
+    fun pendingAckIdsSnapshot(): Set<String> = LinkedHashSet(pendingAcks)
+
+    /** Unresolved self-update ids mapped to their target versionCode. */
+    fun pendingSelfUpdatesSnapshot(): Map<String, Long> = LinkedHashMap(selfUpdates)
 }

@@ -13,11 +13,13 @@ import id.cendoryx.agent.store.AgentStore
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        val action = intent.action ?: return
+        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         if (AgentStore(context).serverUrl() == null) return
         AgentScheduler.schedulePeriodic(context)
         AgentScheduler.syncNow(context)
-        Log.i(TAG, "boot completed: agent sync scheduled")
+        val reason = if (action == Intent.ACTION_MY_PACKAGE_REPLACED) "package replaced" else "boot completed"
+        Log.i(TAG, "$reason: agent sync scheduled")
     }
 
     private companion object {
