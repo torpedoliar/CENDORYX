@@ -31,6 +31,7 @@ type fakeRemoteStore struct {
 	sessions map[string]store.RemoteSession
 	starts   int
 	stops    int
+	stopBy   store.AuditActor // who the audit row of the last finished session names
 }
 
 func newFakeRemoteStore() *fakeRemoteStore {
@@ -78,7 +79,7 @@ func (f *fakeRemoteStore) MarkRemoteSessionActive(_ context.Context, tenantID, s
 	return nil
 }
 
-func (f *fakeRemoteStore) FinishRemoteSession(_ context.Context, tenantID, sid, reason string, _ store.AuditActor, now time.Time) (bool, error) {
+func (f *fakeRemoteStore) FinishRemoteSession(_ context.Context, tenantID, sid, reason string, actor store.AuditActor, now time.Time) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s, ok := f.sessions[sid]
@@ -90,6 +91,7 @@ func (f *fakeRemoteStore) FinishRemoteSession(_ context.Context, tenantID, sid, 
 	s.EndedAt = &now
 	f.sessions[sid] = s
 	f.stops++
+	f.stopBy = actor
 	return true, nil
 }
 
@@ -250,6 +252,36 @@ func TestRemoteSessionRBACEditionOriginAndRelay(t *testing.T) {
 	}
 	if rs.stops != 1 {
 		t.Fatalf("stops recorded = %d, want 1", rs.stops)
+	}
+	// #23: the audit names the admin who pressed Stop, not the relay.
+	if rs.stopBy.Kind != "admin" || rs.stopBy.Identifier != "helpdesk@example.com" {
+		t.Fatalf("stop audited as %+v", rs.stopBy)
+	}
+
+	// The dashboard closes its socket before POST /stop arrives: still the admin.
+	rr = doCmd(h, cookies, cmdReq{method: "POST", path: "/v1/devices/" + device + "/remote-sessions", origin: "http://localhost:5173", body: `{}`})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("second start = %d body=%s", rr.Code, rr.Body.String())
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &startResp)
+	status, conn, err := rawWSHandshake(addr, startResp.WSPath, map[string]string{"Cookie": cookieHeader, "Origin": "http://localhost:5173"})
+	if err != nil || status != http.StatusSwitchingProtocols {
+		t.Fatalf("viewer handshake = %d err=%v", status, err)
+	}
+	time.Sleep(25 * time.Millisecond)
+	_ = conn.Close()
+	var by store.AuditActor
+	var reason string
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		rs.mu.Lock()
+		by, reason = rs.stopBy, rs.sessions[startResp.SessionID].EndReason
+		rs.mu.Unlock()
+		if reason != "" {
+			break
+		}
+	}
+	if reason != "viewer_closed" || by.Kind != "admin" || by.Identifier != "helpdesk@example.com" {
+		t.Fatalf("viewer close audited as %+v reason %q", by, reason)
 	}
 	_ = hPro
 }

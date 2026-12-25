@@ -156,8 +156,9 @@ func (h *Hub) CanAttachAgent(tenantID, deviceID, sessionID string) error {
 
 // AttachViewer attaches the single allowed browser WebSocket and blocks until the session
 // ends or the viewer disconnects. authorize, when set, rechecks the viewer's principal on
-// the relay's own cadence and closes the stream once it stops validating.
-func (h *Hub) AttachViewer(tenantID, deviceID, sessionID string, c *Conn, authorize AuthorizeViewer) error {
+// the relay's own cadence and closes the stream once it stops validating. left runs when the
+// viewer itself ends an open session, before the relay's own stop callback.
+func (h *Hub) AttachViewer(tenantID, deviceID, sessionID string, c *Conn, authorize AuthorizeViewer, left ...func()) error {
 	s, err := h.lookup(tenantID, deviceID, sessionID)
 	if err != nil {
 		return err
@@ -191,6 +192,13 @@ func (h *Hub) AttachViewer(tenantID, deviceID, sessionID string, c *Conn, author
 	for {
 		op, payload, rerr := c.ReadMessage()
 		if rerr != nil {
+			select {
+			case <-s.done: // closed by the relay itself (stop, agent gone, idle)
+			default:
+				for _, f := range left {
+					f()
+				}
+			}
 			s.closeReason("viewer_closed")
 			return nil
 		}
