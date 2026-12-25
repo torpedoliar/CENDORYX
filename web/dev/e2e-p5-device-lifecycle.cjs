@@ -75,6 +75,7 @@ function startStaticServer(dir) {
   const groupOtherSite = '00000000-0000-4000-8000-000000000034';
   const dev1Id = '00000000-0000-4000-8000-000000000701';
   const dev2Id = '00000000-0000-4000-8000-000000000702';
+  const dev3Id = '00000000-0000-4000-8000-000000000703';
 
   const pauseDeadline = new Date(Date.now() + 12 * 60_000).toISOString();
 
@@ -112,7 +113,8 @@ function startStaticServer(dir) {
       last_seen_at: new Date().toISOString(),
     },
   };
-  const commandsByDevice = { [dev1Id]: [], [dev2Id]: [] };
+  devices[dev3Id] = { ...devices[dev2Id], id: dev3Id, name: 'PC-P5-003', serial_number: 'PC-P5-003', platform: 'windows' };
+  const commandsByDevice = { [dev1Id]: [], [dev2Id]: [], [dev3Id]: [] };
   const dispatched = [];
   const retiredIds = [];
   const movedPayloads = [];
@@ -342,6 +344,17 @@ function startStaticServer(dir) {
     await page.getByTestId('retired-reprovision-hint').waitFor({ timeout: 15000 });
     assert.deepEqual(retiredIds, [dev1Id, dev2Id]);
     console.log('ok: ReleaseDeviceModal Retire with serial confirmation retires device');
+
+    // 6. A Windows PC is offered neither wipe nor the Android re-enrollment steps.
+    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/devices/${dev3Id}`, { waitUntil: 'domcontentloaded' });
+    const androidOnly = /factory|ADB|QR|handset/i;
+    assert.doesNotMatch(await page.getByTestId('retire-reprovision-guidance').innerText(), androidOnly);
+    await page.getByRole('button', { name: 'Release device' }).first().click();
+    const dialog = page.getByRole('dialog');
+    assert.match(await dialog.getByTestId('modal-retire-reprovision-guidance').innerText(), /agent-state\.json/);
+    assert.doesNotMatch(await dialog.innerText(), androidOnly);
+    assert.equal(await dialog.getByRole('radio').count(), 2);
+    console.log('ok: Windows release dialog has no wipe, factory reset, QR or ADB');
 
     assert.deepEqual(pageErrors, []);
     console.log('p5-device-lifecycle e2e: all checks passed');
