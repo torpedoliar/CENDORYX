@@ -1,9 +1,12 @@
 package updater
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestStripVersionVAndMSICachePathSafety(t *testing.T) {
@@ -47,5 +50,61 @@ func TestStripVersionVAndMSICachePathSafety(t *testing.T) {
 	wantPrefix := filepath.Clean(msiCacheDir(dataDir)) + string(filepath.Separator)
 	if filepath.Dir(cached)+string(filepath.Separator) != wantPrefix {
 		t.Fatalf("cached MSI path %q escaped %q", cached, wantPrefix)
+	}
+}
+
+// The installed version's MSI is what Windows Installer repairs from: newer files left by
+// failed updates must never push it out of the cache, and the cache must stay bounded.
+func TestPruneMSICacheKeepsTheInstalledSource(t *testing.T) {
+	defer func() { installerSourcesFn = installerSources }()
+	unreadable := errors.New("access denied")
+	for name, tc := range map[string]struct {
+		from    string
+		source  string // version Windows Installer reads from
+		err     error
+		refused bool
+		left    int
+	}{
+		"version known":                         {from: "0.4.0", left: 2},
+		"version unknown, installer knows":      {source: "0.4.0", left: 2},
+		"version wrong, installer knows":        {from: "0.4.1", source: "0.4.0", left: 3},
+		"version known, installer unreadable":   {from: "0.4.0", err: unreadable, left: 2},
+		"neither known: refuse, remove nothing": {err: unreadable, refused: true, left: 5},
+	} {
+		installerSourcesFn = func(string) ([]string, error) {
+			if tc.source == "" {
+				return nil, tc.err
+			}
+			return []string{strings.ToUpper(msiCacheFilename(tc.source))}, tc.err
+		}
+		dataDir := t.TempDir()
+		src := filepath.Join(t.TempDir(), "in.msi")
+		if err := os.WriteFile(src, []byte("msi"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(msiCacheDir(dataDir), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		// Installed first, then four failed updates.
+		for i, ver := range []string{"0.4.0", "0.4.1", "0.4.2", "0.4.3", "0.4.4"} {
+			p := msiCachePath(dataDir, ver)
+			if err := os.WriteFile(p, []byte("msi"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().Add(time.Duration(i-9) * time.Hour)
+			if err := os.Chtimes(p, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := cacheWindowsMSI(dataDir, src, "0.5.0", tc.from)
+		if (err != nil) != tc.refused {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if _, err := os.Stat(msiCachePath(dataDir, "0.4.0")); err != nil {
+			t.Errorf("%s: installed MSI removed: %v", name, err)
+		}
+		if held, _ := filepath.Glob(filepath.Join(msiCacheDir(dataDir), "*.msi")); len(held) != tc.left {
+			t.Errorf("%s: %d packages left, want %d", name, len(held), tc.left)
+		}
 	}
 }

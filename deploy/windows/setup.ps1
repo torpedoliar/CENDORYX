@@ -953,11 +953,41 @@ function DoUninstall {
     }
 }
 
+# NTFS drops a trailing dot or space, answers to 8.3 short names and reads "name:stream" as the
+# file itself: any of them can reach a folder that a restore leaves alone, so such an archive is
+# refused.
+function AssertSafeZipNames([string]$zipPath) {
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $zf = [IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        foreach ($entry in $zf.Entries) {
+            $segs = @($entry.FullName.Replace('\', '/').Split('/') | Where-Object { $_ -ne '' -and $_ -ne '.' })
+            if ($segs -match '[. ]$|:|^[^~]{1,6}~\d{1,6}(\.[^.]{0,3})?$') { Fail "unsafe name in the backup archive: $($entry.FullName)" }
+        }
+    } finally {
+        $zf.Dispose()
+    }
+}
+
+# A restore replaces the data, not the files that are no part of it: the backup archives, the
+# installer logs, and updater-cache, which holds the MSI that Windows Installer repairs the
+# installed version from. What an older backup carries under those names is left in the archive.
+function RestoreDataDir([string]$dataZip, [string]$unpacked) {
+    $keep = 'backups', 'updater-cache', 'updater-logs'
+    AssertSafeZipNames $dataZip
+    # Unpack before deleting: a damaged archive leaves the data as it was.
+    New-Item -ItemType Directory -Force -Path $unpacked, $DataDir | Out-Null
+    Expand-Archive -LiteralPath $dataZip -DestinationPath $unpacked -Force
+    Get-ChildItem -Force -LiteralPath $DataDir | Where-Object { $_.Name -notin $keep } | Remove-Item -Recurse -Force
+    Get-ChildItem -Force -LiteralPath $unpacked | Where-Object { $_.Name -notin $keep } | Copy-Item -Destination $DataDir -Recurse -Force
+}
+
 function DoRestore {
     if (-not (Test-Path $Backup)) { Fail 'usage: setup.ps1 -Mode restore -Backup <file.zip>' }
     $stage = Join-Path $env:TEMP ('cdx-restore-' + [guid]::NewGuid().ToString('N'))
     Expand-Archive -Path $Backup -DestinationPath $stage
     foreach ($f in 'db.dump', 'data.zip') { if (-not (Test-Path (Join-Path $stage $f))) { Fail "not a Cendoryx backup: $f missing" } }
+    AssertSafeZipNames (Join-Path $stage 'data.zip')  # before anything is changed
     $plainConf = Join-Path $stage 'cendoryx.conf'
     $encConf = Join-Path $stage 'cendoryx.conf.enc'
     if (-not (Test-Path $plainConf)) {
@@ -998,9 +1028,7 @@ function DoRestore {
         Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
     }
     Log 'restoring the data dir'
-    if (Test-Path $DataDir) { Remove-Item -Recurse -Force $DataDir }
-    New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
-    Expand-Archive -Path (Join-Path $stage 'data.zip') -DestinationPath $DataDir -Force
+    RestoreDataDir (Join-Path $stage 'data.zip') (Join-Path $stage 'data')
     Remove-Item -Recurse -Force $stage
     Migrate $pw
     EnsureService
