@@ -92,7 +92,7 @@ Arti keluaran yang benar:
 ## 6. Mendaftar ulang atau menghapus agen
 
 Agen Windows tidak menyimpan data bisnis pengguna; identitas dan kredensialnya hanya disimpan pada berkas `%ProgramData%\Cendoryx\agent-state.json`.
-- **Untuk mendaftar ulang:** hapus berkas `agent-state.json` tersebut (dalam PowerShell: `Remove-Item "$env:ProgramData\Cendoryx\agent-state.json"`), lalu jalankan ulang perintah `enroll` memakai kode pendaftaran baru dari dashboard.
+- **Untuk mendaftar ulang:** lebih dulu, di dashboard buka PC tersebut lalu tekan **Lepas perangkat**. Tanpa langkah ini server menolak pendaftaran ulang dengan `403 device_already_enrolled`. Sesudah itu, di PC (PowerShell sebagai Administrator) hapus berkas `agent-state.json` (`Remove-Item "$env:ProgramData\Cendoryx\agent-state.json"`), jalankan ulang perintah `enroll` memakai kode pendaftaran baru dari dashboard, lalu `Restart-Service CendoryxAgent` agar identitas baru langsung dipakai.
 - **Untuk menghapus agen:** pindah ke folder yang berisi berkas MSI, lalu jalankan blok di bawah (`0` berhasil, `3010` berhasil tetapi perlu *restart*, selain itu berhenti). Berkas status di `C:\ProgramData\Cendoryx` sengaja tidak ikut terhapus otomatis; hapus manual folder tersebut jika Anda ingin membersihkan seluruh jejak agen.
 
 ```powershell
@@ -109,8 +109,8 @@ Agen Windows tidak menyimpan data bisnis pengguna; identitas dan kredensialnya h
 
 | Gejala | Penyebab umum | Tindakan |
 |---|---|---|
-| Token ditolak (`enrollment refused`) | Token kedaluwarsa, sudah terpakai, atau dicabut | Terbitkan token baru di dashboard (satu token berlaku untuk satu kali pakai per perangkat). |
+| Token ditolak (`enrollment refused`) | Token kedaluwarsa, sudah terpakai, atau dicabut | Terbitkan token baru di dashboard (satu token berlaku untuk satu kali pakai per perangkat). Bila PC ini sudah pernah terdaftar (`device_already_enrolled`), tekan **Lepas perangkat** di dashboard lebih dulu. |
 | Gagal TLS atau galat `certificate` | Nilai *pin* salah atau *reverse proxy* memutus TLS di port `8443` | Salin *pin* terbaru dari dashboard; minta tim jaringan memastikan port `8443` memakai *passthrough* L4. |
 | Tidak dapat menghubungi server | Port salah (`8080`) atau diblokir firewall | Pastikan alamat memakai `:8443`, lalu uji dengan `Test-NetConnection mdm-agent.perusahaan.com -Port 8443` (`TcpTestSucceeded : True` berarti terbuka). |
-| Muncul `401` atau `403` di log | Kredensial perangkat sudah dicabut atau tidak valid | Hapus `agent-state.json` dan daftarkan ulang PC dengan token baru. |
+| Muncul `401` atau `403` di log | Kredensial perangkat sudah dicabut atau tidak valid | Ikuti **Untuk mendaftar ulang** di bagian 6: **Lepas perangkat** di dashboard, hapus `agent-state.json`, lalu daftarkan ulang dengan token baru. |
 | Token tidak dapat diterbitkan | Hak akun kurang atau URL perangkat belum diisi | Minta bantuan administrator dan lengkapi alamat perangkat di **Pengaturan**, **Server**, **Jaringan**. |
