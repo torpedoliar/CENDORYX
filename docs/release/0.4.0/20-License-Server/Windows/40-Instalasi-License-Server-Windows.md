@@ -2,7 +2,7 @@
 
 Panduan ini **khusus untuk vendor atau operator penerbit lisensi** yang memasang License Server di Windows menggunakan berkas installer `cendoryx-license-server-0.4.0-x64.msi` (dari folder `01-INSTALLER/License-Server/Windows/`). Server MDM milik pelanggan tidak memerlukan pemasangan License Server. Setelah selesai, Anda memiliki layanan License Server yang aktif, terlindungi 2FA, dan siap menerbitkan lisensi.
 
-Pemasangan baru di bawah sudah dicoba di VM Windows 11 pada rakitan 0.4.0 sebelum yang terakhir. Windows Server belum diuji, jadi jalankan langkah verifikasi di bagian 6. <!-- MENUNGGU-TAHAP-D -->
+Pemasangan baru di bawah sudah dicoba di VM Windows 11 pada rakitan 0.4.0 sebelumnya. Windows Server belum diuji, jadi jalankan langkah verifikasi di bagian 6.
 
 ## 1. Prasyarat
 

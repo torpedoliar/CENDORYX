@@ -4,7 +4,7 @@ Panduan ini untuk petugas IT yang memegang langsung HP atau handheld Android yan
 
 ## 1. Prasyarat
 
-- Berkas `cendoryx-agent-0.4.0.apk` (`versionCode 24`) dari folder `01-INSTALLER/Agent/Android/`.
+- Berkas `cendoryx-agent-0.4.0.apk` (`versionCode 25`) dari folder `01-INSTALLER/Agent/Android/`.
 - HP dapat menjangkau server pada **port perangkat `8443`**, langsung atau lewat *reverse proxy* mode *passthrough* (meneruskan enkripsi apa adanya). Bila Anda tidak mengelola jaringan, minta tim jaringan membuka port itu.
 - Alamat perangkat sudah diisi di **Pengaturan**, **Server**, **Jaringan**, dan bagian **Sertifikat** menampilkan **Pin di QR baru** (penanda sertifikat server yang dipakai HP).
 - Lisensi punya jatah perangkat yang masih kosong, dan minimal satu grup sudah dibuat.

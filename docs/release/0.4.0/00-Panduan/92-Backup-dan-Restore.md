@@ -77,6 +77,8 @@ sudo bash restore.sh "<nama-arsip>" --use-local-env
 
 Salin arsip ke server, lalu ikuti `91-Rollback-dan-Pemulihan.md` bagian 3 dengan jalur lengkap arsip Anda. Arsip yang dibuat dari layar di server itu sendiri ada di `C:\ProgramData\Cendoryx\data\backups\` (Windows) atau `/var/lib/cendoryx/backups/` (Linux), kecuali folder backup diubah di layar; layar Backup menampilkan perintah restore lengkap dengan jalurnya. Di Linux, jalankan `install.sh` dari paket 0.4.0; installer menanyakan kata sandi backup bila arsipnya terkunci. Paket peta perlu dipasang lagi di server baru.
 
+Di Windows, perintah dari layar selalu memuat bagian `-Passphrase <kata sandi backup>`. Ganti `<kata sandi backup>` dengan sandi yang Anda setel di layar. Bila Anda tidak menyetelnya, hapus seluruh bagian itu, karena PowerShell menolak tanda `<`.
+
 ## 5. Backup License Server di Docker
 
 1. Di License Server, buka **Pengaturan**, **Backup**.
@@ -108,4 +110,4 @@ Berhasil bila muncul `License Server restore completed and verified`. Untuk pind
 | `a dashboard .zip backup carries no env file` | Tambahkan `--use-local-env`. |
 | `Backup gagal: alat pg_dump tidak ada di server ini.` | License Server masih memakai image lama. Perbarui ke 0.4.0. |
 
-Status uji, semuanya pada rakitan 0.4.0 sebelum yang terakhir: di Docker, arsip layar MDM berhasil dipulihkan ke server baru yang kosong, dan arsip layar License Server berhasil dipulihkan. Di VM Windows 11, arsip layar MDM berhasil dipulihkan di server yang sama. <!-- MENUNGGU-TAHAP-D --> Belum diuji: pemulihan arsip layar di Linux dan ke server Windows baru. Uji pemulihan Anda di server cadangan sebelum benar-benar membutuhkannya.
+Status uji: di Docker, arsip layar MDM berhasil dipulihkan ke server baru yang kosong, dan arsip layar License Server berhasil dipulihkan. Di VM Windows 11, perintah restore dari layar Backup berhasil dijalankan di server yang sama. Belum diuji: pemulihan arsip layar di Linux dan ke server Windows baru. Uji pemulihan Anda di server cadangan sebelum benar-benar membutuhkannya.
