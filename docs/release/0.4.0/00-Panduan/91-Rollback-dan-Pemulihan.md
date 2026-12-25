@@ -77,6 +77,8 @@ Jika Anda tidak mengetahui *digest* image lama, jangan menebak nilainya; gunakan
 
 Bila Anda sedang mundur versi, pasang program lama **dulu** (bagian 7), baru jalankan *restore*.
 
+Untuk backup yang dibuat dari tombol di dashboard, atau pindah ke server Docker baru, ikuti `92-Backup-dan-Restore.md`.
+
 Peringatan: proses *restore* akan menimpa data dan database saat ini dengan isi berkas cadangan. Perubahan yang masuk setelah waktu cadangan tersebut akan hilang. Pastikan berkas cadangan pra-update tersedia dan Anda mengetahui frasa sandinya bila cadangan terenkripsi.
 
 ### Windows
@@ -162,7 +164,8 @@ Versi 0.4.0 tidak menambah migrasi database dan tidak mengubah format lisensi di
 
 - **License Server Windows:** *uninstall* 0.4.0 dulu tanpa `PURGE=1` (MSI License Server menolak *downgrade* langsung), pasang MSI 0.3.0, lalu `restore`.
 - **MDM Windows:** pasang MSI 0.3.0 langsung tanpa `PURGE=1`, lalu `restore`.
-- **Linux dan Docker:** pasang paket atau *image* 0.3.0, lalu `restore`.
+- **License Server Linux dan semua Docker:** pasang paket atau *image* 0.3.0, lalu `restore`.
+- **MDM Linux:** jangan diturunkan dengan installer 0.3.0 atau 0.2.9; installer itu tidak bisa memasang server dengan benar. Hubungi vendor.
 
 Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Langkah mundur ini belum diuji di mesin nyata.
 
@@ -172,7 +175,7 @@ Bagian ini berlaku bila versi asal Anda 0.2.9. Migrasi yang masuk di 0.3.0 (Lice
 
 - **License Server Windows:** *uninstall* dulu tanpa `PURGE=1`, pasang MSI 0.2.9, lalu `restore`.
 - **MDM Windows:** pasang MSI 0.2.9 langsung tanpa `PURGE=1`, lalu `restore`.
-- **Linux dan Docker:** pasang paket atau aktifkan *digest* image 0.2.9 tanpa menghapus data atau volume, lalu `restore`.
+- **License Server Linux dan semua Docker:** pasang paket atau aktifkan *digest* image 0.2.9 tanpa menghapus data atau volume, lalu `restore`. MDM Linux tidak diturunkan dengan installer lama (bagian 7).
 
 Konversi lisensi v2 ke v3 terjadi di kedua sisi sekaligus: License Server mencatat set v3 dan MDM memasangnya. Memulihkan cadangan MDM saja tidak mengembalikan catatan di License Server, begitu pula sebaliknya. Sisa masa tenggang v2 yang sudah hangus tidak akan kembali hanya karena *rollback*; bila lisensi sudah melewati `expires_at`, perpanjang lisensi di License Server.
 

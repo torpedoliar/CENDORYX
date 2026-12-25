@@ -21,10 +21,10 @@ MAPS_SRC=/media/peta/package bash docker-install-maps.sh
 **Dari Windows (PowerShell Administrator pada host Docker):** buka PowerShell, pindah ke folder Docker tersebut (tempat `compose.prod.yml`, `.env`, dan `docker-install-maps.ps1` berada), lalu jalankan perintah dengan melewati kebijakan eksekusi untuk satu kali perintah saja (ganti `E:\Peta\package` sesuai lokasi Anda):
 
 ```powershell
-pwsh -ExecutionPolicy Bypass -File .\docker-install-maps.ps1 -Path E:\Peta\package
+powershell -ExecutionPolicy Bypass -File .\docker-install-maps.ps1 -Path E:\Peta\package
 ```
 
-*(Jika PC Anda memakai Windows PowerShell 5.1 dan belum memiliki `pwsh`, ganti `pwsh` dengan `powershell`.)* Tanpa argumen jalur, skrip mencari otomatis di folder Docker saat ini (`Peta-Indonesia/package`, lalu `peta/package`).
+Perintah ini berjalan di Windows PowerShell bawaan. Menyalin paket sekitar 2,4 GB memakan waktu beberapa menit; jangan tutup jendelanya. Tanpa argumen jalur, skrip mencari otomatis di folder Docker saat ini (`Peta-Indonesia/package`, lalu `peta/package`).
 
 Ringkasan yang dilakukan skrip: memeriksa keutuhan paket peta, membandingkan dengan versi yang sudah ada di volume (versi sama atau lebih baru dilewati), menyalin ke folder sementara lalu memeriksa ulang, memasukkan isi ke volume sebagai `root`, mengubah pemilik ke `10001:10001` dengan izin `u=rwX,go=rX`, mengisi `CENDORYX_MAP_PUBLIC_KEY` di `.env` dari `map-public-key.txt` bila masih kosong, lalu menjalankan ulang kontainer `api`.
 
@@ -58,6 +58,7 @@ Setelah itu, masuk ke dashboard MDM dan muat ulang halaman: peta Indonesia harus
 | `no api container found; start the stack first` | Stack Docker belum berjalan | Jalankan `docker compose --env-file .env -f compose.prod.yml up -d` terlebih dahulu. |
 | `CENDORYX_API_IMAGE is not set` | Variabel image API di `.env` masih kosong | Isi `CENDORYX_API_IMAGE` di dalam `.env` mengikuti panduan instalasi Docker. |
 | `CENDORYX_MAP_PUBLIC_KEY is empty` | Berkas `map-public-key.txt` belum ada di folder `deploy/` | Salin `map-public-key.txt` dari paket rilis Linux, atau isi manual dari vendor. |
+| `copying the package into the volume ... failed` | Ruang disk Docker penuh atau penyalinan terputus | Kosongkan ruang disk Docker, lalu jalankan skrip yang sama lagi. |
 | `staged copy does not match the manifest` | Ruang disk penuh atau paket peta rusak | Periksa sisa ruang disk server, lalu salin ulang seluruh folder paket peta. |
 | Peta tidak tampil di dashboard | Kunci publik peta kosong atau tanda tangan tidak cocok | Pastikan kunci publik peta `m1` benar, lalu jalankan ulang kontainer `api`. |
 | `env file permissions ... too open` | Izin berkas `.env` terlalu longgar (misalnya `644`) | Jalankan `chmod 600 .env` di dalam folder deployment Docker. |

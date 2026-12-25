@@ -45,13 +45,13 @@ Hasil yang benar: MDM menampilkan **Menunggu lisensi**.
 
 15. Di MDM, tekan **Tambah HP pertama** (atau buka **Perangkat**, lalu **Tambah HP**).
 16. **Cek syarat.** Biarkan **Android** terpilih. Semua baris harus **Siap**. Bila **APK agent** masih **Kurang**, tekan **Siapkan APK**, pilih `cendoryx-agent-0.4.0.apk` pada **File APK agent**, tekan **Unggah**, lalu **Kembali ke panduan Tambah HP** dan **Periksa ulang**. Baris lain punya tombol perbaikannya sendiri. Bila alamat server yang kurang, minta bantuan tim jaringan. Setelah itu tekan **Lanjut**.
-17. **Pilih HP.** Pilih grup pada **Masuk ke grup**. Nama Wi-Fi boleh diisi agar HP tersambung otomatis. Tekan **Tampilkan petunjuk**.
+17. **Pilih perangkat.** Pilih grup pada **Masuk ke grup**. Nama Wi-Fi boleh diisi agar HP tersambung otomatis. Tekan **Tampilkan petunjuk**.
 18. **Sambungkan.** Kode QR tampil.
 
     Peringatan: reset pabrik menghapus semua isi HP. Pindahkan dulu data yang masih diperlukan.
 
     Di HP: reset pabrik sampai muncul layar Selamat datang, ketuk layar itu 6 kali di tempat yang sama, arahkan kamera ke kode QR, lalu tunggu sampai aplikasi selesai dipasang.
-19. **Selesai.** Halaman memeriksa sendiri; bila lama, tekan **Periksa status**. Langkah ini hanya terbuka setelah HP benar-benar terdaftar, lalu HP bisa dilihat lewat **Lihat HP**.
+19. **Selesai.** Halaman memeriksa sendiri; bila lama, tekan **Periksa status**. Langkah ini hanya terbuka setelah HP benar-benar terdaftar, lalu HP bisa dilihat lewat **Lihat perangkat**.
 
 ## Bila tidak lancar
 

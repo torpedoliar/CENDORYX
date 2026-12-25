@@ -161,7 +161,7 @@ Get-ChildItem "$env:ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-*.zip" | S
 
 Pastikan `LastWriteTime` sama dengan waktu pembaruan barusan.
 
-Bila cadangan otomatis gagal dibuat, pembaruan MDM berhenti sebelum program diganti (kode keluar `1603`) dan versi lama tetap terpasang. `C:\ProgramData\Cendoryx\logs\setup.log` memuat alasannya, diikuti baris `ERROR the update was stopped`. Perbaiki penyebabnya (mis. ruang disk penuh atau PostgreSQL tidak jalan), lalu jalankan MSI lagi.
+Bila cadangan otomatis gagal dibuat, pembaruan MDM berhenti sebelum program diganti (kode keluar `1603`) dan versi lama tetap terpasang. `C:\ProgramData\Cendoryx\logs\setup.log` memuat alasannya, diikuti baris `ERROR the update was stopped`; pesan yang sama ada di log MSI `C:\Temp\mdm-upgrade-040.log`. Perbaiki penyebabnya (mis. ruang disk penuh atau PostgreSQL tidak jalan), lalu jalankan MSI lagi.
 
 **Folder data kosong (pembaruan dari 0.3.0 atau 0.2.9).** Bila folder `C:\ProgramData\Cendoryx\data` kosong, misalnya karena server belum pernah berhasil berjalan, cadangan otomatis selalu gagal. Penyebabnya ada di skrip versi lama yang masih terpasang.
 

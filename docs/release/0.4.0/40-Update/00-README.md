@@ -29,10 +29,11 @@ Jika Anda tidak yakin cara pemasangan server saat ini, cek dengan salah satu per
 
 - **Tampilan baru** di License Server dan MDM. Lihat [Menu lama ke menu baru](../00-Panduan/Menu-Lama-ke-Baru.md).
 - **Kode Koneksi:** satu kode dari License Server yang ditempel di MDM.
-- **Tambah HP** kini empat langkah: Cek syarat, Pilih HP, Sambungkan, Selesai.
+- **Tambah HP** kini empat langkah: Cek syarat, Pilih perangkat, Sambungkan, Selesai.
 - **Lisensi tanpa internet** setelah License Server dipulihkan diperbaiki (format v3, diperiksa dulu sebelum dibuat).
-- **Agen Android** `versionCode` 22 (`0.4.0`) dan **agen Windows** `0.4.0`. Isinya tidak berubah dari 0.3.0 selain nomor versi.
-- **Database:** tidak ada perubahan sejak 0.3.0. Dari 0.2.9, pembaruan tetap menjalankan perubahan database milik 0.3.0.
+- **Agen Android** `versionCode` 22 (`0.4.0`): status perintah perbarui aplikasi dan restart tidak lagi tertahan. **Agen Windows** `0.4.0`: installernya kini paket 64-bit.
+- **Perbaikan server:** backup dari layar, pemulihan ke server Docker baru ([Backup dan restore](../00-Panduan/92-Backup-dan-Restore.md)), installer MDM Linux, dan pembaruan MDM Windows yang kini berhenti bila backup gagal.
+- **Database:** tidak ada migrasi baru sejak 0.3.0. Dari 0.2.9, pembaruan tetap menjalankan perubahan database milik 0.3.0.
 - **Peta Indonesia** tetap `2026.12.16-z15` dan tidak perlu dipasang ulang.
 
 ## Urutan yang selalu berlaku
@@ -54,7 +55,7 @@ Sesudah memperbarui License Server, buka **Pengaturan**, **Server & pemberitahua
 
 ## Kembali ke versi lama
 
-Pasang program versi lama **dulu**, baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Catat nama persis berkasnya; jangan memilih yang "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang. License Server Windows harus di-*uninstall* dulu (tanpa `PURGE=1`) karena installernya menolak diturunkan. Langkah mundur ini **belum diuji di mesin nyata**. Rincian: `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
+Pasang program versi lama **dulu**, baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Catat nama persis berkasnya; jangan memilih yang "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang. License Server Windows harus di-*uninstall* dulu (tanpa `PURGE=1`) karena installernya menolak diturunkan. MDM Linux tidak diturunkan dengan installer lama; hubungi vendor. Langkah mundur sudah dicoba di server uji untuk Docker dan License Server Linux; di Windows **belum diuji**. Rincian: `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
 
 ## Pemeriksaan prasyarat (Windows)
 

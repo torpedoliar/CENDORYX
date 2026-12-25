@@ -1,6 +1,6 @@
 # Update APK agent Android ke Cendoryx 0.4.0 (versionCode 22)
 
-- **Apakah saya perlu dokumen ini?** Ya, jika Anda ingin memperbarui aplikasi agen Android (`id.cendoryx.agent`) pada perangkat yang sudah terdaftar dari versi `0.3.0` atau `0.2.9` ke **`0.4.0`** (`versionCode 22`). Isinya sama dengan 0.3.0 selain nomor versi, jadi perangkat 0.3.0 boleh ditunda.
+- **Apakah saya perlu dokumen ini?** Ya, jika Anda ingin memperbarui aplikasi agen Android (`id.cendoryx.agent`) pada perangkat yang sudah terdaftar dari versi `0.3.0` atau `0.2.9` ke **`0.4.0`** (`versionCode 22`). Dibanding 0.3.0, agen ini memperbaiki status perintah perbarui aplikasi dan restart yang bisa tertahan, serta menolak menurunkan versinya sendiri.
 - **Cadangan wajib:** Cadangkan server MDM (mencakup katalog APK dan sertifikat CA) sebelum mengunggah APK baru. Data konfigurasi pada perangkat (server dan kredensial) tetap utuh selama tanda tangan sertifikat APK sama.
 - **Berapa layanan yang berhenti:** **0 layanan server** yang berhenti. Pada tiap perangkat Android, hanya proses aplikasi agen yang berhenti beberapa detik saat Android memasang versi baru.
 - **Titik di mana masih bisa mundur:** Sebelum rollout dinaikkan (atau saat persentase rollout masih kecil), Anda dapat menurunkan rollout ke `0%`. Perangkat yang **sudah** terpasang versi `22` tidak dapat diturunkan *in-place* karena Android menolak penurunan `versionCode`; pengembalian membutuhkan reset perangkat atau build baru dengan `versionCode` lebih tinggi.

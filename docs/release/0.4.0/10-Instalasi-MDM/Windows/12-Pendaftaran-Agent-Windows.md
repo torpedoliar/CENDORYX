@@ -37,15 +37,11 @@ Kode pendaftaran hanya tampil **satu kali**. Jangan memuat ulang halaman sebelum
 
 ## 4. Memasang dan mendaftarkan agen di PC
 
-Perintah dan skrip dari dashboard memanggil berkas bernama `cendoryx-agent.msi`. Karena itu, salin berkas MSI ke folder kerja dengan nama tersebut lebih dulu. Di PowerShell Administrator, di folder berisi MSI:
+Salin berkas `cendoryx-agent-0.4.0-x64.msi` ke satu folder di PC, tanpa mengganti namanya. Perintah dan skrip dari dashboard mencari berkas dengan nama itu di folder tempat Anda menjalankannya, dan memakai versi tertinggi bila ada lebih dari satu. Agen terpasang di `C:\Program Files\Cendoryx Agent\`.
 
-```powershell
-Copy-Item .\cendoryx-agent-0.4.0-x64.msi .\cendoryx-agent.msi
-```
+Pilih salah satu cara.
 
-Lalu pilih salah satu cara.
-
-**Cara A — Memakai skrip dari dashboard:** salin berkas `enroll-windows-<id>.ps1` ke folder yang sama, lalu jalankan (ganti nama berkas sesuai hasil unduhan). Perintah ini melewati kebijakan eksekusi PowerShell hanya untuk satu kali proses ini:
+**Cara A — Memakai skrip dari dashboard:** salin berkas `enroll-windows-<id>.ps1` ke folder yang berisi MSI, lalu jalankan (ganti nama berkas sesuai hasil unduhan). Perintah ini melewati kebijakan eksekusi PowerShell hanya untuk satu kali proses ini:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\enroll-windows-xxxxxxxx.ps1
@@ -57,7 +53,7 @@ Skrip memuat kode pendaftaran, jadi hapus berkas itu setelah selesai.
 
 ```powershell
 & {
-  $p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent.msi" /qn' -Wait -PassThru
+  $p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent-0.4.0-x64.msi" /qn' -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Pemasangan agen gagal: $($p.ExitCode)" }
   & "C:\Program Files\Cendoryx Agent\cendoryx-agent-windows.exe" enroll `
@@ -94,7 +90,7 @@ Arti keluaran yang benar:
 
 Agen Windows tidak menyimpan data bisnis pengguna; identitas dan kredensialnya hanya disimpan pada berkas `%ProgramData%\Cendoryx\agent-state.json`.
 - **Untuk mendaftar ulang:** hapus berkas `agent-state.json` tersebut (dalam PowerShell: `Remove-Item "$env:ProgramData\Cendoryx\agent-state.json"`), lalu jalankan ulang perintah `enroll` memakai kode pendaftaran baru dari dashboard.
-- **Untuk menghapus agen:** jalankan `$p = Start-Process msiexec -ArgumentList '/x "cendoryx-agent.msi" /qn' -Wait -PassThru; $p.ExitCode` (`0` berhasil, `3010` berhasil tetapi perlu *restart*, selain itu berhenti). Berkas status di `C:\ProgramData\Cendoryx` sengaja tidak ikut terhapus otomatis; hapus manual folder tersebut jika Anda ingin membersihkan seluruh jejak agen.
+- **Untuk menghapus agen:** jalankan `$p = Start-Process msiexec -ArgumentList '/x "cendoryx-agent-0.4.0-x64.msi" /qn' -Wait -PassThru; $p.ExitCode` (`0` berhasil, `3010` berhasil tetapi perlu *restart*, selain itu berhenti). Berkas status di `C:\ProgramData\Cendoryx` sengaja tidak ikut terhapus otomatis; hapus manual folder tersebut jika Anda ingin membersihkan seluruh jejak agen.
 
 ## 7. Jika mengalami kegagalan
 

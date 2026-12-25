@@ -1,0 +1,24 @@
+# Aplikasi grup dan tugas dari License Server
+
+Panduan ini untuk admin MDM yang memasang atau menghapus aplikasi pada banyak perangkat sekaligus, dan yang menerima tugas dari operator License Server. Anda cukup memakai dashboard di peramban.
+
+## 1. Menghapus aplikasi dari satu grup
+
+1. Di dashboard MDM, buka **Grup & Aplikasi**, **Katalog aplikasi**.
+2. Pada **Tujuan**, pilih **Grup perangkat**, lalu pilih grupnya.
+3. Pada baris aplikasi, tekan **Hapus aplikasi**.
+4. Muncul jendela yang menyebut nama aplikasi, grup, dan jumlah perangkat. Data aplikasi itu di perangkat akan hilang. Tekan **Hapus aplikasi** bila sudah benar, atau batalkan.
+
+PC Windows di dalam grup dilewati, karena pasang dan hapus aplikasi hanya untuk perangkat Android.
+
+## 2. Tugas dari License Server
+
+Operator License Server dapat mengusulkan tugas untuk server Anda (di halaman server pelanggan, **Lanjutan**, **Tugas jarak jauh**, **Usulkan tugas**). Anda melihatnya di dashboard MDM: **Pengaturan**, **Server**, kartu **Tugas konsol pusat**. Kartu ini hanya tampil untuk admin instansi. Tekan **Muat ulang antrean** bila tugas belum muncul.
+
+| Tugas | Yang perlu Anda lakukan |
+|---|---|
+| **Perbarui status** | Berjalan sendiri; hanya membaca keadaan server. |
+| **Sinkronkan lisensi** | Tekan **Setujui & jalankan**, atau **Tolak** lalu isi alasannya. Server berlisensi paket tidak memerlukan tugas ini karena paket terkirim otomatis. |
+| **Backup server ini** dan **Perbarui versi server** | Belum bisa disetujui dari layar MDM. Buat backup lewat **Pengaturan**, **Server**, **Backup**, dan perbarui server mengikuti `../40-Update/00-README.md`. |
+
+Bila status tugas **Gagal**, layar menampilkan sebabnya dalam satu kalimat beserta langkah berikutnya.

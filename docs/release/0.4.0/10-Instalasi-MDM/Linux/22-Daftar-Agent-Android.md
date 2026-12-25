@@ -26,7 +26,7 @@ Buka **Perangkat**, lalu tekan **Tambah HP**.
 
 Bila APK agent berstatus **Sebagian** dengan tulisan bahwa QR pabrik butuh HTTPS publik, pakai skrip kabel USB di **Lanjutan: token, skrip ADB, & daftar kode**, atau minta tim jaringan menyediakan alamat HTTPS dengan sertifikat publik.
 
-### Langkah 2: Pilih HP
+### Langkah 2: Pilih perangkat
 
 1. Pilih grup pada **Masuk ke grup**.
 2. Bila perlu, isi **Nama Wi-Fi kantor** dan **Kata sandi Wi-Fi** agar HP yang baru direset tersambung sendiri.
@@ -46,7 +46,7 @@ Peringatan: reset pabrik menghapus semua isi HP. Pastikan data yang diperlukan s
 
 ### Langkah 4: Selesai
 
-Halaman memeriksa sendiri. Bila lama, tekan **Periksa status**. Setelah HP benar-benar terdaftar tampil **HP tersambung**, dengan tombol **Lihat HP**, **Atur aturan grup**, dan **Tambah HP lagi**.
+Halaman memeriksa sendiri. Bila lama, tekan **Periksa status**. Setelah HP benar-benar terdaftar tampil **Perangkat tersambung**, dengan tombol **Lihat perangkat**, **Atur aturan grup**, dan **Tambah perangkat lagi**.
 
 ## 3. Cara memastikan berhasil
 
@@ -65,7 +65,7 @@ Halaman memeriksa sendiri. Bila lama, tekan **Periksa status**. Setelah HP benar
 | Yang terjadi | Penyebab umum | Yang dilakukan |
 |---|---|---|
 | HP tidak bisa menghubungi port `8443` | firewall atau router menutup port | Minta tim jaringan membuka port `8443` ke server. |
-| QR tidak terbaca | layar redup, kamera buram, atau kode sudah lewat waktunya | Perbesar tampilan, atau tekan **Ganti HP / pengaturan** dan buat kode baru. |
+| QR tidak terbaca | layar redup, kamera buram, atau kode sudah lewat waktunya | Perbesar tampilan, atau tekan **Ganti perangkat / pengaturan** dan buat kode baru. |
 | Aplikasi agen gagal diunduh | APK belum diunggah atau alamat server keliru | Ulangi **Cek syarat** dan perbaiki baris yang kurang. |
 | Sertifikat ditolak saat mengunduh | *pin* atau sertifikat tidak cocok, atau *reverse proxy* memutus enkripsi | Minta tim jaringan memastikan port `8443` memakai *passthrough*. |
 | Muncul `401` atau `403` sesudah terdaftar | kredensial HP sudah dicabut | Reset HP dan daftarkan lagi dengan kode baru. |

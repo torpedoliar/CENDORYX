@@ -16,7 +16,7 @@ Catatan status uji: alur ini disusun dari kode dan tes, dan **belum diuji di mes
 - Layanan updater berjalan:
   - Windows: `CendoryxUpdater` (alamat lokal `127.0.0.1:18910`, konfigurasi di `C:\ProgramData\Cendoryx\updater.conf`).
   - Linux: `cendoryx-updater.service` (alamat lokal `127.0.0.1:18910`, konfigurasi di `/etc/cendoryx/updater.conf`).
-  - Docker: hanya bila stack menyertakan layanan `updater` bermode `docker` (compose standar tidak menyertakannya).
+  - Docker: hanya bila stack menyertakan layanan `updater` bermode `docker` (compose standar tidak menyertakannya). Tanpa layanan itu, bagian **Pembaruan** menampilkan **Diperbarui lewat skrip (Docker)**; ikuti [62-Update-Docker.md](62-Update-Docker.md).
 - License Server sudah versi **0.4.0** dengan sidik jari kunci otoritas `k1` tetap `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`.
 - MDM terhubung ke License Server, lisensi aktif, dan masa pemeliharaan mencakup rilis 0.4.0.
 - Ruang kosong minimal **128 MiB** untuk updater, ditambah minimal **2,4 GB** di drive data bila peta Indonesia terpasang.
@@ -93,4 +93,4 @@ curl -fsS http://127.0.0.1:8080/v1/version
 
 ## 8. Rollback manual
 
-Tombol **Rollback ke v\<versi\>** muncul bila pembaruan terakhir sukses dan versi aktif sama dengan versi tersebut. Tombol ini mengembalikan program, tetapi tidak membatalkan perubahan database (hanya ada bila versi asal Anda 0.2.9). Cara yang bersih: pasang program lama **dulu** (License Server Windows harus di-*uninstall* dulu, tanpa `PURGE=1`), baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Data yang masuk sesudah cadangan itu akan hilang. Langkah mundur ini **belum diuji di mesin nyata**. Lihat `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md).
+Tombol **Rollback ke v\<versi\>** muncul bila pembaruan terakhir sukses dan versi aktif sama dengan versi tersebut. Tombol ini mengembalikan program, tetapi tidak membatalkan perubahan database (hanya ada bila versi asal Anda 0.2.9). Untuk MDM di Linux, jangan memakai installer 0.2.9 atau 0.3.0; hubungi vendor. Untuk yang lain, cara yang bersih: pasang program lama **dulu** (License Server Windows harus di-*uninstall* dulu, tanpa `PURGE=1`), baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Data yang masuk sesudah cadangan itu akan hilang. Langkah mundur ini **belum diuji di mesin nyata**. Lihat `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md).

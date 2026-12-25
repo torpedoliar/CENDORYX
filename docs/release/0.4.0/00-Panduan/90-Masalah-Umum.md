@@ -118,6 +118,14 @@ Jika vendor meminta data tambahan secara manual, lampirkan hal berikut tanpa men
 | Token pendaftaran ditolak | Terbitkan token baru di dashboard karena token bersifat sekali pakai dan memiliki batas kedaluwarsa. |
 | Muncul `401/403` setelah perangkat sempat terdaftar | Daftarkan ulang perangkat menggunakan token baru. |
 
+## Pemasangan atau pembaruan server gagal
+
+| Gejala | Tindakan |
+|---|---|
+| MDM Windows: pembaruan berhenti dengan kode `1603`, dan `C:\ProgramData\Cendoryx\logs\setup.log` memuat `ERROR the update was stopped` | Backup sebelum pembaruan gagal, jadi program lama tidak diganti. Baca baris di atasnya, perbaiki penyebabnya, lalu jalankan MSI lagi (`../40-Update/60-Update-Windows-MSI.md`). |
+| MDM Linux: `permission denied for table instance_settings` sesudah memakai installer 0.2.9 atau 0.3.0 | Jalankan installer 0.4.0 (`../10-Instalasi-MDM/Linux/20-Instalasi-MDM-Linux.md` bagian 8). |
+| Backup dari layar gagal atau tidak bisa dipulihkan | Lihat `92-Backup-dan-Restore.md`. |
+
 ## G. Ruang disk dan database
 
 | Gejala | Tindakan |

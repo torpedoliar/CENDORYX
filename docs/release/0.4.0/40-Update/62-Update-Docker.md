@@ -7,7 +7,7 @@
 
 > **Perbarui License Server dulu, baru MDM.** Dari 0.2.9, baca [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md) dulu: sisa masa tenggang lisensi lama hangus saat konversi.
 
-Catatan status uji: pembaruan dari 0.3.0 atau 0.2.9 ke 0.4.0 pada server nyata **belum diuji**.
+Catatan status uji: pembaruan dari 0.3.0 ke 0.4.0 dan langkah mundurnya berhasil di server uji dengan paket 0.4.0 pertama. Pada server produksi, dan dari 0.2.9, **belum diuji**.
 
 ## 1. Prasyarat
 
@@ -209,7 +209,7 @@ cd /opt/cendoryx/deploy \
 
 *(Perintah `sudo chown "$USER"` mengembalikan kepemilikan berkas `.env` / `.env.license-server` agar `docker compose` tanpa `sudo` tetap dapat membacanya; izin berkas tetap ketat `0600`.)*
 
-Langkah mundur ini **belum diuji di mesin nyata**. Lihat juga `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md). Bila peta hilang setelah pemulihan, pasang ulang (`../30-Peta-Indonesia/52-Peta-Docker.md`).
+Langkah mundur ke 0.3.0 sudah dicoba di server uji, belum di server produksi. Lihat juga `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md). Bila peta hilang setelah pemulihan, pasang ulang (`../30-Peta-Indonesia/52-Peta-Docker.md`).
 
 ## 7. Masalah umum
 

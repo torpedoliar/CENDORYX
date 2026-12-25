@@ -81,7 +81,7 @@ Lihat [Operasional lisensi](../00-Panduan/Operasional-Lisensi.md) untuk menambah
 
 ## 7. Batas kembali ke versi lama
 
-- **Ke 0.3.0:** tidak ada perubahan database atau format lisensi di antara 0.3.0 dan 0.4.0. Tetap pasang program 0.3.0 dulu, baru pulihkan cadangan sebelum pembaruan. Perubahan setelah cadangan dibuat akan hilang.
+- **Ke 0.3.0:** tidak ada perubahan database atau format lisensi di antara 0.3.0 dan 0.4.0. Tetap pasang program 0.3.0 dulu, baru pulihkan cadangan sebelum pembaruan. MDM di Linux dikecualikan: jangan menurunkannya dengan installer lama, hubungi vendor. Perubahan setelah cadangan dibuat akan hilang.
 - **Ke 0.2.9 (bila versi asal Anda 0.2.9):** pasang program 0.2.9 dulu, baru pulihkan cadangan sebelum pembaruan **di License Server dan MDM**. Memulihkan satu sisi saja tidak cukup. Sisa masa tenggang v2 yang hangus tidak kembali.
 - **MDM 0.2.9 di atas data yang sudah v3:** MDM lama tidak memahami format v3. Bila ada lebih dari satu paket aktif, License Server tidak mengirim lisensi dan MDM menjadi hanya-baca. Jalur darurat: batalkan semua paket selain **Utama** di License Server, sehingga MDM lama menerima v2 dari paket utama. Paket tambahan hilang.
 - Jangan pernah menghapus bersih (*wipe* atau *purge*) License Server atau MDM; kunci `k1` ikut hilang.

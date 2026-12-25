@@ -2,7 +2,7 @@
 
 Panduan ini **khusus untuk vendor atau operator penerbit lisensi** yang menjalankan License Server di dalam kontainer Docker (wadah aplikasi siap pakai yang terisolasi dari program lain di server). Konfigurasi ini memakai berkas `compose.license-server.yml` yang terpisah dari server MDM.
 
-Status uji: pemasangan tanpa jaringan di Docker-in-Docker sudah diuji pada rilis 0.3.0 dengan `containerd image store` (berhasil) dan tanpa fitur itu (gagal pada `compose up --pull never`). Berkas pemasangan Docker tidak berubah di 0.4.0, tetapi arsip image 0.4.0 belum diuji ulang dengan cara yang sama.
+Status uji: pemasangan tanpa jaringan di Docker-in-Docker sudah diuji pada rilis 0.3.0 dengan `containerd image store` (berhasil) dan tanpa fitur itu (gagal pada `compose up --pull never`). Arsip image 0.4.0 rakitan pertama juga sudah dicoba menyala dengan `--pull never` pada Docker dengan `containerd image store`.
 
 Peringatan wajib tentang kunci License Server: saat pertama kali menyala di database kosong, License Server membuat kunci otoritas acak. Padahal MDM hanya mempercayai kunci yang tertanam saat program dibuat (sidik jari paket ini `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`). Segera setelah setup selesai, ekspor **Paket Pemulihan Terenkripsi** dan simpan secara *offline* (terpisah dari frasa sandinya); **kehilangan Paket Pemulihan berarti semua MDM harus dibangun ulang**. Untuk server cadangan atau pengganti, pulihkan paket lama di wizard awal sebelum setup selesai. **Jangan menghapus bersih (*wipe* atau `down -v`) License Server produksi** karena kunci baru membuat semua MDM tidak cocok. Baca rinciannya di `../../00-Panduan/Memahami-Kunci.md`.
 
@@ -98,6 +98,8 @@ Buka antarmuka web License Server melalui alamat HTTPS di balik *reverse proxy*,
    - **Server baru:** buat frasa sandi (minimal 12 karakter), tekan **Unduh paket pemulihan**, simpan berkasnya di luar server dan frasa sandinya di tempat terpisah. **Kehilangan paket ini berarti semua MDM harus dibangun ulang.**
    - **Server pengganti atau cadangan:** buka **Sudah punya paket pemulihan lama? Pulihkan di sini**, tempel isi paket, isi frasa sandinya, lalu tekan **Pulihkan kunci**. Ini hanya bisa dilakukan sebelum setup selesai.
 4. Tekan **Selesaikan setup**, lalu masuk. Jadwal backup boleh diisi nanti dari **Beranda** (kotak **Lengkapi nanti**). Isian email dan Telegram belum mengirim pemberitahuan apa pun.
+
+Backup dari layar (**Pengaturan**, **Backup**) dan cara memulihkannya dijelaskan di `../../00-Panduan/92-Backup-dan-Restore.md` bagian 5.
 
 Peringatan: **jangan pernah menjalankan `docker compose down -v` atau menghapus volume database License Server produksi**, karena database kosong akan membuat kunci baru sehingga semua MDM tidak cocok lagi.
 

@@ -4,7 +4,7 @@ Panduan ini disusun untuk administrator IT yang baru pertama kali memasang atau 
 
 Paket 0.4.0 hadir sebagai satu paket standar tanpa pemisahan berkas produksi dan uji coba. Di dalamnya terdapat installer Linux online dan offline (`amd64` dan `arm64`), installer Windows (MSI, yaitu berkas pemasangan seperti program Windows biasa), installer agen Windows, APK agen Android (berkas pemasangan untuk ponsel Android), arsip image Docker khusus `amd64` (wadah aplikasi siap pakai untuk server Linux ber-Docker), serta paket peta Indonesia `2026.12.16-z15` (`id-basemap-indonesia`) yang sama dengan rilis sebelumnya dan tetap valid dengan kunci peta `m1`.
 
-**Batas pengujian:** pemasangan baru maupun pembaruan dari 0.3.0 atau 0.2.9 ke 0.4.0 lewat installer belum diuji di mesin atau mesin virtual nyata. Alur di layar (menambah pelanggan sampai QR pendaftaran HP tampil) sudah dicoba di server uji pada satu komputer. Jalankan langkah verifikasi di tiap panduan setelah memasang.
+**Batas pengujian:** di server uji, paket 0.4.0 pertama sudah dicoba untuk Docker (pasang, update, mundur) dan License Server Linux. Pemasangan dan update MSI di Windows belum diuji, dan perbaikan sesudah uji itu belum diuji ulang pada paket rilis; rinciannya di `40-Update/Temuan-Update-0.4.0.md`. Jalankan langkah verifikasi di tiap panduan setelah memasang.
 
 ## Panduan berdasarkan tugas
 
@@ -12,6 +12,8 @@ Paket 0.4.0 hadir sebagai satu paket standar tanpa pemisahan berkas produksi dan
 |---|---|
 | Mengikuti jalur terpendek, dari License Server kosong sampai HP pertama terdaftar | `01-MULAI-CEPAT.md` |
 | Mencari menu yang dulu ada di tempat lain | `00-Panduan/Menu-Lama-ke-Baru.md` |
+| Membuat backup dari layar dan memulihkannya | `00-Panduan/92-Backup-dan-Restore.md` |
+| Menghapus aplikasi dari grup, atau menerima tugas dari License Server | `00-Panduan/93-Aplikasi-Grup-dan-Tugas-Pusat.md` |
 | Memasang server MDM di Windows (MSI) | `10-Instalasi-MDM/Windows/10-Instalasi-MDM-Windows-MSI.md` |
 | Memasang server MDM di Linux (tar.gz) | `10-Instalasi-MDM/Linux/20-Instalasi-MDM-Linux.md` |
 | Memasang server MDM di Docker | `10-Instalasi-MDM/Docker/30-Instalasi-MDM-Docker.md` |
@@ -73,6 +75,9 @@ Nilai akhir ukuran berkas, hash SHA-256, dan metadata manifest berada di `01-INS
 - **Tambah HP** berjalan dalam empat langkah, mulai dari memeriksa syarat sampai menampilkan QR.
 - **Lisensi tanpa internet sesudah License Server dipulihkan** diperbaiki. Rinciannya di `00-Panduan/Operasional-Lisensi.md`.
 - Isian email dan Telegram di License Server belum mengirim pemberitahuan apa pun.
+- **Backup dari layar** kini berjalan di Docker, dan arsip MDM-nya bisa dipulihkan ke server baru bila kata sandi backup diisi.
+- **MDM Linux** harus dipasang atau diperbarui dengan 0.4.0; installer 0.2.9 dan 0.3.0 bermasalah.
+- **Agen Windows** kini paket 64-bit dan tidak perlu diganti namanya. **Pembaruan MDM Windows** berhenti bila backup sebelum pembaruan gagal.
 
 Tidak ada migrasi database baru sejak 0.3.0 dan format lisensi tidak berubah. Kunci otoritas `k1` (`53e39545...`) tetap sama, jadi selama License Server tidak dihapus bersih atau di-*purge*, lisensi yang sudah terpasang tetap berlaku setelah pembaruan. Perbarui License Server lebih dulu, baru MDM.
 

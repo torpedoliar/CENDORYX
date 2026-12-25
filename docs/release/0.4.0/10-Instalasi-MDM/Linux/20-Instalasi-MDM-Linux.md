@@ -4,6 +4,8 @@ Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.4
 
 Instalasi 0.4.0 di mesin atau mesin virtual Linux nyata belum dijalankan langsung pada tahap perakitan, jadi pastikan Anda memeriksa setiap hasil perintah pada bagian 7.
 
+Pakai paket 0.4.0. Installer MDM Linux 0.2.9 dan 0.3.0 tidak bisa memasang atau memperbarui server dengan benar. Bila Anda sudah telanjur mencobanya, lihat bagian 8.
+
 ## 1. Memilih satu paket yang sesuai
 
 Untuk mengetahui jenis prosesor server Linux Anda, masuk lewat SSH (program terminal, misalnya `ssh user@alamat-server`; ganti `user` dan `alamat-server` dengan akun serta IP server Anda), lalu ketik `uname -m`.
@@ -92,14 +94,27 @@ Arti keluaran yang benar:
 Untuk memastikan peta, masuk ke dashboard dan lihat apakah peta Indonesia tampil. Jika kosong, periksa dengan perintah berikut (folder `/var/lib/cendoryx/maps` harus berisi berkas peta):
 
 ```bash
-sudo grep -i map /var/lib/cendoryx/... 2>/dev/null; sudo ls /var/lib/cendoryx/maps
+sudo ls /var/lib/cendoryx/maps
 ```
 
-## 8. Rollback dan pemulihan
+## 8. Memperbaiki pemasangan versi lama yang gagal
+
+Gejalanya: installer 0.2.9 atau 0.3.0 berakhir dengan `the server did not become ready`, atau layanan `cendoryx` terus menyala ulang dan log memuat `permission denied for table instance_settings`.
+
+Ekstrak paket 0.4.0 (langkah 3), masuk ke foldernya, lalu jalankan installer lagi. Jangan memakai `--purge`.
+
+```bash
+sudo bash install.sh --unattended
+curl -fsS http://127.0.0.1:8080/readyz
+```
+
+Installer mempertahankan database, berkas `/etc/cendoryx/cendoryx.conf` beserta kunci utamanya, dan port yang sudah dipakai, lalu memperbaiki hak akses database. Bila `curl` selesai tanpa galat, lanjutkan ke langkah 6 (bila wizard belum pernah diisi) atau masuk ke dashboard.
+
+## 9. Rollback dan pemulihan
 
 Lihat `../../00-Panduan/91-Rollback-dan-Pemulihan.md`. Saat pembaruan, `install.sh upgrade` menyimpan program lama sebagai `*.old` dan otomatis mengembalikannya jika pemeriksaan `/readyz` gagal selama 60 detik.
 
-## 9. Jika mengalami kegagalan
+## 10. Jika mengalami kegagalan
 
 | Gejala | Penyebab umum | Tindakan |
 |---|---|---|
