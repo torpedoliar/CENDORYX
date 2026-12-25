@@ -146,6 +146,7 @@ func NewEngine(cfg Config, keys license.KeyRing, svc ServiceController) *Engine 
 	}
 	e.loadHistory()
 	if e.cfg.DataDir != "" {
+		e.backfillInstallerCauses()
 		if _, err := os.Stat(e.pendingPath()); err == nil {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), e.getReconcileTimeout())
@@ -1694,6 +1695,8 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 	if rec.Status != "succeeded" && msiLogContains(pending.LogPath, "the backup before it did not succeed") {
 		rec.ErrorMessage = "pre-update backup failed, nothing was replaced (see logs\\setup.log): " + rec.ErrorMessage
 	}
+
+	e.addInstallerCause(&rec)
 
 	_ = os.Remove(e.pendingPath())
 	e.recordRun(rec)

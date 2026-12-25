@@ -3091,6 +3091,7 @@ export const id: Shape<typeof en> = {
       "rollbackError": "Gagal memulai rollback.",
       "genericError": "Pembaruan gagal. Periksa layanan updater dan kesehatan server.",
       "reasonBackup": "Cadangan sebelum pembaruan gagal, sehingga tidak ada yang diganti. Penyebabnya ada di logs\\setup.log di server.",
+      "installerCause": "Pesan pemasang: {{cause}}",
       "reasonHealthCheck": "Pemeriksaan kesehatan pasca-pembaruan gagal.",
       "reasonSignature": "Verifikasi tanda tangan pembaruan gagal.",
       "reasonChecksum": "Verifikasi checksum pembaruan gagal.",

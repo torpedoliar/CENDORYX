@@ -25,8 +25,9 @@ func TestMSIExitFinalizesRunWithoutRestart(t *testing.T) {
 		want       string
 	}{
 		"backup failed": {
-			log:  "WixQuietExec:  ERROR the update was stopped: the backup before it did not succeed\r\n" + failed1603,
-			code: 1603, oldReplies: 1 << 30, status: "rolled_back", want: "pre-update backup failed",
+			log: "WixQuietExec:  2026-12-25T13:46:00Z FAILED: backups is a file\r\n" +
+				"WixQuietExec:  ERROR the update was stopped: the backup before it did not succeed\r\n" + failed1603,
+			code: 1603, oldReplies: 1 << 30, status: "rolled_back", want: "[installer: backups is a file]",
 		},
 		"no status in log": {code: 1620, oldReplies: 1 << 30, status: "rolled_back", want: "status 1620"},
 		// 3010 is success that wants a reboot: keep waiting while the new version comes up.

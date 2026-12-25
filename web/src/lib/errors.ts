@@ -469,6 +469,11 @@ export function formatEmailError(reason: string | undefined, t: TFunction): stri
 export function formatUpdateErrorReason(reason: string | undefined, t: TFunction): string {
   const r = reason?.trim()
   if (!r) return t('instance.updates.genericError')
+  // The installer's own words follow the chain; they are shown, never matched.
+  const installer = r.match(/^(.*?) \[installer: (.*)\]$/s)
+  if (installer) {
+    return `${formatUpdateErrorReason(installer[1], t)} ${t('instance.updates.installerCause', { cause: installer[2] })}`
+  }
   // First: this chain also carries the words the rules below look for.
   if (/pre-update backup failed/i.test(r)) return t('instance.updates.reasonBackup')
   if (/health check/i.test(r)) return t('instance.updates.reasonHealthCheck')
