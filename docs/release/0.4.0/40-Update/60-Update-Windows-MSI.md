@@ -45,10 +45,9 @@ Get-Service Cendoryx, CendoryxPostgreSQL, CendoryxUpdater | Format-Table Name, S
 Invoke-RestMethod http://localhost:8080/readyz
 Invoke-RestMethod http://localhost:8080/v1/version
 Get-Content "C:\Program Files\Cendoryx\VERSION"
-Invoke-RestMethod http://localhost:8080/v1/license
 ```
 
-Catat versi saat ini, nilai `key_id`, serta `state` lisensi (perhatikan bila masih `grace`).
+Setelah itu buka dashboard MDM, pilih **Pengaturan**, lalu **Lisensi**. Catat versi saat ini, status lisensi (perhatikan bila **Masa tenggang**), **Pemakaian jatah perangkat**, **Edisi**, dan **Masa berlaku**.
 
 ## 3. Cocokkan SHA-256 berkas MSI 0.4.0
 
@@ -108,12 +107,17 @@ Copy-Item "$env:ProgramData\Cendoryx\backups\cendoryx-manual-*.zip" \\nas\cendor
 
 ### 5a. Langkah 1 — Perbarui License Server lebih dulu
 
-Jalankan MSI License Server 0.4.0 sebagai Administrator (klik dua kali, atau mode senyap dengan log):
+Jalankan MSI License Server 0.4.0 sebagai Administrator (klik dua kali, atau mode senyap dengan log). Untuk mode senyap, PowerShell harus berada di folder `40-Update`:
 
 ```powershell
-New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
-$p = Start-Process msiexec -ArgumentList '/i "..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.4.0-x64.msi" /qn /l*v "C:\Temp\ls-upgrade-040.log"' -Wait -PassThru
-$p.ExitCode
+& {
+  New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
+  $msi = "..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.4.0-x64.msi"
+  if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas $msi tidak ditemukan. Pindah dulu ke folder 40-Update dengan cd, lalu ulangi." }
+  $msi = (Resolve-Path -LiteralPath $msi).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v `"C:\Temp\ls-upgrade-040.log`"" -Wait -PassThru
+  $p.ExitCode
+}
 ```
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.
@@ -144,9 +148,14 @@ Pastikan versi terbaca `0.4.0`. Masuk ke License Server, buka **Pengaturan**, **
 Jalankan langkah ini **hanya setelah** License Server 0.4.0 sehat pada langkah 5a.
 
 ```powershell
-New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
-$p = Start-Process msiexec -ArgumentList '/i "..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.4.0-x64.msi" /qn /l*v "C:\Temp\mdm-upgrade-040.log"' -Wait -PassThru
-$p.ExitCode
+& {
+  New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
+  $msi = "..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.4.0-x64.msi"
+  if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas $msi tidak ditemukan. Pindah dulu ke folder 40-Update dengan cd, lalu ulangi." }
+  $msi = (Resolve-Path -LiteralPath $msi).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v `"C:\Temp\mdm-upgrade-040.log`"" -Wait -PassThru
+  $p.ExitCode
+}
 ```
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.
@@ -186,11 +195,13 @@ Get-Content "C:\Program Files\Cendoryx\VERSION"
 
 Pastikan `StatusCode` bernilai `200` dan versi terbaca `0.4.0`.
 
+Bila Windows dinyalakan ulang (misalnya setelah kode `3010`), layanan baru siap setelah sekitar 1 sampai 3 menit. Selama itu layanan bisa masih `Stopped`. Itu wajar: tunggu 3 menit, lalu periksa lagi. Ini berlaku juga untuk License Server.
+
 ### 5c. Langkah 3 — Periksa lisensi
 
 1. Buka dashboard MDM, pilih **Pengaturan**, lalu **Lisensi**.
 2. Klik tombol **Periksa sekarang**.
-3. Pastikan status **Aktif**, dengan jatah dan masa berlaku seperti sebelumnya. `Invoke-RestMethod http://localhost:8080/v1/license` menampilkan `format_version: 3`, `set_sequence >= 1`, serta `key_id: "k1"`.
+3. Pastikan status **Aktif**, dengan jatah dan masa berlaku seperti sebelumnya. Di layar yang sama muncul tabel **Paket terpasang**; tabel itu menandakan lisensi sudah memakai format paket yang baru.
 4. Jika status berubah menjadi **Kedaluwarsa** disertai pemberitahuan konversi, artinya masa tenggang v2 sudah berakhir saat konversi; perpanjang paket **Utama** di License Server lalu klik **Periksa sekarang** kembali (lihat [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md)).
 5. Di License Server, buka halaman pelanggan dan pastikan server terbaca **Terpasang di MDM**.
 
@@ -226,12 +237,19 @@ Untuk setiap perintah `msiexec` di bawah: kode keluar **`0`** berarti berhasil, 
   New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
   # 0. Isi nama persis snapshot yang dicatat tepat setelah langkah 5a (bukan yang terbaru nanti!)
   $lsBackup = "C:\ProgramData\CendoryxLicenseServer\snapshots\cendoryx-license-pre-upgrade-<ts-pra-040>.local.zip"
+  # Isi letak MSI 0.3.0 (ganti <jalur-ke>)
+  $msiLama = "<jalur-ke>\cendoryx-license-server-0.3.0-x64.msi"
+  $msiBaru = "..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.4.0-x64.msi"
+  # Pastikan semua berkas ada sebelum mengubah apa pun
+  foreach ($f in $msiBaru, $msiLama, $lsBackup) { if (-not (Test-Path -LiteralPath $f)) { throw "Berkas tidak ditemukan: $f. Belum ada yang diubah." } }
+  $msiBaru = (Resolve-Path -LiteralPath $msiBaru).ProviderPath
+  $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
   # 1. Uninstall 0.4.0 TANPA PURGE=1 (database dan kunci k1 tetap ada)
-  $p = Start-Process msiexec -ArgumentList '/x "..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.4.0-x64.msi" /qn /l*v "C:\Temp\ls-uninstall-040.log"' -Wait -PassThru
+  $p = Start-Process msiexec -ArgumentList "/x `"$msiBaru`" /qn /l*v `"C:\Temp\ls-uninstall-040.log`"" -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Uninstall gagal: $($p.ExitCode)" }
-  # 2. Pasang MSI License Server 0.3.0 TANPA PURGE=1 (ganti <jalur-ke>)
-  $p = Start-Process msiexec -ArgumentList '/i "<jalur-ke>\cendoryx-license-server-0.3.0-x64.msi" /qn /l*v "C:\Temp\ls-downgrade-030.log"' -Wait -PassThru
+  # 2. Pasang MSI License Server 0.3.0 TANPA PURGE=1
+  $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn /l*v `"C:\Temp\ls-downgrade-030.log`"" -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.3.0 gagal: $($p.ExitCode)" }
   # 3. Restore snapshot pra-upgrade dari langkah 5a
@@ -247,7 +265,10 @@ Untuk setiap perintah `msiexec` di bawah: kode keluar **`0`** berarti berhasil, 
   # 0. Isi nama persis cadangan yang dicatat tepat setelah langkah 5b (bukan yang terbaru nanti!)
   $mdmBackup = "C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts-pra-040>.zip"
   # 1. Pasang MSI MDM 0.3.0 TANPA PURGE=1 (ganti <jalur-ke>)
-  $p = Start-Process msiexec -ArgumentList '/i "<jalur-ke>\cendoryx-server-0.3.0-x64.msi" /qn /l*v "C:\Temp\mdm-downgrade-030.log"' -Wait -PassThru
+  $msiLama = "<jalur-ke>\cendoryx-server-0.3.0-x64.msi"
+  foreach ($f in $msiLama, $mdmBackup) { if (-not (Test-Path -LiteralPath $f)) { throw "Berkas tidak ditemukan: $f. Belum ada yang diubah." } }
+  $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn /l*v `"C:\Temp\mdm-downgrade-030.log`"" -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.3.0 gagal: $($p.ExitCode)" }
   # 2. Restore cadangan pra-upgrade dari langkah 5b

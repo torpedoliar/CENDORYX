@@ -38,7 +38,7 @@ Keluaran yang benar dimulai dengan `HTTP/1.1 200 OK`. Jika muncul pesan tidak bi
 
 | Respons | Arti | Tindakan |
 |---|---|---|
-| Koneksi ditolak | Proses MDM sedang mati atau mendengarkan port lain. | Nyalakan layanan MDM dan pastikan port yang dipakai sama dengan port pada perintah. |
+| Koneksi ditolak | Proses MDM sedang mati atau mendengarkan port lain. | Nyalakan layanan MDM dan pastikan port yang dipakai sama dengan port pada perintah. Bila Windows baru dinyalakan ulang, tunggu dulu sekitar 1 sampai 3 menit karena layanan belum siap. |
 | `503 not_ready` | Komponen penyimpan (database, autentikasi, atau gateway agen) belum siap saat proses mulai. | Periksa konfigurasi dan status database, lalu mulai ulang layanan. |
 | `200` | Proses hidup dan siap menerima trafik. | `/readyz` hanya memeriksa kesiapan proses dan tidak menguji kesesuaian skema database. |
 
@@ -48,11 +48,11 @@ Keluaran yang benar dimulai dengan `HTTP/1.1 200 OK`. Jika muncul pesan tidak bi
 |---|---|---|
 | `license key_id is not trusted by this binary` atau pesan "kunci otoritas tidak dipercaya" saat registrasi | Kunci publik milik License Server berbeda dari kunci `k1` yang tertanam di biner MDM. *Fingerprint* (sidik jari SHA-256 penanda keaslian kunci) untuk paket ini adalah `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`. | Bandingkan keluaran `GET /v1/authority/info` pada License Server dengan nilai *fingerprint* tersebut dan dengan kunci tertanam di MDM. Jika berbeda, pulihkan Paket Pemulihan yang benar (di wizard awal, **Sudah punya paket pemulihan lama? Pulihkan di sini**, sebelum setup selesai) atau bangun ulang MDM. Jangan hapus bersih (*wipe* atau *purge*) License Server produksi; rujuk `00-Panduan/Memahami-Kunci.md`. |
 | `license is expired` | Masa berlaku lisensi sudah habis. | Perpanjang lisensi di License Server, lalu ambil ulang dari dashboard MDM. Pada lisensi format v3 (MDM 0.3.0 ke atas), tidak ada masa tenggang setelah tanggal berakhir. |
-| Muncul `override_ignored` di `GET /v1/license` | Berkas konfigurasi masih memuat baris `CENDORYX_LICENSE_PUBLIC_KEY` yang kini diabaikan. | Hapus baris tersebut dari `cendoryx.conf`, lalu mulai ulang layanan. |
+| Di MDM, **Pengaturan**, **Lisensi** muncul peringatan `CENDORYX_LICENSE_PUBLIC_KEY diabaikan` | Berkas konfigurasi masih memuat baris `CENDORYX_LICENSE_PUBLIC_KEY` yang kini diabaikan. | Hapus baris tersebut dari `cendoryx.conf`, lalu mulai ulang layanan. |
 | **Kode Koneksi** ditolak atau sudah tidak berlaku | Kode hanya sekali pakai dan berlaku 30 menit (bawaan). | Buat kode baru di halaman pelanggan. |
 | Jendela kode di License Server hanya menawarkan **Buat kode registrasi saja (isi manual)** | Alamat publik License Server belum diisi atau bukan `https`. | Isi di **Pengaturan**, **Server & pemberitahuan**, lalu buat ulang. |
 
-Anda dapat memeriksa identitas kunci tanpa membuka berkas rahasia dengan melihat **Sidik jari server lisensi** di **Pengaturan**, **Keamanan** pada License Server serta nilai `key_id` dari `GET /v1/license`.
+Anda dapat memeriksa identitas kunci tanpa membuka berkas rahasia dengan melihat **Sidik jari server lisensi** di **Pengaturan**, **Keamanan** pada License Server. Di MDM, buka **Pengaturan**, **Lisensi**: status **Aktif** berarti lisensi lolos diperiksa dengan kunci yang tertanam di MDM.
 
 ## D. Kendala autentikasi dua faktor (2FA)
 

@@ -62,8 +62,13 @@ Anda dapat memasang melalui tampilan wizard atau lewat baris perintah senyap.
 Gunakan opsi ini jika Anda ingin menetapkan jalur peta secara eksplisit atau menyimpan log pemasangan terperinci untuk pemeriksaan. Sebelum menjalankan, ganti `D:\Peta\package` dengan folder paket peta Anda dan `10.0.0.2` dengan alamat IP *reverse proxy* Anda (atau hapus bagian `PROXYIP=10.0.0.2` bila ingin membiarkan akses jaringan lokal).
 
 ```powershell
-$p = Start-Process msiexec -ArgumentList '/i "cendoryx-server-0.4.0-x64.msi" MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v "install.log"' -Wait -PassThru
-$p.ExitCode
+& {
+  $msi = "cendoryx-server-0.4.0-x64.msi"
+  if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas $msi tidak ada di folder ini. Pindah dulu ke folder berkas itu dengan cd, lalu ulangi." }
+  $msi = (Resolve-Path -LiteralPath $msi).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/i `"$msi`" MAPSOURCE=`"D:\Peta\package`" PROXYIP=10.0.0.2 /qn /l*v `"install.log`"" -Wait -PassThru
+  $p.ExitCode
+}
 ```
 
 | Opsi | Fungsi |
@@ -74,6 +79,8 @@ $p.ExitCode
 | `PURGE=1` | Khusus saat uninstall: menghapus seluruh data aplikasi beserta database. |
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut** (misalnya `1603`). Jika gagal, lompat ke bagian 7 di bawah.
+
+Bila server dinyalakan ulang, layanan Cendoryx baru siap setelah sekitar 1 sampai 3 menit. Selama itu layanan bisa masih berstatus `Stopped` dan dashboard belum terbuka. Itu wajar: tunggu 3 menit, lalu periksa lagi.
 
 ## 4. Ambil kode setup sekali pakai
 

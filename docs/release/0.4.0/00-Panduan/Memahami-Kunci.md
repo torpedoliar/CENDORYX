@@ -25,7 +25,7 @@ Nilai ini berasal dari perhitungan SHA-256 atas teks `k1:<kunci publik>`, dan da
 2. **Pulihkan paket lama untuk server cadangan atau pengganti.** Jika server License Server rusak, pindah mesin, atau Anda menyiapkan pemulihan bencana (DR), pasang License Server baru lalu pada wizard setup awal, di **Langkah 2**, buka **Sudah punya paket pemulihan lama? Pulihkan di sini**. Tempel isi paket, isi frasa sandinya, lalu tekan **Pulihkan kunci**. **Ini hanya bisa dilakukan sebelum setup selesai.** Setelah selesai, kunci tidak dapat diganti dengan memulihkan paket. Jangan menekan **Unduh paket pemulihan** sebagai gantinya pada server pengganti karena itu akan membuat kunci baru yang tidak dikenali MDM lama.
 3. **Jangan menghapus bersih (*wipe* atau *purge*) License Server produksi.** Jangan menjalankan penghapusan dengan `PURGE=1` pada uninstall Windows MSI, jangan memakai `-Purge`, jangan menghapus volume Docker, dan jangan menjalankan `DROP` atau mengosongkan database. Database kosong membuat License Server menghasilkan kunci acak baru sehingga semua MDM terpasang tidak cocok lagi. Cadangan database saja tanpa Paket Pemulihan tidak menggantikan aturan nomor 1. Jangan pula menjalankan rotasi kunci atau *rekey* sebelum memahami akibatnya pada MDM yang sudah aktif.
 4. **Pastikan MDM dan License Server berasal dari paket resmi yang sama.** Kunci publik di atas adalah milik License Server vendor, bukan kunci milik MDM.
-5. **Jangan mengandalkan `CENDORYX_LICENSE_PUBLIC_KEY`.** Pengaturan `CENDORYX_LICENSE_PUBLIC_KEY` di `cendoryx.conf` sengaja diabaikan oleh program rilis (ditandai `override_ignored: true` pada `GET /v1/license`), sehingga tidak bisa dipakai untuk mengganti kunci.
+5. **Jangan mengandalkan `CENDORYX_LICENSE_PUBLIC_KEY`.** Pengaturan `CENDORYX_LICENSE_PUBLIC_KEY` di `cendoryx.conf` sengaja diabaikan oleh program rilis (di MDM, halaman **Pengaturan**, **Lisensi** lalu menampilkan peringatan bahwa baris itu diabaikan), sehingga tidak bisa dipakai untuk mengganti kunci.
 
 ## 3. Jika registrasi atau lisensi ditolak ("kunci otoritas tidak dipercaya")
 
@@ -47,7 +47,7 @@ Keluaran yang benar adalah tepat satu baris bertuliskan `k1:39SvOY3/BPNT4wW/Sv1w
 
 ## 4. Cara memeriksa kunci tanpa membocorkan rahasia
 
-- **Di server MDM:** periksa `GET /v1/license` untuk melihat `key_id` lisensi aktif dan nilai `override_ignored`.
+- **Di MDM:** buka **Pengaturan**, **Lisensi**. Status **Aktif** berarti lisensi lolos diperiksa dengan kunci yang tertanam di MDM. Peringatan `CENDORYX_LICENSE_PUBLIC_KEY diabaikan` berarti baris lama itu masih ada di `cendoryx.conf`.
 - **Di License Server:** buka **Pengaturan**, **Keamanan**. Cocokkan beberapa huruf awal **Sidik jari server lisensi**. Rincian kunci ada di **Lanjutan: kunci tanda tangan lisensi**; jangan mengubah apa pun di sana tanpa arahan vendor.
 - Jangan pernah menyalin kunci publik penuh secara sembarangan, apalagi kunci privat, ke dalam tiket dukungan, pesan obrolan, atau dokumen umum.
 

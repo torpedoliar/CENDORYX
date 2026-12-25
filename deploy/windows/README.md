@@ -8,10 +8,16 @@ Untuk panduan end-to-end mulai dari instalasi hingga pendaftaran perangkat perta
 
 Klik dua kali file MSI. Halaman **Network** akan menanyakan port dashboard, port perangkat, dan alamat IP reverse proxy. Port apa pun yang bebas dapat digunakan, dan seluruh konfigurasi mengikuti pilihan tersebut: file bootstrap, aturan firewall, serta layanan Windows. Tombol **Next** memvalidasi kedua port di server ini; port yang dipesan Windows (Hyper-V, WSL 2, atau Docker Desktop memesan blok port saat boot) atau sedang dipakai program lain ditolak lengkap dengan alasannya serta saran port yang bebas. Pada instalasi pertama, halaman dimulai dengan `8080`/`8443` (atau port bebas terdekat bila sudah terpakai). PostgreSQL privat memilih port bebasnya sendiri (`54329` atau port bebas berikutnya).
 
-Instalasi senyap (*quiet install*) dari Command Prompt atau PowerShell **Administrator**:
+Instalasi senyap (*quiet install*) dari PowerShell **Administrator**, di folder yang berisi MSI:
 
 ```powershell
-msiexec /i cendoryx-server-0.2.0-x64.msi PROXYIP=10.0.0.2 DASHBOARDPORT=8080 AGENTPORT=8443 /qn /l*v install.log
+& {
+  $msi = "cendoryx-server-0.2.0-x64.msi"
+  if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas $msi tidak ada di folder ini. Pindah dulu ke folder berkas itu dengan cd, lalu ulangi." }
+  $msi = (Resolve-Path -LiteralPath $msi).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/i `"$msi`" PROXYIP=10.0.0.2 DASHBOARDPORT=8080 AGENTPORT=8443 /qn /l*v `"install.log`"" -Wait -PassThru
+  $p.ExitCode
+}
 ```
 
 | Properti MSI | Default | Arti |
@@ -38,7 +44,13 @@ Peta tetap paket terpisah (tidak ada di dalam MSI). Installer memasangnya **seka
 Urutan pencarian otomatis (MSI `/qn` maupun wizard): `MAPSOURCE` bila diisi; lalu folder MSI (`[SourceDir]`), induknya, dan `C:\Peta`; di tiap lokasi: folder itu sendiri bila berisi `manifest.json`, lalu `Peta-Indonesia\package`, lalu `peta\package`.
 
 ```powershell
-msiexec /i cendoryx-server-0.4.0-x64.msi MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v install.log
+& {
+  $msi = "cendoryx-server-0.4.0-x64.msi"
+  if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas $msi tidak ada di folder ini. Pindah dulu ke folder berkas itu dengan cd, lalu ulangi." }
+  $msi = (Resolve-Path -LiteralPath $msi).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/i `"$msi`" MAPSOURCE=`"D:\Peta\package`" PROXYIP=10.0.0.2 /qn /l*v `"install.log`"" -Wait -PassThru
+  $p.ExitCode
+}
 ```
 
 Peta tidak ada atau rusak **tidak menggagalkan** instalasi: `setup.log` mencatat `warning:` dan dashboard berjalan tanpa peta. Pasang kemudian dengan klik dua kali `C:\Program Files\Cendoryx\Pasang-Peta.cmd` (meminta hak admin, membuka pemilih folder) atau `setup.ps1 -Mode install-basemap -BasemapPath <folder>`. Wizard MSI tidak punya kolom lokasi peta; gunakan `MAPSOURCE`, auto-deteksi, atau `Pasang-Peta.cmd`.
@@ -85,12 +97,16 @@ Catatan: `setup.ps1` saat diberi `-ProxyIp` / `PROXYIP` membuat dua aturan firew
 - **Rollback (Dashboard atau `msiexec` manual):** Klik **Rollback ke v\<versi\>** di halaman **Pembaruan** untuk menurunkan versi memakai MSI `N-1` di `updater-cache\` (didukung karena `cendoryx-server.wxs` menyetel `AllowDowngrades="yes"`). Jika dashboard tidak bisa diakses, jalankan sebagai Administrator:
 
   ```powershell
-  msiexec /i "%ProgramData%\Cendoryx\data\updater-cache\cendoryx-server-<versi-sebelumnya>-x64.msi" /qn /l*v rollback.log
+  & {
+    $msi = "$env:ProgramData\Cendoryx\data\updater-cache\cendoryx-server-<versi-sebelumnya>-x64.msi"
+    if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas tidak ditemukan: $msi" }
+    Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v `"rollback.log`"" -Wait -PassThru | Select-Object ExitCode
+  }
   ```
 
   Migrasi database bersifat *expand-only* dan tidak dibatalkan otomatis; lakukan restore backup bila perlu kembali ke skema database sebelumnya.
 - **Upgrade (CLI manual):** instal MSI versi lebih baru dengan cara yang sama (`setup.ps1 -Mode preupgrade` otomatis membuat backup `cendoryx-pre-upgrade-*.zip` terlebih dahulu). Bila backup itu gagal, update berhenti sebelum file diganti (exit `1603`; alasannya di `%ProgramData%\Cendoryx\logs\setup.log`). Kalau instalasi lama memang rusak (mis. PostgreSQL tidak bisa jalan), salin dulu folder `%ProgramData%\Cendoryx`, uninstall (data tetap), lalu pasang versi baru.
-- **Uninstall:** `msiexec /x <msi> /qn` menghapus program namun tetap menyimpan database dan `%ProgramData%\Cendoryx` sehingga instal ulang tetap memakai data lama. Tambahkan `PURGE=1` untuk ikut menghapus seluruh data.
+- **Uninstall:** `msiexec /x "<jalur-penuh-msi>" /qn` menghapus program namun tetap menyimpan database dan `%ProgramData%\Cendoryx` sehingga instal ulang tetap memakai data lama. Tambahkan `PURGE=1` untuk ikut menghapus seluruh data.
 - **Backup manual:** `powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode backup` (menulis arsip `cendoryx-manual-*.zip` ke `%ProgramData%\Cendoryx\backups\`).
 - **Restore:** untuk arsip dengan bootstrap terenkripsi (`cendoryx.conf.enc`), isi `CENDORYX_BACKUP_PASSPHRASE` lewat prompt aman (hindari menaruh frasa sandi di argumen CLI), lalu jalankan `setup.ps1 -Mode restore`:
   ```powershell
@@ -132,5 +148,5 @@ Sebelum menjalankan upgrade MSI dari versi lama:
    ```powershell
    Select-String -Path "$env:ProgramData\Cendoryx\cendoryx.conf" -Pattern '^CENDORYX_LICENSE_PUBLIC_KEY='
    ```
-2. Periksa `GET /v1/license` (atau tabel `instance_license` / `license`) guna memastikan `format_version` (`v2`) dan `key_id` sesuai dengan authority key vendor yang tertanam di MSI target. Jika instalasi memakai kunci kustom/dev atau lisensi `v1`, siapkan/aktifkan lisensi `v2` bertanda tangan authority vendor sebelum cutover, lalu hapus baris `CENDORYX_LICENSE_PUBLIC_KEY` yang usang dari `%ProgramData%\Cendoryx\cendoryx.conf` dan restart service (`Restart-Service Cendoryx`).
+2. Periksa tabel `instance_license` / `license` (atau `GET /v1/license` dengan sesi login; tanpa login menjawab 401) guna memastikan `format_version` (`v2`) dan `key_id` sesuai dengan authority key vendor yang tertanam di MSI target. Jika instalasi memakai kunci kustom/dev atau lisensi `v1`, siapkan/aktifkan lisensi `v2` bertanda tangan authority vendor sebelum cutover, lalu hapus baris `CENDORYX_LICENSE_PUBLIC_KEY` yang usang dari `%ProgramData%\Cendoryx\cendoryx.conf` dan restart service (`Restart-Service Cendoryx`).
 3. Setelah upgrade, pastikan `%ProgramData%\Cendoryx\logs\cendoryx.log` mencatat `"license verification enabled"` dengan `source=embedded` dan kartu **Pengaturan → Lisensi** menampilkan status aktif tanpa warning `override_ignored`.

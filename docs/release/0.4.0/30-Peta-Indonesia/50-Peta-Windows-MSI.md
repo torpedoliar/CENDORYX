@@ -26,8 +26,13 @@ Jika Anda ingin menentukan lokasi peta secara eksplisit lewat perintah senyap (g
 2. Pindah ke folder tempat berkas `cendoryx-server-0.4.0-x64.msi` disimpan, lalu jalankan:
 
 ```powershell
-$p = Start-Process msiexec -ArgumentList '/i "cendoryx-server-0.4.0-x64.msi" MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v "install.log"' -Wait -PassThru
-$p.ExitCode
+& {
+  $msi = "cendoryx-server-0.4.0-x64.msi"
+  if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas $msi tidak ada di folder ini. Pindah dulu ke folder berkas itu dengan cd, lalu ulangi." }
+  $msi = (Resolve-Path -LiteralPath $msi).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/i `"$msi`" MAPSOURCE=`"D:\Peta\package`" PROXYIP=10.0.0.2 /qn /l*v `"install.log`"" -Wait -PassThru
+  $p.ExitCode
+}
 ```
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.

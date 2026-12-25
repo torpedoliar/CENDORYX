@@ -48,7 +48,7 @@ HP yang sudah terdaftar tetap berjalan walau dashboard hanya-baca; yang dikunci 
 ### Langkah wajib sebelum memperbarui MDM 0.2.9
 
 1. Di License Server, sebelum atau sesudah diperbarui, cari server pelanggan yang lisensinya berstatus **Masa tenggang** atau hampir habis.
-2. Di MDM 0.2.9, periksa menu **Pengaturan**, kartu **Lisensi**, atau `GET /v1/license` (cari `state: "grace"`).
+2. Di MDM 0.2.9, periksa menu **Pengaturan**, kartu **Lisensi**. Cari status **Masa tenggang**.
 3. Untuk server yang sudah lewat `expires_at` atau jatuh tempo dalam beberapa hari ke depan, pilih salah satu:
    - **(a) Disarankan:** perpanjang lisensi v2 di License Server **sebelum** memperbarui MDM. Pastikan MDM sudah menerimanya (tombol **Periksa sekarang**), baru perbarui MDM.
    - **(b)** Tunda pembaruan MDM server tersebut sampai masa tenggang v2 selesai sepenuhnya.
@@ -71,7 +71,7 @@ Aktivasi pertama dengan kode aktivasi selalu menghasilkan v2; set v3 pertama dik
 ## 5. Verifikasi setelah pembaruan
 
 1. **License Server:** `/readyz` siap, versi `0.4.0`, dan sidik jari di **Pengaturan**, **Keamanan** tetap `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`.
-2. **MDM:** status **Lisensi aktif**, jatah, edisi, dan masa berlaku sama seperti sebelumnya. Dari 0.2.9, `GET /v1/license` menampilkan `format_version: 3` dan `set_sequence >= 1`.
+2. **MDM:** status **Lisensi aktif**, jatah, edisi, dan masa berlaku sama seperti sebelumnya. Dari 0.2.9, di halaman **Lisensi** yang sama kini muncul tabel **Paket terpasang** (tanda lisensi sudah memakai format paket yang baru).
 3. **Status penyaluran:** server di License Server menampilkan **Terpasang di MDM**.
 4. Bila muncul pemberitahuan konversi di halaman **Lisensi** MDM, menutupnya hanya menyembunyikan pesan.
 

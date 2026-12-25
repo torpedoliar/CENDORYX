@@ -38,10 +38,9 @@ sudo systemctl status cendoryx --no-pager
 curl -fsS http://127.0.0.1:8080/readyz
 curl -fsS http://127.0.0.1:8080/v1/version
 sudo grep CENDORYX_LISTEN_ADDR /etc/cendoryx/cendoryx.conf
-curl -fsS http://127.0.0.1:8080/v1/license | head -c 400
 ```
 
-Catat versi saat ini, `key_id`, dan `state` lisensi (perhatikan bila masih `grace`).
+Setelah itu buka dashboard MDM, pilih **Pengaturan**, lalu **Lisensi**. Catat versi saat ini, status lisensi (perhatikan bila **Masa tenggang**), **Pemakaian jatah perangkat**, **Edisi**, dan **Masa berlaku**.
 
 ## 3. Cocokkan SHA-256 paket 0.4.0
 
@@ -142,7 +141,7 @@ sudo journalctl -u cendoryx -n 50 --no-pager
 ### 5c. Langkah 3 — Periksa lisensi
 
 1. Buka dashboard MDM, pilih **Pengaturan**, lalu **Lisensi**, dan klik **Periksa sekarang**.
-2. Pastikan jatah dan edisi sama seperti sebelum pembaruan, dan `GET /v1/license` menampilkan `format_version: 3`, `set_sequence >= 1`, serta `key_id: "k1"`.
+2. Pastikan jatah dan edisi sama seperti sebelum pembaruan, dan tabel **Paket terpasang** muncul di layar yang sama (tanda lisensi sudah memakai format paket yang baru).
 3. Jika status menjadi **Kedaluwarsa** dengan pemberitahuan konversi, perpanjang paket **Utama** di License Server lalu klik **Periksa sekarang** (lihat [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md)).
 4. Pastikan di License Server status penyaluran instalasi terbaca **Terpasang di MDM**.
 

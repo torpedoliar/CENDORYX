@@ -169,7 +169,7 @@ Pastikan `/v1/version` mengembalikan `{"version":"0.4.0"}` dan `/nginx-health` m
 
 ### 5c. Langkah 3 — Verifikasi lisensi
 
-Di dashboard MDM, buka **Pengaturan**, lalu **Lisensi**, dan klik **Periksa sekarang**. Jatah dan edisi harus sama seperti sebelumnya; `GET /v1/license` menampilkan `format_version: 3` dan `set_sequence >= 1`. Bila status menjadi **Kedaluwarsa** disertai pemberitahuan konversi (hanya dari 0.2.9), perpanjang paket **Utama** di License Server, lalu klik **Periksa sekarang** lagi.
+Di dashboard MDM, buka **Pengaturan**, lalu **Lisensi**, dan klik **Periksa sekarang**. Jatah dan edisi harus sama seperti sebelumnya, dan tabel **Paket terpasang** muncul (tanda lisensi sudah memakai format paket yang baru). Bila status menjadi **Kedaluwarsa** disertai pemberitahuan konversi (hanya dari 0.2.9), perpanjang paket **Utama** di License Server, lalu klik **Periksa sekarang** lagi.
 
 ### 5d. Langkah 4 — Peta Indonesia
 

@@ -80,7 +80,7 @@ Penjelasan lengkap mengenai tiga kunci dan format manifest tersedia di `../50-Ma
 
 | Kunci yang diperiksa | Cara memeriksa |
 |---|---|
-| Kunci lisensi `k1` (MDM dan License Server) | Sidik jari (*fingerprint*) kunci otoritas License Server (`GET /v1/authority/info` atau **Pengaturan**, **Keamanan**, **Sidik jari server lisensi**) harus `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152` (awalan `53e39545...`), sama dengan `k1` yang tertanam di biner MDM. Nilai `key_id` lisensi aktif dapat dilihat di `GET /v1/license` MDM. Jika berbeda, ikuti bagian 3 pada `../00-Panduan/Memahami-Kunci.md`. |
+| Kunci lisensi `k1` (MDM dan License Server) | Sidik jari (*fingerprint*) kunci otoritas License Server (`GET /v1/authority/info` atau **Pengaturan**, **Keamanan**, **Sidik jari server lisensi**) harus `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152` (awalan `53e39545...`), sama dengan `k1` yang tertanam di biner MDM. Di MDM, status **Aktif** pada **Pengaturan**, **Lisensi** berarti lisensi lolos diperiksa dengan kunci tertanam itu. Jika berbeda, ikuti bagian 3 pada `../00-Panduan/Memahami-Kunci.md`. |
 | Kunci peta `m1` | Tersimpan di `cendoryx.conf` atau `.env` sebagai `CENDORYX_MAP_PUBLIC_KEY`; tidak pernah diambil dari folder paket peta. |
 | Kunci rilis `r1` | Berkas `release-signing.pub` di folder `50-Manifest/`; dipakai untuk memeriksa tanda tangan manifest. |
 

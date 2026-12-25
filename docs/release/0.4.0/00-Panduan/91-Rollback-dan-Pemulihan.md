@@ -36,8 +36,12 @@ Gunakan langkah ini hanya jika *rollback* otomatis gagal atau Anda sengaja ingin
 Buka PowerShell sebagai Administrator, ganti `<versi-sebelumnya>` dengan angka versi lama (misalnya `0.3.0`), lalu jalankan. Perintah ini untuk server MDM; License Server menolak pemasangan versi lama di atas versi baru, jadi ikuti bagian 7:
 
 ```powershell
-$p = Start-Process msiexec -ArgumentList "/i `"$env:ProgramData\Cendoryx\data\updater-cache\cendoryx-server-<versi-sebelumnya>-x64.msi`" /qn /l*v `"rollback.log`"" -Wait -PassThru
-$p.ExitCode
+& {
+  $msi = "$env:ProgramData\Cendoryx\data\updater-cache\cendoryx-server-<versi-sebelumnya>-x64.msi"
+  if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas tidak ditemukan: $msi" }
+  $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v `"rollback.log`"" -Wait -PassThru
+  $p.ExitCode
+}
 ```
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.

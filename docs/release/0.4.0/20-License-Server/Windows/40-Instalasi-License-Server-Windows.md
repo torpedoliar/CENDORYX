@@ -30,13 +30,20 @@ Bandingkan nilai pada kolom `Hash` (abaikan huruf besar atau kecil) dengan baris
 Sebelum menjalankan perintah, ganti `10.0.0.2` dengan alamat IP *reverse proxy* perusahaan Anda (atau ganti `18800` bila memakai port lain). Pada PowerShell Administrator yang sama, jalankan:
 
 ```powershell
-$p = Start-Process msiexec -ArgumentList '/i "cendoryx-license-server-0.4.0-x64.msi" PROXYIP=10.0.0.2 PORT=18800 /qn /l*v "ls-install.log"' -Wait -PassThru
-$p.ExitCode
+& {
+  $msi = "cendoryx-license-server-0.4.0-x64.msi"
+  if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas $msi tidak ada di folder ini. Pindah dulu ke folder berkas itu dengan cd, lalu ulangi." }
+  $msi = (Resolve-Path -LiteralPath $msi).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/i `"$msi`" PROXYIP=10.0.0.2 PORT=18800 /qn /l*v `"ls-install.log`"" -Wait -PassThru
+  $p.ExitCode
+}
 ```
 
 Perintah `/qn` memasang secara senyap tanpa jendela wizard, sedangkan `/l*v "ls-install.log"` menyimpan catatan pemasangan terperinci ke berkas `ls-install.log` di folder saat ini. Jika Anda memilih menjalankan berkas `.msi` dengan klik ganda, wizard hanya menanyakan nomor port (bawaan `18800`) dan alamat IP *reverse proxy*.
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut** (periksa bagian akhir berkas `ls-install.log`).
+
+Bila server dinyalakan ulang, layanan License Server baru siap setelah sekitar 1 sampai 3 menit. Selama itu layanan bisa masih berstatus `Stopped` dan halamannya belum terbuka. Itu wajar: tunggu 3 menit, lalu periksa lagi.
 
 ## 4. Membaca kode setup awal
 

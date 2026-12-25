@@ -30,7 +30,10 @@ Jalankan perintah berikut di PowerShell Administrator pada PC target (sesuaikan 
 
 ```powershell
 & {
-  $p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent-0.4.0-x64.msi" /qn' -Wait -PassThru
+  $msi = "cendoryx-agent-0.4.0-x64.msi"
+  if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas $msi tidak ada di folder ini. Pindah dulu ke folder berkas itu dengan cd, lalu ulangi." }
+  $msi = (Resolve-Path -LiteralPath $msi).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn" -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Pemasangan agen gagal: $($p.ExitCode)" }
   Get-Service CendoryxAgent
@@ -55,12 +58,18 @@ Untuk kembali ke versi `0.3.0` pada suatu PC (bila versi asalnya `0.2.9`, ganti 
 
 ```powershell
 & {
+  # 0. Pastikan kedua berkas MSI ada sebelum mengubah apa pun
+  $msiBaru = "cendoryx-agent-0.4.0-x64.msi"
+  $msiLama = "cendoryx-agent-0.3.0-x64.msi"
+  foreach ($f in $msiBaru, $msiLama) { if (-not (Test-Path -LiteralPath $f)) { throw "Berkas $f tidak ada di folder ini. Belum ada yang diubah." } }
+  $msiBaru = (Resolve-Path -LiteralPath $msiBaru).ProviderPath
+  $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
   # 1. Uninstall Cendoryx Agent 0.4.0 (agent-state.json tetap utuh)
-  $p = Start-Process msiexec -ArgumentList '/x "cendoryx-agent-0.4.0-x64.msi" /qn' -Wait -PassThru
+  $p = Start-Process msiexec -ArgumentList "/x `"$msiBaru`" /qn" -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Uninstall agen 0.4.0 gagal: $($p.ExitCode)" }
   # 2. Pasang MSI agen 0.3.0
-  $p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent-0.3.0-x64.msi" /qn' -Wait -PassThru
+  $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn" -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Pasang agen 0.3.0 gagal: $($p.ExitCode)" }
 }

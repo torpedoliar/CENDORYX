@@ -53,7 +53,10 @@ Skrip memuat kode pendaftaran, jadi hapus berkas itu setelah selesai.
 
 ```powershell
 & {
-  $p = Start-Process msiexec -ArgumentList '/i "cendoryx-agent-0.4.0-x64.msi" /qn' -Wait -PassThru
+  $msi = "cendoryx-agent-0.4.0-x64.msi"
+  if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas $msi tidak ada di folder ini. Pindah dulu ke folder berkas itu dengan cd, lalu ulangi." }
+  $msi = (Resolve-Path -LiteralPath $msi).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn" -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Pemasangan agen gagal: $($p.ExitCode)" }
   & "C:\Program Files\Cendoryx Agent\cendoryx-agent-windows.exe" enroll `
@@ -90,7 +93,17 @@ Arti keluaran yang benar:
 
 Agen Windows tidak menyimpan data bisnis pengguna; identitas dan kredensialnya hanya disimpan pada berkas `%ProgramData%\Cendoryx\agent-state.json`.
 - **Untuk mendaftar ulang:** hapus berkas `agent-state.json` tersebut (dalam PowerShell: `Remove-Item "$env:ProgramData\Cendoryx\agent-state.json"`), lalu jalankan ulang perintah `enroll` memakai kode pendaftaran baru dari dashboard.
-- **Untuk menghapus agen:** jalankan `$p = Start-Process msiexec -ArgumentList '/x "cendoryx-agent-0.4.0-x64.msi" /qn' -Wait -PassThru; $p.ExitCode` (`0` berhasil, `3010` berhasil tetapi perlu *restart*, selain itu berhenti). Berkas status di `C:\ProgramData\Cendoryx` sengaja tidak ikut terhapus otomatis; hapus manual folder tersebut jika Anda ingin membersihkan seluruh jejak agen.
+- **Untuk menghapus agen:** pindah ke folder yang berisi berkas MSI, lalu jalankan blok di bawah (`0` berhasil, `3010` berhasil tetapi perlu *restart*, selain itu berhenti). Berkas status di `C:\ProgramData\Cendoryx` sengaja tidak ikut terhapus otomatis; hapus manual folder tersebut jika Anda ingin membersihkan seluruh jejak agen.
+
+```powershell
+& {
+  $msi = "cendoryx-agent-0.4.0-x64.msi"
+  if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas $msi tidak ada di folder ini. Pindah dulu ke folder berkas itu dengan cd, lalu ulangi." }
+  $msi = (Resolve-Path -LiteralPath $msi).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
+  $p.ExitCode
+}
+```
 
 ## 7. Jika mengalami kegagalan
 
