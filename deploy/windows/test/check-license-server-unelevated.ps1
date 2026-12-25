@@ -26,6 +26,7 @@ function ZipEntries([string]$zipPath) {
 }
 
 . (Join-Path $PSScriptRoot '..\setup-license-server.ps1')
+$realEnsureService = ${function:EnsureService}  # the restore checks below replace it with a stand-in
 $App = $Stage
 $PgBin = Join-Path $Stage 'pgsql\bin'
 if ($HttpPort -le 0) { $HttpPort = FreePort 29891 @() }
@@ -431,7 +432,7 @@ try {
     $hadFakeUpd = Test-Path -LiteralPath $fakeUpd
     if (-not $hadFakeUpd) { Set-Content -Path $fakeUpd -Value 'stub' -NoNewline }
     try {
-        EnsureService
+        & $realEnsureService
     } finally {
         if (-not $hadFakeUpd) { Remove-Item -LiteralPath $fakeUpd -Force -ErrorAction SilentlyContinue }
     }
