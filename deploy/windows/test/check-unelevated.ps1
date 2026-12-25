@@ -65,6 +65,15 @@ try {
     $migs = (Get-ChildItem (Join-Path $App 'migrations') -Filter '*.sql').Count
     Check 'every migration recorded' (Scalar $Db 'SELECT count(*) FROM cendoryx_deploy.applied_migration') $migs
     Check 'runtime role is not superuser and cannot bypass RLS' (Scalar 'postgres' "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname='cendoryx_app'") 'f'
+    # Role passwords: the statement psql quotes back must not reach the error or the log.
+    $secret = 'Cdx-Secret-' + [guid]::NewGuid().ToString('N')
+    $msg = try { PsqlPassword 'postgres' $secret "ALTER ROLE cendoryx_app PASSWORD :'pw' BOGUS;"; '' } catch { $_.Exception.Message }
+    Check 'a failing password statement is reported' ($msg -match 'BOGUS') True
+    Check 'without the password in the error' $msg.Contains($secret) False
+    Check 'or in setup.log' (Get-Content -Raw $LogFile).Contains($secret) False
+    $env:PGPASSWORD = $pw
+    Check 'the runtime role signs in with its password' ((Exec (Join-Path $PgBin 'psql.exe') @('-h', '127.0.0.1', '-p', "$PgPort", '-U', 'cendoryx_app', '-d', $Db, '-X', '-tAc', 'SELECT 1')) -join '') '1'
+    Remove-Item Env:PGPASSWORD
     Migrate $pw
     Check 'a second migrate run applies nothing new' (Scalar $Db 'SELECT count(*) FROM cendoryx_deploy.applied_migration') $migs
     WriteBootstrap $pw

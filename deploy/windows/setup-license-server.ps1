@@ -67,10 +67,12 @@ $DbRole = 'cendoryx_license'
 
 New-Item -ItemType Directory -Force -Path $Root, $Logs | Out-Null
 $LogFile = Join-Path $Logs 'setup.log'
+$script:Secrets = @()
 function SanitizeLog([string]$text) {
     if (-not $text) { return $text }
     $s = [regex]::Replace($text, '(postgres://[^:\s]+:)[^@\s]+(@)', '$1***$2')
     $s = [regex]::Replace($s, "(?i)(PASSWORD\s+')[^']*(')", '$1***$2')
+    foreach ($secret in $script:Secrets) { if ($secret) { $s = $s.Replace($secret, '***') } }
     if ($Passphrase) { $s = $s.Replace($Passphrase, '***') }
     if ($RecoveryPassphrase) { $s = $s.Replace($RecoveryPassphrase, '***') }
     if ($env:CENDORYX_BACKUP_PASSPHRASE) { $s = $s.Replace($env:CENDORYX_BACKUP_PASSPHRASE, '***') }
@@ -102,11 +104,11 @@ function RandomString([int]$bytes) {
 }
 function RandomPassword { return ((RandomString 32) -replace '[+/=]', '').Substring(0, 32) }
 
-function Exec([string]$file, [string[]]$arguments) {
+function Exec([string]$file, [string[]]$arguments, [string]$stdin) {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $out = & $file @arguments 2>&1
+        $out = if ($stdin) { $stdin | & $file @arguments 2>&1 } else { & $file @arguments 2>&1 }
         $rc = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prev
@@ -222,10 +224,19 @@ function SuperPassword {
     return (Get-Content -Raw $SuperPw).Trim()
 }
 
-function Psql([string]$database, [string[]]$arguments) {
+function Psql([string]$database, [string[]]$arguments, [string]$stdin) {
     $env:PGPASSWORD = SuperPassword
-    try { return Exec (Join-Path $PgBin 'psql.exe') (@('-h', '127.0.0.1', '-p', "$PgPort", '-U', 'postgres', '-d', $database, '-v', 'ON_ERROR_STOP=1', '-q', '-X') + $arguments) }
+    try { return Exec (Join-Path $PgBin 'psql.exe') (@('-h', '127.0.0.1', '-p', "$PgPort", '-U', 'postgres', '-d', $database, '-v', 'ON_ERROR_STOP=1', '-q', '-X') + $arguments) $stdin }
     finally { Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue }
+}
+# PsqlPassword runs SQL that sets a role password, written :'pw'. The password reaches psql
+# through the environment and the SQL through stdin, so neither is in an argument list; a
+# failing statement is kept out of the PostgreSQL server log too.
+function PsqlPassword([string]$database, [string]$password, [string]$sql) {
+    $script:Secrets += $password
+    $env:CENDORYX_ROLE_PASSWORD = $password
+    try { Psql $database @('-f', '-') ("\getenv pw CENDORYX_ROLE_PASSWORD`nSET log_min_error_statement = panic;`n" + $sql) | Out-Null }
+    finally { Remove-Item Env:CENDORYX_ROLE_PASSWORD -ErrorAction SilentlyContinue }
 }
 function Scalar([string]$database, [string]$sql) { return ((Psql $database @('-tAc', $sql)) -join '').Trim() }
 
@@ -387,9 +398,9 @@ function Migrate([string]$appPw) {
     }
     Log "migrations applied: $n"
     $exists = Scalar 'postgres' "SELECT count(*) FROM pg_roles WHERE rolname = '$DbRole'"
-    if ($exists -ne '1') { Psql 'postgres' @('-c', "CREATE ROLE $DbRole LOGIN PASSWORD '$appPw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT") | Out-Null }
+    if ($exists -ne '1') { PsqlPassword 'postgres' $appPw "CREATE ROLE $DbRole LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT;" }
     Psql $Db @('-f', (Join-Path $App 'license-server-role.sql')) | Out-Null
-    Psql 'postgres' @('-c', "ALTER ROLE $DbRole PASSWORD '$appPw'") | Out-Null
+    PsqlPassword 'postgres' $appPw "ALTER ROLE $DbRole PASSWORD :'pw';"
 }
 
 function SetConfLine([string]$key, [string]$value) {
@@ -981,7 +992,7 @@ function DoRestore {
 
         $pw = AppPassword
         if ((Scalar 'postgres' "SELECT count(*) FROM pg_roles WHERE rolname = '$DbRole'") -ne '1') {
-            Psql 'postgres' @('-c', "CREATE ROLE $DbRole LOGIN PASSWORD '$pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT") | Out-Null
+            PsqlPassword 'postgres' $pw "CREATE ROLE $DbRole LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT;"
         }
         Log 'restoring database'
         Psql 'postgres' @('-c', "DROP DATABASE IF EXISTS $Db WITH (FORCE)", '-c', "CREATE DATABASE $Db") | Out-Null

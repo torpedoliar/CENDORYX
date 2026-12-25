@@ -41,13 +41,16 @@ SQL
   fi
 done
 
-psql_run -v license_password="$CENDORYX_LICENSE_DB_PASSWORD" <<'SQL'
+# The password reaches psql through the environment (\set from printenv), never its argument list.
+psql_run <<'SQL'
+\set license_password `printenv CENDORYX_LICENSE_DB_PASSWORD`
 SELECT format('CREATE ROLE cendoryx_license LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT', :'license_password')
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_license')
 \gexec
 SQL
 psql_run -f "$ROLE_SQL"
-psql_run -v license_password="$CENDORYX_LICENSE_DB_PASSWORD" <<'SQL'
+psql_run <<'SQL'
+\set license_password `printenv CENDORYX_LICENSE_DB_PASSWORD`
 ALTER ROLE cendoryx_license PASSWORD :'license_password';
 SQL
 echo "license server migrations and runtime role are up to date"
