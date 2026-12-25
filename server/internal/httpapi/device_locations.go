@@ -52,6 +52,9 @@ func registerDeviceLocationsRoute(mux *http.ServeMux, opts Options) {
 		return
 	}
 	mux.Handle("GET /v1/devices/{id}/locations", requireCap(opts, auth.CapDevicesRead, "role cannot read devices", func(w http.ResponseWriter, r *http.Request, s store.Session) {
+		if !requireEdition(opts, w, r, s, "location") {
+			return
+		}
 		handleListDeviceLocations(w, r, opts, s)
 	}))
 }

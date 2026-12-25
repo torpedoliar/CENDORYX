@@ -279,7 +279,8 @@ func (p *Payload) Evaluate(now time.Time, keyConfigured bool) State {
 // gating is advisory until a license is actually configured (dev mode allows everything).
 func HasFeature(edition string, feature string) bool {
 	switch feature {
-	case "shift_mode", "app_catalog", "file_push":
+	case "shift_mode", "app_catalog", "file_push",
+		"kiosk_multi", "web_filter", "oem_config", "location", "export", "windows_agent":
 		return edition == "professional" || edition == "enterprise"
 	case "remote_view", "geofence":
 		return edition == "enterprise"

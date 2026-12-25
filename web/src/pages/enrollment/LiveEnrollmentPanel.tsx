@@ -24,6 +24,7 @@ import { licenseBlocksEnrollment, licenseWriteState } from '../../lib/licenseRea
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
 import { formatUserError } from '../../lib/errors'
+import { EditionNotice, useLocked } from '../../components/EditionNotice'
 
 type Load<T> = { k: 'loading' } | { k: 'error'; message: string } | { k: 'ready'; data: T }
 
@@ -48,6 +49,7 @@ const inputCls = 'h-9 w-full rounded-ctl border border-line-strong bg-surface px
  * derived status. The QR therefore exists only for the response that created the token.
  */
 export function LiveEnrollmentPanel({ base }: { base: string }) {
+  const windowsLocked = useLocked('windows_agent')
   const { t } = useTranslation()
   const toast = useToast()
   const { mode, admin } = useSession()
@@ -370,7 +372,9 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       </Card>
 
       <div className="space-y-4">
-        {platformTab === 'windows' ? (
+        {platformTab === 'windows' && windowsLocked ? (
+          <EditionNotice feature="windows_agent" />
+        ) : platformTab === 'windows' ? (
           <>
             {batchId && <BatchProgress key={batchId} base={base} id={batchId} close={() => setBatchId(null)} />}
             <WindowsEnrollmentTab

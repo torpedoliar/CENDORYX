@@ -28,6 +28,10 @@ Paket 0.4.0 hadir sebagai satu paket standar tanpa pemisahan berkas produksi dan
 | Menelusuri gangguan saat instalasi atau operasional | `00-Panduan/90-Masalah-Umum.md` |
 | Mengembalikan sistem ke versi lama atau memulihkan cadangan | `00-Panduan/91-Rollback-dan-Pemulihan.md` |
 
+## Pelanggan edisi Essential
+
+Mulai rilis ini fitur Professional benar-benar terkunci di Essential. Baca `00-Panduan/94-Edisi-Essential.md` sebelum memperbarui pelanggan Essential.
+
 ## Lokasi berkas installer
 
 Seluruh installer berada di dalam folder `01-INSTALLER/`. Untuk Linux (berkas `.tar.gz`, yaitu arsip terkompresi mirip `.zip`), pilih arsitektur `<arch>`: `amd64` untuk prosesor server umum Intel atau AMD, atau `arm64` untuk server berbasis ARM. Lalu pilih `online` bila server bisa mengakses internet saat pemasangan, atau `offline` bila server tidak terhubung ke internet sehingga membutuhkan paket PostgreSQL bawaan. Ganti teks `<arch>` dan `<online|offline>` pada nama berkas sesuai pilihan Anda.

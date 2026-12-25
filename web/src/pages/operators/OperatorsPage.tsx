@@ -17,6 +17,7 @@ import { useSession } from '../../app/AuthSession'
 import { DevicesTabs } from '../../app/AppTabs'
 import { formatUserError } from '../../lib/errors'
 import { EmptyState } from '../../components/EmptyState'
+import { EditionNotice, useLocked } from '../../components/EditionNotice'
 
 const DEPTS = ['Warehouse', 'Receiving', 'Production', 'Quality', 'Logistics', 'Maintenance']
 
@@ -53,6 +54,8 @@ export function OperatorsPage() {
 
 function LiveOperatorsPanel() {
   const { t } = useTranslation()
+  // Without Shift Mode operators can still be deactivated and deleted, not added or revived.
+  const shiftLocked = useLocked('shift_mode')
   const toast = useToast()
   const { mode, admin } = useSession()
   const base = useMemo(resolveApiBase, [])
@@ -164,7 +167,7 @@ function LiveOperatorsPanel() {
                     {o.department && <span className="text-ink-3">· {o.department}</span>}
                     {!o.active && <Badge tone="neutral">{t('ops.live.inactive')}</Badge>}
                     <span className="ml-auto flex gap-1">
-                      <Button size="sm" disabled={rowBusy === o.id} onClick={() => void toggleActive(o)}>
+                      <Button size="sm" disabled={rowBusy === o.id || (shiftLocked && !o.active)} onClick={() => void toggleActive(o)}>
                         {o.active ? t('ops.live.deactivate') : t('ops.live.activate')}
                       </Button>
                       <Button size="sm" variant="ghost" disabled={rowBusy === o.id} aria-label={t('ops.live.delete', { name: o.name })}
@@ -188,7 +191,8 @@ function LiveOperatorsPanel() {
             <input value={department} onChange={(e) => setDepartment(e.target.value)} placeholder={t('ops.live.department')} spellCheck={false}
               className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[13px] outline-none focus:border-ink" />
             {formError && <p role="alert" className="text-[12px] text-danger">{formError}</p>}
-            <Button type="submit" variant="primary" size="sm" disabled={submitting}><UserPlus className="size-4" />{t('ops.live.add')}</Button>
+            <EditionNotice feature="shift_mode" />
+            <Button type="submit" variant="primary" size="sm" disabled={submitting || shiftLocked}><UserPlus className="size-4" />{t('ops.live.add')}</Button>
           </form>
         </div>
       </Card>

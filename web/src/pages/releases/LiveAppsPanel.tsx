@@ -13,6 +13,7 @@ import { newIdempotencyKey } from '../devices/LiveCommandsPanel'
 import { formatUserError } from '../../lib/errors'
 import { EmptyState } from '../../components/EmptyState'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
+import { EditionNotice, useLocked } from '../../components/EditionNotice'
 
 const APK_UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const sizeLabel = (n: number) => (n / 1_000_000).toFixed(1) + ' MB'
@@ -24,6 +25,7 @@ const PROTECTED_KIOSK_PKGS = new Set(['id.cendoryx.agent', 'android', 'com.andro
  * uploading rides on devices.manage and installing on devices.command (rbac.go).
  */
 export function LiveAppsPanel() {
+  const catalogLocked = useLocked('app_catalog')
   const { t } = useTranslation()
   const toast = useToast()
   const { mode, admin } = useSession()
@@ -205,6 +207,7 @@ export function LiveAppsPanel() {
           <MechLabel>{t('releases.live.title')}</MechLabel>
           <Button size="sm" className="ml-auto" onClick={() => void load()}>{t('live.reload')}</Button>
         </div>
+        <EditionNotice feature="app_catalog" className="mx-5 mt-3" />
         {failure && <p role="alert" className="px-5 py-2 text-[13px] text-danger">{failure}</p>}
         {releases && releases.length === 0 && <EmptyState kind="apps" allowed={canUpload} onClick={() => document.getElementById('apk-file')?.click()} />}
         {releases && releases.length > 0 && (
@@ -262,14 +265,14 @@ export function LiveAppsPanel() {
                             <Button
                               size="sm"
                               variant={r.approved_for_kiosk ? 'ghost' : 'secondary'}
-                              disabled={busy}
+                              disabled={busy || (catalogLocked && !r.approved_for_kiosk)}
                               onClick={() => void toggleKioskApproval(r)}
                             >
                               {r.approved_for_kiosk ? t('releases.live.revokeKiosk') : t('releases.live.approveKiosk')}
                             </Button>
                           )}
                           {canCommand && <>
-                            <Button size="sm" disabled={busy} onClick={() => void install(r)}>{t('releases.live.install')}</Button>
+                            <Button size="sm" disabled={busy || catalogLocked} onClick={() => void install(r)}>{t('releases.live.install')}</Button>
                             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void uninstall(r)}>{t('releases.live.uninstall')}</Button>
                           </>}
                         </span>
@@ -326,7 +329,7 @@ export function LiveAppsPanel() {
               </div>
               <input id="apk-file" type="file" accept=".apk" onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                 className="block w-full text-[12px] text-ink-3 file:mr-3 file:rounded-ctl file:border file:border-line-strong file:bg-sunken file:px-3 file:py-1.5 file:text-[12px]" />
-              <Button type="submit" size="sm" variant="primary" disabled={busy || !file}><UploadCloud className="size-4" />{t('releases.live.upload')}</Button>
+              <Button type="submit" size="sm" variant="primary" disabled={busy || !file || catalogLocked}><UploadCloud className="size-4" />{t('releases.live.upload')}</Button>
             </form>
           ) : (
             <p className="text-[12px] text-ink-3">{t('releases.live.readOnly')}</p>

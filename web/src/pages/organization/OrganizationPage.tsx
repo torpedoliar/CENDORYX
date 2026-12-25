@@ -18,9 +18,9 @@ import { SecurityCard } from '../settings/SecurityCard'
 import { useTaxonomy } from '../../app/Taxonomy'
 import { useToast } from '../../app/toast'
 import { formatEmailError, formatUserError } from '../../lib/errors'
+import { DeviceModeOptions, EditionNotice, useLocked } from '../../components/EditionNotice'
 
 const ROLES: AdminRole[] = ['owner', 'admin', 'operator_manager', 'helpdesk', 'viewer']
-const MODES: DeviceMode[] = ['dedicated', 'shared_login', 'shared_anonymous']
 const ZONES: string[] = (() => {
   const intl = Intl as unknown as { supportedValuesOf?: (k: string) => string[] }
   return intl.supportedValuesOf?.('timeZone') ?? ['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura', 'UTC']
@@ -83,6 +83,7 @@ function SitesAndGroups({ base }: { base: string }) {
   const { sites, groups, reload } = useTaxonomy()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const geoLocked = useLocked('geofence')
   const [site, setSite] = useState({ name: '', time_zone: 'Asia/Jakarta', latitude: '', longitude: '', radius_m: '' })
   const [editingFence, setEditingFence] = useState<(FenceDraft & { id: string }) | null>(null)
   const [group, setGroup] = useState({ site_id: '', name: '', device_mode: 'dedicated' as DeviceMode })
@@ -143,7 +144,8 @@ function SitesAndGroups({ base }: { base: string }) {
                       value={editingFence.longitude} onChange={(e) => setEditingFence({ ...editingFence, longitude: e.target.value })} />
                     <input className={inputCls + ' w-[140px]'} type="number" min={10} max={100000} step={1} placeholder={t('org.geofenceRadius')} aria-label={t('org.geofenceRadius')}
                       value={editingFence.radius_m} onChange={(e) => setEditingFence({ ...editingFence, radius_m: e.target.value })} />
-                    <Button type="submit" size="sm" variant="primary" disabled={busy}>{t('org.geofenceSave')}</Button>
+                    <Button type="submit" size="sm" variant="primary" disabled={busy || geoLocked}>{t('org.geofenceSave')}</Button>
+                    <EditionNotice feature="geofence" className="w-full" />
                     {hasFence && (
                       <Button type="button" size="sm" disabled={busy} onClick={() => {
                         void run(() => updateSite(base, s.id, { latitude: null, longitude: null, radius_m: null }), t('org.saved')).then((ok) => { if (ok) setEditingFence(null) })
@@ -170,10 +172,11 @@ function SitesAndGroups({ base }: { base: string }) {
           <input className={inputCls + ' min-w-[160px] flex-1'} placeholder={t('org.siteName')} aria-label={t('org.siteName')} value={site.name} onChange={(e) => setSite({ ...site, name: e.target.value })} />
           <input className={inputCls + ' w-[170px]'} list="org-zones" aria-label={t('org.timeZone')} value={site.time_zone} onChange={(e) => setSite({ ...site, time_zone: e.target.value })} />
           <datalist id="org-zones">{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
-          <input className={inputCls + ' w-[125px]'} type="number" step="any" placeholder={t('org.geofenceLat')} aria-label={t('org.geofenceLat')} value={site.latitude} onChange={(e) => setSite({ ...site, latitude: e.target.value })} />
-          <input className={inputCls + ' w-[130px]'} type="number" step="any" placeholder={t('org.geofenceLon')} aria-label={t('org.geofenceLon')} value={site.longitude} onChange={(e) => setSite({ ...site, longitude: e.target.value })} />
-          <input className={inputCls + ' w-[135px]'} type="number" min={10} max={100000} step={1} placeholder={t('org.geofenceRadius')} aria-label={t('org.geofenceRadius')} value={site.radius_m} onChange={(e) => setSite({ ...site, radius_m: e.target.value })} />
+          <input className={inputCls + ' w-[125px]'} type="number" step="any" placeholder={t('org.geofenceLat')} aria-label={t('org.geofenceLat')} disabled={geoLocked} value={site.latitude} onChange={(e) => setSite({ ...site, latitude: e.target.value })} />
+          <input className={inputCls + ' w-[130px]'} type="number" step="any" placeholder={t('org.geofenceLon')} aria-label={t('org.geofenceLon')} disabled={geoLocked} value={site.longitude} onChange={(e) => setSite({ ...site, longitude: e.target.value })} />
+          <input className={inputCls + ' w-[135px]'} type="number" min={10} max={100000} step={1} placeholder={t('org.geofenceRadius')} aria-label={t('org.geofenceRadius')} disabled={geoLocked} value={site.radius_m} onChange={(e) => setSite({ ...site, radius_m: e.target.value })} />
           <Button type="submit" variant="primary" disabled={busy}><Plus className="size-4" />{t('org.addSite')}</Button>
+          <EditionNotice feature="geofence" className="w-full" />
         </form>
       </Card>
       <Card className="overflow-hidden">
@@ -186,7 +189,7 @@ function SitesAndGroups({ base }: { base: string }) {
               <span className="ml-auto flex items-center gap-1">
                 <select className={selectCls} value={g.device_mode} disabled={busy} aria-label={t('org.modeOf', { name: g.name })}
                   onChange={(e) => void run(() => updateGroup(base, g.id, { device_mode: e.target.value as DeviceMode }), t('org.saved'))}>
-                  {MODES.map((m) => <option key={m} value={m}>{t('org.mode.' + m)}</option>)}
+                  <DeviceModeOptions current={g.device_mode} />
                 </select>
                 <Button size="sm" variant="ghost" disabled={busy} aria-label={t('org.deleteGroup', { name: g.name })} onClick={() => {
                   void askConfirm(t('org.deleteGroupConfirm', { name: g.name }), { danger: true, title: t('org.deleteGroup', { name: g.name }), confirmLabel: t('org.deleteGroupAction') }).then((ok) => {
@@ -208,9 +211,10 @@ function SitesAndGroups({ base }: { base: string }) {
             {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
           <select className={selectCls} aria-label={t('org.groupMode')} value={group.device_mode} onChange={(e) => setGroup({ ...group, device_mode: e.target.value as DeviceMode })}>
-            {MODES.map((m) => <option key={m} value={m}>{t('org.mode.' + m)}</option>)}
+            <DeviceModeOptions />
           </select>
           <Button type="submit" variant="primary" disabled={busy || !siteId}><Plus className="size-4" />{t('org.addGroup')}</Button>
+          <EditionNotice feature="shift_mode" className="w-full" />
         </form>
       </Card>
       {err && <p role="alert" className="text-[13px] text-danger lg:col-span-2">{err}</p>}

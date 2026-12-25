@@ -1674,6 +1674,8 @@ export type ApiLicense = {
   term?: string
   seats?: number
   devices_used: number
+  /** Features this license edition leaves out. */
+  locked_features?: string[]
   expires_at?: string
   maintenance_until?: string
   packages?: ApiLicensePackage[]

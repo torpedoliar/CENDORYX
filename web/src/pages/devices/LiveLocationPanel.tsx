@@ -8,6 +8,7 @@ import { fetchDeviceLocations, fetchMapConfig, resolveApiBase, type ApiDeviceLoc
 import { attachPackage } from '../../lib/mapPackage'
 import { fmtAgo, fmtDateTime } from '../../lib/format'
 import { formatUserError } from '../../lib/errors'
+import { EditionNotice, useLocked } from '../../components/EditionNotice'
 
 // MapLibre's worker is embedded here too (this panel can render the map on a device page
 // that never mounts SiteMap). Same Blob trick as SiteMap: works from file:// and air-gapped.
@@ -50,6 +51,7 @@ export function LiveLocationPanel({ base, deviceId, credentials }: {
   const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
   const [mapConfig, setMapConfig] = useState<ApiMapConfig | null>(null)
+  const locked = useLocked('location')
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setBusy(true)
@@ -65,10 +67,11 @@ export function LiveLocationPanel({ base, deviceId, credentials }: {
   }, [base, deviceId, credentials, t])
 
   useEffect(() => {
+    if (locked) return
     const c = new AbortController()
     void load(c.signal)
     return () => c.abort()
-  }, [load])
+  }, [load, locked])
 
   // Whether a usable local package exists decides if the optional map is offered at all.
   // A failed read simply means no map: the list and TrailPlot are the guaranteed view.
@@ -81,6 +84,17 @@ export function LiveLocationPanel({ base, deviceId, credentials }: {
       .catch(() => { if (!c.signal.aborted) setMapConfig(null) })
     return () => c.abort()
   }, [])
+
+  if (locked) {
+    return (
+      <div className="mt-4" aria-label={t('device.locationTitle')} data-testid="location-panel">
+        <Card className="p-5">
+          <MechLabel>{t('device.locationTitle')}</MechLabel>
+          <EditionNotice feature="location" className="mt-2" />
+        </Card>
+      </div>
+    )
+  }
 
   return (
     <div className="mt-4" aria-label={t('device.locationTitle')} data-testid="location-panel">

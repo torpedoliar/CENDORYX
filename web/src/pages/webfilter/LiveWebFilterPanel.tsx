@@ -5,6 +5,7 @@ import { fetchGroups, fetchPolicies, fetchPolicyDetail, resolveApiBase } from '.
 import { useSession } from '../../app/AuthSession'
 import { formatUserError } from '../../lib/errors'
 import { EmptyState } from '../../components/EmptyState'
+import { EditionNotice } from '../../components/EditionNotice'
 
 type LiveRule = { domain: string; mode: 'blocklist' | 'allowlist'; policy: string; group: string }
 
@@ -80,6 +81,7 @@ export function LiveWebFilterPanel() {
           <span className="text-[12px] text-ink-3">{t('webFilter.live.hint')}</span>
           <Button size="sm" className="ml-auto" onClick={() => void load()} disabled={busy}>{t('live.reload')}</Button>
         </div>
+        <EditionNotice feature="web_filter" className="mt-3" />
         {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{failure}</p>}
         {!failure && rules == null && <p className="mt-3 text-[13px] text-ink-3">{t('webFilter.live.loading')}</p>}
         {!failure && rules != null &&

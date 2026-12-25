@@ -26,6 +26,7 @@ import { MoveGroupModal } from './MoveGroupModal'
 import { ReleaseDeviceModal } from './ReleaseDeviceModal'
 import { RemoteViewModal } from './RemoteViewModal'
 import { CommandSummary } from './CommandSummary'
+import { EditionNotice, useLocked } from '../../components/EditionNotice'
 
 type Tab = 'overview' | 'apps' | 'policy' | 'custody' | 'commands' | 'danger'
 const TABS: Tab[] = ['overview', 'apps', 'policy', 'custody', 'commands', 'danger']
@@ -132,6 +133,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
   const { siteName, groupName } = useTaxonomy()
   const [detail, setDetail] = useState<{ k: 'loading' } | { k: 'error'; message: string } | { k: 'ready'; device: ApiDeviceDetail }>({ k: 'loading' })
   const [remoteOpen, setRemoteOpen] = useState(false)
+  const remoteLocked = useLocked('remote_view')
   const [moveOpen, setMoveOpen] = useState(false)
   const [releaseOpen, setReleaseOpen] = useState(false)
   const [resumingKiosk, setResumingKiosk] = useState(false)
@@ -208,7 +210,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           <Link to="/devices" className="inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink"><ArrowLeft className="size-3.5" />{t('device.back')}</Link>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {d && canRemote && d.retired_at == null && (
-              <Button size="sm" variant="primary" disabled={d.connection_state === 'offline'} onClick={() => setRemoteOpen(true)}>
+              <Button size="sm" variant="primary" disabled={remoteLocked || d.connection_state === 'offline'} onClick={() => setRemoteOpen(true)}>
                 <Eye className="size-4" />{t('device.actions.remote')}
               </Button>
             )}
@@ -229,6 +231,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
             )}
           </div>
         </div>
+        {d && canRemote && d.retired_at == null && <EditionNotice feature="remote_view" className="mt-3" />}
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <MechLabel>{t('device.liveDetailTitle')}</MechLabel>
           {d && <Badge tone={d.connection_state === 'online' ? 'ok' : 'neutral'}>{t('status.' + d.connection_state, { defaultValue: d.connection_state })}</Badge>}

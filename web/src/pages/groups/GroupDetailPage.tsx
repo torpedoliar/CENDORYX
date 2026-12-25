@@ -24,11 +24,11 @@ import { GroupAppsTab } from './GroupAppsTab'
 import { GroupWebTab } from './GroupWebTab'
 import { GroupSecurityTab } from './GroupSecurityTab'
 import { GroupDevicesTab } from './GroupDevicesTab'
+import { DeviceModeOptions } from '../../components/EditionNotice'
 
 export const GROUP_TABS = ['kiosk', 'apps', 'web', 'security', 'devices'] as const
 export type GroupTab = (typeof GROUP_TABS)[number]
 
-const MODES: DeviceMode[] = ['dedicated', 'shared_login', 'shared_anonymous']
 const selectCls = 'h-9 rounded-ctl border border-line-strong bg-surface px-2.5 text-[13px] outline-none focus:border-ink'
 
 export function GroupDetailPage() {
@@ -336,7 +336,7 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
               aria-label={t('org.modeOf', { name: group.name })}
               onChange={(e) => void handleUpdateGroup({ device_mode: e.target.value as DeviceMode })}
             >
-              {MODES.map((m) => <option key={m} value={m}>{t('org.mode.' + m)}</option>)}
+              <DeviceModeOptions current={group.device_mode} />
             </select>
           ) : (
             <Badge>{t('org.mode.' + group.device_mode)}</Badge>

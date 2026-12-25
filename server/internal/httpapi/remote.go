@@ -110,9 +110,6 @@ func handleStartRemoteSession(w http.ResponseWriter, r *http.Request, opts Optio
 }
 
 func handleStopRemoteSession(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
-	if !editionGate(opts, w, r, s, "remote_view") {
-		return
-	}
 	deviceID, sid := r.PathValue("id"), r.PathValue("sid")
 	if !ids.IsUUID(deviceID) || !ids.IsUUID(sid) {
 		writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "remote session not found"})

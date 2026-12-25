@@ -31,6 +31,32 @@ Lisensi dihitung **per Device (Seat)**. Android dan Windows memakai Seat yang sa
 
 Alasan: fitur khas pabrik (Shift Mode, OEMConfig) ada di **Professional**, supaya edisi yang paling cocok untuk pasar utama tidak terlalu mahal. Enterprise untuk pelanggan besar/multi-site.
 
+## Penguncian di server (keputusan owner 2026-12-25)
+
+Fitur Professional ditolak server pada lisensi Essential yang berlaku atau dalam masa tenggang, di API, kebijakan, pendaftaran PC Windows, dan data dari perangkat. Layar menampilkan "Tersedia di edisi Professional". Professional, Enterprise, masa coba, lisensi v2 lama, dan pemasangan tanpa lisensi tidak berubah. Lisensi kedaluwarsa atau dicabut mengikuti aturan baca-saja seperti sebelumnya.
+
+Turun edisi tidak menghapus data: kebijakan yang sudah terbit tetap berlaku dan boleh dikurangi atau dimatikan, PC Windows terdaftar tetap terkelola, operator boleh dinonaktifkan dan dihapus, grup bersama boleh tetap atau dikembalikan ke mode khusus. Naik edisi langsung membuka fitur (muat ulang halaman).
+
+| Fitur | Edisi terendah | Terkunci sebelum 0.4.0 ini | Sekarang di Essential |
+|---|---|---|---|
+| Kiosk multi-app + launcher bermerek | Professional | tidak | tidak bisa ditambah atau diubah |
+| App Catalog + silent install | Professional | unggah, setujui untuk kiosk, pasang | ditambah: prasyarat kiosk baru |
+| Kontrol website | Professional | tidak | tidak bisa dinyalakan atau ditambah |
+| Shift Mode + Custody report | Professional | kelola operator | ditambah: grup bersama baru, laporan custody dan pemakaian |
+| OEMConfig Zebra / Honeywell | Professional | tidak | `oem_config`, dan `managed_config` untuk paket `*oemconfig*` |
+| Lokasi GPS + riwayat | Professional | tidak | tidak bisa dinyalakan; riwayat tidak ditampilkan; titik tanpa kebijakan lokasi ditolak |
+| File push | Professional | ya | tetap |
+| Export | Professional | tidak | tombol CSV laporan dikunci (CSV dibuat di browser) |
+| Agent Windows | Professional | tidak | PC baru ditolak saat mendaftar |
+| Remote view / control, Geofence | Enterprise | ya | tetap (menghentikan sesi remote selalu boleh) |
+
+Belum jelas di dokumen ini, jadi perilakunya dibiarkan:
+
+- Lama simpan audit log (30 hari / 1 tahun): belum dijelaskan apakah catatan lama disembunyikan atau dihapus.
+- "Laporan lanjutan": tidak disebut laporan mana. Laporan pilot tetap bisa dibaca.
+- Managed configuration untuk aplikasi selain OEMConfig: tidak disebut di tabel edisi.
+- "Multi-site dengan admin per site": admin per site belum ada di produk.
+
 ## Model deployment × tipe lisensi
 
 | | Bulanan | Tahunan | Perpetual |

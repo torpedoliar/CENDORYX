@@ -15,6 +15,7 @@ import {
   type KioskConfig, type KioskItem,
 } from './kioskModel'
 import { KioskPreview } from './KioskPreview'
+import { EditionNotice, useLocked } from '../../components/EditionNotice'
 
 export const LAUNCHER_PKG = 'id.cendoryx.agent'
 export const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/
@@ -363,12 +364,18 @@ export function BuilderWorkspace({
   containerClassName?: string
 }) {
   const { t } = useTranslation()
+  const multiLocked = useLocked('kiosk_multi')
+  // A multi-app launcher already in place stays as it is; apps can only be removed from it.
+  const frozen = readOnly || (multiLocked && draft.mode === 'multi')
   return (
     <motion.div layout layoutRoot className={cx('grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]', containerClassName ?? 'px-4 sm:px-6')}>
       <div className="min-w-0 space-y-4">
         <AppsEditor
           draft={draft}
-          setItems={(items) => set('items', items)}
+          setItems={(items) => {
+            if (multiLocked && draft.mode === 'multi' && draft.items.length === 0) set('mode', 'single')
+            set('items', items)
+          }}
           setPrerequisites={(next) => set('prerequisites', next)}
           approvedReleases={approvedReleases}
           readOnly={readOnly}
@@ -380,35 +387,36 @@ export function BuilderWorkspace({
       <div className="min-w-0 space-y-4">
         <Section title={t('kiosk.layout')}>
           <Field label={t('kiosk.mode')}>
-            <Segmented label={t('kiosk.mode')} value={draft.mode} onChange={(v) => { if (!readOnly) set('mode', v) }}
+            <Segmented label={t('kiosk.mode')} value={draft.mode} onChange={(v) => { if (!readOnly && !(multiLocked && v === 'multi')) set('mode', v) }}
               options={[{ value: 'multi', label: t('kiosk.multi') }, { value: 'single', label: t('kiosk.single') }]} />
+            <EditionNotice feature="kiosk_multi" className="mt-2" />
             {draft.mode === 'single' && <Hint>{t('kiosk.singleHint')} {t('kiosk.singleNeedsOne')}</Hint>}
           </Field>
           {draft.mode === 'multi' && <>
             <Field label={t('kiosk.columns')}>
               <Segmented label={t('kiosk.columns')} value={String(draft.columns) as '2' | '3' | '4'}
-                onChange={(v) => { if (!readOnly) set('columns', Number(v) as 2 | 3 | 4) }}
+                onChange={(v) => { if (!frozen) set('columns', Number(v) as 2 | 3 | 4) }}
                 options={[{ value: '2', label: '2' }, { value: '3', label: '3' }, { value: '4', label: '4' }]} />
               <Hint>{t('kiosk.perPage')}</Hint>
             </Field>
             <Field label={t('kiosk.tileSize')}>
-              <Segmented label={t('kiosk.tileSize')} value={draft.tile} onChange={(v) => { if (!readOnly) set('tile', v) }}
+              <Segmented label={t('kiosk.tileSize')} value={draft.tile} onChange={(v) => { if (!frozen) set('tile', v) }}
                 options={[{ value: 'm', label: t('kiosk.tile.m') }, { value: 'l', label: t('kiosk.tile.l') }]} />
               {draft.tile === 'l' && draft.columns > 2 && !tablet && <Hint warn>{t('kiosk.warnBig', { c: draft.columns })}</Hint>}
             </Field>
           </>}
         </Section>
         <Section title={t('kiosk.branding')}>
-          <Toggle on={draft.showLogo} disabled={readOnly} onChange={(v) => set('showLogo', v)} label={t('kiosk.showLogo')} />
+          <Toggle on={draft.showLogo} disabled={frozen} onChange={(v) => set('showLogo', v)} label={t('kiosk.showLogo')} />
           <Field label={t('kiosk.headerTitle')}>
-            <input disabled={readOnly} aria-label={t('kiosk.headerTitle')} value={draft.headerTitle} maxLength={28}
+            <input disabled={frozen} aria-label={t('kiosk.headerTitle')} value={draft.headerTitle} maxLength={28}
               onChange={(e) => set('headerTitle', e.target.value)}
               className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink disabled:opacity-60" />
           </Field>
           <Field label={t('kiosk.wallpaper')}>
             <div className="flex gap-2">
               {(['paper', 'graphite', 'blueprint'] as const).map((w) => (
-                <button key={w} disabled={readOnly} onClick={() => set('wallpaper', w)} aria-pressed={draft.wallpaper === w}
+                <button key={w} disabled={frozen} onClick={() => set('wallpaper', w)} aria-pressed={draft.wallpaper === w}
                   className={cx('flex flex-1 flex-col items-center gap-1.5 rounded-ctl border p-2 text-[13px] disabled:opacity-60', draft.wallpaper === w ? 'border-graphite ring-1 ring-graphite' : 'border-line hover:border-line-strong')}>
                   <span className={cx('h-9 w-full rounded-[3px] border border-line', w === 'graphite' ? 'bg-[#1F2328]' : 'bg-[#F6F5F2]', w === 'blueprint' && 'blueprint')} />
                   {t('kiosk.wp.' + w)}
@@ -418,11 +426,11 @@ export function BuilderWorkspace({
           </Field>
         </Section>
         <Section title={t('kiosk.statusStrip')}>
-          <Toggle on={draft.strip.operator} disabled={readOnly} onChange={(v) => setStrip('operator', v)} label={t('kiosk.showOperator')} />
-          <Toggle on={draft.strip.endShift} disabled={readOnly} onChange={(v) => setStrip('endShift', v)} label={t('kiosk.showEndShift')} />
-          <Toggle on={draft.strip.battery} disabled={readOnly} onChange={(v) => setStrip('battery', v)} label={t('kiosk.showBattery')} />
-          <Toggle on={draft.strip.wifi} disabled={readOnly} onChange={(v) => setStrip('wifi', v)} label={t('kiosk.showWifi')} />
-          <Toggle on={draft.strip.clock} disabled={readOnly} onChange={(v) => setStrip('clock', v)} label={t('kiosk.showClock')} />
+          <Toggle on={draft.strip.operator} disabled={frozen} onChange={(v) => setStrip('operator', v)} label={t('kiosk.showOperator')} />
+          <Toggle on={draft.strip.endShift} disabled={frozen} onChange={(v) => setStrip('endShift', v)} label={t('kiosk.showEndShift')} />
+          <Toggle on={draft.strip.battery} disabled={frozen} onChange={(v) => setStrip('battery', v)} label={t('kiosk.showBattery')} />
+          <Toggle on={draft.strip.wifi} disabled={frozen} onChange={(v) => setStrip('wifi', v)} label={t('kiosk.showWifi')} />
+          <Toggle on={draft.strip.clock} disabled={frozen} onChange={(v) => setStrip('clock', v)} label={t('kiosk.showClock')} />
         </Section>
         <Section title={t('kiosk.exit')}>
           <p className="text-[13px] text-ink-2">{t('kiosk.exitHow')}</p>
@@ -461,6 +469,8 @@ function AppsEditor({ draft, setItems, setPrerequisites, approvedReleases, readO
   readOnly: boolean
   allowCustomPkg: boolean
 }) {
+  const multiLocked = useLocked('kiosk_multi')
+  const catalogLocked = useLocked('app_catalog')
   const { t, i18n } = useTranslation()
   const [pkgInput, setPkgInput] = useState('')
   const [pkgError, setPkgError] = useState('')
@@ -486,6 +496,7 @@ function AppsEditor({ draft, setItems, setPrerequisites, approvedReleases, readO
     const rest = draft.prerequisites.filter((pr) =>
       isCat ? !(pr.for_type === 'category' && pr.category === item.category) : !(pr.for_type === 'package' && pr.package === pkg),
     )
+    if (releaseId && catalogLocked) return
     if (!releaseId) {
       setPrerequisites(rest)
       return
@@ -498,7 +509,7 @@ function AppsEditor({ draft, setItems, setPrerequisites, approvedReleases, readO
     ])
   }
 
-  const singleAtLimit = draft.mode === 'single' && draft.items.length >= 1
+  const singleAtLimit = (draft.mode === 'single' || multiLocked) && draft.items.length >= 1
   const addCustomPkg = () => {
     if (readOnly || singleAtLimit) return
     const p = pkgInput.trim()
@@ -508,7 +519,7 @@ function AppsEditor({ draft, setItems, setPrerequisites, approvedReleases, readO
     setPkgError('')
   }
   const addFromRelease = (rel: ApiAppRelease) => {
-    if (readOnly) return
+    if (readOnly || catalogLocked) return
     if (!activePkgs.has(rel.package)) {
       if (singleAtLimit) return
       setItems([...draft.items, { type: 'package', package: rel.package }])
@@ -593,6 +604,7 @@ function AppsEditor({ draft, setItems, setPrerequisites, approvedReleases, readO
             <div className="border-t border-line pt-3">
               <MechLabel>{t('kiosk.approvedReleasesTitle')}</MechLabel>
               <p className="mt-0.5 mb-2 text-[13px] text-ink-3">{t('kiosk.approvedReleasesHint')}</p>
+              <EditionNotice feature="app_catalog" className="mb-2" />
               {approvedReleases.length === 0 ? (
                 <p className="text-[13px] text-ink-3">{t('kiosk.approvedReleasesEmpty')}</p>
               ) : (
@@ -603,7 +615,7 @@ function AppsEditor({ draft, setItems, setPrerequisites, approvedReleases, readO
                       <button
                         key={rel.id}
                         type="button"
-                        disabled={readOnly || (!activePkgs.has(rel.package) && singleAtLimit)}
+                        disabled={readOnly || catalogLocked || (!activePkgs.has(rel.package) && singleAtLimit)}
                         onClick={() => addFromRelease(rel)}
                         className="group flex items-center gap-2 rounded-ctl border border-line bg-surface px-2.5 py-2 text-left hover:border-line-strong disabled:opacity-50"
                       >

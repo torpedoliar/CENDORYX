@@ -410,9 +410,6 @@ func isProtectedKioskReleasePkg(pkg, agentPkg string) bool {
 }
 
 func handleKioskApproval(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
-	if !editionGate(opts, w, r, s, "app_catalog") {
-		return
-	}
 	id := r.PathValue("id")
 	if !ids.IsUUID(id) {
 		writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "app release not found"})
@@ -424,6 +421,10 @@ func handleKioskApproval(w http.ResponseWriter, r *http.Request, opts Options, s
 	}
 	if req.Approved == nil {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "approved is required"})
+		return
+	}
+	// Withdrawing an approval stays open after a downgrade.
+	if *req.Approved && !editionGate(opts, w, r, s, "app_catalog") {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)

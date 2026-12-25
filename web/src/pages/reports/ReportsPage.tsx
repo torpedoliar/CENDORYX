@@ -19,6 +19,7 @@ import {
 import { useToast } from '../../app/toast'
 import { formatUserError } from '../../lib/errors'
 import { EmptyState } from '../../components/EmptyState'
+import { EditionNotice, useLocked } from '../../components/EditionNotice'
 
 const px = (n: number) => String(n) + '%'
 const isoDay = (ts: number) => new Date(ts + 7 * 3_600_000).toISOString().slice(0, 10)
@@ -460,13 +461,16 @@ function LiveUsagePanel() {
       if (!signal?.aborted) setFailure(formatUserError(e, t, 'reports.usage.error'))
     }
   }, [base, from, to, t])
+  const shiftLocked = useLocked('shift_mode')
+  const exportLocked = useLocked('export')
   useEffect(() => {
-    if (!base || !canRead) return
+    if (!base || !canRead || shiftLocked) return
     const c = new AbortController()
     void load(c.signal)
     return () => c.abort()
-  }, [load, base, canRead])
+  }, [load, base, canRead, shiftLocked])
   if (!base || !canRead) return null
+  if (shiftLocked) return <div className="px-6 pt-5"><EditionNotice feature="shift_mode" /></div>
   const totalSessions = days?.reduce((a, d) => a + d.sessions, 0) ?? 0
   const exportCsv = () => {
     if (!days) return
@@ -494,7 +498,7 @@ function LiveUsagePanel() {
             <input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
           </label>
           <Button size="sm" onClick={() => void load()}>{t('live.reload')}</Button>
-          <Button size="sm" className="ml-auto" onClick={exportCsv} disabled={!days || days.length === 0}><Download className="size-4" />{t('reports.usage.exportCsv')}</Button>
+          <Button size="sm" className="ml-auto" onClick={exportCsv} disabled={exportLocked || !days || days.length === 0}><Download className="size-4" />{t('reports.usage.exportCsv')}</Button>
         </div>
         <p className="px-5 pt-3 text-[12px] text-ink-3">{t('reports.usage.hint', { zone })}</p>
         {failure && <p role="alert" className="px-5 py-3 text-[13px] text-danger">{failure}</p>}
@@ -647,6 +651,7 @@ function formatSeconds(s: number | null | undefined, empty: string): string {
 }
 
 function LivePilotPanel() {
+  const exportLocked = useLocked('export')
   const { t } = useTranslation()
   const toast = useToast()
   const { mode, admin } = useSession()
@@ -783,8 +788,9 @@ function LivePilotPanel() {
             <input type="date" value={to} min={from} onChange={(e) => { setTo(e.target.value); load() }} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
           </label>
           <Button size="sm" onClick={load} disabled={busy}>{t('live.reload')}</Button>
-          <Button size="sm" className="ml-auto" onClick={exportCsv} disabled={!data}><Download className="size-4" />{t('reports.pilot.exportCsv')}</Button>
+          <Button size="sm" className="ml-auto" onClick={exportCsv} disabled={exportLocked || !data}><Download className="size-4" />{t('reports.pilot.exportCsv')}</Button>
         </div>
+        <EditionNotice feature="export" className="mt-2.5" />
 
         <p className="mt-2.5 text-[12px] text-ink-3">
           {t('reports.pilot.hint', { from, to, zone: data?.time_zone || 'UTC' })}

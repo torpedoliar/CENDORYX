@@ -250,6 +250,11 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 			OverCapacity:     eff.OverCapacity,
 			DevicesUsed:      eff.DevicesUsed,
 		}
+		for _, feature := range paidFeatures {
+			if lockedUnder(opts, eff, feature) {
+				out.LockedFeatures = append(out.LockedFeatures, feature)
+			}
+		}
 		if eff.Aggregate == nil {
 			if pg, ok := opts.License.(*store.PG); ok {
 				if n, cntErr := pg.CountInstallationDevices(ctx); cntErr == nil {
@@ -502,6 +507,8 @@ type licenseStateDTO struct {
 	CheckInNever     bool                                  `json:"checkin_never,omitempty"`
 	ConversionNotice *licenseConversionNoticeDTO           `json:"conversion_notice,omitempty"`
 	Reminders        []licenseserver.LicenseReminderBanner `json:"reminders,omitempty"`
+	// LockedFeatures are the features this license edition leaves out (docs/editions.md).
+	LockedFeatures []string `json:"locked_features,omitempty"`
 }
 
 // editionGate refuses a write when the installation's effective edition does not include

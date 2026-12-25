@@ -194,6 +194,9 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 			denyEnrollment(w, opts, "invalid_device_key", "token", client, "", "", "")
 		case errors.Is(err, store.ErrDeviceSerialConflict):
 			denyEnrollment(w, opts, "device_serial_conflict", "device", client, raw, req.SerialNumber, req.DeviceKey)
+		case errors.Is(err, store.ErrEditionNotIncluded):
+			// No token, so nothing is queued: the rejection table has no code for this.
+			denyEnrollment(w, opts, "edition_not_included", "license", client, "", "", "")
 		case errors.Is(err, store.ErrSeatLimitReached):
 			// ADR 0050: a full license is the same 403 as any other refusal, not a 500.
 			denyEnrollment(w, opts, "seat_limit_reached", "license", client, raw, req.SerialNumber, req.DeviceKey)

@@ -9,6 +9,11 @@ export const en = {
     scopeError: 'Could not count affected devices. Publish not started.', reviewTitle: 'Review app policy changes',
     impact: 'Group {{group}} · {{count}} active devices at review time, including offline devices.', cancel: 'Cancel', confirm: 'Confirm publish',
   },
+  "edition": {
+    "proOption": "{{label}} (Professional)",
+    "professional": "Available in the Professional edition.",
+    "enterprise": "Available in the Enterprise edition."
+  },
   "partner": {
     "title": "Partner tenants",
     "subtitle": "Read the tenants provisioned under your partner account",

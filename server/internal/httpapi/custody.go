@@ -25,6 +25,9 @@ func registerCustodyRoutes(mux *http.ServeMux, opts Options) {
 		return
 	}
 	mux.Handle("GET /v1/custody/sessions", requireCap(opts, auth.CapCustodyRead, "role cannot read custody history", func(w http.ResponseWriter, r *http.Request, s store.Session) {
+		if !requireEdition(opts, w, r, s, "shift_mode") {
+			return
+		}
 		handleListCustodySessions(w, r, opts, s.TenantID)
 	}))
 }
