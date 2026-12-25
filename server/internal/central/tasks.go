@@ -93,37 +93,39 @@ func reportIsPermanent(err error) bool {
 	return errors.As(err, &permanent)
 }
 
-// Task is the persisted execution record (mirrors public.remote_task_execution).
+// Task is the persisted execution record (mirrors public.remote_task_execution). The JSON
+// names are what the dashboard reads (ApiCentralTask in web/src/lib/api.ts).
 type Task struct {
-	TaskID         string
-	InstallationID string
-	ActionType     string
-	Params         json.RawMessage
-	Status         string
-	ApprovalMode   string
-	ApprovedBy     string
-	ApprovedAt     *time.Time
-	ExpiresAt      time.Time
-	WindowStart    *time.Time
-	WindowEnd      *time.Time
-	StartedAt      *time.Time
-	FinishedAt     *time.Time
-	UpdaterRunID   string
-	ResultSummary  string
-	ResultMeta     json.RawMessage
-	ErrorMessage   string
+	TaskID         string          `json:"id"`
+	InstallationID string          `json:"installation_id"`
+	ActionType     string          `json:"action_type"`
+	Params         json.RawMessage `json:"params,omitempty"`
+	Status         string          `json:"status"`
+	ApprovalMode   string          `json:"approval_mode,omitempty"`
+	ApprovedBy     string          `json:"approved_by,omitempty"`
+	ApprovedAt     *time.Time      `json:"decided_at,omitempty"`
+	ExpiresAt      time.Time       `json:"expires_at"`
+	WindowStart    *time.Time      `json:"window_start,omitempty"`
+	WindowEnd      *time.Time      `json:"window_end,omitempty"`
+	StartedAt      *time.Time      `json:"started_at,omitempty"`
+	FinishedAt     *time.Time      `json:"finished_at,omitempty"`
+	UpdaterRunID   string          `json:"-"`
+	ResultSummary  string          `json:"result_summary,omitempty"`
+	ResultMeta     json.RawMessage `json:"result_meta,omitempty"`
+	ErrorMessage   string          `json:"error_message,omitempty"`
 	// ReportError is the last failure to deliver this terminal outcome to Central, kept on the
 	// row so one broken task does not hide its own state.
-	ReportError string
+	ReportError string `json:"-"`
 	// ReportAttempts counts delivery attempts; MaxReportAttempts bounds transient retries.
-	ReportAttempts int
-	ReportedAt     *time.Time
+	ReportAttempts int        `json:"-"`
+	ReportedAt     *time.Time `json:"-"`
 	// BackupRef is the pre-upgrade backup the updater recorded for this task's update run
 	// (basename only). It is set when the outcome needs manual recovery, so the runbook can
 	// name the restore point without the MDM ever offering an automatic MSI downgrade.
-	BackupRef string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	BackupRef string `json:"-"`
+	// CreatedAt is when this server received the proposal (within one poll of it being made).
+	CreatedAt time.Time `json:"proposed_at"`
+	UpdatedAt time.Time `json:"-"`
 }
 
 // Policy is the local approval policy from instance settings. Every flag defaults to false,
@@ -238,11 +240,14 @@ type Reporter interface {
 // TaskRunner polls, gates, and executes tasks for one installation.
 type TaskRunner struct {
 	InstallationID string
-	Store          Store
-	Policy         func() Policy
-	Executor       Executor
-	Reporter       Reporter
-	Now            func() time.Time
+	// CurrentID, when set, replaces InstallationID and is read on each use: a fresh server has
+	// no identity until setup finishes.
+	CurrentID func() string
+	Store     Store
+	Policy    func() Policy
+	Executor  Executor
+	Reporter  Reporter
+	Now       func() time.Time
 	// Poll fetches the current queue from the license server; Run and manual refresh use it.
 	Poll func(context.Context) ([]Task, error)
 	// UpdateRuns reads the local update_run history so a restart can resolve an upgrade
@@ -275,12 +280,26 @@ func (r *TaskRunner) now() time.Time {
 // DefaultPollInterval is how often Run asks the license server for new tasks.
 const DefaultPollInterval = time.Minute
 
+// ErrNotConnected means this installation has no license server to poll.
+var ErrNotConnected = errors.New("this installation is not connected to a license server")
+
+func (r *TaskRunner) instanceID() string {
+	if r.CurrentID != nil {
+		return r.CurrentID()
+	}
+	return r.InstallationID
+}
+
 // ListTasks returns the stored task queue, newest decisions included, for the local admin UI.
 func (r *TaskRunner) ListTasks(ctx context.Context) ([]Task, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	// Terminal-but-unreported rows are retried by PollOnce; listing stays read-only.
-	return r.Store.ListTasks(ctx, r.InstallationID)
+	id := r.instanceID()
+	if id == "" {
+		return []Task{}, nil
+	}
+	return r.Store.ListTasks(ctx, id)
 }
 
 // PollOnceFromServer fetches the queue through poll and then applies the normal poll rules.
@@ -291,7 +310,13 @@ func (r *TaskRunner) PollOnceFromServer(ctx context.Context) error {
 	if poll == nil {
 		return errors.New("task polling is not wired")
 	}
+	if r.instanceID() == "" {
+		return nil
+	}
 	tasks, err := poll(ctx)
+	if errors.Is(err, ErrNotConnected) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -306,7 +331,11 @@ func (r *TaskRunner) ReconcileStartup(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
-	rows, err := r.Store.ListExecutingTasks(ctx, r.InstallationID)
+	id := r.instanceID()
+	if id == "" {
+		return nil
+	}
+	rows, err := r.Store.ListExecutingTasks(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -427,11 +456,19 @@ func (r *TaskRunner) PollOnce(ctx context.Context, polled []Task) error {
 		// Normalize once, then use the normalized id for validation and every later step so
 		// the stored row, the gate, and the report cannot disagree about the identity.
 		p.InstallationID = strings.ToLower(strings.TrimSpace(p.InstallationID))
-		if p.InstallationID != r.InstallationID {
+		id := r.instanceID()
+		if id == "" || p.InstallationID != id {
 			return ErrTargetMismatch
 		}
 		if !ValidAction(p.ActionType) {
 			return ErrInvalidAction
+		}
+		if p.Status == StatusApproved {
+			// Central still says "approved" for a task we already hold (approved here, then
+			// interrupted). Skip it; an unknown one is refused below, never executed.
+			if held, err := r.Store.GetTask(ctx, p.TaskID); err == nil && held.InstallationID == id {
+				continue
+			}
 		}
 		if !queuedStartStatus(p.Status) {
 			return ErrInvalidTaskStatus
@@ -572,7 +609,7 @@ func (r *TaskRunner) ApproveAndExecute(ctx context.Context, taskID, actorEmail s
 	if err != nil {
 		return err
 	}
-	if task.InstallationID != r.InstallationID {
+	if task.InstallationID != r.instanceID() {
 		return ErrTargetMismatch
 	}
 	if task.Status != StatusPendingApproval {
@@ -636,7 +673,7 @@ func (r *TaskRunner) Reject(ctx context.Context, taskID, actorEmail, reason stri
 	if err != nil {
 		return err
 	}
-	if task.InstallationID != r.InstallationID {
+	if task.InstallationID != r.instanceID() {
 		return ErrTargetMismatch
 	}
 	if task.Status != StatusPendingApproval {
@@ -863,7 +900,7 @@ func (r *TaskRunner) retryPendingReports(ctx context.Context, now time.Time) err
 	if r.Reporter == nil {
 		return nil
 	}
-	pending, err := r.Store.ListUnreportedTerminalTasks(ctx, r.InstallationID, now)
+	pending, err := r.Store.ListUnreportedTerminalTasks(ctx, r.instanceID(), now)
 	if err != nil {
 		return err
 	}
@@ -907,6 +944,10 @@ func (r *TaskRunner) Run(ctx context.Context, poll func(context.Context) ([]Task
 	if every <= 0 {
 		every = time.Minute
 	}
+	// Manual refresh polls through the same source.
+	r.mu.Lock()
+	r.Poll = poll
+	r.mu.Unlock()
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {

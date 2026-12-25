@@ -313,7 +313,9 @@ export function LicenseCard() {
     : t('settings.license.ui.autoNote')
   const heroDesc = view === 'revoked' && license?.revoked_at
     ? t('settings.license.ui.hero.revoked.descWithDate', { date: fmtDate(license.revoked_at) })
-    : t(`settings.license.ui.hero.${heroKey}.desc`)
+    : heroKey === 'active' && license?.over_capacity
+      ? t('settings.license.ui.hero.active.descOverCapacity')
+      : t(`settings.license.ui.hero.${heroKey}.desc`)
 
   return (
     <div className="mx-auto max-w-[1180px] px-4 pt-5 sm:px-6">
@@ -527,7 +529,7 @@ export function LicenseCard() {
             {t('settings.license.ui.reminders.checkinStale', { count: license.checkin_stale_days })}
           </p>
         )}
-        {license?.checkin_never && hasLicense && (
+        {license?.checkin_never && hasLicense && serverUrl && (
           <p data-testid="license-never-checkin" className="border-t border-line bg-sunken/40 px-5 py-2 text-[12px] text-ink-3">
             {t('settings.license.ui.reminders.checkinNever')}
           </p>

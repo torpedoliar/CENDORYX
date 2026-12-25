@@ -53,7 +53,7 @@ export const en = {
         "server": "Server",
         "pill": { "active": "Active", "grace": "Grace period", "pending": "Awaiting license", "revoked": "Revoked", "expired": "Expired", "invalid": "Invalid", "none": "Not connected", "error": "Unavailable" },
         "hero": {
-          "active": { "title": "License active", "desc": "This installation is fully licensed. Nothing to do." },
+          "active": { "title": "License active", "desc": "This installation is fully licensed. Nothing to do.", "descOverCapacity": "The license is active, but there are more devices than its quota." },
           "grace": { "title": "License active (grace period)", "desc": "The license term has ended but is still inside its grace period. Ask the License Server operator for a renewal." },
           "pending": { "title": "Awaiting license", "desc": "This server is connected, but the License Server has not issued a license for this installation yet." },
           "revoked": { "title": "License revoked", "desc": "The License Server operator revoked this license. Existing devices keep working; management is read-only and new devices cannot be added until a new license is installed.", "descWithDate": "The License Server operator revoked this license on {{date}}. Existing devices keep working; management is read-only and new devices cannot be added until a new license is installed." },
@@ -103,7 +103,7 @@ export const en = {
         "checking": "Checking…",
         "checkWait": "Please wait {{seconds}} s before checking again.",
         "checkNotConnected": "This installation is not connected to a License Server (offline mode).",
-        "checkFailed": "The check could not be run. Try again shortly.",
+        "checkFailed": "The check could not be run.",
         "offlineBtn": "Offline mode…",
         "disconnectBtn": "Disconnect",
         "changeServerBtn": "Change server…",

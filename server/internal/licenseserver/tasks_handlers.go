@@ -77,6 +77,10 @@ func registerTaskRoutes(mux *http.ServeMux, opts Options) {
 			writeError(w, http.StatusInternalServerError, "error", "failed to load installation")
 			return
 		}
+		if req.ActionType == TaskActionSyncLicense && inst.LatestSetFormat >= license.SetFormatVersion {
+			writeError(w, http.StatusConflict, "license_is_packaged", "this server is licensed by packages, which reach it at check-in; there is nothing to sync")
+			return
+		}
 		if req.ActionType == TaskActionUpgradeOfficial {
 			// Validate against a real, signed, eligible release before any task exists: an
 			// upgrade task that could never be delivered is worse than an immediate refusal.

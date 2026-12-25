@@ -89,7 +89,7 @@ type Store interface {
 	ListInstallationLicenses(ctx context.Context, instID string) ([]IssuedLicense, error)
 	ListLicenses(ctx context.Context, filter GlobalLicenseFilter, now time.Time) (GlobalLicensesPage, error)
 	GetLicense(ctx context.Context, id string) (IssuedLicense, error)
-	RevokeLicense(ctx context.Context, licenseID, reason string, signerV3 SetSigner, actorID, actorLabel string, now time.Time) (IssuedLicense, error)
+	RevokeLicense(ctx context.Context, licenseID, reason string, actorID, actorLabel string, now time.Time) (IssuedLicense, error)
 	ClearDuplicateWarning(ctx context.Context, instID, actorID, actorLabel string, now time.Time) error
 
 	// ADR 0066 v3 license sets & stacked packages.
@@ -1217,7 +1217,14 @@ func (s *PGStore) ListLicenses(ctx context.Context, filter GlobalLicenseFilter, 
 	graceCutoff := nowUTC.Add(-LicenseGraceWindow)
 	soonCutoff := nowUTC.Add(ExpiringSoonWindow)
 
-	const cte = `WITH ranked AS (
+	// A package (v3) server is listed by its packages; its older license records are history.
+	const cte = `WITH packaged AS (
+		SELECT installation_id FROM (
+			SELECT DISTINCT ON (installation_id) installation_id, format_version
+			FROM license_license_set ORDER BY installation_id, sequence DESC
+		) latest_set WHERE format_version >= 3
+	),
+	ranked AS (
 		SELECT
 			l.id::text AS id,
 			l.installation_id::text AS installation_id,
@@ -1259,21 +1266,52 @@ func (s *PGStore) ListLicenses(ctx context.Context, filter GlobalLicenseFilter, 
 		LEFT JOIN license_operator op ON op.id = l.issued_by
 	),
 	computed AS (
-		SELECT *,
+		SELECT id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at,
+			maintenance_until, revoked_at, revoked_reason, revoked_by, issued_by, issued_by_label, kind,
+			created_at, installation_name, customer_id, customer_name, last_checkin_at,
 			CASE
 				WHEN revoked_at IS NOT NULL THEN 'dicabut'
-				WHEN NOT is_latest THEN 'digantikan'
+				WHEN NOT is_latest OR installation_id IN (SELECT installation_id::text FROM packaged) THEN 'digantikan'
 				WHEN term <> 'perpetual' AND expires_at IS NOT NULL AND expires_at < $2 THEN 'kedaluwarsa'
 				ELSE 'aktif'
 			END AS status,
 			CASE
 				WHEN revoked_at IS NOT NULL THEN 'dicabut'
-				WHEN NOT is_latest THEN 'digantikan'
+				WHEN NOT is_latest OR installation_id IN (SELECT installation_id::text FROM packaged) THEN 'digantikan'
 				WHEN term <> 'perpetual' AND expires_at IS NOT NULL AND expires_at < $2 THEN 'kedaluwarsa'
 				WHEN installed_issued_at IS NOT NULL AND issued_at <= installed_issued_at THEN 'terpasang'
 				ELSE 'terbit_belum_diambil'
-			END AS delivery_state
+			END AS delivery_state,
+			prev_seats, prev_edition, '' AS package_kind
 		FROM ranked
+		UNION ALL
+		SELECT p.id::text, p.installation_id::text, COALESCE(s.key_id, ''), 3, p.seats, p.edition, p.term, p.issued_at, p.expires_at,
+			p.maintenance_until,
+			CASE WHEN p.ended_reason = 'void' THEN p.ended_at END, '',
+			CASE WHEN p.ended_reason = 'void' THEN COALESCE(p.ended_by::text, '') ELSE '' END,
+			COALESCE(s.issued_by::text, ''), COALESCE(NULLIF(op.display_name, ''), op.email, ''),
+			CASE WHEN p.kind = 'trial' THEN 'trial' ELSE '' END,
+			p.created_at, i.name, i.customer_id::text, c.name, i.last_checkin_at,
+			CASE
+				WHEN p.ended_reason = 'void' THEN 'dicabut'
+				WHEN p.ended_at IS NOT NULL THEN 'digantikan'
+				WHEN p.term <> 'perpetual' AND p.expires_at IS NOT NULL AND p.expires_at < $1 THEN 'kedaluwarsa'
+				ELSE 'aktif'
+			END,
+			CASE
+				WHEN p.ended_reason = 'void' THEN 'dicabut'
+				WHEN p.ended_at IS NOT NULL THEN 'digantikan'
+				WHEN p.term <> 'perpetual' AND p.expires_at IS NOT NULL AND p.expires_at < $1 THEN 'kedaluwarsa'
+				WHEN i.mdm_installed_sequence >= i.last_sequence THEN 'terpasang'
+				ELSE 'terbit_belum_diambil'
+			END,
+			NULL, '', p.kind
+		FROM license_package p
+		JOIN packaged ON packaged.installation_id = p.installation_id
+		JOIN license_installation i ON i.id = p.installation_id
+		JOIN license_customer c ON c.id = i.customer_id
+		LEFT JOIN license_license_set s ON s.id = p.created_set_id
+		LEFT JOIN license_operator op ON op.id = s.issued_by
 	)`
 
 	// $1=nowUTC, $2=graceCutoff, $3=soonCutoff, $4=customerID, $5=status, $6=deliveryState, $7=expiring, $8=likePattern
@@ -1350,7 +1388,7 @@ func (s *PGStore) ListLicenses(ctx context.Context, filter GlobalLicenseFilter, 
 			issued_at, expires_at, maintenance_until, revoked_at, revoked_reason,
 			revoked_by, issued_by, issued_by_label, kind, created_at,
 			installation_name, customer_id, customer_name, last_checkin_at,
-			status, delivery_state, prev_seats, prev_edition
+			status, delivery_state, prev_seats, prev_edition, package_kind
 		FROM computed`+whereClause+`
 		ORDER BY created_at DESC, issued_at DESC, id DESC
 		LIMIT $9 OFFSET $10`, pageArgs...)
@@ -1362,17 +1400,21 @@ func (s *PGStore) ListLicenses(ctx context.Context, filter GlobalLicenseFilter, 
 	for rows.Next() {
 		var v GlobalLicenseView
 		var prevSeats *int
-		var prevEdition string
+		var prevEdition, packageKind string
 		if err := rows.Scan(
 			&v.ID, &v.InstallationID, &v.KeyID, &v.FormatVersion, &v.Seats, &v.Edition, &v.Term,
 			&v.IssuedAt, &v.ExpiresAt, &v.MaintenanceUntil, &v.RevokedAt, &v.RevokedReason,
 			&v.RevokedBy, &v.IssuedBy, &v.IssuedByLabel, &v.Kind, &v.CreatedAt,
 			&v.InstallationName, &v.CustomerID, &v.CustomerName, &v.LastCheckInAt,
-			&v.Status, &v.DeliveryState, &prevSeats, &prevEdition,
+			&v.Status, &v.DeliveryState, &prevSeats, &prevEdition, &packageKind,
 		); err != nil {
 			return GlobalLicensesPage{}, err
 		}
-		v.ActionKind = deriveActionKind(v.IssuedLicense, prevSeats, prevEdition)
+		if packageKind != "" {
+			v.ActionKind = packageActionKind(packageKind)
+		} else {
+			v.ActionKind = deriveActionKind(v.IssuedLicense, prevSeats, prevEdition)
+		}
 		page.Licenses = append(page.Licenses, v)
 	}
 	if err := rows.Err(); err != nil {
@@ -1389,20 +1431,18 @@ func (s *PGStore) GetLicense(ctx context.Context, id string) (IssuedLicense, err
 	return l, mapPGErr(err)
 }
 
-func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason string, signerV3 SetSigner, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
+func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason string, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return IssuedLicense{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	// Lock the installation first: the revoke bookkeeping below (state, packages, empty
-	// revoke set) must serialize with concurrent issue/renew transactions.
-	var lastSeq int64
-	var mdmSeq *int64
-	var keyFP string
-	err = tx.QueryRow(ctx, `SELECT last_sequence, mdm_installed_sequence, key_fingerprint FROM license_installation WHERE id = (SELECT installation_id FROM license_issued WHERE id = $1::uuid) FOR UPDATE`, licenseID).
-		Scan(&lastSeq, &mdmSeq, &keyFP)
+	// Lock the installation first: the revoke bookkeeping below (state, packages)
+	// must serialize with concurrent issue/renew transactions.
+	var lockedID string
+	err = tx.QueryRow(ctx, `SELECT id::text FROM license_installation WHERE id = (SELECT installation_id FROM license_issued WHERE id = $1::uuid) FOR UPDATE`, licenseID).
+		Scan(&lockedID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return IssuedLicense{}, ErrNotFound
 	}
@@ -1433,6 +1473,14 @@ func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason string, s
 	lic.RevokedReason = reason
 	lic.RevokedBy = actorID
 
+	// A server on a v3 package set is licensed by that set; a license_issued row there is a
+	// leftover and revoking it touches only that row. Cancelling the whole server is done by
+	// voiding its packages.
+	setFormat, err := latestSetFormatTx(ctx, tx, lic.InstallationID)
+	if err != nil {
+		return IssuedLicense{}, err
+	}
+
 	var latestID, latestTerm string
 	var latestExp, latestRev *time.Time
 	err = tx.QueryRow(ctx, `SELECT id::text, term, expires_at, revoked_at
@@ -1443,7 +1491,7 @@ func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason string, s
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return IssuedLicense{}, mapPGErr(err)
 	}
-	if err == nil && latestID == lic.ID {
+	if err == nil && latestID == lic.ID && setFormat < license.SetFormatVersion {
 		authState := computeAuthoritativeLicenseState(&IssuedLicense{
 			ID: latestID, Term: latestTerm, ExpiresAt: latestExp, RevokedAt: latestRev,
 		}, now)
@@ -1453,43 +1501,6 @@ func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason string, s
 		if _, err := tx.Exec(ctx, `UPDATE license_package SET ended_at = $2, ended_reason = 'void', ended_by = NULLIF($3, '')::uuid, updated_at = $2
 			WHERE installation_id = $1::uuid AND ended_at IS NULL`, lic.InstallationID, now, actorID); err != nil {
 			return IssuedLicense{}, mapPGErr(err)
-		}
-
-		// A latest v3 set must not survive the revoke: the MDM would keep receiving it
-		// and renew would revive the revoked seats. Issue an empty sequence+1 set.
-		// Revoking an older license only marks that license (no new set).
-		if signerV3 != nil {
-			var latestSetFile []byte
-			err = tx.QueryRow(ctx, `SELECT signed_file
-				FROM license_license_set WHERE installation_id = $1::uuid ORDER BY sequence DESC LIMIT 1`, lic.InstallationID).
-				Scan(&latestSetFile)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return IssuedLicense{}, mapPGErr(err)
-			}
-			if err == nil {
-				if sf, serr := decodeStoredSet(latestSetFile); serr == nil && sf.FormatVersion >= license.SetFormatVersion {
-					sf2, raw, keyID, serr := signerV3(lic.InstallationID, strings.ToLower(strings.TrimSpace(keyFP)), nil, NextSequence(lastSeq, mdmSeq), now)
-					if serr != nil {
-						return IssuedLicense{}, serr
-					}
-					rec := LicenseSetRecord{
-						ID: newUUIDString(), InstallationID: lic.InstallationID, Sequence: sf2.Set.Sequence,
-						KeyID: keyID, FormatVersion: license.SetFormatVersion, IssuedAt: sf2.Set.IssuedAt,
-						SignedFile: raw, SHA256: license.SetHash(sf2.Set), Reason: "revoke", IssuedBy: actorID, CreatedAt: now.UTC(),
-					}
-					if _, err := tx.Exec(ctx, `INSERT INTO license_license_set (id, installation_id, sequence, key_id, format_version, issued_at, signed_file, sha256, reason, issued_by, created_at)
-						VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8, $9, NULLIF($10, '')::uuid, $11)`,
-						rec.ID, rec.InstallationID, rec.Sequence, rec.KeyID, rec.FormatVersion, rec.IssuedAt, string(rec.SignedFile), rec.SHA256, rec.Reason, actorID, rec.CreatedAt); err != nil {
-						if mapPGErr(err) == ErrDuplicate {
-							return IssuedLicense{}, ErrSequenceConflict
-						}
-						return IssuedLicense{}, mapPGErr(err)
-					}
-					if _, err := tx.Exec(ctx, `UPDATE license_installation SET last_sequence = GREATEST(last_sequence, $2), updated_at = $3 WHERE id = $1::uuid`, lic.InstallationID, rec.Sequence, now); err != nil {
-						return IssuedLicense{}, mapPGErr(err)
-					}
-				}
-			}
 		}
 	}
 	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.revoke", "license", lic.ID, map[string]any{

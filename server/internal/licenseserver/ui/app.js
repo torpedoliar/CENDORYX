@@ -74,6 +74,8 @@
     showFail(el, msg);
     el.className = 'alert ' + (isError ? 'error' : 'ok');
     el.classList.remove('hidden');
+    // The alert sits at the top of the page; a failed row action may be far below it.
+    if (isError) el.scrollIntoView?.({ block: 'nearest' });
   }
 
   function clearAlert() {
@@ -96,9 +98,13 @@
   function translateLsError(status, code, reason) {
     const raw = String(reason || '').trim();
     const low = raw.toLowerCase();
+    if (code === 'backup_failed') {
+      if (low.includes('pg_dump binary not found')) return ['Backup gagal: alat pg_dump tidak ada di server ini.', 'Perbarui License Server ke image yang memuat klien PostgreSQL 16.'];
+      return ['Backup gagal.', 'Penyebab: ' + raw.slice(0, 300)];
+    }
     if (low.includes('recovery pack')) return ['Paket pemulihan belum diunduh.', 'Unduh paket pemulihan dulu, lalu selesaikan setup.'];
     if (low.includes('valid authenticator code is required') || low.includes('current authenticator code')) return ['Kode 6 angka ditolak.', 'Tunggu kode berikutnya di aplikasi pengaman, lalu ketik lagi. Pastikan jam ponsel otomatis.'];
-    if (low.includes('current password is required')) return ['Kata sandi belum diisi.', 'Isi kata sandi akun Anda, lalu coba lagi.'];
+    if (low.includes('current password is required')) return ['Kata sandi salah atau belum diisi.', 'Isi kata sandi akun Anda yang benar, lalu coba lagi.'];
     if (low.includes('invalid credentials')) return ['Email, kata sandi, atau kode 6 angka salah.', 'Periksa isiannya, tunggu kode berikutnya di aplikasi pengaman, lalu coba lagi.'];
     if (low.includes('license already revoked') || code === 'already_revoked') return ['Sudah dibatalkan sebelumnya.', 'Muat ulang halaman untuk melihat status terbaru.'];
     if (low.includes('customer is inactive') || code === 'customer_inactive') return ['Pelanggan sedang nonaktif.', 'Aktifkan kembali pelanggan, lalu coba lagi.'];
@@ -122,6 +128,7 @@
     if (code === 'edition_not_editable') return ['Edisi tidak bisa diubah pada tambahan jatah.', 'Ubah edisi pada lisensi utama.'];
     if (code === 'term_change_not_allowed') return ['Perpanjangan tidak bisa mengubah berjangka menjadi tanpa batas waktu, atau sebaliknya.', 'Batalkan lisensi lama, lalu beri lisensi Baru.'];
     if (code === 'no_change') return ['Belum ada yang diubah.', 'Ubah masa berlaku, jatah, atau edisi.'];
+    if (code === 'license_is_packaged') return ['Server ini memakai paket lisensi.', 'Paket terkirim otomatis saat server check-in; tidak perlu disinkronkan. Ubah lisensi lewat "Beri lisensi".'];
     if (code === 'package_voided') return ['Lisensi ini sudah dibatalkan.', 'Muat ulang halaman untuk melihat status terbaru.'];
     if (code === 'unauthenticated') return ['Sesi berakhir atau isian masuk ditolak.', 'Masuk lagi, lalu ulangi.'];
     if (code === 'forbidden') return ['Peran Anda tidak boleh melakukan ini.', 'Minta Pemilik melakukannya.'];
@@ -836,6 +843,16 @@
     const tbody = $('inst-tasks-table').querySelector('tbody');
     clearEl(tbody);
 
+    // A package server gets its license at check-in, so there is nothing to sync.
+    const packaged = state.selectedInstallation?.latest_set_format >= 3;
+    const sync = $('inst-task-action-sync');
+    sync.disabled = packaged;
+    sync.textContent = packaged ? 'Sinkronkan lisensi (tidak perlu: paket terkirim otomatis)' : 'Sinkronkan lisensi (perlu persetujuan pelanggan)';
+    if (packaged && $('inst-task-action').value === 'sync_license') {
+      $('inst-task-action').value = 'refresh_status';
+      syncTaskActionFields();
+    }
+
     if (state.installTasksStatus === 'loading') {
       host.textContent = 'Memuat tugas…';
       host.classList.remove('hidden');
@@ -1408,9 +1425,11 @@
       const tdArt = document.createElement('td');
       for (const a of (r.artifacts || [])) {
         const row = document.createElement('div');
-        const link = document.createElement('a');
-        link.href = '/v1/releases/' + encodeURIComponent(r.id) + '/artifacts/' + encodeURIComponent(a.filename);
-        link.textContent = `${a.filename} (${Math.max(1, Math.round(a.size_bytes / 1024))} KiB)`;
+        // A Docker image is pulled from its registry; there is no file to download here.
+        const image = a.kind === 'docker';
+        const link = document.createElement(image ? 'span' : 'a');
+        if (!image) link.href = '/v1/releases/' + encodeURIComponent(r.id) + '/artifacts/' + encodeURIComponent(a.filename);
+        link.textContent = image ? `${a.filename} (image Docker)` : `${a.filename} (${Math.max(1, Math.round(a.size_bytes / 1024))} KiB)`;
         row.appendChild(link);
         const h = document.createElement('div');
         h.className = 'muted';
@@ -1537,6 +1556,9 @@
     if (!state.operator || state.operator.role !== 'owner' || !state.settings) return;
     const s = state.settings;
     $('set-public-url').value = s.public_url || '';
+    warnNonHttps('set-public-url');
+    $('set-backup-schedule').textContent = `Jam mengikuti zona waktu server: ${s.server_timezone || '—'}. ` +
+      (s.next_backup_at ? `Jadwal berikutnya: ${fmtDate(s.next_backup_at)} (waktu browser Anda).` : 'Backup terjadwal belum aktif.');
     $('set-trusted-proxies').value = s.trusted_proxies || '';
     $('set-release-dir').value = s.release_storage_dir || '';
     $('set-smtp-addr').value = s.smtp_addr || '';
@@ -1901,10 +1923,21 @@
     $('setup-view').classList.remove('hidden');
     const skipRow = $('wiz-skip-2fa');
     if (skipRow) skipRow.closest('label').classList.toggle('hidden', !(statusData && statusData.totp_skip_available));
-    if (statusData && statusData.recovery_pack_downloaded) {
-      $('wiz-pack-status').className = 'pill ok';
-      $('wiz-pack-status').textContent = 'Paket pemulihan tersimpan';
-    }
+    if (statusData && statusData.recovery_pack_downloaded) setPackDone('Paket pemulihan tersimpan');
+    if (statusData && statusData.public_url && !$('wiz-public-url').value) $('wiz-public-url').value = statusData.public_url;
+    warnNonHttps('wiz-public-url');
+  }
+
+  // An http address is kept, but Kode Koneksi cannot be made with it.
+  function warnNonHttps(id) {
+    const v = ($(id).value || '').trim();
+    $(id + '-warn').classList.toggle('hidden', !v || isHttps(v));
+  }
+
+  function setPackDone(text) {
+    $('wiz-pack-status').className = 'pill ok';
+    $('wiz-pack-status').textContent = text;
+    $('wiz-pack-hint').classList.add('hidden');
   }
 
   function showLoginView(notice) {
@@ -1972,6 +2005,8 @@
     }
   });
 
+  for (const id of ['wiz-public-url', 'set-public-url']) $(id).addEventListener('input', () => warnNonHttps(id));
+
   $('wiz-download-pack-btn').addEventListener('click', async () => {
     showWizMsg('', false);
     try {
@@ -1981,8 +2016,7 @@
         public_url: $('wiz-public-url').value
       });
       triggerDownload(res.data.filename || 'cendoryx-license-recovery-pack.json', res.data.recovery_pack);
-      $('wiz-pack-status').className = 'pill ok';
-      $('wiz-pack-status').textContent = 'Paket pemulihan terunduh';
+      setPackDone('Paket pemulihan terunduh');
       showWizMsg('Paket pemulihan terenkripsi diunduh. Simpan di lokasi aman.', false);
     } catch (e) {
       showWizMsg(e, true);
@@ -2000,9 +2034,9 @@
       });
       if (res.data.public_url && !$('wiz-public-url').value) {
         $('wiz-public-url').value = res.data.public_url;
+        warnNonHttps('wiz-public-url');
       }
-      $('wiz-pack-status').className = 'pill ok';
-      $('wiz-pack-status').textContent = `Dipulihkan (${res.data.restored_keys} kunci, aktif: ${res.data.active_key_id})`;
+      setPackDone(`Dipulihkan (${res.data.restored_keys} kunci, aktif: ${res.data.active_key_id})`);
       showWizMsg('Kunci otoritas dipulihkan dari paket pemulihan.', false);
     } catch (e) {
       showWizMsg(e, true);
@@ -2257,7 +2291,21 @@
       'operator.bootstrap': 'Akun Pemilik pertama dibuat',
       'license.renew': `${actor} memperpanjang lisensi${forCust}`,
       'license.package_issue': `${actor} menambah paket lisensi${forCust}`,
-      'license.package_void': `${actor} membatalkan paket lisensi${forCust}`
+      'license.package_void': `${actor} membatalkan paket lisensi${forCust}`,
+      'license.discard': 'Lisensi dari tugas yang gagal dihapus',
+      'operator.2fa_enable': `${actor} mengaktifkan kode pengaman`,
+      'operator.2fa_disable': `${actor} menonaktifkan kode pengaman`,
+      'operator.2fa_reset': `${actor} mengatur ulang kode pengaman operator`,
+      'task.propose': `${actor} mengusulkan tugas jarak jauh`,
+      'task.cancel': `${actor} membatalkan tugas jarak jauh`,
+      'task.expired': 'Tugas jarak jauh kedaluwarsa',
+      'task.pending_customer_approval': `Tugas menunggu persetujuan pelanggan (${iname})`,
+      'task.customer_approved': `Tugas disetujui pelanggan (${iname})`,
+      'task.customer_rejected': `Tugas ditolak pelanggan (${iname})`,
+      'task.succeeded': `Tugas selesai di ${iname}`,
+      'task.failed': `Tugas gagal di ${iname}`,
+      'task.manual_check_required': `Tugas di ${iname} perlu diperiksa manual`,
+      'task.manual_recovery_required': `Tugas di ${iname} perlu dipulihkan manual`
     };
     return T[e.action] || e.action;
   }
@@ -2640,6 +2688,7 @@
     if (l.status === 'kedaluwarsa' || licExpired(l)) return pill('Kedaluwarsa', '');
     const d = licDelivery(l, inst);
     if (d === 'dicabut') return pill('Dibatalkan', 'bad');
+    if (inst && inst.latest_set_format >= 3) return pill('Tidak berlaku · diganti paket', '');
     return d === 'terpasang' ? pill('Aktif · terpasang', 'ok') : pill('Belum diambil MDM', 'warn');
   }
 
@@ -2699,6 +2748,8 @@
     const hist = state.licHist[state.licInst];
     let text = '';
     let label = ''; let run = null;
+    let legacy = false;
+    const v3 = insts.find((i) => i.id === state.licInst && i.aggregate && i.latest_set_format >= 3);
     if (!insts.length) {
       text = 'Belum ada lisensi. Lisensi menentukan berapa HP boleh dikelola pelanggan; sambungkan server MDM dulu.';
       if (canIssue()) { label = 'Buat Kode Koneksi'; run = () => openKoneksi(state.customerFilter); }
@@ -2706,12 +2757,15 @@
     else if (!canIssue()) text = 'Riwayat lisensi hanya tersedia untuk operator.';
     else if (!hist) text = 'Memuat riwayat lisensi…';
     else if (hist.status !== 'ready') text = 'Riwayat lisensi gagal dimuat. Muat ulang halaman atau coba lagi.';
-    else if (!hist.list.length && insts.some((i) => i.id === state.licInst && i.aggregate && i.latest_set_format >= 3)) {
+    else if (v3) {
       // A v3 set is kept as packages, not license records: renew and void live in the server detail.
-      const a = insts.find((i) => i.id === state.licInst).aggregate;
+      const a = v3.aggregate;
       text = (a.state === 'valid'
         ? `${cap(a.edition)} · ${a.seats_total} jatah · ${a.expires_at ? 'berlaku sampai ' + fmtDay(a.expires_at) : 'tanpa batas waktu'}.`
         : 'Tidak ada paket aktif.') + ' Perpanjang atau batalkan dari detail server.';
+      // Records from before the packages stay listed so they can be cancelled.
+      legacy = hist.list.length > 0;
+      if (legacy) text += ' Baris di bawah adalah catatan lisensi lama; membatalkannya tidak mengubah paket.';
       label = 'Buka paket lisensi';
       run = () => { state.selectedInstallTab = 'license'; openServer(state.customerFilter, state.licInst); };
     }
@@ -2722,9 +2776,9 @@
     }
     setEmpty(msg, text, label, run);
     // Packages stack, so the one-license rule does not apply to them.
-    $('lic-hist-note').classList.toggle('hidden', insts.some((i) => i.id === state.licInst && i.aggregate && i.latest_set_format >= 3));
-    $('lic-hist-wrap').classList.toggle('hidden', Boolean(text));
-    if (text) return;
+    $('lic-hist-note').classList.toggle('hidden', Boolean(v3));
+    $('lic-hist-wrap').classList.toggle('hidden', Boolean(text) && !legacy);
+    if (text && !legacy) return;
     const inst = insts.find((i) => i.id === state.licInst);
     hist.list.forEach((l, idx) => {
       const tr = el('tr', 'clickable-row' + (state.licDetailId === l.id ? ' selected' : ''));
@@ -2810,7 +2864,9 @@
     const modal = $('void-modal');
     if (!modal || !lic) return;
     const instObj = state.installations.find((x) => x.id === lic.installation_id) || inst;
-    const isLatest = !instObj || !instObj.latest_license || instObj.latest_license.id === lic.id;
+    // On a v3 server the packages are the license, so no license record is the one in force.
+    const isV3 = Boolean(instObj && instObj.latest_set_format >= 3);
+    const isLatest = !isV3 && (!instObj || !instObj.latest_license || instObj.latest_license.id === lic.id);
     state.voidTarget = { mode: 'legacy', lic, inst: instObj, isLatest };
     $('void-modal-title').textContent = 'Batalkan lisensi ' + licCode(lic.id);
     const expText = lic.expires_at ? 'berakhir ' + fmtDay(lic.expires_at) : 'permanen';
@@ -2903,6 +2959,7 @@
       case 'baru': return 'Baru';
       case 'ubah_edisi': return 'Ubah edisi';
       case 'tambah_seat': return 'Tambah jatah';
+      case 'tambah_edisi': return 'Tambah edisi';
       case 'perpanjang': return 'Perpanjang';
       default: return l.kind === 'trial' ? 'Uji coba' : 'Baru';
     }
@@ -3018,6 +3075,12 @@
   }
 
   async function openGlobalLicenseDetail(l) {
+    // A package has no license record of its own: it is managed from the server detail.
+    if (l.format_version >= 3) {
+      state.selectedInstallTab = 'license';
+      openServer(l.customer_id, l.installation_id);
+      return;
+    }
     navigate('customer/' + l.customer_id);
     state.licInst = l.installation_id;
     state.licDetailId = l.id;

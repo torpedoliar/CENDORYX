@@ -1110,22 +1110,25 @@ func computePlanHash(plan LicensePlan) string {
 // ComputeInstallationAggregate derives the installation's v3 aggregate (or v2 summary) at now.
 func ComputeInstallationAggregate(inst Installation, latestSet *LicenseSetRecord, now time.Time) *InstallationAggregateView {
 	if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
-		if s, err := decodeStoredSet(latestSet.SignedFile); err == nil {
-			agg := license.AggregateSet(s, now)
-			st := "expired"
-			if agg.State == license.StateValid {
-				st = "valid"
-			}
-			return &InstallationAggregateView{
-				SeatsTotal:       agg.SeatsTotal,
-				Edition:          agg.Edition,
-				State:            st,
-				ExpiresAt:        utcTimePtr(agg.ExpiresAt),
-				MaintenanceUntil: utcTimePtr(agg.MaintenanceUntil),
-				DevicesUsed:      inst.DeviceCount,
-				OverCapacity:     agg.OverCapacity(inst.DeviceCount),
-				WritesBlocked:    agg.WriteBlocked(inst.DeviceCount),
-			}
+		// An unreadable set has no aggregate: the older license records do not stand in for it.
+		s, err := decodeStoredSet(latestSet.SignedFile)
+		if err != nil {
+			return nil
+		}
+		agg := license.AggregateSet(s, now)
+		st := "expired"
+		if agg.State == license.StateValid {
+			st = "valid"
+		}
+		return &InstallationAggregateView{
+			SeatsTotal:       agg.SeatsTotal,
+			Edition:          agg.Edition,
+			State:            st,
+			ExpiresAt:        utcTimePtr(agg.ExpiresAt),
+			MaintenanceUntil: utcTimePtr(agg.MaintenanceUntil),
+			DevicesUsed:      inst.DeviceCount,
+			OverCapacity:     agg.OverCapacity(inst.DeviceCount),
+			WritesBlocked:    agg.WriteBlocked(inst.DeviceCount),
 		}
 	}
 	if inst.LatestLicense != nil {

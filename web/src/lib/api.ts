@@ -1985,9 +1985,7 @@ export type ApiCentralTask = {
   installation_id: string
   action_type: "refresh_status" | "sync_license" | string
   params: unknown
-  requires_approval: boolean
   status: string
-  proposed_by_label?: string
   proposed_at: string
   expires_at: string
   approved_by?: string

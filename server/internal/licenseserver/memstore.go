@@ -887,8 +887,31 @@ func (m *MemStore) ListLicenses(_ context.Context, filter GlobalLicenseFilter, n
 	var summary GlobalLicenseSummary
 	all := make([]GlobalLicenseView, 0, len(m.licenses))
 	nowUTC := now.UTC()
+	add := func(v GlobalLicenseView) {
+		summary.Total++
+		switch v.Status {
+		case "aktif":
+			summary.Aktif++
+		case "dicabut":
+			summary.Dicabut++
+		case "digantikan":
+			summary.Digantikan++
+		case "kedaluwarsa":
+			summary.Kedaluwarsa++
+		}
+		switch v.DeliveryState {
+		case "terpasang":
+			summary.Terpasang++
+		case "terbit_belum_diambil":
+			summary.Pending++
+		}
+		if matchesGlobalLicenseFilter(v, filter, nowUTC) {
+			all = append(all, v)
+		}
+	}
 	for instID, list := range byInst {
 		m.sortInstLicensesLocked(list)
+		packaged := m.packagedLocked(instID)
 		inst, hasInst := m.installations[instID]
 		custName := ""
 		if hasInst {
@@ -899,7 +922,7 @@ func (m *MemStore) ListLicenses(_ context.Context, filter GlobalLicenseFilter, n
 		}
 		for i, l := range list {
 			l.SignedFile = nil
-			st := licenseStatus(l, i == 0, nowUTC)
+			st := licenseStatus(l, i == 0 && !packaged, nowUTC)
 			var instIssuedAt, lastCheckIn *time.Time
 			instName, custID := "", ""
 			if hasInst {
@@ -926,24 +949,6 @@ func (m *MemStore) ListLicenses(_ context.Context, filter GlobalLicenseFilter, n
 				}
 			}
 
-			summary.Total++
-			switch st {
-			case "aktif":
-				summary.Aktif++
-			case "dicabut":
-				summary.Dicabut++
-			case "digantikan":
-				summary.Digantikan++
-			case "kedaluwarsa":
-				summary.Kedaluwarsa++
-			}
-			switch del {
-			case "terpasang":
-				summary.Terpasang++
-			case "terbit_belum_diambil":
-				summary.Pending++
-			}
-
 			v := GlobalLicenseView{
 				LicenseView:      LicenseView{IssuedLicense: l, Status: st},
 				CustomerID:       custID,
@@ -954,9 +959,63 @@ func (m *MemStore) ListLicenses(_ context.Context, filter GlobalLicenseFilter, n
 				IssuedByLabel:    issuerLabel,
 				LastCheckInAt:    lastCheckIn,
 			}
-			if matchesGlobalLicenseFilter(v, filter, nowUTC) {
-				all = append(all, v)
+			add(v)
+		}
+	}
+
+	// A package (v3) server is listed by its packages; its older records above are history.
+	for instID, pkgs := range m.licensePackages {
+		inst, ok := m.installations[instID]
+		if !ok || !m.packagedLocked(instID) {
+			continue
+		}
+		custName := inst.CustomerName
+		if cust, ok := m.customers[inst.CustomerID]; ok && cust.Name != "" {
+			custName = cust.Name
+		}
+		state := m.setInstStateLocked(instID)
+		for _, p := range pkgs {
+			l := IssuedLicense{
+				ID: p.ID, InstallationID: instID, FormatVersion: license.SetFormatVersion, Seats: p.Seats, Edition: p.Edition,
+				Term: p.Term, IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt, MaintenanceUntil: p.MaintenanceUntil, CreatedAt: p.CreatedAt,
 			}
+			if p.Kind == license.PackageKindTrial {
+				l.Kind = LicenseKindTrial
+			}
+			for _, set := range m.licenseSets[instID] {
+				if set.ID == p.CreatedSetID {
+					l.KeyID, l.IssuedBy = set.KeyID, set.IssuedBy
+				}
+			}
+			st := "aktif"
+			switch {
+			case p.EndedReason == "void":
+				st, l.RevokedAt, l.RevokedBy = "dicabut", p.EndedAt, p.EndedBy
+			case p.EndedAt != nil:
+				st = "digantikan"
+			case p.Term != "perpetual" && p.ExpiresAt != nil && p.ExpiresAt.Before(nowUTC):
+				st = "kedaluwarsa"
+			}
+			del := st
+			if st == "aktif" {
+				del = "terbit_belum_diambil"
+				if state.MDMInstalledSequence != nil && *state.MDMInstalledSequence >= state.LastSequence {
+					del = "terpasang"
+				}
+			}
+			issuerLabel := ""
+			if op, ok := m.operators[l.IssuedBy]; ok {
+				issuerLabel = op.DisplayName
+				if issuerLabel == "" {
+					issuerLabel = op.Email
+				}
+			}
+			add(GlobalLicenseView{
+				LicenseView: LicenseView{IssuedLicense: l, Status: st},
+				CustomerID:  inst.CustomerID, CustomerName: custName, InstallationName: inst.Name,
+				DeliveryState: del, ActionKind: packageActionKind(p.Kind), IssuedByLabel: issuerLabel,
+				LastCheckInAt: inst.LastCheckinAt,
+			})
 		}
 	}
 
@@ -999,7 +1058,7 @@ func (m *MemStore) GetLicense(_ context.Context, id string) (IssuedLicense, erro
 	return l, nil
 }
 
-func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason string, signerV3 SetSigner, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
+func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason string, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	lic, ok := m.licenses[licenseID]
@@ -1016,25 +1075,10 @@ func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason string, si
 		latest := m.latestLicenseLocked(lic.InstallationID)
 		isLatest = latest != nil && latest.ID == lic.ID
 	}
-	// A latest v3 set must not survive the revoke: the MDM would keep receiving it and
-	// renew would revive the revoked seats. Issue an empty sequence+1 set. Revoking an
-	// older license only marks that license (no new set). The set is signed before any
-	// state changes so a signer error leaves nothing half-applied.
-	var revokeSet *LicenseSetRecord
-	var revokeState LicenseSetInstallationState
-	if isLatest && signerV3 != nil {
-		if latestSet := m.latestLicenseSetLocked(lic.InstallationID); latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
-			revokeState = m.setInstStateLocked(lic.InstallationID)
-			sf, raw, keyID, err := signerV3(lic.InstallationID, strings.ToLower(strings.TrimSpace(inst.KeyFingerprint)), nil, NextSequence(revokeState.LastSequence, revokeState.MDMInstalledSequence), now)
-			if err != nil {
-				return IssuedLicense{}, err
-			}
-			revokeSet = &LicenseSetRecord{
-				ID: newUUIDString(), InstallationID: lic.InstallationID, Sequence: sf.Set.Sequence,
-				KeyID: keyID, FormatVersion: license.SetFormatVersion, IssuedAt: sf.Set.IssuedAt,
-				SignedFile: raw, SHA256: license.SetHash(sf.Set), Reason: "revoke", IssuedBy: actorID, CreatedAt: now.UTC(),
-			}
-		}
+	// On a v3 package set a license_issued row is a leftover: revoking it touches only
+	// that row. Cancelling the whole server is done by voiding its packages.
+	if set := m.latestLicenseSetLocked(lic.InstallationID); set != nil && set.FormatVersion >= license.SetFormatVersion {
+		isLatest = false
 	}
 
 	lic.RevokedAt = &now
@@ -1055,13 +1099,6 @@ func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason string, si
 					p.UpdatedAt = t
 					m.licensePackages[lic.InstallationID][pid] = p
 				}
-			}
-			if revokeSet != nil {
-				m.licenseSets[lic.InstallationID] = append(m.licenseSets[lic.InstallationID], *revokeSet)
-				if revokeSet.Sequence > revokeState.LastSequence {
-					revokeState.LastSequence = revokeSet.Sequence
-				}
-				m.setInstStateLockedSet(lic.InstallationID, revokeState)
 			}
 		}
 	}
@@ -1465,6 +1502,7 @@ func (m *MemStore) expireTasksLocked(instID string, now time.Time) {
 		}
 		t.Status = TaskStatusExpired
 		m.remoteTasks[id] = t
+		m.discardTaskLicenseLocked(id, now)
 		expired++
 	}
 	if expired > 0 {
@@ -1499,6 +1537,8 @@ func (m *MemStore) CancelRemoteTask(_ context.Context, instID, taskID, actorID, 
 	prev := t.Status
 	t.Status = TaskStatusCancelled
 	m.remoteTasks[taskID] = t
+	m.discardTaskLicenseLocked(taskID, now)
+	t = m.remoteTasks[taskID]
 	m.appendAuditLocked(now, "operator", actorID, actorLabel, "task.cancel", "remote_task", taskID, map[string]any{
 		"previous_status": prev, "installation_id": instID,
 	})
@@ -1547,8 +1587,14 @@ func (m *MemStore) ReportRemoteTask(_ context.Context, report TaskReportRequest,
 		m.expireTaskLocked(t, now)
 		return RemoteTask{}, nil, ErrTaskExpired
 	}
-	if t.Status == report.Status {
-		return t, m.licenseForTaskLocked(t), nil
+	// The MDM also repeats "approved" while executing, which is how it fetches the license.
+	fetch := t.ActionType == TaskActionSyncLicense && t.Status == TaskStatusExecuting && report.Status == TaskStatusApproved
+	if t.Status == report.Status || fetch {
+		lic := m.licenseForTaskLocked(t)
+		if lic != nil && lic.RevokedAt != nil {
+			lic = nil
+		}
+		return t, lic, nil
 	}
 	next, ok := taskTransitions(t.Status, report.Status, t.RequiresApproval)
 	if !ok {
@@ -1582,7 +1628,8 @@ func (m *MemStore) ReportRemoteTask(_ context.Context, report TaskReportRequest,
 				cp := l
 				issued = &cp
 			}
-		} else {
+		} else if set := m.latestLicenseSetLocked(t.InstallationID); set == nil || set.FormatVersion < license.SetFormatVersion {
+			// A v2 license on a package server would cover its packages, so none is issued.
 			if issue == nil {
 				return RemoteTask{}, nil, errors.New("sync_license approval requires a license issuer")
 			}
@@ -1603,6 +1650,10 @@ func (m *MemStore) ReportRemoteTask(_ context.Context, report TaskReportRequest,
 		}
 	}
 	m.remoteTasks[t.ID] = t
+	if taskEndedUnsuccessfully(next) {
+		m.discardTaskLicenseLocked(t.ID, now)
+		t = m.remoteTasks[t.ID]
+	}
 	if action, ok := taskReportAudit[next]; ok {
 		m.appendAuditLocked(now, "installation", report.InstanceID, report.InstanceID, action, "remote_task", report.TaskID, map[string]any{
 			"installation_id": report.InstanceID, "status": next, "previous_status": prevStatus, "action_type": t.ActionType,
@@ -1623,6 +1674,37 @@ func (m *MemStore) ReportRemoteTask(_ context.Context, report TaskReportRequest,
 	return t, issued, nil
 }
 
+// discardTaskLicenseLocked mirrors discardTaskLicense.
+func (m *MemStore) discardTaskLicenseLocked(taskID string, now time.Time) {
+	t := m.remoteTasks[taskID]
+	lic, ok := m.licenses[t.LicenseID]
+	if !ok || lic.RevokedAt != nil {
+		return
+	}
+	inst := m.installations[lic.InstallationID]
+	if inst.InstalledIssuedAt != nil && !inst.InstalledIssuedAt.Before(lic.IssuedAt) {
+		return
+	}
+	delete(m.licenses, lic.ID)
+	t.LicenseID = ""
+	m.remoteTasks[taskID] = t
+	// A package server's state comes from its set, not from leftover license records.
+	if !m.packagedLocked(inst.ID) {
+		inst.LicenseState = computeAuthoritativeLicenseState(m.latestLicenseLocked(inst.ID), now)
+		inst.UpdatedAt = now
+		m.installations[inst.ID] = inst
+	}
+	m.appendAuditLocked(now, "system", "", "central", "license.discard", "license", lic.ID, map[string]any{
+		"installation_id": inst.ID, "task_id": taskID,
+	})
+}
+
+// packagedLocked reports whether the installation's latest set is a v3 package set.
+func (m *MemStore) packagedLocked(instID string) bool {
+	set := m.latestLicenseSetLocked(instID)
+	return set != nil && set.FormatVersion >= license.SetFormatVersion
+}
+
 // licenseForTaskLocked returns the license referenced by a task, if it still exists.
 func (m *MemStore) licenseForTaskLocked(t RemoteTask) *IssuedLicense {
 	if t.LicenseID == "" {
@@ -1640,6 +1722,7 @@ func (m *MemStore) expireTaskLocked(t RemoteTask, now time.Time) {
 	t.Status = TaskStatusExpired
 	t.FinishedAt = &now
 	m.remoteTasks[t.ID] = t
+	m.discardTaskLicenseLocked(t.ID, now)
 	m.appendAuditLocked(now, "system", "", "central", "task.expired", "remote_task", t.ID, map[string]any{
 		"installation_id": t.InstallationID, "action_type": t.ActionType,
 	})

@@ -839,6 +839,20 @@ func deriveActionKind(cur IssuedLicense, prevSeats *int, prevEdition string) str
 	return "perpanjang"
 }
 
+// packageActionKind names what a v3 package row in the global license list added.
+func packageActionKind(kind string) string {
+	switch kind {
+	case license.PackageKindSeats:
+		return "tambah_seat"
+	case license.PackageKindEdition:
+		return "tambah_edisi"
+	case license.PackageKindTrial:
+		return LicenseKindTrial
+	default:
+		return "baru"
+	}
+}
+
 func licenseDeliveryState(l IssuedLicense, status string, installedIssuedAt *time.Time) string {
 	switch status {
 	case "dicabut":
@@ -1253,9 +1267,9 @@ func computeAuthoritativeSetState(set license.Set, now time.Time) string {
 // revokedLicenseActive reports whether the installation's latest license is revoked
 // and no later artifact superseded the revocation. It is derived from the stored
 // artifacts, not from license_installation.license_state, which a check-in can
-// recompute: RevokeLicense marks the license and issues a "revoke" set, while a rekey
-// (which also revokes the old license) issues its own set, and a new issue supersedes
-// the "revoke" set with a later one.
+// recompute: releases up to 0.4.0 answered a revoke on a v3 server with a "revoke" set
+// (kept here for stored data), while a rekey (which also revokes the old license) issues
+// its own set, and a new issue supersedes the "revoke" set with a later one.
 func revokedLicenseActive(latestLic *IssuedLicense, latestSet *LicenseSetRecord) bool {
 	if latestLic == nil || latestLic.RevokedAt == nil {
 		return false

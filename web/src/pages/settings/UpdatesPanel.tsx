@@ -189,7 +189,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
               </Badge>
             )}
           </div>
-          {upd && !upd.reachable && upd.error && (
+          {upd?.configured && !upd.reachable && upd.error && (
             <p className="text-[12px] text-ink-3">{formatUpdateErrorReason(upd.error, t)}</p>
           )}
           {data?.license_server_error && (

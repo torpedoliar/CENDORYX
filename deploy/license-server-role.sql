@@ -18,3 +18,13 @@ REVOKE UPDATE, DELETE, TRUNCATE ON TABLE license_audit_log FROM cendoryx_license
 GRANT SELECT, INSERT ON TABLE license_audit_log TO cendoryx_license;
 REVOKE UPDATE ON SEQUENCE license_audit_log_id_seq FROM cendoryx_license;
 GRANT USAGE, SELECT ON SEQUENCE license_audit_log_id_seq TO cendoryx_license;
+
+-- The in-app backup runs pg_dump as this role, which must also read the migration bookkeeping.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'cendoryx_deploy') THEN
+    GRANT USAGE ON SCHEMA cendoryx_deploy TO cendoryx_license;
+    GRANT SELECT ON ALL TABLES IN SCHEMA cendoryx_deploy TO cendoryx_license;
+  END IF;
+END
+$$;
