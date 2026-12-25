@@ -713,3 +713,21 @@ func TestNotifyAvailableReleaseOncePerVersion(t *testing.T) {
 		t.Fatalf("notifications after 0.4.0 = %+v, want 2", ns.msgs)
 	}
 }
+
+// K9: a Docker stack has no updater by design; that is not an update failure.
+func TestInstanceUpdatesWithoutUpdaterInDocker(t *testing.T) {
+	orig := inContainer
+	t.Cleanup(func() { inContainer = orig })
+	inContainer = func() bool { return true }
+	h, cookie, _ := instanceSettingsServerWith(t, true, nil)
+	rr := settingsDo(h, cookie, http.MethodGet, "/v1/instance/updates", "", "")
+	var body struct {
+		Updater updater.HealthStatus `json:"updater"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || rr.Code != http.StatusOK {
+		t.Fatalf("GET updates = %d %s", rr.Code, rr.Body.String())
+	}
+	if u := body.Updater; u.Configured || u.Error != "" || u.Mode != "docker" {
+		t.Fatalf("updater = %+v, want unconfigured docker without an error", u)
+	}
+}

@@ -166,6 +166,13 @@ func handleGetInstanceUpdates(w http.ResponseWriter, r *http.Request, opts Optio
 	curVer := effectiveBuildInfo(opts).Version
 	uc := updater.NewClient(opts.UpdaterURL, opts.UpdaterToken)
 	health := uc.Health(r.Context())
+	// No updater is a normal state (Docker ships none), not a failure to report.
+	if !health.Configured {
+		health.Error = ""
+		if inContainer() {
+			health.Mode = "docker"
+		}
+	}
 
 	var diskRuns []updater.RunRecord
 	if health.Reachable {

@@ -381,11 +381,16 @@ func run(ctx context.Context) {
 				DatabaseURL:   cfg.BackupDatabaseURL,
 				PgDumpPath:    cfg.PgDumpPath,
 				DataDir:       cfg.DataDir,
+				APKDir:        cfg.APKDir,
+				MapDir:        cfg.MapDir,
 				BootstrapPath: usedFile,
 				DefaultDir:    defaultBackupDir,
 				Store:         reader,
 				Settings:      live,
 				Now:           time.Now,
+			}
+			if usedFile == "" {
+				backupRunner.BootstrapEnv = backup.EnvBootstrap(os.Getenv)
 			}
 			opts.BackupRunner = backupRunner
 			opts.BackupStore = reader

@@ -769,8 +769,8 @@ func TestCredentialExpirySummary(t *testing.T) {
 		t.Fatalf("summary before: %v", err)
 	}
 	sfx := fmt.Sprintf("%d", now.UnixNano())
-	mk(tenantA, "EXP-SOON-"+sfx, ptrTime(now.Add(10*24*time.Hour)), false)
-	mk(tenantA, "EXP-LATER-"+sfx, ptrTime(now.Add(100*24*time.Hour)), false)
+	mk(tenantA, "EXP-SOON-"+sfx, ptrTime(now.Add(5*24*time.Hour)), false)
+	mk(tenantA, "EXP-LATER-"+sfx, ptrTime(now.Add(29*24*time.Hour)), false)
 	mk(tenantA, "EXP-PAST-"+sfx, ptrTime(now.Add(-time.Hour)), false)
 	mk(tenantA, "EXP-REVOKED-"+sfx, ptrTime(now.Add(5*24*time.Hour)), true)
 	mk(tenantB, "EXP-OTHER-"+sfx, ptrTime(now.Add(5*24*time.Hour)), false)
@@ -783,8 +783,8 @@ func TestCredentialExpirySummary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("summary: %v", err)
 	}
-	if summary.Live-before.Live != 3 || summary.ExpiringIn30d-before.ExpiringIn30d != 1 || summary.Expired-before.Expired != 1 {
-		t.Fatalf("delta live=%d expiring=%d expired=%d (want 3/1/1)", summary.Live-before.Live, summary.ExpiringIn30d-before.ExpiringIn30d, summary.Expired-before.Expired)
+	if summary.Live-before.Live != 3 || summary.ExpiringSoon-before.ExpiringSoon != 1 || summary.Expired-before.Expired != 1 {
+		t.Fatalf("delta live=%d expiring=%d expired=%d (want 3/1/1)", summary.Live-before.Live, summary.ExpiringSoon-before.ExpiringSoon, summary.Expired-before.Expired)
 	}
 	// Tenant isolation: tenant B counts only its own credential.
 	other, err := pApp.CredentialExpirySummary(ctx, tenantB)

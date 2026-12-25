@@ -17,6 +17,7 @@ import (
 type BackupRunner interface {
 	Running() bool
 	DefaultDestination() string
+	RestoreInfo() backup.RestoreInfo
 	RunNow(ctx context.Context, trigger, triggeredBy string) (store.BackupRun, error)
 }
 
@@ -34,6 +35,8 @@ type backupsListResponse struct {
 	Runs       []store.BackupRun `json:"runs"`
 	Running    bool              `json:"running"`
 	DefaultDir string            `json:"default_dir"`
+	// Restore is nil without a runner.
+	Restore *backup.RestoreInfo `json:"restore,omitempty"`
 }
 
 type healthDatabaseDTO struct {
@@ -112,6 +115,8 @@ func handleListBackups(w http.ResponseWriter, r *http.Request, opts Options) {
 	if opts.BackupRunner != nil {
 		out.Running = opts.BackupRunner.Running()
 		out.DefaultDir = opts.BackupRunner.DefaultDestination()
+		info := opts.BackupRunner.RestoreInfo()
+		out.Restore = &info
 	}
 	if opts.BackupStore != nil {
 		runs, err := opts.BackupStore.ListBackupRuns(ctx, 30)

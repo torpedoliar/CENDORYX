@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
@@ -123,9 +124,10 @@ func handleStopRemoteSession(w http.ResponseWriter, r *http.Request, opts Option
 		writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "remote session not found"})
 		return
 	}
-	opts.RemoteHub.Stop(sn, "admin_stop")
+	// Finish before stopping the relay: its callback would otherwise record a system actor.
 	actor := store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID}
 	_, _ = opts.Remote.FinishRemoteSession(r.Context(), s.TenantID, sn, "admin_stop", actor, opts.Now())
+	opts.RemoteHub.Stop(sn, "admin_stop")
 	writeJSON(w, http.StatusOK, statusResponse{Status: "ended"})
 }
 
@@ -184,7 +186,14 @@ func handleViewerRemoteWS(w http.ResponseWriter, r *http.Request, opts Options, 
 		}
 		return nil
 	}
-	if err := opts.RemoteHub.AttachViewer(s.TenantID, dn, sn, c, authorize); err != nil {
+	// The dashboard's Stop closes this socket, often before its POST /stop arrives.
+	left := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		actor := store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID}
+		_, _ = opts.Remote.FinishRemoteSession(ctx, s.TenantID, sn, "viewer_closed", actor, opts.Now())
+	}
+	if err := opts.RemoteHub.AttachViewer(s.TenantID, dn, sn, c, authorize, left); err != nil {
 		_ = c.Close(remote.ClosePolicy, err.Error())
 	}
 }

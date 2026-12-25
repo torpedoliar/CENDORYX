@@ -31,3 +31,4 @@ Aset deployment produksi dan rilis: stack Docker Compose terpisah untuk MDM dan 
 - Port agen `:8443` **tidak boleh** diterminasi TLS di reverse proxy agar mTLS perangkat tetap sampai ke proses `api` (`README.md:53`, `deploy/compose.prod.yml:23-24`).
 - Paket basemap dipasang ke volume terpisah `cendoryx_maps:/var/lib/cendoryx/maps:ro` agar backup volume data tidak membawa gigabyte tile peta (`deploy/compose.prod.yml:118-120`).
 - Jangan salin nilai secret atau isi `.env` ke dokumentasi atau Git.
+- `deploy/restore.sh` menerima backup `backup.sh` dan backup dari layar. Untuk yang dari layar: pasang server baru dulu (`.env` ada), lalu restore menyalin pengaturan dan `MASTER_KEY` lama ke `.env` itu; sandi database dan ref image tetap milik server baru. Paket peta tidak ikut backup mana pun.

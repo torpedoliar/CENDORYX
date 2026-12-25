@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -184,6 +185,8 @@ func ValidIdempotencyKey(key string) bool {
 	return true
 }
 
+var pushSHARe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 // ValidateCommand checks the request shape and returns the payload that will be stored.
 // The wipe confirmation can only be compared with the device once the row is read, so here
 // it must merely be present.
@@ -278,10 +281,11 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 		}
 		f := in.PushFile
 		name := strings.TrimSpace(f.Name)
-		if len(name) < 1 || len(name) > MaxCommandPackageLength || strings.ContainsAny(name, "/\\") {
+		if len(name) < 1 || len(name) > MaxCommandPackageLength || !utf8.ValidString(name) || strings.ContainsAny(name, "/\\\x00") {
 			return nil, invalidCommand("push_file name must be 1..200 characters without path separators")
 		}
-		if len(f.SHA256) != 64 || f.SizeBytes <= 0 || len(f.URL) == 0 || len(f.URL) > 300 {
+		// The same shape command_payload_shape_check enforces, and the url must be the file's own.
+		if !pushSHARe.MatchString(f.SHA256) || f.SizeBytes <= 0 || f.URL != "/v1/agent/files/"+f.SHA256 {
 			return nil, invalidCommand("push_file requires the upload response fields (name, sha256, size_bytes, url)")
 		}
 		return map[string]any{"name": name, "sha256": f.SHA256, "size_bytes": f.SizeBytes, "url": f.URL}, nil
@@ -418,7 +422,8 @@ func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandTyp
 	// RLS hides another tenant's device, so foreign and unknown read the same: not found.
 	var serial *string
 	var retiredAt *time.Time
-	if err := tx.QueryRow(ctx, "SELECT serial_number, retired_at FROM device WHERE id = $1 FOR UPDATE", dn).Scan(&serial, &retiredAt); err != nil {
+	var platform string
+	if err := tx.QueryRow(ctx, "SELECT serial_number, retired_at, platform FROM device WHERE id = $1 FOR UPDATE", dn).Scan(&serial, &retiredAt, &platform); err != nil {
 		if errors.Is(err, pgxErrNoRows) {
 			return Command{}, false, ErrDeviceNotFound
 		}
@@ -426,6 +431,10 @@ func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandTyp
 	}
 	if retiredAt != nil {
 		return Command{}, false, ErrDeviceRetired
+	}
+	// APK commands mean nothing to the Windows agent.
+	if platform == "windows" && (commandType == CommandInstallApp || commandType == CommandUninstallApp || commandType == CommandClearAppData) {
+		return Command{}, false, invalidCommand(commandType + " is only available for Android devices")
 	}
 	if commandType == CommandWipe && !wipeConfirmed(in.Confirm, dn, serial) {
 		return Command{}, false, ErrWipeConfirmMismatch

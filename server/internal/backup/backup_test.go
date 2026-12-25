@@ -10,9 +10,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -377,4 +379,91 @@ func (m *memSettingsTable) PutInstanceSettings(_ context.Context, values map[str
 		m.rows[k] = v
 	}
 	return len(values), nil
+}
+
+// #64/#68: regenerable data stays out, the APK catalog and the Docker env bootstrap go in,
+// and nothing is staged in the OS temp dir (tmpfs in Docker).
+func TestRunnerDockerLayoutBackupIsRestorable(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	apkDir := filepath.Join(root, "apk")
+	bkDir := filepath.Join(dataDir, "backups")
+	for _, f := range []string{"data/pki/ca.pem", "data/maps-cache/snap.pmtiles", "data/maps/id.pmtiles", "data/updater-cache/x.msi", "apk/app.apk", "apk/_backups/old.tar.gz"} {
+		p := filepath.Join(root, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(f), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := map[string]string{"CENDORYX_MASTER_KEY": "master-key-value", "CENDORYX_SMTP_PASS": "smtp", "CENDORYX_LISTEN_ADDR": "0.0.0.0:8080"}
+	r := &Runner{
+		DataDir: dataDir, APKDir: apkDir, MapDir: filepath.Join(dataDir, "maps"), DefaultDir: bkDir,
+		BootstrapEnv: EnvBootstrap(func(k string) string { return env[k] }),
+		DumpFunc: func(_ context.Context, outFile string) error {
+			return os.WriteFile(outFile, []byte("PGDMP-TEST"), 0o600)
+		},
+		PassphraseOverride: "secret-pass",
+	}
+	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(k, filepath.Join(root, "no-such-tmp"))
+	}
+
+	open := func(passphraseSet bool) map[string][]byte {
+		t.Helper()
+		run, err := r.RunNow(context.Background(), "manual", "t")
+		if err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		out := readArchiveEntries(t, filepath.Join(bkDir, run.FileName))
+		if _, ok := out["cendoryx.conf.enc"]; ok != passphraseSet {
+			t.Fatalf("cendoryx.conf.enc present = %v", ok)
+		}
+		return out
+	}
+	nested := func(entries map[string][]byte, base string) map[string][]byte {
+		t.Helper()
+		for name, b := range entries {
+			if strings.HasPrefix(name, base+".") {
+				p := filepath.Join(root, name)
+				if err := os.WriteFile(p, b, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return readArchiveEntries(t, p)
+			}
+		}
+		t.Fatalf("%s archive missing", base)
+		return nil
+	}
+
+	out := open(true)
+	data := nested(out, "data")
+	if len(data) != 1 || data["pki/ca.pem"] == nil {
+		t.Fatalf("data archive = %v", slices.Collect(maps.Keys(data)))
+	}
+	apks := nested(out, "apk")
+	if len(apks) != 1 || apks["app.apk"] == nil {
+		t.Fatalf("apk archive = %v", slices.Collect(maps.Keys(apks)))
+	}
+	conf, err := OpenBootstrap(out["cendoryx.conf.enc"], "secret-pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(conf), "CENDORYX_MASTER_KEY=master-key-value\n") || strings.Contains(string(conf), "LISTEN_ADDR") {
+		t.Fatalf("bootstrap = %q", conf)
+	}
+	if !r.RestoreInfo().BootstrapIncluded {
+		t.Fatal("bootstrap must be reported as included")
+	}
+
+	r.PassphraseOverride = ""
+	time.Sleep(1100 * time.Millisecond) // the file name has one-second resolution
+	plain := open(false)["cendoryx.conf"]
+	if strings.Contains(string(plain), "master-key-value") {
+		t.Fatal("MASTER_KEY must never leave unencrypted")
+	}
+	if r.RestoreInfo().BootstrapIncluded {
+		t.Fatal("without a passphrase the bootstrap is not included")
+	}
 }

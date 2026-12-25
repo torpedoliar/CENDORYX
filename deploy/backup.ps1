@@ -100,7 +100,7 @@ try {
 
   Write-Output "==> Archiving cendoryx_data volume ($dataVol)"
   $dataTar = Join-Path $tmp 'cendoryx_data.tar.gz'
-  $cmdData = "docker run --rm --user 0:0 -v `"${dataVol}:/src:ro`" --entrypoint sh `"$apiImage`" -c `"tar -C /src --exclude=./backups --exclude=./setup-code.txt -czf - .`" > `"$dataTar`""
+  $cmdData = "docker run --rm --user 0:0 -v `"${dataVol}:/src:ro`" --entrypoint sh `"$apiImage`" -c `"tar -C /src --exclude=./backups --exclude=./setup-code.txt --exclude=./maps-cache -czf - .`" > `"$dataTar`""
   cmd.exe /c $cmdData
   if ($LASTEXITCODE -ne 0) { throw "archive cendoryx_data failed ($LASTEXITCODE)" }
 

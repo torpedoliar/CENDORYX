@@ -221,6 +221,15 @@ func TestSetupStatusIncludesLANHostOnlyWhenPending(t *testing.T) {
 		t.Fatalf("wrong setup code leaked host/ports: %s", badVerify.Body.String())
 	}
 
+	// K3: inside a container the only addresses are its own, so nothing is suggested.
+	orig := inContainer
+	t.Cleanup(func() { inContainer = orig })
+	inContainer = func() bool { return true }
+	if got := setupPost(h, "/v1/setup/verify", `{"code":"`+testSetupCode+`"}`); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"suggested_agent_host":""`) {
+		t.Fatalf("container verify = %d %s", got.Code, got.Body.String())
+	}
+	inContainer = func() bool { return false }
+
 	// Valid setup code returns suggested_agent_host, agent_port, and dashboard_port.
 	okVerify := setupPost(h, "/v1/setup/verify", `{"code":"`+testSetupCode+`"}`)
 	if okVerify.Code != http.StatusOK {
