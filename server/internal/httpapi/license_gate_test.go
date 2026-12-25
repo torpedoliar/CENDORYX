@@ -270,13 +270,13 @@ func TestGetLicenseInvalidManagedStateAndWriteBlock(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &unavail); err != nil || unavail.State != "unavailable" {
 		t.Fatalf("unexpected unavailable payload: %s (%v)", rr.Body.String(), err)
 	}
-	// Unavailable does not lock dashboard recovery out, and editionGate degrades to essential.
+	// Unavailable does not lock dashboard recovery out, and a paid write waits for the license.
 	if (Options{License: brokenLicenseStore{}, LicenseKeys: license.KeyRing{"k1": pub}}).licenseWriteBlocked(httptest.NewRequest(http.MethodPost, "/v1/instance/license", nil)) {
 		t.Fatal("unavailable must never lock recovery")
 	}
 	edRec := httptest.NewRecorder()
-	if editionGate(Options{License: brokenLicenseStore{}, LicenseKeys: license.KeyRing{"k1": pub}}, edRec, req, fa.session, "app_catalog") || edRec.Code != http.StatusForbidden {
-		t.Fatalf("unavailable editionGate should fall back to essential: code=%d", edRec.Code)
+	if editionGate(Options{License: brokenLicenseStore{}, LicenseKeys: license.KeyRing{"k1": pub}}, edRec, req, fa.session, "app_catalog") || edRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unavailable editionGate should answer 503: code=%d", edRec.Code)
 	}
 
 	// Ensure unused imports don't creep in if licenseserver/identity are checked: also verify LicenseLifecycle non-nil does not overwrite invalid with revoked.

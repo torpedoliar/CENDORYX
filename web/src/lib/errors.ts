@@ -52,6 +52,11 @@ const KNOWN_ERROR_CODES = new Set([
 
 const REASON_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/edition does not include/i, 'editionLocked'],
+  [/lisensi sudah berakhir/i, 'licenseEndedFeature'],
+  [/lisensi sudah dibatalkan/i, 'licenseCancelledFeature'],
+  [/lisensi tidak sah/i, 'licenseNotValidFeature'],
+  [/belum ada lisensi aktif/i, 'licenseMissingFeature'],
+  [/status lisensi belum bisa dibaca/i, 'planUnreadable'],
   [/only available for Android devices/i, 'androidOnly'],
   [/name already exists/i, 'duplicateName'],
   [/package and version code already exists/i, 'duplicateApkVersion'],
@@ -172,7 +177,7 @@ const SAYS_WHAT_TO_DO = new Set([
   ...[
     'domainNameInvalid', 'lastOwner', 'invalidPageToken', 'licenseInvalidReadOnly', 'licenseV1NotAccepted',
     'licenseOverCapacityReadOnly', 'licenseUnknownKey', 'licenseFloorAfterRevocation', 'licenseOfflineNewRequired',
-    'licensePending', 'editionLocked', 'duplicateName', 'duplicateApkVersion', 'duplicateEmployeeId', 'duplicateEmail', 'setupCodeInvalid', 'androidOnly',
+    'licensePending', 'editionLocked', 'planUnreadable', 'licenseEndedFeature', 'licenseCancelledFeature', 'licenseNotValidFeature', 'licenseMissingFeature', 'duplicateName', 'duplicateApkVersion', 'duplicateEmployeeId', 'duplicateEmail', 'setupCodeInvalid', 'androidOnly',
   ].map((r) => `errors.reasons.${r}`),
   'errors.http.400',
   'errors.http.401',

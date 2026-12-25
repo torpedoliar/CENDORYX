@@ -300,7 +300,7 @@ export function GroupSecurityTab({
                   <span className="label-mech block">{t('groupHub.security.oemPackage')}</span>
                   <input
                     aria-label={t('groupHub.security.oemPackage')}
-                    readOnly={!canWrite}
+                    readOnly={!canWrite || oemLocked}
                     value={oem.pkg}
                     onChange={(e) => { setOem({ ...oem, pkg: e.target.value }); setOemError('') }}
                     placeholder="com.zebra.oemconfig.common"
@@ -313,7 +313,7 @@ export function GroupSecurityTab({
                     aria-label={t('groupHub.security.oemRestrictions')}
                     rows={4}
                     spellCheck={false}
-                    readOnly={!canWrite}
+                    readOnly={!canWrite || oemLocked}
                     value={oem.restrictionsText}
                     onChange={(e) => { setOem({ ...oem, restrictionsText: e.target.value }); setOemError('') }}
                     className="mt-1.5 w-full rounded-ctl border border-line-strong bg-surface px-3 py-2 font-mono text-[12px] outline-none focus:border-ink"

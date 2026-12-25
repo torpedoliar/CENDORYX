@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Badge, Card, MechLabel, Segmented } from '../../components/ui'
 import { GroupPolicyActionBar, type TabDirtyControls } from './GroupPolicyControls'
 import type { GroupPolicyHandle } from './useGroupPolicy'
-import { EditionNotice, useLocked } from '../../components/EditionNotice'
+import { EditionNotice, RemovableDomains, useLocked } from '../../components/EditionNotice'
 
 type WebFilterMode = 'off' | 'blocklist' | 'allowlist'
 
@@ -153,7 +153,12 @@ export function GroupWebTab({
             </p>
           ) : (
             <div className="space-y-2">
-              <label className="block">
+              {locked ? (
+                <div>
+                  <span className="label-mech block">{t('groupHub.web.domainsLabel')}</span>
+                  <RemovableDomains domains={effectiveDomains} onChange={canWrite ? (next) => setRawText(next.join('\n')) : undefined} />
+                </div>
+              ) : <label className="block">
                 <span className="label-mech block">{t('groupHub.web.domainsLabel')}</span>
                 <textarea
                   aria-label={t('groupHub.web.domainsLabel')}
@@ -165,7 +170,7 @@ export function GroupWebTab({
                   placeholder={'example.com\nsub.example.com'}
                   className="mt-1.5 w-full rounded-ctl border border-line-strong bg-surface px-3 py-2 font-mono text-[13px] outline-none focus:border-ink"
                 />
-              </label>
+              </label>}
               <p className="text-[13px] text-ink-3">{t('groupHub.web.domainsHint')}</p>
 
               {hasErrors && (

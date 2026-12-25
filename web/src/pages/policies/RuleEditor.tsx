@@ -4,7 +4,7 @@ import { Segmented, cx } from '../../components/ui'
 import { deriveExitPin, validExitPin, type ExitPinVerifier } from '../../lib/exitPin'
 import { formatUserError } from '../../lib/errors'
 import { syncKioskItemsFromAllowlist } from './inventoryAppChange'
-import { EditionNotice, useLocked } from '../../components/EditionNotice'
+import { EditionNotice, RemovableDomains, useLocked } from '../../components/EditionNotice'
 
 /**
  * Structured editor for the rule schema (ADR 0041/0048). Every supported rule edits as a
@@ -377,7 +377,9 @@ function WebFilterEditor({ rules, onChange }: { rules: Rules; onChange: (next: R
           options={[{ value: 'blocklist', label: t('pol.live.rule.webBlocklist') }, { value: 'allowlist', label: t('pol.live.rule.webAllowlist') }]} />
         <button onClick={() => onChange(without(rules, 'web_filter'))} className="h-9 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>
       </span>
-      <DomainListInput domains={domains} onChange={(list) => onChange({ ...rules, web_filter: { mode, domains: list } })} />
+      {locked
+        ? <RemovableDomains domains={domains} onChange={(list) => onChange({ ...rules, web_filter: { mode, domains: list } })} />
+        : <DomainListInput domains={domains} onChange={(list) => onChange({ ...rules, web_filter: { mode, domains: list } })} />}
       <EditionNotice feature="web_filter" />
       <span className="text-[11px] text-ink-3">{t('pol.live.rule.webHint')}</span>
     </span>

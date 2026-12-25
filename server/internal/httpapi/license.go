@@ -251,7 +251,8 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 			DevicesUsed:      eff.DevicesUsed,
 		}
 		for _, feature := range paidFeatures {
-			if lockedUnder(opts, eff, feature) {
+			lapsed := editionGated[feature] && eff.Status != store.LicenseStatusUnavailable && editionLacks(eff, feature)
+			if lapsed || lockedUnder(opts, eff, feature) {
 				out.LockedFeatures = append(out.LockedFeatures, feature)
 			}
 		}
@@ -513,12 +514,16 @@ type licenseStateDTO struct {
 
 // editionGate refuses a write when the installation's effective edition does not include
 // the feature (editions.md). Dev mode (no trusted key) allows everything; expired, revoked,
-// invalid, unavailable, and Phase 2 strict unlicensed licenses fall back to essential.
+// invalid, and Phase 2 strict unlicensed licenses fall back to essential. A license that
+// cannot be read answers 503 instead.
 func editionGate(opts Options, w http.ResponseWriter, r *http.Request, s store.Session, feature string) bool {
 	if !opts.hasLicenseEnforcement() {
 		return true
 	}
 	eff := resolveEffectiveLicense(r.Context(), opts, s.TenantID)
+	if licenseUnreadable(w, eff) {
+		return false
+	}
 	effEdition := eff.EffectiveEdition()
 	if effEdition == "" {
 		if eff.Status == store.LicenseStatusUnlicensed {
@@ -529,7 +534,7 @@ func editionGate(opts Options, w http.ResponseWriter, r *http.Request, s store.S
 	if license.HasFeature(effEdition, feature) {
 		return true
 	}
-	writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "the " + effEdition + " edition does not include this feature"})
+	writeEditionRefusal(w, eff)
 	return false
 }
 

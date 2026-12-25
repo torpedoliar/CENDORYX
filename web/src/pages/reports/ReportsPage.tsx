@@ -19,7 +19,7 @@ import {
 import { useToast } from '../../app/toast'
 import { formatUserError } from '../../lib/errors'
 import { EmptyState } from '../../components/EmptyState'
-import { EditionNotice, useLocked } from '../../components/EditionNotice'
+import { EditionNotice, useLocked, useReadLocked } from '../../components/EditionNotice'
 
 const px = (n: number) => String(n) + '%'
 const isoDay = (ts: number) => new Date(ts + 7 * 3_600_000).toISOString().slice(0, 10)
@@ -461,7 +461,7 @@ function LiveUsagePanel() {
       if (!signal?.aborted) setFailure(formatUserError(e, t, 'reports.usage.error'))
     }
   }, [base, from, to, t])
-  const shiftLocked = useLocked('shift_mode')
+  const shiftLocked = useReadLocked('shift_mode')
   const exportLocked = useLocked('export')
   useEffect(() => {
     if (!base || !canRead || shiftLocked) return
