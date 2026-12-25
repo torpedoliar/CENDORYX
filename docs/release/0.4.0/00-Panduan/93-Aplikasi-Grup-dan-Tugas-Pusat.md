@@ -22,3 +22,9 @@ Operator License Server dapat mengusulkan tugas untuk server Anda (di halaman se
 | **Backup server ini** dan **Perbarui versi server** | Belum bisa disetujui dari layar MDM. Buat backup lewat **Pengaturan**, **Server**, **Backup**, dan perbarui server mengikuti `../40-Update/00-README.md`. |
 
 Bila status tugas **Gagal**, layar menampilkan sebabnya dalam satu kalimat beserta langkah berikutnya.
+
+Bila License Server tidak terjangkau saat Anda menekan **Setujui & jalankan**, persetujuan disimpan dan dikirim ulang otomatis sesudah tersambung lagi. Bila sudah lewat tenggat, tugas menjadi **Kedaluwarsa**. <!-- MENUNGGU-UJI-AKHIR -->
+
+Operator License Server melihat sebab tugas yang gagal di daftar tugas (**Sebab:**) bila MDM mengirimkannya. Untuk **Sinkronkan lisensi**, sebabnya belum tampil di sana. <!-- MENUNGGU-UJI-AKHIR -->
+
+Satu keadaan masih perlu tindakan: bila jawaban License Server hilang tepat saat MDM memulai tugas, tugas itu berhenti dan di License Server tertulis **Sedang dijalankan**. Tugas seperti ini perlu dibatalkan lalu dibuat ulang. Tombol **Batalkan** tidak tampil pada status tersebut, jadi tunggu sampai lewat tenggat (**Kedaluwarsa**), lalu usulkan tugas baru.

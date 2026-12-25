@@ -52,7 +52,7 @@ Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emu
 | Hal | Catatan |
 |---|---|
 | HP Android fisik dan QR pada HP reset pabrik | perlu perangkat dan alamat HTTPS publik |
-| APK rilis versi 24 di perangkat atau emulator | |
+| APK rilis versi 24 dan 25 di perangkat atau emulator | |
 | Windows Server, PC Windows fisik | uji Windows memakai VM Windows 11 |
 | Server Linux fisik, `arm64`, arsip `online`, Debian | |
 | Lisensi dari License Server vendor pada paket rilis | paket rilis hanya mempercayai kunci vendor |
@@ -64,8 +64,8 @@ Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emu
 
 - Pada uji terakhir, riwayat pembaruan dashboard yang berhasil tampil dua baris untuk satu pembaruan. Sudah diperbaiki di kode (lihat daftar di bawah).
 - Tugas **Backup server ini** dan **Perbarui versi server** dari License Server belum bisa disetujui dari layar MDM.
-- Tugas yang disetujui saat License Server terputus tidak pernah dijalankan; layar MDM tetap menulis **Disetujui**.
-- Mengimpor berkas lisensi yang isinya sama dengan yang sudah terpasang tidak mengalihkan MDM ke mode offline.
+- Bila jawaban License Server hilang tepat saat MDM memulai tugas, tugas itu berhenti dan perlu dibatalkan lalu dibuat ulang. Layar License Server tidak menampilkan tombol **Batalkan** pada status **Sedang dijalankan**, jadi tunggu sampai tugas **Kedaluwarsa**.
+- Sebab gagal tugas **Sinkronkan lisensi** belum tampil di License Server.
 - Setelah mengganti versi peta di Docker, kontainer `api` perlu dimulai ulang.
 
 ## Kegagalan yang ditemukan dan diperbaiki
@@ -85,6 +85,9 @@ Diperbaiki sesudah `e7f1611`, belum diuji:
 - Fitur Professional belum terkunci di edisi Essential (`../00-Panduan/94-Edisi-Essential.md`). <!-- MENUNGGU-UJI-AKHIR -->
 - Helpdesk bisa menghapus isi HP (wipe) lewat API; sekarang hanya pemilik dan admin. <!-- MENUNGGU-UJI-AKHIR -->
 - Peran tanpa izin masih bisa membuka **Tambah HP** lalu ditolak. <!-- MENUNGGU-UJI-AKHIR -->
+- Tugas yang disetujui saat License Server terputus tidak pernah dijalankan. Sekarang persetujuan dikirim ulang, dan lewat tenggat tugas menjadi **Kedaluwarsa**. <!-- MENUNGGU-UJI-AKHIR -->
+- Mengimpor berkas lisensi yang isinya sama dengan yang terpasang tidak mengalihkan MDM ke mode offline. <!-- MENUNGGU-UJI-AKHIR -->
+- Layar tugas License Server tidak menampilkan sebab tugas gagal. Sekarang tampil bila MDM mengirimnya. <!-- MENUNGGU-UJI-AKHIR -->
 
 ## Database dan format
 
