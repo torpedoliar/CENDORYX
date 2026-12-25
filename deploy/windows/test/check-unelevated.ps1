@@ -76,9 +76,11 @@ try {
     Remove-Item Env:PGPASSWORD
     Migrate $pw
     Check 'a second migrate run applies nothing new' (Scalar $Db 'SELECT count(*) FROM cendoryx_deploy.applied_migration') $migs
-    WriteBootstrap $pw
+    WriteBootstrap $pw $script:BackupRolePassword
     $confLines = Get-Content $Conf
-    Check 'bootstrap file has the eight settings' (@($confLines | Where-Object { $_ -match '^CENDORYX_' })).Count 8
+    $want = 'AGENT_LISTEN_ADDR', 'AUTH_ENABLED', 'BACKUP_DATABASE_URL', 'DATABASE_URL', 'DATA_DIR', 'LISTEN_ADDR', 'MAP_DIR', 'MAP_PUBLIC_KEY', 'MASTER_KEY', 'UPDATER_TOKEN', 'UPDATER_URL'
+    Check 'bootstrap file has exactly the expected settings' ((@($confLines | Where-Object { $_ -match '^CENDORYX_' } | ForEach-Object { ($_ -split '=', 2)[0] -replace '^CENDORYX_' }) | Sort-Object) -join ' ') (($want | Sort-Object) -join ' ')
+    Check 'and the backup role password in its URL' ([bool]($confLines -match '^CENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup:[^@]+@')) True
     Check 'updater config written beside bootstrap' (Test-Path $UpdaterConf) True
     Check 'bootstrap names the private cluster port' ([bool]($confLines -match ":$PgPort/cendoryx\?sslmode=disable")) True
     SecureFiles
