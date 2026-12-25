@@ -189,8 +189,24 @@ cdx_resolve_passphrase() {
   pass2=""
 }
 
+# Quotes a value for a Compose .env file so Compose reads back exactly the same bytes.
+# Double quotes: single-quoted values cannot end in a backslash or hold \'. No newlines.
+cdx_env_quote() {
+  printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\$/\\$/g')"
+}
+
+# Fails closed when the file system holding $1 has less than $2 bytes (plus 10 MiB) free.
+cdx_require_free_space() {
+  local dir="$1" bytes="$2" free_kb=""
+  free_kb="$(df -Pk "$dir" | awk 'NR==2 { print $4 }')"
+  [ "$free_kb" -ge $((bytes / 1024 + 10240)) ] ||
+    cdx_die "not enough free space in $dir: need $((bytes / 1048576 + 10)) MiB, have $((free_kb / 1024)) MiB"
+}
+
+# Rejects unsafe or unreadable archives and leaves the extracted size in CDX_ARCHIVE_BYTES.
 cdx_validate_tar_gz_entries() {
-  local archive="$1" entry line ftype
+  local archive="$1" entry line ftype listing size
+  local max_bytes="${CDX_MAX_EXTRACT_BYTES:-214748364800}"
   local -a list_cmd=(tar -tzf) vlist_cmd=(tar -tvzf)
   # Avoid slow/hanging NSS user/group lookups (e.g. 'cendoryx' on Windows MSYS2).
   if tar --help 2>&1 | grep -q -- '--numeric-owner'; then
@@ -198,20 +214,28 @@ cdx_validate_tar_gz_entries() {
     vlist_cmd=(tar --numeric-owner -tvzf)
   fi
 
+  listing="$("${list_cmd[@]}" "$archive")" || cdx_die "corrupt archive: $(basename "$archive")"
   while IFS= read -r entry; do
     case "$entry" in
       /*|*/../*|*/..|../*|..)
         cdx_die "unsafe path in archive: $entry" ;;
     esac
-  done < <("${list_cmd[@]}" "$archive")
+  done <<<"$listing"
 
+  CDX_ARCHIVE_BYTES=0
+  listing="$("${vlist_cmd[@]}" "$archive")" || cdx_die "corrupt archive: $(basename "$archive")"
   while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    read -r _ _ size _ <<<"$line"
+    case "$size" in ''|*[!0-9]*) ;; *) CDX_ARCHIVE_BYTES=$((CDX_ARCHIVE_BYTES + size)) ;; esac
     ftype="${line:0:1}"
     case "$ftype" in
       -|d) ;;
       *) cdx_die "unsafe entry type '$ftype' in archive" ;;
     esac
-  done < <("${vlist_cmd[@]}" "$archive")
+  done <<<"$listing"
+  [ "$CDX_ARCHIVE_BYTES" -le "$max_bytes" ] ||
+    cdx_die "archive $(basename "$archive") extracts to $CDX_ARCHIVE_BYTES bytes, over the $max_bytes limit (raise CDX_MAX_EXTRACT_BYTES)"
 }
 
 cdx_resolve_service_volume() {

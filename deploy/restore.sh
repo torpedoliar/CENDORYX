@@ -66,6 +66,9 @@ chmod 0700 "$tmp"
 
 rollback_needed=0
 db_mutated=0
+volumes_staged=0
+data_vol=""
+apk_vol=""
 db_had_snapshot=0
 had_active_env=0
 stopped_services=()
@@ -73,8 +76,17 @@ compose_active=()
 compose_staging=()
 compose_ops=()
 
+in_volume() {
+  docker run --rm --user 0:0 -v "$1:/target" --entrypoint sh "$api_image" -c "$2"
+}
+
 cleanup() {
   local rc=$?
+  if [ "$volumes_staged" -eq 1 ]; then
+    for vol in "$data_vol" "$apk_vol"; do
+      in_volume "$vol" 'rm -rf /target/.cdx-restore' || cdx_warn "could not remove .cdx-restore from volume $vol"
+    done
+  fi
   if [ "$rollback_needed" -eq 1 ]; then
     if [ "$db_mutated" -eq 1 ] && [ "$db_had_snapshot" -eq 1 ] && [ -f "$tmp/pre-restore.dump" ]; then
       cdx_warn "Restore failed before commit; rolling back PostgreSQL database"
@@ -96,6 +108,7 @@ trap 'exit 129' HUP
 
 cdx_say "Validating backup archive structure (read-only)"
 cdx_validate_tar_gz_entries "$backup_file"
+cdx_require_free_space "$tmp" "$CDX_ARCHIVE_BYTES"
 tar --numeric-owner -C "$tmp" -xzf "$backup_file"
 
 [ -f "$tmp/db.dump" ] || cdx_die "invalid backup archive: db.dump missing"
@@ -105,8 +118,16 @@ if [ -f "$tmp/data.tar.gz" ] && [ ! -f "$tmp/cendoryx_data.tar.gz" ]; then
   mv "$tmp/data.tar.gz" "$tmp/cendoryx_data.tar.gz"
   if [ -f "$tmp/apk.tar.gz" ]; then mv "$tmp/apk.tar.gz" "$tmp/cendoryx_apk.tar.gz"; fi
 fi
-[ -f "$tmp/cendoryx_data.tar.gz" ] && cdx_validate_tar_gz_entries "$tmp/cendoryx_data.tar.gz"
-[ -f "$tmp/cendoryx_apk.tar.gz" ] && cdx_validate_tar_gz_entries "$tmp/cendoryx_apk.tar.gz"
+data_bytes=0
+apk_bytes=0
+if [ -f "$tmp/cendoryx_data.tar.gz" ]; then
+  cdx_validate_tar_gz_entries "$tmp/cendoryx_data.tar.gz"
+  data_bytes=$CDX_ARCHIVE_BYTES
+fi
+if [ -f "$tmp/cendoryx_apk.tar.gz" ]; then
+  cdx_validate_tar_gz_entries "$tmp/cendoryx_apk.tar.gz"
+  apk_bytes=$CDX_ARCHIVE_BYTES
+fi
 
 if [ -f "$tmp/.env" ] && [ -f "$tmp/.env.enc" ]; then
   cdx_die "ambiguous backup archive: contains both plaintext .env and .env.enc"
@@ -136,18 +157,26 @@ elif [ "$dashboard_backup" -eq 1 ]; then
     )
   fi
   [ -f "$tmp/cendoryx.conf" ] && [ -n "$(cdx_read_env_var "$tmp/cendoryx.conf" CENDORYX_MASTER_KEY)" ] ||
-    cdx_die "this backup has no MASTER_KEY (made without a backup passphrase); use --use-local-env with the original server's env file"
-  # Backed-up settings replace the new server's; its image refs, ports and database
-  # passwords stay. Single quotes keep compose from expanding '$' in a value.
-  keys="$(sed -n 's/^\(CENDORYX_[A-Z0-9_]*\)=.*/\1/p' "$tmp/cendoryx.conf" | grep -vE '(_IMAGE|_DB_PASSWORD|_PORT|_BIND|_SUBNET)$')"
-  awk -F= -v keys="$keys" 'BEGIN { n = split(keys, k, "\n"); for (i = 1; i <= n; i++) drop[k[i]] = 1 } !($1 in drop)' \
-    "$env_file" > "$tmp/.env.restored"
-  printf '\n' >> "$tmp/.env.restored"
-  for key in $keys; do
+    cdx_die "this backup has no MASTER_KEY (made without a backup passphrase, or by an older version); use --use-local-env with the original server's env file"
+  # Only these settings of the backup replace the new server's: never a database URL, data
+  # directory or listen address of the source (envBootstrapKeys in server/internal/backup).
+  dashboard_keys="
+    CENDORYX_MASTER_KEY CENDORYX_ALLOWED_ORIGINS CENDORYX_TRUSTED_PROXIES CENDORYX_TRUST_PROXY
+    CENDORYX_COOKIE_SECURE CENDORYX_SESSION_HOURS CENDORYX_AGENT_PUBLIC_URL CENDORYX_AGENT_SPKI_PINS
+    CENDORYX_AGENT_APK_URL CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM CENDORYX_AGENT_REQUIRE_MTLS
+    CENDORYX_ATTESTATION_ROOTS CENDORYX_LICENSE_PUBLIC_KEY CENDORYX_LICENSE_REJECT_V1
+    CENDORYX_LICENSE_STRICT_UNLICENSED CENDORYX_MAP_PUBLIC_KEY CENDORYX_ALERT_EMAIL_TO CENDORYX_SMTP_ADDR
+    CENDORYX_SMTP_FROM CENDORYX_SMTP_USER CENDORYX_SMTP_PASS CENDORYX_ALERT_TELEGRAM_CHAT_ID
+    CENDORYX_TELEGRAM_BOT_TOKEN
+  "
+  for key in $dashboard_keys; do
     value="$(cdx_read_env_var "$tmp/cendoryx.conf" "$key")"
-    case "$value" in *\'*) quote='"' ;; *) quote="'" ;; esac
-    printf '%s=%s%s%s\n' "$key" "$quote" "$value" "$quote" >> "$tmp/.env.restored"
-  done
+    [ -n "$value" ] || continue
+    printf '%s=%s\n' "$key" "$(cdx_env_quote "$value")"
+  done > "$tmp/.env.overrides"
+  awk -F= 'NR == FNR { drop[$1] = 1; next } !($1 in drop)' "$tmp/.env.overrides" "$env_file" > "$tmp/.env.restored"
+  printf '\n' >> "$tmp/.env.restored"
+  cat "$tmp/.env.overrides" >> "$tmp/.env.restored"
 else
   [ -f "$tmp/.env.enc" ] || cdx_die "encrypted .env.enc missing from backup archive (pass --use-local-env to keep local $env_file)"
   cdx_resolve_passphrase "decrypt backup (.env.enc)" "$pass_file" "$pass_fd" "$pass_tmp" 0
@@ -255,6 +284,41 @@ if [ "$had_active_env" -eq 1 ] && cdx_pg_db_exists "cendoryx" "${compose_ops[@]}
   db_had_snapshot=1
 fi
 
+cdx_say "Extracting volume archives next to the current data (nothing is replaced yet)"
+if [ -z "$("${compose_ops[@]}" ps -a -q api | head -1 || true)" ]; then
+  "${compose_staging[@]}" up --no-start --no-build --no-deps api web >/dev/null
+fi
+data_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/data "${compose_ops[@]}")"
+apk_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/apk "${compose_ops[@]}")"
+volumes_staged=1
+# stage_volume <volume> <archive> <extracted bytes>
+stage_volume() {
+  docker run --rm -i --user 0:0 -e "NEED_KB=$(($3 / 1024 + 10240))" -v "$1:/target" --entrypoint sh "$api_image" -c 'set -e
+    rm -rf /target/.cdx-restore
+    free_kb=$(df -Pk /target | tail -1 | tr -s " " | cut -d " " -f 4)
+    if [ "$free_kb" -lt "$NEED_KB" ]; then
+      echo "not enough free space on the volume: need $NEED_KB KiB, have $free_kb KiB" >&2
+      exit 1
+    fi
+    mkdir /target/.cdx-restore
+    tar -C /target/.cdx-restore -xzf -' < "$2" ||
+    cdx_die "could not extract $(basename "$2"); the current data was not touched"
+}
+if [ -f "$tmp/cendoryx_data.tar.gz" ]; then
+  stage_volume "$data_vol" "$tmp/cendoryx_data.tar.gz" "$data_bytes"
+fi
+if [ -f "$tmp/cendoryx_apk.tar.gz" ]; then
+  stage_volume "$apk_vol" "$tmp/cendoryx_apk.tar.gz" "$apk_bytes"
+elif [ "$dashboard_backup" -eq 1 ]; then
+  # A native install keeps its APK catalog inside the data directory; Docker has a volume.
+  docker run --rm --user 0:0 -v "${data_vol}:/data" -v "${apk_vol}:/apk" --entrypoint sh "$api_image" -c 'set -e
+    [ -d /data/.cdx-restore/apk ] || { echo "warning: this backup holds no APK catalog (older version): upload the APKs again" >&2; exit 0; }
+    rm -rf /apk/.cdx-restore
+    mkdir /apk/.cdx-restore
+    cp -a /data/.cdx-restore/apk/. /apk/.cdx-restore/
+    rm -rf /data/.cdx-restore/apk' || cdx_die "could not move the APK catalog; the current data was not touched"
+fi
+
 cdx_say "Restoring PostgreSQL database (pg_restore --clean --if-exists --exit-on-error)"
 cdx_ensure_pg_runtime_role "cendoryx_app" "$app_pw" "${compose_ops[@]}"
 # A stack that never ran migrate has no backup role for the dump's grants; migrate (below)
@@ -271,22 +335,18 @@ cdx_verify_pg_tcp_auth "$POSTGRES_IMAGE" "cendoryx_migrator" "cendoryx" "$migrat
 cdx_verify_pg_tcp_auth "$POSTGRES_IMAGE" "cendoryx_app" "cendoryx" "$app_pw" "${compose_ops[@]}" || cdx_die "post-restore TCP auth failed for cendoryx_app"
 
 cdx_say "Restoring cendoryx_data and cendoryx_apk volumes (ownership 10001:10001)"
-if [ -z "$("${compose_ops[@]}" ps -a -q api | head -1 || true)" ]; then
-  "${compose_staging[@]}" up --no-start --no-build --no-deps api web >/dev/null
-fi
-data_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/data "${compose_ops[@]}")"
-apk_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/apk "${compose_ops[@]}")"
-
-if [ -f "$tmp/cendoryx_data.tar.gz" ]; then
-  docker run --rm -i --user 0:0 -v "${data_vol}:/target" --entrypoint sh "$api_image" \
-    -c 'find /target -mindepth 1 -maxdepth 1 -exec rm -rf {} + && tar -C /target -xzf - && rm -f /target/setup-code.txt && chown -R 10001:10001 /target' \
-    < "$tmp/cendoryx_data.tar.gz"
-fi
-if [ -f "$tmp/cendoryx_apk.tar.gz" ]; then
-  docker run --rm -i --user 0:0 -v "${apk_vol}:/target" --entrypoint sh "$api_image" \
-    -c 'find /target -mindepth 1 -maxdepth 1 -exec rm -rf {} + && tar -C /target -xzf - && chown -R 10001:10001 /target' \
-    < "$tmp/cendoryx_apk.tar.gz"
-fi
+# Both archives are fully extracted already: only now is the old content replaced. Backup
+# archives kept on the data volume stay.
+volumes_staged=0
+for vol in "$data_vol" "$apk_vol"; do
+  in_volume "$vol" 'set -e
+    [ -d /target/.cdx-restore ] || exit 0
+    find /target -mindepth 1 -maxdepth 1 ! -name .cdx-restore ! -name backups -exec rm -rf {} +
+    find /target/.cdx-restore -mindepth 1 -maxdepth 1 ! -name backups -exec mv {} /target/ \;
+    rm -rf /target/.cdx-restore
+    rm -f /target/setup-code.txt
+    chown -R 10001:10001 /target'
+done
 
 cdx_say "Promoting staged env and TLS to active host paths"
 rollback_needed=0
