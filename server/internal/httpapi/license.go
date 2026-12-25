@@ -534,7 +534,7 @@ func editionGate(opts Options, w http.ResponseWriter, r *http.Request, s store.S
 	if license.HasFeature(effEdition, feature) {
 		return true
 	}
-	writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "the " + effEdition + " edition does not include this feature"})
+	writeEditionRefusal(w, eff)
 	return false
 }
 

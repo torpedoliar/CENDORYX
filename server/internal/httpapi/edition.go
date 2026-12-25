@@ -59,12 +59,25 @@ func requireEdition(opts Options, w http.ResponseWriter, r *http.Request, s stor
 	if !lockedUnder(opts, eff, feature) {
 		return true
 	}
-	writeEditionRefusal(w, eff.EffectiveEdition())
+	writeEditionRefusal(w, eff)
 	return false
 }
 
-func writeEditionRefusal(w http.ResponseWriter, edition string) {
-	writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "the " + edition + " edition does not include this feature"})
+// lapsedReasons say why a license that is not in force leaves a feature out. Naming an
+// edition there would tell a Professional customer they bought the wrong one.
+var lapsedReasons = map[store.EffectiveLicenseStatus]string{
+	store.LicenseStatusExpired:    "Lisensi sudah berakhir. Perpanjang untuk memakai fitur ini.",
+	store.LicenseStatusRevoked:    "Lisensi sudah dibatalkan. Hubungi pemasok Cendoryx untuk memakai fitur ini.",
+	store.LicenseStatusInvalid:    "Lisensi tidak sah. Pasang ulang lisensi untuk memakai fitur ini.",
+	store.LicenseStatusUnlicensed: "Belum ada lisensi aktif. Pasang lisensi untuk memakai fitur ini.",
+}
+
+func writeEditionRefusal(w http.ResponseWriter, eff store.EffectiveLicense) {
+	reason, lapsed := lapsedReasons[eff.Status]
+	if !lapsed {
+		reason = "the " + eff.EffectiveEdition() + " edition does not include this feature"
+	}
+	writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: reason})
 }
 
 // keepsPaidParts refuses a policy document that adds or changes a paid part the license
@@ -105,7 +118,7 @@ func keepsPaidParts(ctx context.Context, w http.ResponseWriter, opts Options, te
 	}
 	if feature := policyrules.AddedPaidFeature(next, existing...); feature != "" {
 		if !licenseUnreadable(w, eff) {
-			writeEditionRefusal(w, eff.EffectiveEdition())
+			writeEditionRefusal(w, eff)
 		}
 		return false
 	}

@@ -111,13 +111,31 @@ const SCREENS = [
     await oem.waitFor({ timeout: 5000 }).catch(() => {})
         check(await oem.getAttribute('readonly', { timeout: 1000 }).catch(() => null) !== null, 'locked OEMConfig cannot be typed')
 
-    // A lapsed license locks the older write features, but reading history stays open.
-    state = 'expired'
-    locked = ['app_catalog', 'file_push', 'remote_view', 'geofence', 'shift_mode']
-    await page.reload({ waitUntil: 'networkidle' })
-    for (const screen of ['/custody', '/reports']) {
-      await open(screen)
-      check(await page.getByTestId('edition-lock-shift_mode').count() === 0, `expired license keeps ${screen} readable`)
+    // A license in force names the edition; a lapsed one names its own problem.
+    const lapsed = { expired: /Lisensi sudah berakhir|license has ended/, revoked: /sudah dibatalkan|been cancelled/, invalid: /tidak sah|not valid/, unlicensed: /Belum ada lisensi|no active license/ }
+    published = rules
+    for (const [name, text] of [['valid', /Professional/], ['grace', /Professional/], ...Object.entries(lapsed)]) {
+      state = name
+      locked = name in lapsed ? ['app_catalog', 'file_push', 'remote_view', 'geofence', 'shift_mode'] : [...PRO, 'remote_view', 'geofence']
+      await page.context().close()
+      page = await fresh()
+      await open('/releases')
+      const note = page.getByTestId('edition-lock-app_catalog').first()
+      await note.waitFor({ timeout: 5000 }).catch(() => {})
+      const said = await note.innerText({ timeout: 1000 }).catch(() => '')
+      check(text.test(said) && (name in lapsed) === !/Professional|Enterprise/.test(said), `${name}: note says "${said}"`)
+      await open('/groups')
+      const option = page.locator('option[value="shared_login"]').first()
+      await option.waitFor({ state: 'attached', timeout: 5000 }).catch(() => {})
+      const label = await option.textContent({ timeout: 1000 }).catch(() => '')
+      check((name in lapsed) === !/Professional/.test(label), `${name}: shared mode option says "${label}"`)
+      if (name in lapsed) {
+        // Reading history stays open on a lapsed license.
+        for (const screen of ['/custody', '/reports']) {
+          await open(screen)
+          check(await page.getByTestId('edition-lock-shift_mode').count() === 0, `${name} license keeps ${screen} readable`)
+        }
+      }
     }
     await page.context().close()
   } finally {

@@ -427,3 +427,37 @@ func TestUpdateGroupReportsFailedModeRead(t *testing.T) {
 		t.Fatalf("PATCH with a failed group read = %d %s, want 500", rr.Code, rr.Body.String())
 	}
 }
+
+// A lapsed license names its own problem; only a license in force names the edition.
+func TestEditionRefusalNamesLapsedLicense(t *testing.T) {
+	for status, want := range map[store.EffectiveLicenseStatus]string{
+		store.LicenseStatusExpired:    "Lisensi sudah berakhir. Perpanjang untuk memakai fitur ini.",
+		store.LicenseStatusRevoked:    "Lisensi sudah dibatalkan.",
+		store.LicenseStatusInvalid:    "Lisensi tidak sah.",
+		store.LicenseStatusUnlicensed: "Belum ada lisensi aktif.",
+		store.LicenseStatusValid:      "the essential edition does not include this feature",
+		store.LicenseStatusGrace:      "the essential edition does not include this feature",
+	} {
+		rr := httptest.NewRecorder()
+		writeEditionRefusal(rr, store.EffectiveLicense{Status: status, StrictUnlicensed: true})
+		if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), want) {
+			t.Errorf("%s = %d %s, want %q", status, rr.Code, rr.Body.String(), want)
+		}
+	}
+
+	// Through the gate: a Professional license that ran out is not called Essential.
+	pub, rec := enterpriseLicense("professional")
+	var payload license.Payload
+	if err := json.Unmarshal(rec.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-60 * 24 * time.Hour).UTC()
+	payload.ExpiresAt = &past
+	rec.Payload, _ = json.Marshal(payload)
+	rr := httptest.NewRecorder()
+	opts := Options{License: &fakeLicenseStore{rec: &rec}, LicenseKey: pub, Now: time.Now}
+	if editionGate(opts, rr, httptest.NewRequest(http.MethodPost, "/", nil), store.Session{TenantID: rec.TenantID}, "app_catalog") ||
+		!strings.Contains(rr.Body.String(), "Lisensi sudah berakhir") || strings.Contains(rr.Body.String(), "edition") {
+		t.Errorf("expired professional = %d %s", rr.Code, rr.Body.String())
+	}
+}

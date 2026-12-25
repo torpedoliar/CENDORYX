@@ -6,6 +6,9 @@ import { cx } from './ui'
 /** Features only Enterprise has (docs/editions.md); the rest of the locks open at Professional. */
 const ENTERPRISE_ONLY = new Set(['remote_view', 'geofence'])
 
+/** A license that is not in force locks for its own reason, never for the edition. */
+const LAPSED = new Set(['expired', 'revoked', 'invalid', 'unlicensed'])
+
 /** True when this license edition leaves the feature out. Demo mode locks nothing. */
 export function useLocked(feature: string): boolean {
   return useTaxonomy().locked.includes(feature)
@@ -20,11 +23,13 @@ export function useReadLocked(feature: string): boolean {
 /** Says which edition opens a locked feature; renders nothing when it is open. */
 export function EditionNotice({ feature, className }: { feature: string; className?: string }) {
   const { t } = useTranslation()
+  const { licenseState } = useTaxonomy()
   if (!useLocked(feature)) return null
+  const why = LAPSED.has(licenseState) ? licenseState : ENTERPRISE_ONLY.has(feature) ? 'enterprise' : 'professional'
   return (
     <p role="note" data-testid={'edition-lock-' + feature} className={cx('flex items-start gap-2 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[13px] text-safety-ink', className)}>
       <Lock className="mt-0.5 size-4 shrink-0" />
-      <span>{t(ENTERPRISE_ONLY.has(feature) ? 'edition.enterprise' : 'edition.professional')}</span>
+      <span>{t('edition.' + why)}</span>
     </p>
   )
 }
@@ -33,12 +38,14 @@ export function EditionNotice({ feature, className }: { feature: string; classNa
 export function DeviceModeOptions({ current }: { current?: string }) {
   const { t } = useTranslation()
   const locked = useLocked('shift_mode')
+  const { licenseState } = useTaxonomy()
+  const suffix = LAPSED.has(licenseState) ? 'edition.lapsedOption' : 'edition.proOption'
   return (
     <>
       {(['dedicated', 'shared_login', 'shared_anonymous'] as const).map((mode) => {
         const off = locked && mode !== 'dedicated' && mode !== current
         const label = t('org.mode.' + mode)
-        return <option key={mode} value={mode} disabled={off}>{off ? t('edition.proOption', { label }) : label}</option>
+        return <option key={mode} value={mode} disabled={off}>{off ? t(suffix, { label }) : label}</option>
       })}
     </>
   )
