@@ -38,6 +38,7 @@ import { LiveEnrollmentPanel } from './LiveEnrollmentPanel'
 import { AdbScriptInstructions } from './AdbScriptInstructions'
 import { WindowsIssuedCommands, WindowsMsiWarning } from './WindowsCommands'
 import { useRevokeZone } from './useRevokeZone'
+import { EditionNotice, useLocked } from '../../components/EditionNotice'
 
 type Load<T> = { k: 'loading' } | { k: 'error'; message: string } | { k: 'ready'; data: T }
 type Step = 1 | 2 | 3 | 4
@@ -60,6 +61,7 @@ function statusBadge(status: CheckStatus, label: string) {
 }
 
 export function EnrollmentWizard({ base }: { base: string }) {
+  const windowsLocked = useLocked('windows_agent')
   const { t } = useTranslation()
   const toast = useToast()
   const { mode, admin } = useSession()
@@ -494,16 +496,18 @@ export function EnrollmentWizard({ base }: { base: string }) {
               <button
                 type="button"
                 data-testid="enroll-platform-windows"
+                disabled={windowsLocked}
                 aria-pressed={platform === 'windows'}
                 onClick={() => setPlatform('windows')}
                 className={cx(
-                  'flex items-center justify-center gap-2 rounded-ctl border px-3 py-2.5 text-[14px] font-semibold transition-colors',
+                  'flex items-center justify-center gap-2 rounded-ctl border px-3 py-2.5 text-[14px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60',
                   platform === 'windows' ? 'border-graphite bg-graphite text-on-graphite' : 'border-line-strong bg-surface text-ink-2 hover:text-ink',
                 )}
               >
                 <Monitor className="size-4" />{t('enrollWizard.windows')}
               </button>
             </div>
+            <EditionNotice feature="windows_agent" className="sm:max-w-[360px]" />
           </div>
           <ul className="divide-y divide-line">
             {checkRows.filter((row) => platform !== 'windows' || row.id !== 'agent').map((row) => (

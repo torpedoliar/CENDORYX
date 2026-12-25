@@ -12,6 +12,11 @@ export const id: Shape<typeof en> = {
     scopeError: 'Jumlah perangkat terdampak tidak dapat dihitung. Kebijakan belum diterbitkan.', reviewTitle: 'Tinjau perubahan aturan aplikasi',
     impact: 'Grup {{group}} · {{count}} perangkat aktif saat ditinjau, termasuk perangkat offline.', cancel: 'Batal', confirm: 'Konfirmasi terbitkan',
   },
+  "edition": {
+    "proOption": "{{label}} (Professional)",
+    "professional": "Tersedia di edisi Professional.",
+    "enterprise": "Tersedia di edisi Enterprise."
+  },
   "partner": {
     "title": "Organisasi partner",
     "subtitle": "Lihat organisasi yang disiapkan di bawah akun partner Anda",

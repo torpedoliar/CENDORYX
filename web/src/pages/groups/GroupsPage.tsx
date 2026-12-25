@@ -20,8 +20,8 @@ import { useTaxonomy } from '../../app/Taxonomy'
 import { useToast } from '../../app/toast'
 import { groups as sampleGroups, siteById as sampleSiteById } from '../../mock/data'
 import { EmptyState } from '../../components/EmptyState'
+import { DeviceModeOptions, EditionNotice } from '../../components/EditionNotice'
 
-const MODES: DeviceMode[] = ['dedicated', 'shared_login', 'shared_anonymous']
 const selectCls = 'h-9 rounded-ctl border border-line-strong bg-surface px-2.5 text-[13px] outline-none focus:border-ink'
 const MAX_DEVICE_PAGES = 10
 
@@ -305,7 +305,7 @@ function LiveGroupsPage() {
                               aria-label={t('org.modeOf', { name: g.name })}
                               onChange={(e) => void mutate(() => updateGroup(base, g.id, { device_mode: e.target.value as DeviceMode }), t('org.saved'))}
                             >
-                              {MODES.map((m) => <option key={m} value={m}>{t('org.mode.' + m)}</option>)}
+                              <DeviceModeOptions current={g.device_mode} />
                             </select>
                           ) : (
                             <Badge>{t('org.mode.' + g.device_mode)}</Badge>
@@ -395,7 +395,7 @@ function LiveGroupsPage() {
                                   aria-label={t('org.modeOf', { name: g.name })}
                                   onChange={(e) => void mutate(() => updateGroup(base, g.id, { device_mode: e.target.value as DeviceMode }), t('org.saved'))}
                                 >
-                                  {MODES.map((m) => <option key={m} value={m}>{t('org.mode.' + m)}</option>)}
+                                  <DeviceModeOptions current={g.device_mode} />
                                 </select>
                               ) : (
                                 <Badge>{t('org.mode.' + g.device_mode)}</Badge>
@@ -484,11 +484,12 @@ function LiveGroupsPage() {
                   value={deviceMode}
                   onChange={(e) => setDeviceMode(e.target.value as DeviceMode)}
                 >
-                  {MODES.map((m) => <option key={m} value={m}>{t('org.mode.' + m)}</option>)}
+                  <DeviceModeOptions />
                 </select>
                 <Button type="submit" variant="primary" disabled={busy || !effectiveSiteId || !name.trim()}>
                   <Plus className="size-4" />{t('org.addGroup')}
                 </Button>
+                <EditionNotice feature="shift_mode" className="w-full" />
               </form>
             )}
           </Card>

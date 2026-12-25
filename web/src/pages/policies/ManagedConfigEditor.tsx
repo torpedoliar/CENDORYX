@@ -4,6 +4,7 @@ import { Button } from '../../components/ui'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { fetchDevices, fetchManagedConfigSchemas, type ApiDevice, type ManagedConfigField, type ManagedConfigRule, type ManagedConfigSchema } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
+import { EditionNotice } from '../../components/EditionNotice'
 
 type Config = Record<string, unknown>
 const object = (value: unknown): Config => value && typeof value === 'object' && !Array.isArray(value) ? value as Config : {}
@@ -108,6 +109,8 @@ export function ManagedConfigEditor({
     )}
     {rule && <>
       <p className="font-mono text-sm">{rule.package}</p>
+      {/* Only the vendor OEMConfig apps are the paid row; see docs/editions.md. */}
+      {rule.package.toLowerCase().includes('oemconfig') && <EditionNotice feature="oem_config" />}
       {readOnly
         ? <pre className="max-h-48 overflow-auto rounded-ctl border border-line bg-sunken p-2.5 font-mono text-[12px] text-ink-2">{JSON.stringify(rule.restrictions, null, 2)}</pre>
         : selected

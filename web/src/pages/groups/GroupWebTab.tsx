@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Badge, Card, MechLabel, Segmented } from '../../components/ui'
 import { GroupPolicyActionBar, type TabDirtyControls } from './GroupPolicyControls'
 import type { GroupPolicyHandle } from './useGroupPolicy'
+import { EditionNotice, useLocked } from '../../components/EditionNotice'
 
 type WebFilterMode = 'off' | 'blocklist' | 'allowlist'
 
@@ -42,6 +43,7 @@ export function GroupWebTab({
   const saved = useMemo(() => readWebFilter(policy.rules), [policy.rules])
 
   const [mode, setMode] = useState<WebFilterMode>(saved.mode)
+  const locked = useLocked('web_filter')
   const [rawText, setRawText] = useState(saved.domains.join('\n'))
 
   useEffect(() => {
@@ -127,6 +129,7 @@ export function GroupWebTab({
           </Badge>
         </div>
         <p className="mt-1 text-[13px] text-ink-3">{t('groupHub.web.hint')}</p>
+        <EditionNotice feature="web_filter" className="mt-2" />
 
         <div className="mt-4 space-y-4">
           <div className="overflow-x-auto">
@@ -135,7 +138,7 @@ export function GroupWebTab({
               disabled={!canWrite}
               label={t('groupHub.web.modeLabel')}
               value={mode}
-              onChange={(v) => { if (canWrite) setMode(v) }}
+              onChange={(v) => { if (canWrite && (!locked || v === 'off' || v === saved.mode)) setMode(v) }}
               options={[
                 { value: 'off', label: t('groupHub.web.modeOff') },
                 { value: 'blocklist', label: t('groupHub.web.modeBlocklist') },

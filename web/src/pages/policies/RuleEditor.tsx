@@ -4,6 +4,7 @@ import { Segmented, cx } from '../../components/ui'
 import { deriveExitPin, validExitPin, type ExitPinVerifier } from '../../lib/exitPin'
 import { formatUserError } from '../../lib/errors'
 import { syncKioskItemsFromAllowlist } from './inventoryAppChange'
+import { EditionNotice, useLocked } from '../../components/EditionNotice'
 
 /**
  * Structured editor for the rule schema (ADR 0041/0048). Every supported rule edits as a
@@ -284,6 +285,10 @@ export function LocationEditor({ rules, onChange, readOnly = false }: { rules: R
   const { t } = useTranslation()
   const obj = (rules['location'] ?? null) as Record<string, unknown> | null
   const mode = obj != null && typeof obj === 'object' ? (obj['mode'] as string | undefined) : undefined
+  // Tracking already on may be turned off; turning it on needs the edition that has it.
+  const locked = useLocked('location') && mode !== 'on'
+  readOnly = readOnly || locked
+  if (locked) return <EditionNotice feature="location" />
   if (mode == null) {
     return (
       <Segmented disabled={readOnly} label={t('pol.live.rule.r_location')} value="absent" onChange={(v) => { if (!readOnly && v !== 'absent') onChange({ ...rules, location: { mode: 'on' } }) }}
@@ -353,7 +358,9 @@ function WebFilterEditor({ rules, onChange }: { rules: Rules; onChange: (next: R
   const domains = obj != null && typeof obj === 'object' && Array.isArray(obj['domains'])
     ? (obj['domains'] as unknown[]).filter((x): x is string => typeof x === 'string')
     : []
+  const locked = useLocked('web_filter')
   if (mode == null || mode === 'off') {
+    if (locked) return <EditionNotice feature="web_filter" />
     return (
       <Segmented label={t('pol.live.rule.r_web_filter')} value="absent" onChange={(v) => { if (v !== 'absent') onChange({ ...rules, web_filter: { mode: v, domains: [] } }) }}
         options={[
@@ -366,11 +373,12 @@ function WebFilterEditor({ rules, onChange }: { rules: Rules; onChange: (next: R
   return (
     <span className="flex flex-col items-stretch gap-1">
       <span className="flex flex-wrap items-center gap-2">
-        <Segmented label={t('pol.live.rule.r_web_filter')} value={mode} onChange={(v) => onChange({ ...rules, web_filter: { mode: v, domains } })}
+        <Segmented disabled={locked} label={t('pol.live.rule.r_web_filter')} value={mode} onChange={(v) => onChange({ ...rules, web_filter: { mode: v, domains } })}
           options={[{ value: 'blocklist', label: t('pol.live.rule.webBlocklist') }, { value: 'allowlist', label: t('pol.live.rule.webAllowlist') }]} />
         <button onClick={() => onChange(without(rules, 'web_filter'))} className="h-9 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>
       </span>
       <DomainListInput domains={domains} onChange={(list) => onChange({ ...rules, web_filter: { mode, domains: list } })} />
+      <EditionNotice feature="web_filter" />
       <span className="text-[11px] text-ink-3">{t('pol.live.rule.webHint')}</span>
     </span>
   )

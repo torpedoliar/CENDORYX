@@ -1,0 +1,39 @@
+import { Lock } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { useTaxonomy } from '../app/Taxonomy'
+import { cx } from './ui'
+
+/** Features only Enterprise has (docs/editions.md); the rest of the locks open at Professional. */
+const ENTERPRISE_ONLY = new Set(['remote_view', 'geofence'])
+
+/** True when this license edition leaves the feature out. Demo mode locks nothing. */
+export function useLocked(feature: string): boolean {
+  return useTaxonomy().locked.includes(feature)
+}
+
+/** Says which edition opens a locked feature; renders nothing when it is open. */
+export function EditionNotice({ feature, className }: { feature: string; className?: string }) {
+  const { t } = useTranslation()
+  if (!useLocked(feature)) return null
+  return (
+    <p role="note" data-testid={'edition-lock-' + feature} className={cx('flex items-start gap-2 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[13px] text-safety-ink', className)}>
+      <Lock className="mt-0.5 size-4 shrink-0" />
+      <span>{t(ENTERPRISE_ONLY.has(feature) ? 'edition.enterprise' : 'edition.professional')}</span>
+    </p>
+  )
+}
+
+/** Device mode choices; shared modes are Shift Mode, so they stay visible but disabled when locked. */
+export function DeviceModeOptions({ current }: { current?: string }) {
+  const { t } = useTranslation()
+  const locked = useLocked('shift_mode')
+  return (
+    <>
+      {(['dedicated', 'shared_login', 'shared_anonymous'] as const).map((mode) => {
+        const off = locked && mode !== 'dedicated' && mode !== current
+        const label = t('org.mode.' + mode)
+        return <option key={mode} value={mode} disabled={off}>{off ? t('edition.proOption', { label }) : label}</option>
+      })}
+    </>
+  )
+}

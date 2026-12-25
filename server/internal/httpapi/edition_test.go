@@ -191,9 +191,9 @@ func TestEditionLocksWithPostgres(t *testing.T) {
 			if (locations.Code == http.StatusForbidden) != locked {
 				t.Errorf("locations = %d %s", locations.Code, locations.Body.String())
 			}
-			script := c.do("POST", "/v1/enrollment-scripts", `{"group_id":"`+noDevice+`","platform":"windows"}`)
-			if (script.Code == http.StatusForbidden) != locked {
-				t.Errorf("windows script = %d %s", script.Code, script.Body.String())
+			// The script platform is the PC that runs ADB for Android phones, not a Windows agent.
+			if script := c.do("POST", "/v1/enrollment-scripts", `{"group_id":"`+noDevice+`","platform":"windows"}`); script.Code == http.StatusForbidden {
+				t.Errorf("adb script = %d %s", script.Code, script.Body.String())
 			}
 		})
 	}

@@ -8,6 +8,7 @@ import {
 } from '../policies/RuleEditor'
 import { GroupPolicyActionBar, type TabDirtyControls } from './GroupPolicyControls'
 import type { GroupPolicyHandle } from './useGroupPolicy'
+import { EditionNotice, useLocked } from '../../components/EditionNotice'
 
 const HUB_KNOWN = new Set<string>([...KNOWN_RULES, 'managed_config', 'oem_config'])
 
@@ -93,6 +94,7 @@ export function GroupSecurityTab({
   const [localRules, setLocalRules] = useState<Record<string, unknown>>(policy.rules)
   const [oem, setOem] = useState<OemDraft>(() => oemDraftFromRules(policy.rules))
   const [oemError, setOemError] = useState('')
+  const oemLocked = useLocked('oem_config')
   const [rawJsonText, setRawJsonText] = useState(() => JSON.stringify(policy.rules, null, 2))
   const [rawJsonError, setRawJsonError] = useState('')
 
@@ -279,6 +281,7 @@ export function GroupSecurityTab({
                 <Button
                   size="sm"
                   className="ml-auto"
+                  disabled={oemLocked && !oem.enabled}
                   onClick={() => {
                     setOem((prev) => ({ ...prev, enabled: !prev.enabled }))
                     setOemError('')
@@ -289,6 +292,7 @@ export function GroupSecurityTab({
               )}
             </div>
             <p className="mt-1 text-[13px] text-ink-3">{t('groupHub.security.oemHint')}</p>
+            <EditionNotice feature="oem_config" className="mt-2" />
 
             {oem.enabled && (
               <div className="mt-3 space-y-3 border-t border-line pt-3">

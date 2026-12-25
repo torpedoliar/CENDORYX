@@ -64,9 +64,6 @@ func handleIssueEnrollmentScript(w http.ResponseWriter, r *http.Request, opts Op
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "platform must be windows or unix"})
 		return
 	}
-	if req.Platform == "windows" && !requireEdition(opts, w, r, s, "windows_agent") {
-		return
-	}
 	ttlSecs := int64(defaultADBScriptTTL)
 	if req.TTLSeconds != nil {
 		ttlSecs = *req.TTLSeconds

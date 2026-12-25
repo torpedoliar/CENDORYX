@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { fetchGroups, fetchSites, fetchTenant, resolveApiBase, shortId, type ApiGroup, type ApiSite, type ApiTenant } from '../lib/api'
+import { fetchGroups, fetchLicense, fetchSites, fetchTenant, resolveApiBase, shortId, type ApiGroup, type ApiSite, type ApiTenant } from '../lib/api'
 import { useSession } from './AuthSession'
 
 /**
@@ -14,6 +14,8 @@ type Taxonomy = {
   tenant: ApiTenant | null
   sites: ApiSite[]
   groups: ApiGroup[]
+  /** Features the license edition leaves out (GET /v1/license locked_features). */
+  locked: string[]
   siteName: (id: string) => string
   groupName: (id: string) => string
   /** Re-read the names after a site or group was created, renamed or deleted. */
@@ -24,6 +26,7 @@ const fallback: Taxonomy = {
   tenant: null,
   sites: [],
   groups: [],
+  locked: [],
   siteName: (id) => shortId(id),
   groupName: (id) => shortId(id),
   reload: () => {},
@@ -38,6 +41,17 @@ export function TaxonomyProvider({ children }: { children: ReactNode }) {
     tenant: null, sites: [], groups: [],
   })
   const [version, setVersion] = useState(0)
+  const [locked, setLocked] = useState<string[]>([])
+
+  useEffect(() => {
+    if (mode !== 'api' || !base) return
+    const controller = new AbortController()
+    // The server enforces the edition; without an answer the screens simply stay unlocked.
+    fetchLicense(base, { signal: controller.signal, credentials: 'include' })
+      .then((license) => setLocked(license.locked_features ?? []))
+      .catch(() => {})
+    return () => controller.abort()
+  }, [mode, base, version])
 
   useEffect(() => {
     if (mode !== 'api' || !base) return
@@ -60,11 +74,12 @@ export function TaxonomyProvider({ children }: { children: ReactNode }) {
     const groupById = new Map(names.groups.map((g) => [g.id, g.name]))
     return {
       ...names,
+      locked,
       siteName: (id) => siteById.get(id) ?? shortId(id),
       groupName: (id) => groupById.get(id) ?? shortId(id),
       reload: () => setVersion((v) => v + 1),
     }
-  }, [names])
+  }, [names, locked])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
