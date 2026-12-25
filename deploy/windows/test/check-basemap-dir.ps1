@@ -355,6 +355,27 @@ else {
     & (Join-Path $windows 'Pasang-Peta.ps1') -Path 'D:\Peta\package' | Out-Null
     CheckTrue 'Pasang-Peta.ps1 waits for the elevated run' ($seen.elevation -eq 'RunAs wait=True passthru=True')
     CheckTrue 'Pasang-Peta.ps1 returns the elevated exit code' ($LASTEXITCODE -eq 7)
+    # What the elevated PowerShell really receives: the same argument list, real quoting,
+    # with a script that writes -Path down in place of Pasang-Peta.ps1.
+    $echoDir = Join-Path ([IO.Path]::GetTempPath()) ('cdx-arg-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $echoDir | Out-Null
+    Set-Content (Join-Path $echoDir 'echo.ps1') 'param([string]$Path) [IO.File]::WriteAllText("$PSScriptRoot\got.txt", $Path)'
+    function Start-Process { param($FilePath, $Verb, $ArgumentList, [switch]$Wait, [switch]$PassThru)
+        $seen.args = $ArgumentList; [pscustomobject]@{ ExitCode = 0 } }
+    # A quote at the end is what "D:\...\package\" typed in cmd turns into.
+    foreach ($case in @(@('D:\My Peta\package\', 'D:\My Peta\package\'), @('D:\My Peta\package"', 'D:\My Peta\package\'), @('D:\', 'D:\'))) {
+        & (Join-Path $windows 'Pasang-Peta.ps1') -Path $case[0] | Out-Null
+        $relaunch = @($seen.args)
+        $relaunch[[array]::IndexOf($relaunch, '-File') + 1] = "`"$echoDir\echo.ps1`""
+        Microsoft.PowerShell.Management\Start-Process -FilePath 'powershell.exe' -ArgumentList $relaunch -Wait -WindowStyle Hidden
+        $got = [IO.File]::ReadAllText("$echoDir\got.txt")
+        CheckTrue "Pasang-Peta.ps1 passes $($case[0]) on to the elevated run (got $got)" ($got -eq $case[1])
+        Remove-Item "$echoDir\got.txt"
+    }
+    Remove-Item -Recurse -Force $echoDir
+    function Start-Process { throw 'The operation was canceled by the user.' }
+    $said = & (Join-Path $windows 'Pasang-Peta.ps1') -Path 'D:\Peta\package' *>&1 | Out-String
+    CheckTrue 'Pasang-Peta.ps1 explains a cancelled UAC prompt' ($LASTEXITCODE -eq 1 -and $said -match 'Peta belum dipasang' -and $said -match 'UAC')
     Remove-Item function:Start-Process
 }
 
