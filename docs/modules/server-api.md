@@ -27,6 +27,7 @@ Binary utama Cendoryx MDM (`cmd/cendoryx`): konfigurasi bootstrap, dual listener
 - E2E throttle/recovery (butuh PG dev): `cd server && pwsh -File dev/e2e-throttle.ps1` / `pwsh -File dev/e2e-recovery.ps1`
 
 ## Jebakan terbukti dari kode
+- Dua gerbang edisi: `editionGate` (fitur lama; lisensi kedaluwarsa/rusak jatuh ke essential) dan `requireEdition`/`lockedUnder` di `edition.go` (hanya lisensi `valid`/`grace`). Bagian berbayar kebijakan dibandingkan dengan versi terbit (`policyrules.AddedPaidFeature`): yang sudah ada boleh disimpan dan dikurangi.
 - `NewAgent()` membersihkan path (`path.Clean("/" + r.URL.Path)`) sebelum cek prefix `/v1/agent/` agar traversal `/v1/agent/../v1/devices` ditolak (`server/internal/httpapi/handler.go:340`).
 - Middleware `licenseWriteBlockReason` sengaja meloloskan `GET/HEAD/OPTIONS`, `/v1/auth/*`, serta POST recovery `/v1/instance/license`, `/v1/instance/license/check-now`, dan `/v1/maps/reverify` (`handler.go:518-524`).
 - `CENDORYX_DEMO_READ_API=1` menolak start kecuali loopback dan `CENDORYX_DEMO_TENANT_ID` diset (`server/README.md`).
