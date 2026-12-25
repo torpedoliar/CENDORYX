@@ -572,7 +572,7 @@ function PackDataZip([string]$destZip) {
         $base = ((Resolve-Path -LiteralPath $DataDir).Path).TrimEnd('\', '/')
         foreach ($f in (Get-ChildItem -LiteralPath $DataDir -Recurse -File -Force -ErrorAction Stop)) {
             $rel = $f.FullName.Substring($base.Length).TrimStart('\', '/').Replace('\', '/')
-            if ($rel -like 'updater-logs/*' -or $rel -eq 'setup-code.txt' -or $rel -eq 'backups' -or $rel -like 'backups/*' -or $rel -eq 'snapshots' -or $rel -like 'snapshots/*' -or $rel -eq 'releases' -or $rel -like 'releases/*' -or $rel -eq 'data/releases' -or $rel -like 'data/releases/*') {
+            if ($rel -like 'updater-logs/*' -or $rel -like 'updater-cache/*' -or $rel -eq 'setup-code.txt' -or $rel -eq 'backups' -or $rel -like 'backups/*' -or $rel -eq 'snapshots' -or $rel -like 'snapshots/*' -or $rel -eq 'releases' -or $rel -like 'releases/*' -or $rel -eq 'data/releases' -or $rel -like 'data/releases/*') {
                 continue
             }
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zf, $f.FullName, $rel, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
@@ -580,6 +580,29 @@ function PackDataZip([string]$destZip) {
     } finally {
         $zf.Dispose()
     }
+}
+
+# updater-cache holds the MSI Windows Installer repairs the installed version from, and no
+# restore brings one back from an archive.
+function RestoreDataDir([string]$dataZip) {
+    New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+    foreach ($child in (Get-ChildItem -LiteralPath $DataDir -Force -ErrorAction SilentlyContinue)) {
+        if ($child.Name -in @('backups', 'snapshots', 'releases', 'updater-cache', 'updater-logs')) { continue }
+        if ($child.Name -ieq 'data' -and $child.PSIsContainer -and -not ($child.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            foreach ($sub in (Get-ChildItem -LiteralPath $child.FullName -Force -ErrorAction SilentlyContinue)) {
+                if ($sub.Name -ieq 'releases') { continue }
+                Remove-Item -LiteralPath $sub.FullName -Recurse -Force
+            }
+            if (@(Get-ChildItem -LiteralPath $child.FullName -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                Remove-Item -LiteralPath $child.FullName -Force
+            }
+            continue
+        }
+        Remove-Item -LiteralPath $child.FullName -Recurse -Force
+    }
+    SafeExtractZip $dataZip $DataDir $true
+    $leftoverSetup = Join-Path $DataDir 'setup-code.txt'
+    if (Test-Path -LiteralPath $leftoverSetup) { Remove-Item -LiteralPath $leftoverSetup -Force -ErrorAction SilentlyContinue }
 }
 
 function WriteZipAtomic([string]$destPath, [string[]]$filePaths, [bool]$strictAdminOnly) {
@@ -627,7 +650,7 @@ function SafeExtractZip([string]$zipPath, [string]$destDir, [bool]$skipReservedD
             $segs = @($raw.Split('/') | Where-Object { $_ -ne '' -and $_ -ne '.' })
             if ($segs.Count -eq 0) { continue }
             $norm = $segs -join '/'
-            if ($skipReservedData -and ($norm -eq 'setup-code.txt' -or $norm -eq 'backups' -or $norm -like 'backups/*' -or $norm -eq 'snapshots' -or $norm -like 'snapshots/*' -or $norm -eq 'releases' -or $norm -like 'releases/*' -or $norm -eq 'data/releases' -or $norm -like 'data/releases/*')) {
+            if ($skipReservedData -and ($norm -like 'updater-cache/*' -or $norm -like 'updater-logs/*' -or $norm -eq 'setup-code.txt' -or $norm -eq 'backups' -or $norm -like 'backups/*' -or $norm -eq 'snapshots' -or $norm -like 'snapshots/*' -or $norm -eq 'releases' -or $norm -like 'releases/*' -or $norm -eq 'data/releases' -or $norm -like 'data/releases/*')) {
                 continue
             }
             $target = [IO.Path]::GetFullPath((Join-Path $destDir ($segs -join '\')))
@@ -1012,26 +1035,7 @@ function DoRestore {
         }
         if ($pgRc -ne 0) { Fail ("pg_restore failed ({0}): {1}" -f $pgRc, ($pgOut -join "`n")) }
 
-        if (Test-Path -LiteralPath $dataZip -PathType Leaf) {
-            New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
-            foreach ($child in (Get-ChildItem -LiteralPath $DataDir -Force -ErrorAction SilentlyContinue)) {
-                if ($child.Name -in @('backups', 'snapshots', 'releases')) { continue }
-                if ($child.Name -ieq 'data' -and $child.PSIsContainer -and -not ($child.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                    foreach ($sub in (Get-ChildItem -LiteralPath $child.FullName -Force -ErrorAction SilentlyContinue)) {
-                        if ($sub.Name -ieq 'releases') { continue }
-                        Remove-Item -LiteralPath $sub.FullName -Recurse -Force
-                    }
-                    if (@(Get-ChildItem -LiteralPath $child.FullName -Force -ErrorAction SilentlyContinue).Count -eq 0) {
-                        Remove-Item -LiteralPath $child.FullName -Force
-                    }
-                    continue
-                }
-                Remove-Item -LiteralPath $child.FullName -Recurse -Force
-            }
-            SafeExtractZip $dataZip $DataDir $true
-            $leftoverSetup = Join-Path $DataDir 'setup-code.txt'
-            if (Test-Path -LiteralPath $leftoverSetup) { Remove-Item -LiteralPath $leftoverSetup -Force -ErrorAction SilentlyContinue }
-        }
+        if (Test-Path -LiteralPath $dataZip -PathType Leaf) { RestoreDataDir $dataZip }
 
         Migrate $pw
         if ($RecoveryPack) {

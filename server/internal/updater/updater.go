@@ -1471,7 +1471,12 @@ func cacheWindowsMSI(dataDir, srcMSI, toVersion, fromVersion string) (string, er
 	return dst, nil
 }
 
+// pruneMSICache keeps two MSIs. keepFrom is the installed version's, which Windows Installer
+// repairs from; without knowing which one that is, nothing is removed.
 func pruneMSICache(cacheDir, keepTo, keepFrom string) {
+	if keepFrom == "" {
+		return
+	}
 	entries, err := os.ReadDir(cacheDir)
 	if err != nil {
 		return
@@ -1491,7 +1496,7 @@ func pruneMSICache(cacheDir, keepTo, keepFrom string) {
 		if ierr == nil {
 			mt = info.ModTime()
 		}
-		pinned := de.Name() == keepTo || (keepFrom != "" && de.Name() == keepFrom)
+		pinned := de.Name() == keepTo || de.Name() == keepFrom
 		msis = append(msis, item{name: de.Name(), modTime: mt, pinned: pinned})
 	}
 	if len(msis) <= 2 {

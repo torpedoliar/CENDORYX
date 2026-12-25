@@ -953,6 +953,18 @@ function DoUninstall {
     }
 }
 
+# A restore replaces the data, not the files that are no part of it: the backup archives, the
+# installer logs, and updater-cache, which holds the MSI that Windows Installer repairs the
+# installed version from. What an older backup carries under those names is left in the archive.
+function RestoreDataDir([string]$dataZip, [string]$unpacked) {
+    $keep = 'backups', 'updater-cache', 'updater-logs'
+    # Unpack before deleting: a damaged archive leaves the data as it was.
+    New-Item -ItemType Directory -Force -Path $unpacked, $DataDir | Out-Null
+    Expand-Archive -LiteralPath $dataZip -DestinationPath $unpacked -Force
+    Get-ChildItem -Force -LiteralPath $DataDir | Where-Object { $_.Name -notin $keep } | Remove-Item -Recurse -Force
+    Get-ChildItem -Force -LiteralPath $unpacked | Where-Object { $_.Name -notin $keep } | Copy-Item -Destination $DataDir -Recurse -Force
+}
+
 function DoRestore {
     if (-not (Test-Path $Backup)) { Fail 'usage: setup.ps1 -Mode restore -Backup <file.zip>' }
     $stage = Join-Path $env:TEMP ('cdx-restore-' + [guid]::NewGuid().ToString('N'))
@@ -998,9 +1010,7 @@ function DoRestore {
         Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
     }
     Log 'restoring the data dir'
-    if (Test-Path $DataDir) { Remove-Item -Recurse -Force $DataDir }
-    New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
-    Expand-Archive -Path (Join-Path $stage 'data.zip') -DestinationPath $DataDir -Force
+    RestoreDataDir (Join-Path $stage 'data.zip') (Join-Path $stage 'data')
     Remove-Item -Recurse -Force $stage
     Migrate $pw
     EnsureService

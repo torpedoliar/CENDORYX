@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestStripVersionVAndMSICachePathSafety(t *testing.T) {
@@ -47,5 +48,37 @@ func TestStripVersionVAndMSICachePathSafety(t *testing.T) {
 	wantPrefix := filepath.Clean(msiCacheDir(dataDir)) + string(filepath.Separator)
 	if filepath.Dir(cached)+string(filepath.Separator) != wantPrefix {
 		t.Fatalf("cached MSI path %q escaped %q", cached, wantPrefix)
+	}
+}
+
+// The installed version's MSI is what Windows Installer repairs from: newer files left by
+// failed updates must never push it out of the cache.
+func TestPruneMSICacheKeepsTheInstalledSource(t *testing.T) {
+	for name, from := range map[string]string{"installed version known": "0.4.0", "installed version unknown": ""} {
+		dataDir := t.TempDir()
+		src := filepath.Join(t.TempDir(), "in.msi")
+		if err := os.WriteFile(src, []byte("msi"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cache := msiCacheDir(dataDir)
+		if err := os.MkdirAll(cache, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		for i, ver := range []string{"0.4.0", "0.4.1"} { // installed, then a failed update
+			p := msiCachePath(dataDir, ver)
+			if err := os.WriteFile(p, []byte("msi"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().Add(time.Duration(i-2) * time.Hour)
+			if err := os.Chtimes(p, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := cacheWindowsMSI(dataDir, src, "0.4.2", from); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(msiCachePath(dataDir, "0.4.0")); err != nil {
+			t.Errorf("%s: installed MSI removed: %v", name, err)
+		}
 	}
 }
