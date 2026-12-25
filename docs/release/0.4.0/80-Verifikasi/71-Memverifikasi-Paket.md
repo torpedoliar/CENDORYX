@@ -59,7 +59,7 @@ Get-ChildItem "$rel\01-INSTALLER" -Recurse -File | Where-Object { $_.Extension -
 Remove-Item -Recurse -Force $tmp
 ```
 
-Keluaran yang diharapkan (verifikasi ini sudah dijalankan terhadap paket 0.4.0 yang dirakit pada 25 Desember 2026):
+Keluaran yang diharapkan (verifikasi ini sudah dijalankan pada 26 Desember 2026 terhadap paket akhir 0.4.0):
 
 ```text
 VERIFIED product=cendoryx version=0.4.0 artifacts=15 key_id=r1

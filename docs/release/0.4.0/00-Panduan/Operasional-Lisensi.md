@@ -117,7 +117,7 @@ Dipakai bila kunci identitas MDM hilang atau dibuat ulang, atau server dipindah 
 3. Di License Server, tekan **Beri lisensi**, pilih pelanggan, lalu **Tanpa internet (pakai file)** (di dalam **Cara lain** bila server sudah pernah tersambung). Pilih **Pelanggan**, masukkan berkas permintaan, isi jatah, edisi, jenis, dan durasi.
 4. **Klik pertama:** tekan **Periksa isian**. Tampil **Periksa sebelum membuat file**. Bandingkan bagian **Setelah file dibuat** dengan yang Anda maksud.
 5. **Klik kedua:** isi **Kata sandi Anda** dan kode 6 angka, centang persetujuan bila jatah atau edisi turun, lalu tekan **Beri lisensi (buat file)**. Tekan **Unduh lisensi**.
-6. Di MDM, buka jendela mode offline tadi, tekan **Unggah berkas lisensi bertanda tangan digital**, lalu pilih berkas itu. Bila MDM sebelumnya tersambung ke License Server, muncul pertanyaan **Alihkan ke mode lisensi offline?**; tekan **Konfirmasi**. Setelah itu MDM tidak lagi memeriksa sendiri. Ini juga berlaku bila isi berkas sama dengan lisensi yang sudah terpasang. <!-- MENUNGGU-UJI-AKHIR -->
+6. Di MDM, buka jendela mode offline tadi, tekan **Unggah berkas lisensi bertanda tangan digital**, lalu pilih berkas itu. Bila MDM sebelumnya tersambung ke License Server, muncul pertanyaan **Alihkan ke mode lisensi offline?**; tekan **Konfirmasi**. Setelah itu MDM tidak lagi memeriksa sendiri. Ini juga berlaku bila isi berkas sama dengan lisensi yang sudah terpasang.
 
 **Tanpa Kode Koneksi:** MDM yang bisa menjangkau License Server juga bisa memakai **kode aktivasi** (**Beri lisensi**, **Cara lain**, **Buat kode aktivasi**; di MDM **Punya kode aktivasi? Aktifkan dengan kode**). Kode ini ditolak oleh MDM yang sudah berlisensi v3.
 

@@ -171,7 +171,7 @@ Versi 0.4.0 tidak menambah migrasi database dan tidak mengubah format lisensi di
 - **License Server Linux dan semua Docker:** pasang paket atau *image* 0.3.0, lalu `restore`.
 - **MDM Linux:** jangan diturunkan dengan installer 0.3.0 atau 0.2.9; installer itu tidak bisa memasang server dengan benar. Hubungi vendor.
 
-Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Mundur ke 0.3.0 sudah dicoba pada server uji: Docker dan License Server Linux (kontainer Ubuntu 24.04) dengan rakitan pertama 0.4.0, serta kedua produk di VM Windows 11 dengan rakitan uji terakhir. Di mesin fisik belum diuji.
+Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Mundur ke 0.3.0 sudah dicoba pada server uji: Docker dan License Server Linux (kontainer Ubuntu 24.04) dengan rakitan pertama 0.4.0, serta kedua produk di VM Windows 11 dengan rakitan 0.4.0 sebelum paket akhir. Di mesin fisik belum diuji.
 
 ## 8. Batas rollback ke 0.2.9 (lisensi bertumpuk)
 

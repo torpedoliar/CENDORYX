@@ -55,7 +55,7 @@ Sesudah memperbarui License Server, buka **Pengaturan**, **Server & pemberitahua
 
 ## Kembali ke versi lama
 
-Pasang program versi lama **dulu**, baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Catat nama persis berkasnya; jangan memilih yang "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang. License Server Windows harus di-*uninstall* dulu (tanpa `PURGE=1`) karena installernya menolak diturunkan. MDM Linux tidak diturunkan dengan installer lama; hubungi vendor. Langkah mundur sudah dicoba di server uji: Docker dan License Server Linux (kontainer Ubuntu 24.04) dengan rakitan pertama 0.4.0, serta kedua produk di VM Windows 11 dengan rakitan uji terakhir. Rincian: `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
+Pasang program versi lama **dulu**, baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Catat nama persis berkasnya; jangan memilih yang "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang. License Server Windows harus di-*uninstall* dulu (tanpa `PURGE=1`) karena installernya menolak diturunkan. MDM Linux tidak diturunkan dengan installer lama; hubungi vendor. Langkah mundur sudah dicoba di server uji: Docker dan License Server Linux (kontainer Ubuntu 24.04) dengan rakitan pertama 0.4.0, serta kedua produk di VM Windows 11 dengan rakitan sebelum paket akhir. Rincian: `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
 
 ## Pemeriksaan prasyarat (Windows)
 

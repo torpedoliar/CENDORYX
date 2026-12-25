@@ -5,7 +5,7 @@
 - **Berapa layanan yang berhenti:** **1 layanan** berhenti sementara di masing-masing PC (`CendoryxAgent`) selama beberapa detik ketika MSI dijalankan, lalu menyala kembali otomatis.
 - **Titik di mana masih bisa mundur:** Kapan saja pada masing-masing PC dengan melakukan **uninstall** agen `0.4.0` terlebih dahulu (MSI menolak *downgrade* langsung), lalu memasang ulang MSI agen versi lama. Data pendaftaran di `C:\ProgramData\Cendoryx\agent-state.json` tetap utuh selama *uninstall* biasa.
 
-Catatan status uji: di VM Windows 11, pembaruan dari agen 0.3.0 (langkah 3) berhasil dengan rakitan uji terakhir. Pada rakitan sebelumnya juga berhasil: pembaruan dari 0.4.0 lama (32-bit), pembaruan yang sengaja digagalkan (agen lama tetap jalan), dan agen tetap terhubung sesudah restart. Di PC fisik belum diuji.
+Catatan status uji: di VM Windows 11, pembaruan dari agen 0.3.0 (langkah 3) berhasil dengan rakitan sebelum paket akhir; pemasangan baru agen sudah dicoba dengan paket akhir. Pada rakitan sebelumnya juga berhasil: pembaruan dari 0.4.0 lama (32-bit), pembaruan yang sengaja digagalkan (agen lama tetap jalan), dan agen tetap terhubung sesudah restart. Di PC fisik belum diuji.
 
 ## 1. Prasyarat
 

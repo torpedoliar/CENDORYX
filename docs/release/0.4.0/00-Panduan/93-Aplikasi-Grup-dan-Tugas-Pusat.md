@@ -23,8 +23,8 @@ Operator License Server dapat mengusulkan tugas untuk server Anda (di halaman se
 
 Bila status tugas **Gagal**, layar menampilkan sebabnya dalam satu kalimat beserta langkah berikutnya.
 
-Bila License Server tidak terjangkau saat Anda menekan **Setujui & jalankan**, persetujuan disimpan dan dikirim ulang otomatis sesudah tersambung lagi. Bila sudah lewat tenggat, tugas menjadi **Kedaluwarsa**. <!-- MENUNGGU-UJI-AKHIR -->
+Bila License Server tidak terjangkau saat Anda menekan **Setujui & jalankan**, persetujuan disimpan dan dikirim ulang otomatis sesudah tersambung lagi. Bila sudah lewat tenggat, tugas menjadi **Kedaluwarsa** (bagian tenggat ini belum diuji). Saat License Server mati, layar MDM bisa menulis **Permintaan tugas gagal** dan tugas tetap tampil menunggu, padahal persetujuan sudah tercatat dan tugas akan jalan sendiri satu kali. Jangan membuat tugas baru; tunggu License Server hidup, lalu tekan **Muat ulang antrean**.
 
-Operator License Server melihat sebab tugas yang gagal di daftar tugas (**Sebab:**) bila MDM mengirimkannya. Untuk **Sinkronkan lisensi**, sebabnya belum tampil di sana. <!-- MENUNGGU-UJI-AKHIR -->
+Operator License Server melihat status **Gagal** di daftar tugas. Untuk **Sinkronkan lisensi**, sebabnya tidak tampil di sana; lihat sebabnya di layar MDM. Tampilan **Sebab:** untuk tugas lain belum diuji.
 
 Satu keadaan masih perlu tindakan: bila jawaban License Server hilang tepat saat MDM memulai tugas, tugas itu berhenti dan di License Server tertulis **Sedang dijalankan**. Tugas seperti ini perlu dibatalkan lalu dibuat ulang. Tombol **Batalkan** tidak tampil pada status tersebut, jadi tunggu sampai lewat tenggat (**Kedaluwarsa**), lalu usulkan tugas baru.

@@ -2,7 +2,7 @@
 
 Sebelumnya beberapa fitur Professional masih bisa dipakai dengan lisensi Essential. Sekarang server menolaknya, dan layar menuliskan **Tersedia di edisi Professional**. Pelanggan Professional, Enterprise, masa coba, dan pemasangan tanpa lisensi tidak terpengaruh.
 
-<!-- MENUNGGU-UJI-AKHIR -->
+Status uji: penguncian di layar dan di server, serta terbukanya lagi sesudah naik ke Professional, sudah dicoba di Docker dengan program MDM uji (bukan program rilis).
 
 ## Yang tetap jalan
 
@@ -32,8 +32,6 @@ Satu hal perlu diperhatikan: kebijakan yang dikurangi tidak bisa ditambah lagi. 
 ## Wipe (hapus isi HP)
 
 Berlaku di semua edisi: hanya pemilik dan admin yang bisa menghapus isi HP. Helpdesk tetap bisa mengunci, menyalakan ulang, dan mengirim pesan.
-
-<!-- MENUNGGU-UJI-AKHIR -->
 
 ## Setelah edisi dinaikkan
 
