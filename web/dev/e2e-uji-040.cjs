@@ -21,7 +21,7 @@ const DEV_W = '00000000-0000-4000-8000-0000000000a2';
 const DEV_X = '00000000-0000-4000-8000-0000000000a3';
 const NOW = '2026-01-01T00:00:00Z';
 
-const state = { role: 'owner', commands: [], setup: false, restore: null };
+const state = { role: 'owner', commands: [], setup: false, restore: null, tasks: [] };
 
 // Every text field empty, every number 1, every flag off: enough for the settings card to render.
 const SETTINGS = {
@@ -62,6 +62,7 @@ async function stub(route) {
       running: false, default_dir: '/var/lib/cendoryx/data/backups', restore: state.restore,
     });
   }
+  if (p === '/v1/instance/central-tasks') return json({ tasks: state.tasks });
   if (p === '/v1/instance/updates') return json({ current_version: '0.4.0', updater: { configured: false, reachable: false, busy: false, mode: 'docker' }, releases: [], history: [] });
   if (p === '/v1/certificates') return json({ live_credentials: 3, expiring_soon: 1, expiring_soon_days: 7 });
   if (p === '/v1/groups') {
@@ -314,6 +315,33 @@ function startStaticServer() {
       await page.getByRole('button', { name: 'Next' }).click();
       await page.getByRole('textbox', { name: 'Your name' }).waitFor();
     });
+
+    const task = (id, action_type, error_message) => ({ id, installation_id: 'i1', action_type, params: {}, status: 'failed', proposed_at: NOW, expires_at: NOW, error_message });
+    for (const [lang, tabName, backupWords, causes] of [
+      ['en', 'Backups', ['Manual', 'Succeeded'], ['could not be downloaded or was refused', 'Another backup was still running', 'Contact your provider and mention']],
+      ['id', 'Backup', ['Manual', 'Berhasil'], ['tidak bisa diunduh atau ditolak', 'Backup lain masih berjalan', 'sebutkan kapan terjadinya']],
+    ]) {
+      await check(`backup history and failed central tasks read plainly (${lang})`, async () => {
+        await page.addInitScript((l) => { if (location.protocol.startsWith('http')) localStorage.setItem('cendoryx.lang', l); }, lang);
+        state.restore = null;
+        state.tasks = [
+          task('t1', 'upgrade_official', 'apply official upgrade: bundle download refused: 403 RAW-ONE'),
+          task('t2', 'backup_local', 'local backup: a backup is already running'),
+          task('t3', 'refresh_status', 'something new RAW-TWO'),
+          task('t4', 'sync_license'),
+        ];
+        await goto('/settings?tab=server');
+        const panel = page.getByTestId('central-tasks-panel');
+        for (const cause of causes) await panel.getByText(cause, { exact: false }).waitFor();
+        assert.doesNotMatch(await panel.innerText(), /RAW-|apply official|local backup:/);
+        assert.equal(await panel.getByRole('row').filter({ hasText: /Sync license|Sinkronkan lisensi/ }).locator('td').last().innerText(), '', 'a cause was invented');
+        await page.getByRole('radio', { name: tabName, exact: true }).click();
+        const row = page.getByRole('row').filter({ hasText: 'cendoryx-manual-1.tar.gz' });
+        await row.waitFor();
+        const cells = await row.locator('td').allInnerTexts();
+        assert.deepEqual(cells.slice(1, 3).map((c) => c.trim()), backupWords);
+      });
+    }
 
     assert.deepEqual(pageErrors, [], 'page errors');
   } finally {

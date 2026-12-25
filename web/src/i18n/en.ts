@@ -3022,6 +3022,19 @@ export const en = {
       "manual_check_required": "Manual check required",
       "manual_recovery_required": "Manual recovery required"
     },
+    "cause": {
+      "unavailable": "This server cannot run this action.",
+      "statusSend": "The status could not be sent to the central console. Check this server's connection to the license server, then ask the central operator to send the task again.",
+      "licenseFetch": "The new license could not be fetched from the license server. Check this server's connection, then ask the central operator to send the task again.",
+      "licenseApply": "A license arrived, but this server refused it. Contact your provider.",
+      "backupBusy": "Another backup was still running. Ask the central operator to send the task again after it finishes.",
+      "backupNoFolder": "No backup destination folder is set. Fill it in on the Backup tab.",
+      "backupFailed": "The backup could not be made. Check the destination folder and free disk space on the Backup tab.",
+      "notConnected": "This server is not connected to a license server.",
+      "download": "The update package could not be downloaded or was refused. Check the connection and the license status.",
+      "upgradeFailed": "The update was not installed. See the history on the Updates tab.",
+      "unknown": "The task failed. Contact your provider and mention when it happened."
+    },
     "manualRequired": {
       "manual_recovery_required": "The upgrade did not finish cleanly after the database was migrated. Follow the restore runbook using the pre-upgrade backup {{backup}}; no automatic downgrade is offered.",
       "manual_check_required": "The upgrade outcome could not be confirmed. Check the updater history and the installation before retrying anything. Last backup: {{backup}}."
@@ -3095,6 +3108,8 @@ export const en = {
       "runSuccess": "Backup written: {{file}}",
       "runError": "Backup failed.",
       "runFailed": "Backup failed",
+      "triggerLabel": { "scheduled": "Scheduled", "manual": "Manual" },
+      "statusLabel": { "running": "Running", "succeeded": "Succeeded", "failed": "Failed" },
       "loadError": "Cannot load backup history.",
       "restoreTitle": "Restoring on a clean server",
       "restoreWarning": "A restore replaces the data on the target server with the backup. Changes made after the backup are lost.",
