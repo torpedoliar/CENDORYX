@@ -2,7 +2,8 @@
 # Runs the real Linux installer on a DISPOSABLE systemd machine (a CI runner or the container
 # in this folder) and checks its migrate() path: fresh install, upgrade, the dashboard's backup,
 # repair of an install that lost its grants, a failing migration, and that no database
-# password reaches an argument list or the installer output. It installs and purges Cendoryx.
+# password reaches an argument list, the installer output, or the PostgreSQL server log. It
+# installs and purges Cendoryx.
 #
 #   sudo bash install-migrate.sh /path/to/unpacked/package
 set -u
@@ -43,6 +44,20 @@ installer fresh --unattended
 check "fresh install exit" "$?" 0
 check "fresh install is ready" "$(ready)" yes
 check "the API role reads instance_settings" "$(q "select has_table_privilege('cendoryx_app','public.instance_settings','SELECT')")" t
+
+# A password statement that fails must not leave the password in the server log. passwordcheck
+# (part of PostgreSQL), loaded for migrate.sh's sessions only, refuses a short password.
+refused() { # refused APP_PASSWORD BACKUP_PASSWORD
+  (cd / && PGOPTIONS='-c session_preload_libraries=passwordcheck' PGDATABASE=cendoryx \
+    CENDORYX_APP_DB_PASSWORD="$1" CENDORYX_BACKUP_DB_PASSWORD="$2" \
+    CENDORYX_MIGRATIONS_DIR=/opt/cendoryx/share/migrations CENDORYX_APP_ROLE_SQL=/opt/cendoryx/share/app-role.sql \
+    runuser -u postgres -- bash /opt/cendoryx/share/migrate.sh) >"$LOG/refused.out" 2>&1
+  echo "$?/$(grep -c 'password is too short' "$LOG/refused.out")/$(cat "$LOG/refused.out" /var/log/postgresql/*.log | grep -cF "Zq7kX")"
+}
+kept="$(sed -n 's|^CENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup:\([^@]*\)@.*|\1|p' "$CONF")"
+check "a refused backup role password: failed/reported/leaked" "$(refused 'Long-enough-app-1' "Zq7kX")" 3/1/0
+check "a refused API role password: failed/reported/leaked" "$(refused "Zq7kX" "$kept")" 3/1/0
+check "the server log records errors at all" "$(grep -q 'password is too short' /var/log/postgresql/*.log && echo yes)" yes
 
 # The dashboard's own "back up now": setup wizard, sign-in, POST /v1/instance/backups/run.
 jar="$LOG/cookies"

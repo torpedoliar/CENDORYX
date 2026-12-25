@@ -14,6 +14,9 @@ MIGRATIONS_DIR="${CENDORYX_MIGRATIONS_DIR:-/cendoryx/migrations}"
 APP_ROLE_SQL="${CENDORYX_APP_ROLE_SQL:-/cendoryx/app-role.sql}"
 
 psql_run() { psql -v ON_ERROR_STOP=1 -q "$@"; }
+# For statements that hold a password: when one fails, terse keeps psql from echoing the line
+# and panic keeps it out of the PostgreSQL server log (both callers connect as a superuser).
+psql_secret() { { printf '%s\n' '\set VERBOSITY terse' 'SET log_min_error_statement = panic;'; cat; } | psql_run; }
 
 # Bookkeeping lives in its own schema so the runtime role (USAGE on public only) never sees it.
 psql_run -c "CREATE SCHEMA IF NOT EXISTS cendoryx_deploy" \
@@ -51,7 +54,7 @@ SQL
 done
 
 # Passwords reach psql through the environment (\set from printenv), never its argument list.
-psql_run <<'SQL'
+psql_secret <<'SQL'
 \set app_password `printenv CENDORYX_APP_DB_PASSWORD`
 SELECT format('CREATE ROLE cendoryx_app LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT', :'app_password')
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_app')
@@ -62,13 +65,13 @@ SQL
 # the narrowest privilege that allows a full dump. Its password comes from the same env file
 # as the other service passwords, so the API can be pointed at it.
 : "${CENDORYX_BACKUP_DB_PASSWORD:?CENDORYX_BACKUP_DB_PASSWORD is required}"
-psql_run <<'SQL'
+psql_secret <<'SQL'
 \set backup_password `printenv CENDORYX_BACKUP_DB_PASSWORD`
 SELECT format('CREATE ROLE cendoryx_backup LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS', :'backup_password')
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_backup')
 \gexec
 SQL
-psql_run <<'SQL'
+psql_secret <<'SQL'
 \set backup_password `printenv CENDORYX_BACKUP_DB_PASSWORD`
 ALTER ROLE cendoryx_backup WITH LOGIN BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE;
 ALTER ROLE cendoryx_backup PASSWORD :'backup_password';
@@ -80,7 +83,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA cendoryx_deploy TO cendoryx_backup;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA cendoryx_deploy TO cendoryx_backup;
 SQL
 psql_run -f "$APP_ROLE_SQL"
-psql_run <<'SQL'
+psql_secret <<'SQL'
 \set app_password `printenv CENDORYX_APP_DB_PASSWORD`
 ALTER ROLE cendoryx_app PASSWORD :'app_password';
 SQL
