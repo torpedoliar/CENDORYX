@@ -3,7 +3,7 @@
 //   1. Windows readiness stays active even when agent_apk_url / APK checksum is empty.
 //   2. Fail-closed blocking when agent_public_url is localhost or has_spki_pins is false (with /settings link).
 //   3. Issuing token sends { group_id, ttl_seconds, max_uses: 1 } with 1h/24h/7d options and no Wi-Fi fields.
-//   4. Rendered command has msiexec /i cendoryx-agent.msi /qn (no token/pin) and
+//   4. Rendered command installs cendoryx-agent-<version>-x64.msi with msiexec /qn (no token/pin) and
 //      cendoryx-agent-windows.exe enroll -server ... -token ... -pin ..., plus PowerShell quoting/validation checks.
 //   5. Copy button, .ps1 download (#Requires -RunAsAdministrator, msiexec $LASTEXITCODE 0/3010 check),
 //      delete-.ps1 warning, and MSI unsigned blocker banner visibility.
@@ -20,6 +20,8 @@ const ts = require('typescript');
 const { chromium } = require('playwright-core');
 
 const distDir = path.resolve(__dirname, '..', 'dist');
+// The msiexec step, after the command has picked the released MSI in the current folder.
+const MSI_RUN = 'msiexec /i $msi.FullName /qn | Out-Null';
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -116,8 +118,9 @@ function runHelperSecurityChecks() {
     token: 'CDX-VALID-1',
     server_spki_pins: [pinA, pinB],
   });
-  assert.equal(cmds.installCommand, 'msiexec /i cendoryx-agent.msi /qn | Out-Null');
-  assert.ok(cmds.combinedCommand.startsWith('msiexec /i cendoryx-agent.msi /qn | Out-Null\n'), 'combinedCommand must wait for msiexec before enroll');
+  assert.ok(cmds.installCommand.startsWith('$msi = Get-ChildItem .\\cendoryx-agent-*-x64.msi |'));
+  assert.ok(cmds.installCommand.endsWith(MSI_RUN));
+  assert.ok(cmds.combinedCommand.startsWith(`${cmds.installCommand}\n`), 'combinedCommand must wait for msiexec before enroll');
   assert.ok(!cmds.installCommand.includes('CDX-VALID-1'));
   assert.ok(!cmds.installCommand.includes(pinA));
   assert.ok(cmds.enrollCommand.includes(`-pin '${pinA},${pinB}'`));
@@ -129,7 +132,7 @@ function runHelperSecurityChecks() {
     token: 'CDX-VALID-1',
     server_spki_pins: [pinA, pinB],
   });
-  assert.ok(script.content.includes('msiexec /i cendoryx-agent.msi /qn | Out-Null'));
+  assert.ok(script.content.includes(MSI_RUN));
   console.log('ok: windowsEnrollment.ts quoting, readiness, and validation helper checks passed');
 }
 
@@ -427,7 +430,7 @@ async function readDownloadText(download) {
 
     // Verify MSI unsigned blocker banner text.
     const msiBannerText = await page.getByTestId('windows-msi-blocker-banner').innerText();
-    assert.match(msiBannerText, /cendoryx-agent\.msi/);
+    assert.match(msiBannerText, /cendoryx-agent-<vers(ion|i)>-x64\.msi/);
     assert.match(msiBannerText, /unsigned/i);
     assert.match(msiBannerText, /working directory/i);
 
@@ -464,7 +467,7 @@ async function readDownloadText(download) {
     // 6. Verify rendered commands & flags (including waiting on msiexec via | Out-Null).
     const cmdText = await page.getByTestId('windows-enroll-commands').innerText();
     const lines = cmdText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    assert.equal(lines[0], 'msiexec /i cendoryx-agent.msi /qn | Out-Null');
+    assert.ok(lines[0].endsWith(MSI_RUN));
     assert.ok(!lines[0].includes(rawToken) && !lines[0].includes(pin1), 'msiexec line must not include token or pin');
     assert.ok(lines[1].includes('& "C:\\Program Files\\Cendoryx Agent\\cendoryx-agent-windows.exe" enroll'));
     assert.ok(lines[1].includes(`-server 'https://mdm.example:8443'`));
@@ -478,7 +481,7 @@ async function readDownloadText(download) {
     await page.getByTestId('windows-copy-commands').click();
     const copied = await page.evaluate(() => window.__copiedTexts);
     assert.equal(copied.length, 1);
-    assert.ok(copied[0].includes('msiexec /i cendoryx-agent.msi /qn | Out-Null'));
+    assert.ok(copied[0].includes(MSI_RUN));
     assert.ok(copied[0].includes(`-token '${rawToken}'`));
 
     const [download] = await Promise.all([
@@ -488,7 +491,7 @@ async function readDownloadText(download) {
     assert.equal(download.suggestedFilename(), 'enroll-windows-a1b2c3d4.ps1');
     const ps1 = await readDownloadText(download);
     assert.ok(ps1.startsWith('#Requires -RunAsAdministrator'));
-    assert.ok(ps1.includes('msiexec /i cendoryx-agent.msi /qn'));
+    assert.ok(ps1.includes(MSI_RUN));
     assert.ok(ps1.includes('$LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010'));
     assert.ok(ps1.includes(`-server 'https://mdm.example:8443' -token '${rawToken}' -pin '${pin1},${pin2}'`));
     assert.ok(!ps1.includes('-allow-insecure-http') && !ps1.includes('-system-trust'));
