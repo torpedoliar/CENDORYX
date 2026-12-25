@@ -638,6 +638,9 @@ function SafeExtractZip([string]$zipPath, [string]$destDir, [bool]$skipReservedD
             if ($raw.StartsWith('/') -or $raw -match '^[A-Za-z]:') { Fail "unsafe absolute path in archive: $($entry.FullName)" }
             $segs = $raw.Split('/') | Where-Object { $_ -ne '' -and $_ -ne '.' }
             if ($segs -contains '..') { Fail "unsafe traversal path in archive: $($entry.FullName)" }
+            # NTFS drops a trailing dot or space, answers to 8.3 short names and reads "name:stream" as the
+            # file itself: any of them can reach a folder that a restore leaves alone.
+            if (@($segs) -match '[. ]$|:|^[^~]{1,6}~\d{1,6}(\.[^.]{0,3})?$') { Fail "unsafe name in archive: $($entry.FullName)" }
             if ($segs.Count -eq 0) { continue }
             $target = [IO.Path]::GetFullPath((Join-Path $destDir ($segs -join '\')))
             if (-not $target.StartsWith($destFull, [StringComparison]::OrdinalIgnoreCase)) {
@@ -649,8 +652,9 @@ function SafeExtractZip([string]$zipPath, [string]$destDir, [bool]$skipReservedD
             if ([string]::IsNullOrEmpty($raw) -or $raw.EndsWith('/')) { continue }
             $segs = @($raw.Split('/') | Where-Object { $_ -ne '' -and $_ -ne '.' })
             if ($segs.Count -eq 0) { continue }
-            $norm = $segs -join '/'
-            if ($skipReservedData -and ($norm -like 'updater-cache/*' -or $norm -like 'updater-logs/*' -or $norm -eq 'setup-code.txt' -or $norm -eq 'backups' -or $norm -like 'backups/*' -or $norm -eq 'snapshots' -or $norm -like 'snapshots/*' -or $norm -eq 'releases' -or $norm -like 'releases/*' -or $norm -eq 'data/releases' -or $norm -like 'data/releases/*')) {
+            # Folder names compare whole, so updater-cache2 is data and updater-cache is not.
+            if ($skipReservedData -and ($segs[0] -in 'updater-cache', 'updater-logs', 'backups', 'snapshots', 'releases', 'setup-code.txt' -or
+                    ($segs.Count -gt 1 -and $segs[0] -eq 'data' -and $segs[1] -eq 'releases'))) {
                 continue
             }
             $target = [IO.Path]::GetFullPath((Join-Path $destDir ($segs -join '\')))

@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,6 +35,10 @@ import (
 var exitFn = os.Exit
 var targetOS = runtime.GOOS
 var startMSIFn = defaultStartMSI
+var installerSourcesFn = installerSources
+
+// maxUnidentifiedMSIs bounds the cache while the installed version's package is unknown.
+const maxUnidentifiedMSIs = 5
 
 // SetStartMSIFnForTest overrides Windows MSI launch during cross-OS tests and returns a restore callback.
 func SetStartMSIFnForTest(fn func(msiPath, logPath string, exited func(code int)) error) func() {
@@ -1458,6 +1463,16 @@ func cacheWindowsMSI(dataDir, srcMSI, toVersion, fromVersion string) (string, er
 	if dst == "" {
 		return "", fmt.Errorf("unsafe version %q for msi cache", toVersion)
 	}
+	// Windows Installer repairs the installed version from its source package, which may be
+	// here. Ask it; the version number is the other clue.
+	sources, sourceErr := installerSourcesFn(cacheDir)
+	unidentified := sourceErr != nil && fromVersion == ""
+	if _, err := os.Stat(dst); unidentified && err != nil {
+		if held, _ := filepath.Glob(filepath.Join(cacheDir, "*.msi")); len(held) >= maxUnidentifiedMSIs {
+			return "", fmt.Errorf("msi cache %s holds %d packages and the installed version's cannot be identified (%v): nothing was removed; move the packages of failed updates elsewhere and try again",
+				cacheDir, len(held), sourceErr)
+		}
+	}
 	tmp := dst + ".tmp"
 	if err := copyFileMode(srcMSI, tmp, 0o644); err != nil {
 		_ = os.Remove(tmp)
@@ -1467,16 +1482,14 @@ func cacheWindowsMSI(dataDir, srcMSI, toVersion, fromVersion string) (string, er
 		_ = os.Remove(tmp)
 		return "", err
 	}
-	pruneMSICache(cacheDir, msiCacheFilename(toVersion), msiCacheFilename(fromVersion))
+	if !unidentified {
+		pruneMSICache(cacheDir, append(sources, msiCacheFilename(toVersion), msiCacheFilename(fromVersion))...)
+	}
 	return dst, nil
 }
 
-// pruneMSICache keeps two MSIs. keepFrom is the installed version's, which Windows Installer
-// repairs from; without knowing which one that is, nothing is removed.
-func pruneMSICache(cacheDir, keepTo, keepFrom string) {
-	if keepFrom == "" {
-		return
-	}
+// pruneMSICache keeps the named packages, and the newest others up to two in all.
+func pruneMSICache(cacheDir string, keep ...string) {
 	entries, err := os.ReadDir(cacheDir)
 	if err != nil {
 		return
@@ -1496,7 +1509,7 @@ func pruneMSICache(cacheDir, keepTo, keepFrom string) {
 		if ierr == nil {
 			mt = info.ModTime()
 		}
-		pinned := de.Name() == keepTo || de.Name() == keepFrom
+		pinned := slices.ContainsFunc(keep, func(k string) bool { return strings.EqualFold(k, de.Name()) })
 		msis = append(msis, item{name: de.Name(), modTime: mt, pinned: pinned})
 	}
 	if len(msis) <= 2 {
@@ -1512,7 +1525,9 @@ func pruneMSICache(cacheDir, keepTo, keepFrom string) {
 		return msis[i].name > msis[j].name
 	})
 	for _, it := range msis[2:] {
-		_ = os.Remove(filepath.Join(cacheDir, it.name))
+		if !it.pinned {
+			_ = os.Remove(filepath.Join(cacheDir, it.name))
+		}
 	}
 }
 

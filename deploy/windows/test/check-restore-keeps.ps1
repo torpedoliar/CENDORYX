@@ -40,12 +40,13 @@ try {
         # An archive made by 0.3.0 carries the whole data folder.
         NewFile "$source\updater-cache\installed.msi" 'other build'
         NewFile "$source\updater-cache\older.msi" 'older'
+        NewFile "$source\updater-cache2\x.txt" 'data'
         $zip = Join-Path $tmp "$case.zip"
         [IO.Compression.ZipFile]::CreateFromDirectory($source, $zip)
 
         try {
             if ($case -eq 'setup.ps1') {
-                . (Functions $case 'RestoreDataDir')
+                . (Functions $case 'RestoreDataDir', 'AssertSafeZipNames')
                 RestoreDataDir $zip (Join-Path $tmp 'unpacked')
             } else {
                 . (Functions $case 'RestoreDataDir', 'SafeExtractZip')
@@ -57,7 +58,38 @@ try {
         Check "${case}: data newer than the backup is gone" (-not (Test-Path "$DataDir\newer.txt"))
         Check "${case}: the installed MSI survives" ((Content "$DataDir\updater-cache\installed.msi") -eq 'installed')
         Check "${case}: installer files are not mixed in from the archive" (-not (Test-Path "$DataDir\updater-cache\older.msi"))
+        Check "${case}: a folder that only starts like a kept one is data" ((Content "$DataDir\updater-cache2\x.txt") -eq 'data')
         Check "${case}: logs and backup archives survive" ((Test-Path "$DataDir\updater-logs\msi-1.log") -and (Test-Path "$DataDir\backups\kept.zip"))
+    }
+
+    # Names NTFS would read as a kept folder: the archive is refused and nothing changes.
+    function Fail([string]$m) { throw $m }
+    foreach ($case in 'setup.ps1', 'setup-license-server.ps1') {
+        foreach ($name in 'updater-cache./evil.msi', 'updater-cache /evil.msi', 'UPDATE~1/evil.msi',
+            'updater-cache::$INDEX_ALLOCATION/evil.msi', 'pki/ca.pem.') {
+            $DataDir = Join-Path $tmp ('bad-' + [guid]::NewGuid().ToString('N'))
+            NewFile "$DataDir\updater-cache\installed.msi" 'installed'
+            NewFile "$DataDir\pki\ca.pem" 'current'
+            $zip = "$DataDir.zip"
+            $z = [IO.Compression.ZipFile]::Open($zip, 'Create')
+            foreach ($entry in 'pki/other.pem', $name) {
+                $w = New-Object IO.StreamWriter ($z.CreateEntry($entry).Open()); $w.Write('evil'); $w.Dispose()
+            }
+            $z.Dispose()
+            $refused = $false
+            try {
+                if ($case -eq 'setup.ps1') {
+                    . (Functions $case 'RestoreDataDir', 'AssertSafeZipNames')
+                    RestoreDataDir $zip "$DataDir-unpacked"
+                } else {
+                    # DoRestore runs this on data.zip before it changes anything.
+                    . (Functions $case 'SafeExtractZip')
+                    SafeExtractZip $zip "$DataDir-unpacked" $true
+                }
+            } catch { $refused = $_.Exception.Message -like '*unsafe*' }
+            Check "${case}: refuses '$name'" ($refused -and (Content "$DataDir\pki\ca.pem") -eq 'current' -and
+                (Content "$DataDir\updater-cache\installed.msi") -eq 'installed' -and -not (Test-Path "$DataDir-unpacked\pki"))
+        }
     }
 } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
