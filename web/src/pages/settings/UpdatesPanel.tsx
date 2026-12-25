@@ -187,7 +187,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
             ) : null}
             {data?.license_term && (
               <Badge tone="info">
-                {data.license_term}{data.maintenance_until ? ` · maint ${fmtIso(data.maintenance_until)}` : ''}
+                {t('settings.license.ui.terms.' + data.license_term, { defaultValue: data.license_term })}{data.maintenance_until ? ` · maint ${fmtIso(data.maintenance_until)}` : ''}
               </Badge>
             )}
           </div>

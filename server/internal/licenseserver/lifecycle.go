@@ -395,7 +395,7 @@ func (l *Lifecycle) applyLocked(ctx context.Context, action, server, code string
 				}
 			}
 		}
-		_, _, _, err = l.applySignedArtifactLocked(ctx, Connection{}, s, raw, nil, s.URL != "", false, audit, now)
+		_, _, _, err = l.applySignedArtifactLocked(ctx, Connection{}, s, raw, nil, s.URL != "", s.URL != "", audit, now)
 		return err
 	case "switch":
 		server, err = ServerURL(server)
@@ -694,7 +694,7 @@ func (l *Lifecycle) applySignedArtifactLocked(
 			switch verdict {
 			case license.SetVerdictIdempotent:
 				if saveConn {
-					if err := l.save(ctx, s, nil, store.SettingsAudit{}, now); err != nil {
+					if err := l.save(ctx, s, nil, audit, now); err != nil {
 						return s, false, nil, err
 					}
 				}

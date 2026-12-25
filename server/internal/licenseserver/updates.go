@@ -521,62 +521,74 @@ func (b *bundleBuilder) buildLockedCall(ctx context.Context, storageRoot, cacheD
 	return cachePath, nil
 }
 
+// mergeUpdateRuns shows each run once. A database row and the updater's record of the same run
+// are paired by the updater's run ID: their start times differ by however long the bundle took
+// to reach the updater.
 func mergeUpdateRuns(dbRuns []UpdateRun, diskRuns []updater.RunRecord) []UpdateRun {
-	byKey := make(map[string]UpdateRun, len(dbRuns)+len(diskRuns))
-	order := make([]string, 0, len(dbRuns)+len(diskRuns))
-	add := func(r UpdateRun) {
-		k := fmt.Sprintf("%s|%s|%s|%d", r.Product, r.ToVersion, r.Trigger, r.StartedAt.UTC().Unix())
-		if r.UpdaterRunID != "" {
-			k = "upd:" + r.UpdaterRunID
-		}
-		if existing, ok := byKey[k]; ok {
-			// Disk history survives DB restore rollback, so rolled_back/succeeded from updater wins over stale DB running.
-			if existing.Status == "running" || (existing.Status != "rolled_back" && r.Status == "rolled_back") {
-				if r.TriggeredBy == "" {
-					r.TriggeredBy = existing.TriggeredBy
-				}
-				if existing.ID != "" {
-					r.ID = existing.ID
-				}
-				byKey[k] = r
-			}
-			return
-		}
-		byKey[k] = r
-		order = append(order, k)
+	byID := make(map[string]updater.RunRecord, len(diskRuns))
+	for _, dr := range diskRuns {
+		byID[dr.ID] = dr
 	}
+	claimed := make(map[string]bool, len(dbRuns))
 	for _, r := range dbRuns {
-		add(r)
+		if r.UpdaterRunID != "" {
+			claimed[r.UpdaterRunID] = true
+		}
+	}
+
+	shown := make(map[string]bool, len(dbRuns))
+	out := make([]UpdateRun, 0, len(dbRuns)+len(diskRuns))
+	for _, r := range dbRuns {
+		// A finished row without an ID is a request the updater never accepted.
+		if r.UpdaterRunID != "" || r.Status == "running" {
+			if dr, ok := matchSelfUpdateRun(r, diskRuns, byID, claimed); ok {
+				shown[dr.ID] = true
+				switch {
+				// Disk history survives a database restore, so it wins over a stale row.
+				case r.Status == "running" || r.Status != "rolled_back" && dr.Status == "rolled_back":
+					d := diskUpdateRun(dr)
+					d.ID, d.TriggeredBy = r.ID, r.TriggeredBy
+					r = d
+				case r.Status == dr.Status && dr.ErrorMessage != "":
+					// The updater may have learned the cause after the row was finished.
+					d := diskUpdateRun(dr)
+					r.ErrorMessage, r.RollbackReason = d.ErrorMessage, d.RollbackReason
+				}
+			}
+		}
+		out = append(out, r)
 	}
 	for _, dr := range diskRuns {
-		rbReason := ""
-		if dr.Status == "rolled_back" {
-			rbReason = dr.ErrorMessage
+		if !shown[dr.ID] {
+			out = append(out, diskUpdateRun(dr))
 		}
-		add(UpdateRun{
-			ID:             dr.ID,
-			Product:        dr.Product,
-			FromVersion:    dr.FromVersion,
-			ToVersion:      dr.ToVersion,
-			Trigger:        dr.Trigger,
-			Status:         dr.Status,
-			BackupPath:     dr.BackupFile,
-			RollbackReason: rbReason,
-			ErrorMessage:   dr.ErrorMessage,
-			UpdaterRunID:   dr.ID,
-			StartedAt:      dr.StartedAt,
-			FinishedAt:     dr.FinishedAt,
-		})
-	}
-	out := make([]UpdateRun, 0, len(order))
-	for _, k := range order {
-		out = append(out, byKey[k])
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.After(out[j].StartedAt) })
 	if len(out) > 30 {
 		out = out[:30]
 	}
 	return out
+}
+
+func diskUpdateRun(dr updater.RunRecord) UpdateRun {
+	rbReason := ""
+	if dr.Status == "rolled_back" {
+		rbReason = dr.ErrorMessage
+	}
+	return UpdateRun{
+		ID:             dr.ID,
+		Product:        dr.Product,
+		FromVersion:    dr.FromVersion,
+		ToVersion:      dr.ToVersion,
+		Trigger:        dr.Trigger,
+		Status:         dr.Status,
+		BackupPath:     dr.BackupFile,
+		RollbackReason: rbReason,
+		ErrorMessage:   dr.ErrorMessage,
+		UpdaterRunID:   dr.ID,
+		StartedAt:      dr.StartedAt,
+		FinishedAt:     dr.FinishedAt,
+	}
 }
 
 func isTerminalSelfUpdateStatus(status string) bool {

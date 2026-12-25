@@ -827,6 +827,12 @@
     return ref;
   }
 
+  // Why a task did not succeed, as far as the MDM reported it.
+  function taskFailureReason(t) {
+    if (!['failed', 'manual_check_required', 'manual_recovery_required'].includes(t.status)) return '';
+    return t.error_message || t.result_summary || '';
+  }
+
   function taskWindowValid() {
     const start = $('inst-task-window-start').value;
     const end = $('inst-task-window-end').value;
@@ -886,6 +892,13 @@
         const note = document.createElement('div');
         note.className = 'muted small';
         note.textContent = 'Backup pra-upgrade: ' + backupRef;
+        tdStatus.appendChild(note);
+      }
+      const reason = taskFailureReason(t);
+      if (reason) {
+        const note = document.createElement('div');
+        note.className = 'muted small';
+        note.textContent = 'Sebab: ' + reason;
         tdStatus.appendChild(note);
       }
       tr.appendChild(tdStatus);
