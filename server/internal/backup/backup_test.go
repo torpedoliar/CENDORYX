@@ -13,6 +13,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -450,7 +451,7 @@ func TestRunnerDockerLayoutBackupIsRestorable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(conf), "CENDORYX_MASTER_KEY=master-key-value\n") || strings.Contains(string(conf), "LISTEN_ADDR") {
+	if !strings.Contains(string(conf), "CENDORYX_MASTER_KEY=\"master-key-value\"\n") || strings.Contains(string(conf), "LISTEN_ADDR") {
 		t.Fatalf("bootstrap = %q", conf)
 	}
 	if !r.RestoreInfo().BootstrapIncluded {
@@ -465,5 +466,22 @@ func TestRunnerDockerLayoutBackupIsRestorable(t *testing.T) {
 	}
 	if r.RestoreInfo().BootstrapIncluded {
 		t.Fatal("without a passphrase the bootstrap is not included")
+	}
+}
+
+// restore.sh copies exactly these settings from a dashboard backup into the new server's
+// .env; anything else (a native install's database URL, data dirs, listen addresses) must
+// never reach a Docker server.
+func TestRestoreScriptAllowsOnlyEnvBootstrapKeys(t *testing.T) {
+	script, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "restore.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)\n\s*dashboard_keys="\s*([A-Z0-9_\s]+?)\s*"`).FindStringSubmatch(strings.ReplaceAll(string(script), "\r", ""))
+	if m == nil {
+		t.Fatal(`deploy/restore.sh has no dashboard_keys="..." list`)
+	}
+	if got := strings.Fields(m[1]); !slices.Equal(got, envBootstrapKeys) {
+		t.Fatalf("restore.sh dashboard_keys = %v, envBootstrapKeys = %v", got, envBootstrapKeys)
 	}
 }

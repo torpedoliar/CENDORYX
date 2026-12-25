@@ -165,7 +165,7 @@ func (r *Runner) RestoreInfo() RestoreInfo {
 
 // envBootstrapKeys are the deploy/.env values compose hands to the api container that a
 // restore on a new server must carry over. Image refs, ports and database passwords stay
-// those of the new server. restore.sh holds the same list.
+// those of the new server. restore.sh holds the same list (a test compares them).
 var envBootstrapKeys = []string{
 	"CENDORYX_MASTER_KEY", "CENDORYX_ALLOWED_ORIGINS", "CENDORYX_TRUSTED_PROXIES", "CENDORYX_TRUST_PROXY",
 	"CENDORYX_COOKIE_SECURE", "CENDORYX_SESSION_HOURS", "CENDORYX_AGENT_PUBLIC_URL", "CENDORYX_AGENT_SPKI_PINS",
@@ -177,6 +177,7 @@ var envBootstrapKeys = []string{
 }
 
 // EnvBootstrap renders the bootstrap of an installation configured by environment only.
+// Values are wrapped in one pair of quotes, which ReadBootstrapFile and restore.sh strip.
 // It returns nil without a master key. The result holds secrets: it is only ever written
 // into a backup sealed with the passphrase.
 func EnvBootstrap(getenv func(string) string) []byte {
@@ -186,7 +187,7 @@ func EnvBootstrap(getenv func(string) string) []byte {
 	var b strings.Builder
 	for _, k := range envBootstrapKeys {
 		if v := getenv(k); v != "" && !strings.ContainsAny(v, "\r\n") {
-			b.WriteString(k + "=" + v + "\n")
+			b.WriteString(k + `="` + v + "\"\n")
 		}
 	}
 	return []byte(b.String())
