@@ -215,7 +215,7 @@ func TestWipeRequiresMatchingConfirmation(t *testing.T) {
 	ctx, pApp, pMig, done := commandFixture(t)
 	defer done()
 	run := fmt.Sprintf("b-commands-wipe-%d", time.Now().UnixNano())
-	actor := AuditActor{Kind: "admin", Identifier: run + "@example.com"}
+	actor := AuditActor{Kind: "admin", Identifier: run + "@example.com", Role: "owner"}
 	defer func() {
 		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
 		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM command WHERE idempotency_key LIKE $1", run+"%")
@@ -249,7 +249,7 @@ func TestDispatchRingCommand(t *testing.T) {
 	ctx, pApp, pMig, done := commandFixture(t)
 	defer done()
 	run := fmt.Sprintf("b-commands-ring-%d", time.Now().UnixNano())
-	actor := AuditActor{Kind: "admin", Identifier: run + "@example.com"}
+	actor := AuditActor{Kind: "admin", Identifier: run + "@example.com", Role: "owner"}
 	defer func() {
 		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
 		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM command WHERE idempotency_key LIKE $1", run+"%")
@@ -266,7 +266,7 @@ func TestResetPasswordIsScrubbed(t *testing.T) {
 	ctx, pApp, pMig, done := commandFixture(t)
 	defer done()
 	run := fmt.Sprintf("b-commands-resetpw-%d", time.Now().UnixNano())
-	actor := AuditActor{Kind: "admin", Identifier: run + "@example.com"}
+	actor := AuditActor{Kind: "admin", Identifier: run + "@example.com", Role: "owner"}
 	defer func() {
 		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
 		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM command WHERE idempotency_key LIKE $1", run+"%")
@@ -327,7 +327,7 @@ func TestCancelCommandTransitions(t *testing.T) {
 	ctx, pApp, pMig, done := commandFixture(t)
 	defer done()
 	run := fmt.Sprintf("b-commands-cancel-%d", time.Now().UnixNano())
-	actor := AuditActor{Kind: "admin", Identifier: run + "@example.com"}
+	actor := AuditActor{Kind: "admin", Identifier: run + "@example.com", Role: "owner"}
 	defer func() {
 		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
 		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM command WHERE idempotency_key LIKE $1", run+"%")
@@ -385,7 +385,7 @@ func TestCommandTenantIsolation(t *testing.T) {
 	ctx, pApp, pMig, done := commandFixture(t)
 	defer done()
 	run := fmt.Sprintf("b-commands-iso-%d", time.Now().UnixNano())
-	actor := AuditActor{Kind: "admin", Identifier: run + "@example.com"}
+	actor := AuditActor{Kind: "admin", Identifier: run + "@example.com", Role: "owner"}
 	defer func() {
 		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
 		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM command WHERE idempotency_key LIKE $1", run+"%")

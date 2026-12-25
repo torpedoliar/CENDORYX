@@ -474,3 +474,15 @@ func TestDispatchPushFileNeedsAnUploadedFile(t *testing.T) {
 		t.Fatalf("uploaded file = %d %s", rr.Code, rr.Body.String())
 	}
 }
+
+// K8: the API refuses a helpdesk wipe before it reaches the store.
+func TestDispatchWipeForbiddenForHelpdesk(t *testing.T) {
+	for role, want := range map[string]int{"helpdesk": http.StatusForbidden, "admin": http.StatusCreated, "owner": http.StatusCreated} {
+		fc := &fakeCommands{cmd: queuedCommand(), created: true}
+		h, cookies := commandsServer(t, fc, role)
+		rr := doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), body: `{"type":"wipe","confirm":"SN1"}`, key: "k1"})
+		if rr.Code != want || (want == http.StatusForbidden && fc.dispatches != 0) {
+			t.Errorf("wipe as %s = %d (dispatched %d) %s, want %d", role, rr.Code, fc.dispatches, rr.Body.String(), want)
+		}
+	}
+}

@@ -403,7 +403,8 @@ func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandTyp
 	if strings.TrimSpace(actor.Kind) == "" || strings.TrimSpace(actor.Identifier) == "" {
 		return Command{}, false, errors.New("dispatch requires an actor")
 	}
-	if commandType == CommandWipe && in.RetireOnWipe && !actorCanRetire(actor) {
+	// Wiping destroys the handset's data: owner and admin only, with or without retiring.
+	if commandType == CommandWipe && !actorCanRetire(actor) {
 		return Command{}, false, ErrForbidden
 	}
 	var actorAdminID *string

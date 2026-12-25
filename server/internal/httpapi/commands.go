@@ -149,10 +149,10 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 		invalid(w, "retire_on_wipe is only allowed for wipe commands")
 		return
 	}
-	if req.RetireOnWipe {
+	if req.Type == store.CommandWipe {
 		role, ok := auth.ParseRole(s.Role)
 		if !ok || !role.Can(auth.CapDevicesRetire) {
-			writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot retire devices"})
+			writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot wipe devices"})
 			return
 		}
 	}
@@ -257,7 +257,7 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 		case errors.As(err, &ve):
 			invalid(w, ve.Reason)
 		case errors.Is(err, store.ErrForbidden):
-			writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot retire devices"})
+			writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot wipe devices"})
 		case errors.Is(err, store.ErrDeviceNotFound):
 			deviceNotFound(w)
 		case errors.Is(err, store.ErrDeviceRetired):
