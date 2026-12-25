@@ -3079,6 +3079,7 @@ export const en = {
       "rollbackStartedNotice": "Rollback to v{{version}} started. The server is restarting…",
       "rollbackError": "Failed to start rollback.",
       "genericError": "Update operation failed. Check updater and server health.",
+      "reasonBackup": "The backup before the update failed, so nothing was replaced. The cause is in logs\\setup.log on the server.",
       "reasonHealthCheck": "Post-update health check failed.",
       "reasonSignature": "Update signature verification failed.",
       "reasonChecksum": "Update checksum verification failed.",

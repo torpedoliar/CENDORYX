@@ -1299,7 +1299,7 @@ func TestWindowsMSIRollbackAvailableAndStart(t *testing.T) {
 
 	type msiCall struct{ msiPath, logPath string }
 	var calls []msiCall
-	restoreMSI := updater.SetStartMSIFnForTest(func(msiPath, logPath string) error {
+	restoreMSI := updater.SetStartMSIFnForTest(func(msiPath, logPath string, _ func(int)) error {
 		calls = append(calls, msiCall{msiPath: msiPath, logPath: logPath})
 		return nil
 	})

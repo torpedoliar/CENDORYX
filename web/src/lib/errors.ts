@@ -469,6 +469,8 @@ export function formatEmailError(reason: string | undefined, t: TFunction): stri
 export function formatUpdateErrorReason(reason: string | undefined, t: TFunction): string {
   const r = reason?.trim()
   if (!r) return t('instance.updates.genericError')
+  // First: this chain also carries the words the rules below look for.
+  if (/pre-update backup failed/i.test(r)) return t('instance.updates.reasonBackup')
   if (/health check/i.test(r)) return t('instance.updates.reasonHealthCheck')
   if (/signature|verify/i.test(r)) return t('instance.updates.reasonSignature')
   if (/checksum|sha256/i.test(r)) return t('instance.updates.reasonChecksum')

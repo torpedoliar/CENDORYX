@@ -36,7 +36,7 @@ var targetOS = runtime.GOOS
 var startMSIFn = defaultStartMSI
 
 // SetStartMSIFnForTest overrides Windows MSI launch during cross-OS tests and returns a restore callback.
-func SetStartMSIFnForTest(fn func(msiPath, logPath string) error) func() {
+func SetStartMSIFnForTest(fn func(msiPath, logPath string, exited func(code int)) error) func() {
 	prev := startMSIFn
 	if fn == nil {
 		startMSIFn = defaultStartMSI
@@ -46,14 +46,17 @@ func SetStartMSIFnForTest(fn func(msiPath, logPath string) error) func() {
 	return func() { startMSIFn = prev }
 }
 
-func defaultStartMSI(msiPath, logPath string) error {
+// defaultStartMSI calls exited when msiexec ends while this process is still alive. An install
+// that reaches the service stop kills the updater first; the next start reconciles instead.
+func defaultStartMSI(msiPath, logPath string, exited func(code int)) error {
 	cmd := exec.Command("msiexec.exe", "/i", msiPath, "/qn", "/norestart", "/l*v", logPath)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	if cmd.Process != nil {
-		_ = cmd.Process.Release()
-	}
+	go func() {
+		_ = cmd.Wait()
+		exited(cmd.ProcessState.ExitCode())
+	}()
 	return nil
 }
 
@@ -144,7 +147,11 @@ func NewEngine(cfg Config, keys license.KeyRing, svc ServiceController) *Engine 
 	e.loadHistory()
 	if e.cfg.DataDir != "" {
 		if _, err := os.Stat(e.pendingPath()); err == nil {
-			go e.reconcilePending()
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), e.getReconcileTimeout())
+				defer cancel()
+				_ = e.ReconcilePending(ctx)
+			}()
 		}
 	}
 	return e
@@ -1550,7 +1557,15 @@ func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(st
 	if err := writeJSONAtomic(e.pendingPath(), pending); err != nil {
 		return finish("failed", fmt.Errorf("write pending state: %w", err))
 	}
-	if err := startMSIFn(msiPath, logPath); err != nil {
+	recorded := make(chan struct{})
+	defer close(recorded) // the final status must be written after "running"
+	exited := func(code int) {
+		<-recorded
+		ctx, cancel := context.WithTimeout(context.Background(), e.getReconcileTimeout())
+		defer cancel()
+		_ = e.reconcilePending(ctx, code)
+	}
+	if err := startMSIFn(msiPath, logPath, exited); err != nil {
 		_ = os.Remove(e.pendingPath())
 		return finish("failed", fmt.Errorf("start msiexec: %w", err))
 	}
@@ -1559,14 +1574,13 @@ func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(st
 	return *rec, nil
 }
 
-func (e *Engine) reconcilePending() {
-	ctx, cancel := context.WithTimeout(context.Background(), e.getReconcileTimeout())
-	defer cancel()
-	_ = e.ReconcilePending(ctx)
-}
-
 // ReconcilePending finalizes an interrupted Windows MSI update or rollback after service restart.
 func (e *Engine) ReconcilePending(ctx context.Context) error {
+	return e.reconcilePending(ctx, 0)
+}
+
+// reconcilePending takes the msiexec exit code when it is known (0 otherwise).
+func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 	if e.cfg.DataDir == "" {
 		return nil
 	}
@@ -1597,13 +1611,12 @@ func (e *Engine) ReconcilePending(ctx context.Context) error {
 
 	rctx, rcancel := context.WithTimeout(ctx, e.getReconcileTimeout())
 	var wg sync.WaitGroup
-	if pending.LogPath != "" {
+	if pending.LogPath != "" || exitCode != 0 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			handleMSILogError := func() bool {
-				code, ok := ParseMSILogStatus(pending.LogPath)
-				if !ok || code == 0 {
+				if msiStatus(pending.LogPath, exitCode) == 0 {
 					return false
 				}
 				// MSI already exited with error and rolled back; wait briefly for the old
@@ -1657,18 +1670,18 @@ func (e *Engine) ReconcilePending(ctx context.Context) error {
 		rec.ErrorMessage = ""
 	} else {
 		activeVer, verErr := fetchActiveVersion(e.cfg.VersionURL)
-		msiStatus, hasMSIStatus := ParseMSILogStatus(pending.LogPath)
+		status := msiStatus(pending.LogPath, exitCode)
 		if verErr == nil && stripVersionV(pending.FromVersion) != "" && stripVersionV(activeVer) == stripVersionV(pending.FromVersion) {
 			rec.Status = "rolled_back"
-			if hasMSIStatus && msiStatus != 0 {
-				rec.ErrorMessage = fmt.Sprintf("msi installation failed with status %d; rolled back to %s: %v", msiStatus, pending.FromVersion, readyErr)
+			if status != 0 {
+				rec.ErrorMessage = fmt.Sprintf("msi installation failed with status %d; rolled back to %s: %v", status, pending.FromVersion, readyErr)
 			} else {
 				rec.ErrorMessage = fmt.Sprintf("rolled back to %s: %v", pending.FromVersion, readyErr)
 			}
 		} else {
 			rec.Status = "failed"
-			if hasMSIStatus && msiStatus != 0 {
-				rec.ErrorMessage = fmt.Sprintf("msi installation failed with status %d: %v", msiStatus, readyErr)
+			if status != 0 {
+				rec.ErrorMessage = fmt.Sprintf("msi installation failed with status %d: %v", status, readyErr)
 			} else if verErr == nil && activeVer != "" {
 				rec.ErrorMessage = fmt.Sprintf("update verification failed (active version %s): %v", activeVer, readyErr)
 			} else {
@@ -1677,9 +1690,32 @@ func (e *Engine) ReconcilePending(ctx context.Context) error {
 		}
 	}
 
+	// The dashboard turns this prefix into a sentence the admin can act on.
+	if rec.Status != "succeeded" && msiLogContains(pending.LogPath, "the backup before it did not succeed") {
+		rec.ErrorMessage = "pre-update backup failed, nothing was replaced (see logs\\setup.log): " + rec.ErrorMessage
+	}
+
 	_ = os.Remove(e.pendingPath())
 	e.recordRun(rec)
 	return nil
+}
+
+// msiStatus is the failure code of the install, preferring the log's over the process exit
+// code. 0 means no failure is known; 3010 is success that wants a reboot.
+func msiStatus(logPath string, exitCode int) int {
+	code, ok := ParseMSILogStatus(logPath)
+	if !ok {
+		code = exitCode
+	}
+	if code == 3010 {
+		return 0
+	}
+	return code
+}
+
+func msiLogContains(logPath, text string) bool {
+	raw, err := os.ReadFile(logPath)
+	return err == nil && strings.Contains(decodeMSILogBytes(raw), text)
 }
 
 // ParseMSILogStatus extracts the numeric code from "Installation success or error status: N"

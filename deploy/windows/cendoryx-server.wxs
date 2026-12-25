@@ -86,10 +86,14 @@
          InstallFiles, so setup.ps1 here is still the INSTALLED version's: the message lives
          in this command line to also reach an update from an older release. Fresh install,
          repair and removal never run it.
+         The same reason puts two workarounds for the installed version here: older msiexec logs
+         move out of the data folder (0.3.0 zips it whole and stops at a second log while ours is
+         open), and after a failure the updater restarts, which is the only way an older updater
+         learns that its update ended.
          shortcut: an INSTALLFOLDER containing an apostrophe would break the quoting; no dialog
          offers another folder. -->
     <SetProperty Id="RunPreUpgrade" Sequence="execute" Before="RunPreUpgrade"
-      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;&amp; '[INSTALLFOLDER]setup.ps1' -Mode preupgrade; if ($LASTEXITCODE -ne 0) { $m = 'ERROR the update was stopped: the backup before it did not succeed, so nothing was replaced. Fix the cause logged above, then run the installer again.'; $m; Add-Content -Path (Join-Path $env:ProgramData 'Cendoryx\logs\setup.log') -Value $m; exit 1 }&quot;" />
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Get-ChildItem (Join-Path $env:ProgramData 'Cendoryx\data\updater-logs') -Filter 'msi-*.log' -ErrorAction SilentlyContinue | Sort-Object CreationTime | Select-Object -SkipLast 1 | Move-Item -Destination (Join-Path $env:ProgramData 'Cendoryx\logs') -Force -ErrorAction SilentlyContinue; &amp; '[INSTALLFOLDER]setup.ps1' -Mode preupgrade; if ($LASTEXITCODE -ne 0) { $m = 'ERROR the update was stopped: the backup before it did not succeed, so nothing was replaced. Fix the cause logged above, then run the installer again.'; $m; Add-Content -Path (Join-Path $env:ProgramData 'Cendoryx\logs\setup.log') -Value $m; Get-Service CendoryxUpdater -ErrorAction SilentlyContinue | Where-Object Status -eq 'Running' | Restart-Service -Force -ErrorAction SilentlyContinue; exit 1 }&quot;" />
     <CustomAction Id="RunPreUpgrade" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
 
     <SetProperty Id="RunRollbackStart" Sequence="execute" Before="RunRollbackStart"

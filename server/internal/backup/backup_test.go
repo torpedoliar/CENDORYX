@@ -389,7 +389,7 @@ func TestRunnerDockerLayoutBackupIsRestorable(t *testing.T) {
 	dataDir := filepath.Join(root, "data")
 	apkDir := filepath.Join(root, "apk")
 	bkDir := filepath.Join(dataDir, "backups")
-	for _, f := range []string{"data/pki/ca.pem", "data/maps-cache/snap.pmtiles", "data/maps/id.pmtiles", "data/updater-cache/x.msi", "apk/app.apk", "apk/_backups/old.tar.gz"} {
+	for _, f := range []string{"data/pki/ca.pem", "data/maps-cache/snap.pmtiles", "data/maps/id.pmtiles", "data/updater-cache/x.msi", "data/updater-logs/msi-1.log", "apk/app.apk", "apk/_backups/old.tar.gz"} {
 		p := filepath.Join(root, filepath.FromSlash(f))
 		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 			t.Fatal(err)

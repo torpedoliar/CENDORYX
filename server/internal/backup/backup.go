@@ -505,7 +505,7 @@ func packDataDir(dataDir, destPath string, useZip bool, skip ...string) error {
 					return err
 				}
 				slash := filepath.ToSlash(rel)
-				excluded := slices.Contains([]string{"backups", "_backups", "maps-cache", "updater-cache", "setup-code.txt"}, slash) ||
+				excluded := slices.Contains([]string{"backups", "_backups", "maps-cache", "updater-cache", "updater-logs", "setup-code.txt"}, slash) ||
 					(d.IsDir() && (strings.HasPrefix(d.Name(), ".cdx-bk-") || slices.ContainsFunc(skip, func(s string) bool { return s != "" && filepath.Clean(s) == path })))
 				if excluded {
 					if d.IsDir() {

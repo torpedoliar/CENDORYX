@@ -570,9 +570,9 @@ function PackDataZip([string]$destZip) {
     try {
         if (-not (Test-Path -LiteralPath $DataDir -PathType Container)) { return }
         $base = ((Resolve-Path -LiteralPath $DataDir).Path).TrimEnd('\', '/')
-        foreach ($f in (Get-ChildItem -LiteralPath $DataDir -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+        foreach ($f in (Get-ChildItem -LiteralPath $DataDir -Recurse -File -Force -ErrorAction Stop)) {
             $rel = $f.FullName.Substring($base.Length).TrimStart('\', '/').Replace('\', '/')
-            if ($rel -eq 'setup-code.txt' -or $rel -eq 'backups' -or $rel -like 'backups/*' -or $rel -eq 'snapshots' -or $rel -like 'snapshots/*' -or $rel -eq 'releases' -or $rel -like 'releases/*' -or $rel -eq 'data/releases' -or $rel -like 'data/releases/*') {
+            if ($rel -like 'updater-logs/*' -or $rel -eq 'setup-code.txt' -or $rel -eq 'backups' -or $rel -like 'backups/*' -or $rel -eq 'snapshots' -or $rel -like 'snapshots/*' -or $rel -eq 'releases' -or $rel -like 'releases/*' -or $rel -eq 'data/releases' -or $rel -like 'data/releases/*') {
                 continue
             }
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zf, $f.FullName, $rel, [IO.Compression.CompressionLevel]::Optimal) | Out-Null

@@ -759,11 +759,13 @@ function StartAll {
 # deliberately outside $DataDir, so a backup never carries gigabytes of map tiles; this
 # is the single place that decides what a backup contains.
 function CompressDataDir([string]$destination) {
-    # Regenerable data (map snapshots, updater downloads) stays out of the backup.
+    # Regenerable data (map snapshots, updater downloads) stays out of the backup, and so do the
+    # installer logs: msiexec holds the one of a running update open.
     $items = @(Get-ChildItem -Force -Path $DataDir -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -notin 'backups', 'maps-cache', 'updater-cache' })
+        Where-Object { $_.Name -notin 'backups', 'maps-cache', 'updater-cache', 'updater-logs' })
     if ($items) {
-        Compress-Archive -LiteralPath $items.FullName -DestinationPath $destination -Force
+        # Stop: run through -Command, the module would otherwise leave unreadable files out silently.
+        Compress-Archive -LiteralPath $items.FullName -DestinationPath $destination -Force -ErrorAction Stop
     } else {
         # Create an empty zip archive if DataDir has no entries.
         # ZipArchiveMode lives in the first assembly; Windows PowerShell loads neither.
@@ -784,7 +786,7 @@ function DoBackup([string]$label) {
         Copy-Item $Conf (Join-Path $stage 'cendoryx.conf')
         CompressDataDir (Join-Path $stage 'data.zip')
         $out = Join-Path $Backups ("cendoryx-$label-$ts.zip")
-        Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $out -Force
+        Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $out -Force -ErrorAction Stop
         Log "backup written: $out"
         return $out
     } finally {
