@@ -637,7 +637,7 @@ export function LicenseCard() {
                   <MechLabel>{t('settings.license.ui.lastChecked')}</MechLabel>
                   <span className="text-[13px] font-semibold" data-testid="license-last-checked">{lastAt ? fmtDateTime(lastAt) : t('settings.license.ui.neverChecked')}</span>
                   {(checkNote || resultText) && (
-                    <Badge tone={checkNote?.tone ?? resultTone} className="h-auto min-h-[22px] whitespace-normal py-0.5 font-medium" data-testid="license-check-result">{checkNote?.text ?? resultText}</Badge>
+                    <Badge tone={checkNote?.tone ?? resultTone} className="h-auto min-h-[22px] whitespace-pre-line py-0.5 font-medium" data-testid="license-check-result">{checkNote?.text ?? resultText}</Badge>
                   )}
                 </div>
               )}
@@ -670,7 +670,7 @@ export function LicenseCard() {
         )}
         {message && !connectOpen && !offlineOpen && <p role="status" className="border-t border-line px-5 py-3 text-[13px]">{message}</p>}
       </Card>
-      {view !== 'none' && view !== 'error' && canManage && (
+      {view !== 'none' && view !== 'error' && canManage && serverUrl && (
         <p data-testid="license-auto-note" className="mt-3 rounded-card border border-line px-4 py-2.5 text-[12px] text-ink-3">{autoNoteText}</p>
       )}
       {canManage && (

@@ -123,6 +123,9 @@ jobs:
         run: pnpm exec tsc --noEmit
       - name: Build
         run: pnpm build
+      # Stubbed API and the runner's Chrome: no server or database needed.
+      - name: Screen tests (0.4.0 findings)
+        run: node dev/e2e-uji-040.cjs
 
   agent-windows:
     name: agent-windows (gofmt, vet, test on Windows)

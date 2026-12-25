@@ -45,6 +45,47 @@ function runTone(status: string): 'ok' | 'danger' | 'warn' {
   return 'warn'
 }
 
+const command = 'font-mono text-[11px] break-all'
+
+function RestoreGuide({ list }: { list: ApiBackupsList | null }) {
+  const { t } = useTranslation()
+  const info = list?.restore
+  const kind = info?.install_kind
+  const last = list?.runs.find((r) => r.status === 'succeeded' && r.file_name)
+  const archive = last?.file_name ?? t('instance.backup.archivePlaceholder')
+  const folder = (last?.destination || list?.default_dir || '/var/lib/cendoryx/data/backups').replace(/\/$/, '')
+  return (
+    <>
+      <p className="font-semibold">{t('instance.backup.restoreTitle')}</p>
+      {info && !info.bootstrap_included && (
+        <p role="alert" className="rounded-ctl border border-danger/40 bg-danger-soft px-2.5 py-2 font-semibold text-danger">
+          {t(kind === 'docker' ? 'instance.backup.noKeyDocker' : 'instance.backup.noKeyNative')}
+        </p>
+      )}
+      {info?.bootstrap_included && <p>{t('instance.backup.keyIncluded')}</p>}
+      {info && !info.maps_included && <p>{t('instance.backup.mapsExcluded')}</p>}
+      <p className="font-semibold">{t('instance.backup.restoreWarning')}</p>
+      {kind === 'docker' ? (
+        <ol className="list-decimal space-y-1 pl-4">
+          <li>{t('instance.backup.dockerCopy')}
+            <p className={command}>docker compose --env-file .env -f compose.prod.yml cp api:{folder}/{archive} .</p>
+          </li>
+          <li>{t('instance.backup.dockerInstall')}</li>
+          <li>{t('instance.backup.dockerRestore')}
+            <p className={command}>bash restore.sh {archive}</p>
+          </li>
+        </ol>
+      ) : (
+        <>
+          <p>{t('instance.backup.nativeRestore')}</p>
+          {kind !== 'windows' && <p className={command}>sudo bash install.sh restore {archive}</p>}
+          {kind !== 'linux' && <p className={command}>setup.ps1 -Mode restore -Backup {archive} -Passphrase &lt;{t('instance.backup.passphrasePlaceholder')}&gt;</p>}
+        </>
+      )}
+    </>
+  )
+}
+
 export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
   const { t } = useTranslation()
   const [list, setList] = useState<ApiBackupsList | null>(null)
@@ -61,11 +102,12 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
     }
   }, [base, t])
 
+  // A saved passphrase changes what a backup carries, so the restore notes are read again.
   useEffect(() => {
     const c = new AbortController()
     void reload(c.signal)
     return () => c.abort()
-  }, [reload])
+  }, [reload, loaded.backup_passphrase_set])
 
   const triggerNow = async () => {
     if (dirty || running) return
@@ -140,11 +182,7 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
           {msg && <p role="status" aria-live="polite" className="text-[13px] text-ink-2">{msg}</p>}
           {err && <p role="alert" className="text-[13px] text-danger">{err}</p>}
           <div className="rounded-ctl border border-line bg-sunken px-3 py-2 text-[12px] text-ink-2 space-y-1">
-            <p className="font-semibold">{t('instance.backup.restoreTitle')}</p>
-            <p>{t('instance.backup.restoreHint')}</p>
-            <p className="font-semibold">{t('instance.backup.restoreWarning')}</p>
-            <p className="font-mono text-[11px] break-all">sudo bash install.sh restore &lt;backup.tar.gz&gt; [--passphrase ...]</p>
-            <p className="font-mono text-[11px] break-all">setup.ps1 -Mode restore -Backup &lt;file.zip&gt; [-Passphrase ...]</p>
+            <RestoreGuide list={list} />
           </div>
         </div>
       </div>

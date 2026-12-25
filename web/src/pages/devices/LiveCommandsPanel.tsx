@@ -310,7 +310,7 @@ export function LiveCommandsPanel({
               { value: 'reset_password', icon: <KeyRound className="size-3.5" />, label: t('device.cmdType.reset_password') },
               { value: 'message', icon: <MessageSquare className="size-3.5" />, label: t('device.cmdType.message') },
               { value: 'clear_app_data', icon: <Eraser className="size-3.5" />, label: t('device.cmdType.clear_app_data') },
-            ] as const).map((option) => {
+            ] as const).filter((option) => option.value !== 'clear_app_data' || platform !== 'windows').map((option) => {
               const on = type === option.value
               return (
                 <button

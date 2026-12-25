@@ -10,6 +10,7 @@ import {
   type ApiCentralTask,
 } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
+import { fmtDateTime } from '../../lib/format'
 
 /**
  * Central console task approval (Item 258, Task 10–11). An instance admin sees the queue an
@@ -51,6 +52,9 @@ export function CentralTasksPanel({ base }: { base: string }) {
   const [message, setMessage] = useState('')
   const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
 
+  // A newer console may propose an action this build does not know: show its code.
+  const actionName = (task: ApiCentralTask) => t('instance.centralTasks.actionLabel.' + task.action_type, { defaultValue: task.action_type })
+
   const load = useCallback(async () => {
     try {
       setTasks(await fetchCentralTasks(base))
@@ -75,7 +79,7 @@ export function CentralTasksPanel({ base }: { base: string }) {
 
   async function approve(task: ApiCentralTask) {
     if (!EXECUTABLE.has(task.action_type)) return
-    const ok = await askConfirm(t('instance.centralTasks.approveConfirm', { action: task.action_type }), {
+    const ok = await askConfirm(t('instance.centralTasks.approveConfirm', { action: actionName(task) }), {
       title: t('instance.centralTasks.approveTitle'),
       confirmLabel: t('instance.centralTasks.approve'),
     })
@@ -103,7 +107,7 @@ export function CentralTasksPanel({ base }: { base: string }) {
         ? <p className="px-5 py-3 text-[13px] text-ink-2">{t('instance.centralTasks.empty')}</p>
         : (
           <div className="table-wrap px-5 py-3">
-            <table className="w-full text-[13px]">
+            <table className="w-full text-[13px] [&_td]:py-1.5 [&_td]:pr-4 [&_td]:align-top [&_th]:pr-4">
               <thead><tr>
                 <th className="text-left">{t('instance.centralTasks.action')}</th>
                 <th className="text-left">{t('instance.centralTasks.status')}</th>
@@ -117,10 +121,10 @@ export function CentralTasksPanel({ base }: { base: string }) {
                   const executable = EXECUTABLE.has(task.action_type)
                   return (
                     <tr key={task.id}>
-                      <td className="font-mono">{task.action_type}</td>
+                      <td>{actionName(task)}</td>
                       <td><Badge tone={STATUS_TONE[task.status] ?? 'neutral'}>{t('instance.centralTasks.statusLabel.' + task.status, { defaultValue: task.status })}</Badge></td>
-                      <td>{new Date(task.proposed_at).toLocaleString()}</td>
-                      <td>{new Date(task.expires_at).toLocaleString()}</td>
+                      <td>{fmtDateTime(Date.parse(task.proposed_at))}</td>
+                      <td>{fmtDateTime(Date.parse(task.expires_at))}</td>
                       <td className="flex flex-wrap gap-2">
                         {pending && executable && (
                           <>
