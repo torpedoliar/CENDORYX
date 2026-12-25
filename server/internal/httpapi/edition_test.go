@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -89,25 +91,33 @@ const (
 	ruleOEM    = `"oem_config":{"package":"com.zebra.oemconfig.common","restrictions":{"scan":true}}`
 )
 
-// Each Professional feature, on every edition, against PostgreSQL (docs/editions.md).
-func TestEditionLocksWithPostgres(t *testing.T) {
+type editionRig struct {
+	siteID string
+	suffix int64
+	// as returns a signed-in client of a server licensed for edition ("" = never licensed),
+	// and the license double so a test can break it afterwards.
+	as func(edition string) (editionClient, *fakeLicenseStore)
+}
+
+func newEditionRig(t *testing.T) editionRig {
+	t.Helper()
 	appURL := os.Getenv("CENDORYX_TEST_DATABASE_URL")
 	migURL := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
 	if appURL == "" || migURL == "" {
 		t.Skip("CENDORYX_TEST_DATABASE_URL and CENDORYX_TEST_MIGRATOR_URL must both be set")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	pApp, err := store.Open(ctx, appURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pApp.Close()
+	t.Cleanup(pApp.Close)
 	mig, err := pgxpool.New(ctx, migURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer mig.Close()
+	t.Cleanup(mig.Close)
 
 	const tenant = "00000000-0000-0000-0000-000000000011"
 	const password = "edition-test-password-1234"
@@ -128,7 +138,8 @@ func TestEditionLocksWithPostgres(t *testing.T) {
 	}
 	// Rows stay behind: this runs on a disposable test database.
 
-	as := func(edition string) editionClient {
+	apkDir := t.TempDir()
+	as := func(edition string) (editionClient, *fakeLicenseStore) {
 		t.Helper()
 		lic := &fakeLicenseStore{}
 		pub, rec := enterpriseLicense(edition)
@@ -137,15 +148,22 @@ func TestEditionLocksWithPostgres(t *testing.T) {
 		}
 		h := New(Options{
 			Auth: pApp, Devices: pApp, Taxonomy: pApp, Org: pApp, Policies: pApp, Enrollment: pApp,
-			Agent: pApp, AgentPolicy: pApp, TenantID: tenant, License: lic, LicenseKey: pub,
+			Agent: pApp, AgentPolicy: pApp, Apps: pApp, Commands: pApp, APKDir: apkDir, TenantID: tenant, License: lic, LicenseKey: pub,
 			AllowedOrigins: []string{editionOrigin}, Now: time.Now,
 		})
 		login := loginReq(t, h, email, password, "")
 		if login.Code != http.StatusOK {
 			t.Fatalf("login = %d %s", login.Code, login.Body.String())
 		}
-		return editionClient{t: t, h: h, cookie: login.Result().Cookies()[0]}
+		return editionClient{t: t, h: h, cookie: login.Result().Cookies()[0]}, lic
 	}
+	return editionRig{siteID: siteID, suffix: suffix, as: as}
+}
+
+// Each Professional feature, on every edition, against PostgreSQL (docs/editions.md).
+func TestEditionLocksWithPostgres(t *testing.T) {
+	rig := newEditionRig(t)
+	siteID, suffix, as := rig.siteID, rig.suffix, rig.as
 
 	proFeatures := []string{"kiosk_multi", "app_catalog", "web_filter", "shift_mode", "oem_config", "location", "file_push", "export", "windows_agent"}
 	noDevice := "00000000-0000-0000-0000-0000000000ff"
@@ -156,7 +174,7 @@ func TestEditionLocksWithPostgres(t *testing.T) {
 			name = "unlicensed"
 		}
 		t.Run(name, func(t *testing.T) {
-			c := as(edition)
+			c, _ := as(edition)
 			c.t = t
 			locked := edition == "essential"
 			or := func(code int) int {
@@ -201,7 +219,8 @@ func TestEditionLocksWithPostgres(t *testing.T) {
 	// A Professional customer moves down to Essential: what is in place keeps working and
 	// can be switched off, nothing Professional can be added.
 	t.Run("downgrade", func(t *testing.T) {
-		pro, ess := as("professional"), as("essential")
+		pro, _ := as("professional")
+		ess, _ := as("essential")
 		pro.t, ess.t = t, t
 		group, policy := pro.group(siteID, fmt.Sprintf("down-%d", suffix), "dedicated")
 		pro.draft(200, policy, `{`+ruleMulti+`,`+ruleWeb+`}`)
@@ -274,4 +293,137 @@ func TestEditionLocksWithPostgres(t *testing.T) {
 			t.Errorf("location under the grandfathered policy = %+v", got)
 		}
 	})
+}
+
+// The rows of docs/editions.md that are refused per request rather than per policy document.
+func TestEditionLocksAppsAndFilesWithPostgres(t *testing.T) {
+	rig := newEditionRig(t)
+	noDevice := "00000000-0000-0000-0000-0000000000ff"
+	for _, edition := range []string{"essential", "professional"} {
+		t.Run(edition, func(t *testing.T) {
+			c, _ := rig.as(edition)
+			c.t = t
+			// locked is what Essential must refuse; Professional may fail later for other
+			// reasons (no file, unknown schema or release) but never for the edition.
+			locked := func(rr *httptest.ResponseRecorder, what string) {
+				t.Helper()
+				refused := rr.Code == http.StatusForbidden && strings.Contains(rr.Body.String(), "edition does not include")
+				if refused != (edition == "essential") {
+					t.Errorf("%s = %d %s", what, rr.Code, rr.Body.String())
+				}
+			}
+			command := func(body string) *httptest.ResponseRecorder {
+				return doCmd(c.h, []*http.Cookie{c.cookie}, cmdReq{method: "POST", path: "/v1/devices/" + noDevice + "/commands", origin: editionOrigin, key: fmt.Sprintf("k-%s-%d-%d", edition, rig.suffix, len(body)), body: body})
+			}
+			_, policy := c.group(rig.siteID, fmt.Sprintf("apps-%s-%d", edition, rig.suffix), "dedicated")
+			draft := func(rules string) *httptest.ResponseRecorder {
+				return c.do("PUT", "/v1/policies/"+policy+"/draft", fmt.Sprintf(`{"revision":%d,"rules":%s}`, c.revision(policy), rules))
+			}
+			locked(c.do("POST", "/v1/files", `{}`), "file upload")
+			locked(command(`{"type":"push_file","name":"a.txt"}`), "push_file command")
+			locked(c.do("POST", "/v1/apps", `{}`), "app upload")
+			locked(command(`{"type":"install_app","release_id":"`+noDevice+`"}`), "install_app command")
+			locked(draft(`{"managed_config":{"package":"com.zebra.oemconfig.common","schema_device_id":"`+noDevice+`","schema_revision":"`+strings.Repeat("a", 64)+`","restrictions":{"scan":true}}}`), "managed OEMConfig")
+			locked(draft(`{"kiosk":{"allowlist":["com.example.a"],"items":[{"type":"package","package":"com.example.a"}],"layout":{"mode":"single"},"prerequisites":[{"for_type":"package","package":"com.example.a","release_id":"`+noDevice+`"}]}}`), "kiosk prerequisite")
+		})
+	}
+}
+
+// A license that cannot be read neither opens a paid feature nor calls the customer
+// Essential: paid writes wait, everything that reads or reduces carries on.
+func TestEditionUnreadableLicenseWithPostgres(t *testing.T) {
+	rig := newEditionRig(t)
+	for i, edition := range []string{"essential", "professional"} {
+		t.Run(edition, func(t *testing.T) {
+			pro, _ := rig.as("professional")
+			c, lic := rig.as(edition)
+			pro.t, c.t = t, t
+			name := fmt.Sprintf("unread-%s-%d", edition, rig.suffix)
+			dedicated, policy := pro.group(rig.siteID, name, "dedicated")
+			shared, _ := pro.group(rig.siteID, name+"-shared", "shared_login")
+			var op struct {
+				ID string `json:"id"`
+			}
+			_ = json.Unmarshal(pro.want(201, "POST", "/v1/operators", fmt.Sprintf(`{"site_id":%q,"employee_id":"U%d-%d","name":"Operator"}`, rig.siteID, i, rig.suffix%1000000000)), &op)
+			pro.draft(200, policy, `{`+ruleWeb+`}`)
+			pro.publish(200, policy)
+
+			lic.rec, lic.err = nil, errors.New("database is down")
+			wait := func(method, path, body string) {
+				t.Helper()
+				rr := c.do(method, path, body)
+				if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "status lisensi belum bisa dibaca, coba lagi") {
+					t.Errorf("%s %s = %d %s, want 503", method, path, rr.Code, rr.Body.String())
+				}
+			}
+			wait("POST", "/v1/groups", fmt.Sprintf(`{"site_id":%q,"name":"x-%s","device_mode":"shared_login"}`, rig.siteID, name))
+			wait("PATCH", "/v1/groups/"+dedicated, `{"device_mode":"shared_login"}`)
+			wait("PUT", "/v1/policies/"+policy+"/draft", fmt.Sprintf(`{"revision":%d,"rules":{%s,%s}}`, c.revision(policy), ruleWeb, ruleGPS))
+			wait("POST", "/v1/operators", fmt.Sprintf(`{"site_id":%q,"employee_id":"V%d","name":"Operator"}`, rig.siteID, i))
+			wait("POST", "/v1/apps", `{}`)
+			wait("POST", "/v1/files", `{}`)
+
+			c.want(200, "PATCH", "/v1/groups/"+shared, `{"device_mode":"shared_login"}`)
+			c.want(200, "PATCH", "/v1/groups/"+shared, `{"device_mode":"dedicated"}`)
+			c.want(200, "PATCH", "/v1/operators/"+op.ID, `{"active":false}`)
+			c.want(204, "DELETE", "/v1/operators/"+op.ID, "")
+			c.draft(200, policy, `{`+ruleWeb+`,`+ruleCamera+`}`)
+			c.publish(200, policy)
+			c.draft(200, policy, `{`+ruleCamera+`}`)
+			c.publish(200, policy)
+			c.want(200, "GET", "/v1/custody/sessions", "")
+			c.want(200, "GET", "/v1/reports/usage?from=2026-01-01&to=2026-01-02", "")
+
+			// A Professional draft saved while the license was readable still waits to go out.
+			pro.draft(200, policy, `{`+ruleGPS+`}`)
+			wait("POST", "/v1/policies/"+policy+"/publish", fmt.Sprintf(`{"revision":%d}`, c.revision(policy)))
+		})
+	}
+}
+
+// locked_features names what editionGate refuses on a lapsed license; the newer locks stay
+// off there, as their reads and writes follow the earlier behaviour.
+func TestEditionLockedFeaturesOnLapsedLicense(t *testing.T) {
+	rig := newEditionRig(t)
+	for _, state := range []string{"expired", "invalid"} {
+		c, lic := rig.as("professional")
+		c.t = t
+		if state == "invalid" {
+			lic.rec, lic.err = nil, store.ErrLicenseInvalid
+		} else {
+			var payload license.Payload
+			if err := json.Unmarshal(lic.rec.Payload, &payload); err != nil {
+				t.Fatal(err)
+			}
+			past := time.Now().Add(-60 * 24 * time.Hour).UTC()
+			payload.ExpiresAt = &past
+			lic.rec.Payload, _ = json.Marshal(payload)
+		}
+		var got struct {
+			State  string   `json:"state"`
+			Locked []string `json:"locked_features"`
+		}
+		_ = json.Unmarshal(c.want(200, "GET", "/v1/license", ""), &got)
+		slices.Sort(got.Locked)
+		want := []string{"app_catalog", "file_push", "geofence", "remote_view", "shift_mode"}
+		if got.State != state || !slices.Equal(got.Locked, want) {
+			t.Errorf("%s: state %q locked %v, want %v", state, got.State, got.Locked, want)
+		}
+	}
+}
+
+type brokenTaxonomy struct{ store.TaxonomyReader }
+
+func (brokenTaxonomy) ListGroups(context.Context, string, string, int, string) (store.GroupPage, error) {
+	return store.GroupPage{}, errors.New("database is down")
+}
+
+// Resending a mode is only refused for the edition once the current mode is actually known.
+func TestUpdateGroupReportsFailedModeRead(t *testing.T) {
+	rr := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPatch, "/v1/groups/x", strings.NewReader(`{"device_mode":"shared_login"}`))
+	handleUpdateGroup(rr, r, Options{Taxonomy: brokenTaxonomy{}}, store.Session{})
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("PATCH with a failed group read = %d %s, want 500", rr.Code, rr.Body.String())
+	}
 }

@@ -313,9 +313,15 @@ func handleUpdateGroup(w http.ResponseWriter, r *http.Request, opts Options, s s
 		badRequest(w, "name must be 1-200 characters and device_mode one of "+strings.Join(store.DeviceModes, ", "))
 		return
 	}
-	if in.DeviceMode != nil && *in.DeviceMode != "dedicated" && !keepsDeviceMode(r, opts, s.TenantID, r.PathValue("id"), *in.DeviceMode) &&
-		!requireEdition(opts, w, r, s, "shift_mode") {
-		return
+	if in.DeviceMode != nil && *in.DeviceMode != "dedicated" {
+		same, err := keepsDeviceMode(r, opts, s.TenantID, r.PathValue("id"), *in.DeviceMode)
+		if err != nil {
+			writeStoreError(w, "read group", err)
+			return
+		}
+		if !same && !requireEdition(opts, w, r, s, "shift_mode") {
+			return
+		}
 	}
 	g, err := opts.Org.UpdateGroup(r.Context(), s.TenantID, r.PathValue("id"), in.Name, in.DeviceMode, sessionActor(s))
 	if err != nil {
@@ -489,11 +495,14 @@ func handleUsePasswordReset(w http.ResponseWriter, r *http.Request, opts Options
 }
 
 // keepsDeviceMode reports whether the group already has this mode, so resending it is not
-// a new use of Shift Mode.
-func keepsDeviceMode(r *http.Request, opts Options, tenantID, groupID, mode string) bool {
+// a new use of Shift Mode. A failed read is reported, never turned into an edition refusal.
+func keepsDeviceMode(r *http.Request, opts Options, tenantID, groupID, mode string) (bool, error) {
 	if opts.Taxonomy == nil {
-		return false
+		return false, nil
 	}
 	g, err := findGroup(r.Context(), opts, tenantID, groupID)
-	return err == nil && g.DeviceMode == mode
+	if errors.Is(err, store.ErrGroupNotFound) {
+		return false, nil
+	}
+	return err == nil && g.DeviceMode == mode, err
 }
