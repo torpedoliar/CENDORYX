@@ -50,8 +50,10 @@ func registerUpdateRoutes(mux *http.ServeMux, opts Options) {
 
 func activeInstallationLicensePayload(inst Installation) (*license.Payload, string) {
 	// A v3 server is entitled by its package set, whatever older license records say.
-	if a := inst.Aggregate; a != nil && inst.LatestSetFormat >= license.SetFormatVersion {
-		if a.State != "valid" {
+	if inst.LatestSetFormat >= license.SetFormatVersion {
+		a := inst.Aggregate
+		// No aggregate means the set cannot be read: refuse rather than use an old record.
+		if a == nil || a.State != "valid" {
 			return nil, "no active license package for this installation"
 		}
 		term := "annual"

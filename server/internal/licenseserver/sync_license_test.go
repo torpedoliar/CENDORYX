@@ -93,8 +93,8 @@ func runSyncLicenseSuite(t *testing.T, st revokeSetStore, now time.Time) {
 
 	cancelled := seedInstallation(t, st, now, "SYNCCANCEL")
 	task, _ = approved(cancelled, time.Hour)
-	if _, err := st.CancelRemoteTask(ctx, cancelled, task.ID, "", "ops", now); err != nil {
-		t.Fatalf("cancel: %v", err)
+	if got, err := st.CancelRemoteTask(ctx, cancelled, task.ID, "", "ops", now); err != nil || got.LicenseID != "" {
+		t.Fatalf("cancel = license %q, %v; want none", got.LicenseID, err)
 	}
 	wantLicenses("cancelled", cancelled, 0, "unlicensed")
 
@@ -105,6 +105,24 @@ func runSyncLicenseSuite(t *testing.T, st revokeSetStore, now time.Time) {
 	}
 	wantLicenses("expired", expired, 0, "unlicensed")
 
+	// Packaged after the approval: the leftover goes, the stored state stays the packages'.
+	converted := seedInstallation(t, st, now, "SYNCCONV")
+	task, _ = approved(converted, time.Hour)
+	report(task, TaskStatusExecuting)
+	if _, err := st.InsertLicenseSet(ctx, LicenseSetRecord{
+		InstallationID: converted, Sequence: 1, KeyID: "k1", FormatVersion: 3, IssuedAt: now,
+		SignedFile: []byte(`{}`), SHA256: "x", Reason: "issue",
+	}, "", "", now); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := st.ReportRemoteTask(ctx, taskReport(converted, task.ID, TaskStatusFailed), now, issue)
+	if err != nil || got.LicenseID != "" {
+		t.Fatalf("failed report = license %q, %v; want none", got.LicenseID, err)
+	}
+	if state := storedLicenseState(t, st, converted); state != "valid" {
+		t.Fatalf("stored state on a package server = %q, want the untouched valid", state)
+	}
+
 	// Package server: approval issues nothing, so nothing can cover its packages.
 	v3, _ := revokeFixture(t, st, now, "SYNCV3")
 	_, lic := approved(v3, time.Hour)
@@ -112,6 +130,22 @@ func runSyncLicenseSuite(t *testing.T, st revokeSetStore, now time.Time) {
 		t.Fatalf("package server got a v2 license: %+v", lic)
 	}
 	wantLicenses("package server", v3, 1, "valid")
+}
+
+// storedLicenseState reads the column itself; GetInstallation derives it from the set on v3.
+func storedLicenseState(t *testing.T, st revokeSetStore, instID string) (state string) {
+	t.Helper()
+	switch s := st.(type) {
+	case *MemStore:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.installations[instID].LicenseState
+	case *PGStore:
+		if err := s.pool.QueryRow(context.Background(), `SELECT license_state FROM license_installation WHERE id = $1::uuid`, instID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return state
 }
 
 func taskReport(instID, taskID, status string) TaskReportRequest {

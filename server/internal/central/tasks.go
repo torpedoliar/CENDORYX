@@ -456,7 +456,8 @@ func (r *TaskRunner) PollOnce(ctx context.Context, polled []Task) error {
 		// Normalize once, then use the normalized id for validation and every later step so
 		// the stored row, the gate, and the report cannot disagree about the identity.
 		p.InstallationID = strings.ToLower(strings.TrimSpace(p.InstallationID))
-		if p.InstallationID != r.instanceID() {
+		id := r.instanceID()
+		if id == "" || p.InstallationID != id {
 			return ErrTargetMismatch
 		}
 		if !ValidAction(p.ActionType) {
@@ -465,7 +466,7 @@ func (r *TaskRunner) PollOnce(ctx context.Context, polled []Task) error {
 		if p.Status == StatusApproved {
 			// Central still says "approved" for a task we already hold (approved here, then
 			// interrupted). Skip it; an unknown one is refused below, never executed.
-			if _, err := r.Store.GetTask(ctx, p.TaskID); err == nil {
+			if held, err := r.Store.GetTask(ctx, p.TaskID); err == nil && held.InstallationID == id {
 				continue
 			}
 		}

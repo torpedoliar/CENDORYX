@@ -1538,6 +1538,7 @@ func (m *MemStore) CancelRemoteTask(_ context.Context, instID, taskID, actorID, 
 	t.Status = TaskStatusCancelled
 	m.remoteTasks[taskID] = t
 	m.discardTaskLicenseLocked(taskID, now)
+	t = m.remoteTasks[taskID]
 	m.appendAuditLocked(now, "operator", actorID, actorLabel, "task.cancel", "remote_task", taskID, map[string]any{
 		"previous_status": prev, "installation_id": instID,
 	})
@@ -1687,9 +1688,12 @@ func (m *MemStore) discardTaskLicenseLocked(taskID string, now time.Time) {
 	delete(m.licenses, lic.ID)
 	t.LicenseID = ""
 	m.remoteTasks[taskID] = t
-	inst.LicenseState = computeAuthoritativeLicenseState(m.latestLicenseLocked(inst.ID), now)
-	inst.UpdatedAt = now
-	m.installations[inst.ID] = inst
+	// A package server's state comes from its set, not from leftover license records.
+	if !m.packagedLocked(inst.ID) {
+		inst.LicenseState = computeAuthoritativeLicenseState(m.latestLicenseLocked(inst.ID), now)
+		inst.UpdatedAt = now
+		m.installations[inst.ID] = inst
+	}
 	m.appendAuditLocked(now, "system", "", "central", "license.discard", "license", lic.ID, map[string]any{
 		"installation_id": inst.ID, "task_id": taskID,
 	})

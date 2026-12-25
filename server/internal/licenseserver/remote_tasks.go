@@ -127,20 +127,44 @@ func taskEndedUnsuccessfully(status string) bool {
 	return false
 }
 
+// lockInstallationTx takes the installation row before any task or license row, the order
+// check-in and the license changes use: what is read next cannot change underneath, and these
+// paths cannot deadlock each other.
+func lockInstallationTx(ctx context.Context, tx pgx.Tx, instID string) error {
+	var id string
+	err := tx.QueryRow(ctx, `SELECT id::text FROM license_installation WHERE id = $1::uuid FOR UPDATE`, instID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	return mapPGErr(err)
+}
+
+// latestSetFormatTx is the format of the installation's newest license set, 0 without one.
+func latestSetFormatTx(ctx context.Context, tx pgx.Tx, instID string) (format int, err error) {
+	err = tx.QueryRow(ctx, `SELECT COALESCE((SELECT format_version FROM license_license_set
+		WHERE installation_id = $1::uuid ORDER BY sequence DESC LIMIT 1), 0)`, instID).Scan(&format)
+	return format, mapPGErr(err)
+}
+
 // discardTaskLicense removes the license a sync_license task issued when that task ended
 // without success and the MDM never reported installing it. Left in place, a v2 server would
-// still receive it at its next check-in.
-func discardTaskLicense(ctx context.Context, tx pgx.Tx, taskID string, now time.Time) error {
+// still receive it at its next check-in. The caller holds lockInstallationTx, so a check-in
+// cannot record the license as installed between the test and the delete.
+func discardTaskLicense(ctx context.Context, tx pgx.Tx, taskID string, now time.Time) (discarded bool, err error) {
 	var licenseID, instID string
-	err := tx.QueryRow(ctx, `DELETE FROM license_issued l USING license_remote_task t, license_installation i
+	err = tx.QueryRow(ctx, `DELETE FROM license_issued l USING license_remote_task t, license_installation i
 		WHERE t.id = $1::uuid AND l.id = t.license_id AND i.id = l.installation_id AND l.revoked_at IS NULL
 			AND (i.installed_issued_at IS NULL OR i.installed_issued_at < l.issued_at)
 		RETURNING l.id::text, l.installation_id::text`, taskID).Scan(&licenseID, &instID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return mapPGErr(err)
+		return false, mapPGErr(err)
+	}
+	setFormat, err := latestSetFormatTx(ctx, tx, instID)
+	if err != nil {
+		return false, err
 	}
 	var latest *IssuedLicense
 	var l IssuedLicense
@@ -149,13 +173,16 @@ func discardTaskLicense(ctx context.Context, tx pgx.Tx, taskID string, now time.
 	if err == nil {
 		latest = &l
 	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return mapPGErr(err)
+		return false, mapPGErr(err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE license_installation SET license_state = $2, updated_at = $3 WHERE id = $1::uuid`,
-		instID, computeAuthoritativeLicenseState(latest, now), now); err != nil {
-		return mapPGErr(err)
+	// A package server's state comes from its set, not from leftover license records.
+	if setFormat < license.SetFormatVersion {
+		if _, err := tx.Exec(ctx, `UPDATE license_installation SET license_state = $2, updated_at = $3 WHERE id = $1::uuid`,
+			instID, computeAuthoritativeLicenseState(latest, now), now); err != nil {
+			return false, mapPGErr(err)
+		}
 	}
-	return insertAuditTx(ctx, tx, now, "system", "", "central", "license.discard", "license", licenseID, map[string]any{
+	return true, insertAuditTx(ctx, tx, now, "system", "", "central", "license.discard", "license", licenseID, map[string]any{
 		"installation_id": instID, "task_id": taskID,
 	})
 }
@@ -168,6 +195,11 @@ func (s *PGStore) expireRemoteTasks(ctx context.Context, instID string, now time
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockInstallationTx(ctx, tx, instID); errors.Is(err, ErrNotFound) {
+		return nil
+	} else if err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `UPDATE license_remote_task
 		SET status = 'expired', updated_at = $2
 		WHERE installation_id = $1::uuid AND expires_at <= $2
@@ -182,7 +214,7 @@ func (s *PGStore) expireRemoteTasks(ctx context.Context, instID string, now time
 		return mapPGErr(err)
 	}
 	for _, id := range expired {
-		if err := discardTaskLicense(ctx, tx, id, now); err != nil {
+		if _, err := discardTaskLicense(ctx, tx, id, now); err != nil {
 			return err
 		}
 	}
@@ -207,6 +239,9 @@ func (s *PGStore) CancelRemoteTask(ctx context.Context, instID, taskID, actorID,
 		return RemoteTask{}, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockInstallationTx(ctx, tx, instID); err != nil {
+		return RemoteTask{}, err
+	}
 	var t RemoteTask
 	t, err = scanRemoteTask(tx.QueryRow(ctx, `SELECT `+remoteTaskColumns+`
 		FROM license_remote_task WHERE id = $1::uuid AND installation_id = $2::uuid FOR UPDATE`, taskID, instID))
@@ -223,8 +258,12 @@ func (s *PGStore) CancelRemoteTask(ctx context.Context, instID, taskID, actorID,
 		WHERE id = $1::uuid AND installation_id = $2::uuid`, taskID, instID, now); err != nil {
 		return RemoteTask{}, err
 	}
-	if err := discardTaskLicense(ctx, tx, taskID, now); err != nil {
+	discarded, err := discardTaskLicense(ctx, tx, taskID, now)
+	if err != nil {
 		return RemoteTask{}, err
+	}
+	if discarded {
+		t.LicenseID = ""
 	}
 	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "task.cancel", "remote_task", taskID, map[string]any{
 		"previous_status": t.Status, "installation_id": instID,
@@ -302,6 +341,9 @@ func (s *PGStore) ReportRemoteTask(ctx context.Context, report TaskReportRequest
 		return RemoteTask{}, nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockInstallationTx(ctx, tx, report.InstanceID); err != nil {
+		return RemoteTask{}, nil, err
+	}
 	var t RemoteTask
 	t, err = scanRemoteTask(tx.QueryRow(ctx, `SELECT `+remoteTaskColumns+`
 		FROM license_remote_task WHERE id = $1::uuid AND installation_id = $2::uuid FOR UPDATE`,
@@ -392,10 +434,9 @@ func (s *PGStore) ReportRemoteTask(ctx context.Context, report TaskReportRequest
 		if lerr != nil {
 			return RemoteTask{}, nil, lerr
 		}
-		var setFormat int
-		if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT format_version FROM license_license_set
-			WHERE installation_id = $1::uuid ORDER BY sequence DESC LIMIT 1), 0)`, t.InstallationID).Scan(&setFormat); err != nil {
-			return RemoteTask{}, nil, mapPGErr(err)
+		setFormat, ferr := latestSetFormatTx(ctx, tx, t.InstallationID)
+		if ferr != nil {
+			return RemoteTask{}, nil, ferr
 		}
 		if existing != nil {
 			issued = existing
@@ -437,8 +478,12 @@ func (s *PGStore) ReportRemoteTask(ctx context.Context, report TaskReportRequest
 	}
 
 	if taskEndedUnsuccessfully(status) {
-		if err := discardTaskLicense(ctx, tx, t.ID, now); err != nil {
-			return RemoteTask{}, nil, err
+		discarded, derr := discardTaskLicense(ctx, tx, t.ID, now)
+		if derr != nil {
+			return RemoteTask{}, nil, derr
+		}
+		if discarded {
+			t.LicenseID, issued = "", nil
 		}
 	}
 
@@ -542,7 +587,8 @@ func expireTaskTx(ctx context.Context, tx pgx.Tx, t RemoteTask, now time.Time) e
 	if err != nil {
 		return err
 	}
-	return discardTaskLicense(ctx, tx, t.ID, now)
+	_, err = discardTaskLicense(ctx, tx, t.ID, now)
+	return err
 }
 
 // taskReportTransitions is the closed state machine for installation reports. Only forward

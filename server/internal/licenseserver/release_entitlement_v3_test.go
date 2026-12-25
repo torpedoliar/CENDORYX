@@ -19,4 +19,11 @@ func TestReleaseEntitlementUsesPackages(t *testing.T) {
 	if _, reason := activeInstallationLicensePayload(inst); reason == "" {
 		t.Fatal("expired packages still entitled")
 	}
+	// An unreadable set must not fall back to the old record.
+	broken := &LicenseSetRecord{FormatVersion: 3, SignedFile: []byte(`not json`)}
+	inst.LatestLicense = &IssuedLicense{Term: "perpetual", Seats: 99, Edition: "enterprise"}
+	inst.Aggregate = ComputeInstallationAggregate(inst, broken, now)
+	if _, reason := activeInstallationLicensePayload(inst); inst.Aggregate != nil || reason == "" {
+		t.Fatalf("unreadable set: aggregate %+v, reason %q; want refused", inst.Aggregate, reason)
+	}
 }

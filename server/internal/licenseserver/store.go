@@ -1476,10 +1476,9 @@ func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason string, a
 	// A server on a v3 package set is licensed by that set; a license_issued row there is a
 	// leftover and revoking it touches only that row. Cancelling the whole server is done by
 	// voiding its packages.
-	var setFormat int
-	err = tx.QueryRow(ctx, `SELECT format_version FROM license_license_set WHERE installation_id = $1::uuid ORDER BY sequence DESC LIMIT 1`, lic.InstallationID).Scan(&setFormat)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return IssuedLicense{}, mapPGErr(err)
+	setFormat, err := latestSetFormatTx(ctx, tx, lic.InstallationID)
+	if err != nil {
+		return IssuedLicense{}, err
 	}
 
 	var latestID, latestTerm string

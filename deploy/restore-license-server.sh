@@ -127,7 +127,7 @@ fi
 
 cdx_say "Validating License Server backup archive (read-only)"
 case "$backup_file" in
-  *.zip)
+  *.[zZ][iI][pP])
     [ "$use_local_env" -eq 1 ] || cdx_die "a dashboard .zip backup carries no env file; pass --use-local-env"
     command -v unzip >/dev/null || cdx_die "unzip is required to restore a dashboard .zip backup"
     # Only the dump is taken, to a fixed path: no archive entry name reaches the filesystem.
