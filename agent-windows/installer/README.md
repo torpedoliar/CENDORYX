@@ -11,18 +11,21 @@ WiX v5+ requires accepting a maintenance-fee EULA, so this project pins v4.
 
 ```bash
 # from agent-windows/
-go build -trimpath -o cendoryx-agent-windows.exe .
+GOOS=windows GOARCH=amd64 go build -trimpath -o cendoryx-agent-windows.exe .
 cd installer
-wix build agent.wxs -o cendoryx-agent.msi
+wix build -arch x64 agent.wxs -o cendoryx-agent-<version>-x64.msi
 ```
 
-`cendoryx-agent.msi` is git-ignored build output. The binary and the MSI are **unsigned**;
+`-arch x64` is required (`agent.wxs` refuses any other architecture). Check the package sources with
+`powershell -File deploy/windows/test/check-msi.ps1` from the repository root (CI runs it).
+
+The MSI is git-ignored build output. The binary and the MSI are **unsigned**;
 sign both (Authenticode) before distributing.
 
 ## Install and enroll (elevated console)
 
 ```powershell
-msiexec /i cendoryx-agent.msi /qn
+msiexec /i cendoryx-agent-<version>-x64.msi /qn | Out-Null
 & "C:\Program Files\Cendoryx Agent\cendoryx-agent-windows.exe" enroll `
     -server https://mdm.example:8443 -token <one-time token> -pin <base64 SPKI of the Agent Server CA>
 ```

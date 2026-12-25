@@ -191,7 +191,13 @@ export function buildWindowsEnrollCommands(
 
   // Step 1 installs only the MSI service without embedding token/pin properties in msiexec;
   // piping to Out-Null makes PowerShell wait for msiexec.exe before running Step 2.
-  const installCommand = 'msiexec /i cendoryx-agent.msi /qn | Out-Null'
+  // The release names the file cendoryx-agent-<version>-x64.msi and the dashboard does not know
+  // which one the operator holds: take the highest version in the current folder. Only released
+  // names count, so a backup copy or another suffix cannot break the [version] sort.
+  const installCommand =
+    "$msi = Get-ChildItem .\\cendoryx-agent-*-x64.msi | Where-Object { $_.Name -match '^cendoryx-agent-\\d+(\\.\\d+){1,3}-x64\\.msi$' } | Sort-Object { [version]$_.Name.Split('-')[2] } | Select-Object -Last 1; " +
+    "if (-not $msi) { throw 'cendoryx-agent-<version>-x64.msi is not in this folder' }; " +
+    'msiexec /i $msi.FullName /qn | Out-Null'
   // Step 2 enrolls via pinned TLS only (never -allow-insecure-http or -system-trust).
   const enrollCommand =
     `& "C:\\Program Files\\Cendoryx Agent\\cendoryx-agent-windows.exe" enroll ` +

@@ -65,11 +65,22 @@ try {
     $migs = (Get-ChildItem (Join-Path $App 'migrations') -Filter '*.sql').Count
     Check 'every migration recorded' (Scalar $Db 'SELECT count(*) FROM cendoryx_deploy.applied_migration') $migs
     Check 'runtime role is not superuser and cannot bypass RLS' (Scalar 'postgres' "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname='cendoryx_app'") 'f'
+    # Role passwords: the statement psql quotes back must not reach the error or the log.
+    $secret = 'Cdx-Secret-' + [guid]::NewGuid().ToString('N')
+    $msg = try { PsqlPassword 'postgres' $secret "ALTER ROLE cendoryx_app PASSWORD :'pw' BOGUS;"; '' } catch { $_.Exception.Message }
+    Check 'a failing password statement is reported' ($msg -match 'BOGUS') True
+    Check 'without the password in the error' $msg.Contains($secret) False
+    Check 'or in setup.log' (Get-Content -Raw $LogFile).Contains($secret) False
+    $env:PGPASSWORD = $pw
+    Check 'the runtime role signs in with its password' ((Exec (Join-Path $PgBin 'psql.exe') @('-h', '127.0.0.1', '-p', "$PgPort", '-U', 'cendoryx_app', '-d', $Db, '-X', '-tAc', 'SELECT 1')) -join '') '1'
+    Remove-Item Env:PGPASSWORD
     Migrate $pw
     Check 'a second migrate run applies nothing new' (Scalar $Db 'SELECT count(*) FROM cendoryx_deploy.applied_migration') $migs
-    WriteBootstrap $pw
+    WriteBootstrap $pw $script:BackupRolePassword
     $confLines = Get-Content $Conf
-    Check 'bootstrap file has the eight settings' (@($confLines | Where-Object { $_ -match '^CENDORYX_' })).Count 8
+    $want = 'AGENT_LISTEN_ADDR', 'AUTH_ENABLED', 'BACKUP_DATABASE_URL', 'DATABASE_URL', 'DATA_DIR', 'LISTEN_ADDR', 'MAP_DIR', 'MAP_PUBLIC_KEY', 'MASTER_KEY', 'UPDATER_TOKEN', 'UPDATER_URL'
+    Check 'bootstrap file has exactly the expected settings' ((@($confLines | Where-Object { $_ -match '^CENDORYX_' } | ForEach-Object { ($_ -split '=', 2)[0] -replace '^CENDORYX_' }) | Sort-Object) -join ' ') (($want | Sort-Object) -join ' ')
+    Check 'and the backup role password in its URL' ([bool]($confLines -match '^CENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup:[^@]+@')) True
     Check 'updater config written beside bootstrap' (Test-Path $UpdaterConf) True
     Check 'bootstrap names the private cluster port' ([bool]($confLines -match ":$PgPort/cendoryx\?sslmode=disable")) True
     SecureFiles

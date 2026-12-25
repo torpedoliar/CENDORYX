@@ -3,6 +3,8 @@
 #
 #   Pasang-Peta.cmd                      pick the package folder in a dialog, then install it
 #   Pasang-Peta.cmd -Path D:\Peta\package no dialog
+# From PowerShell, quote the installed path (it has a space):
+#   & "C:\Program Files\Cendoryx\Pasang-Peta.cmd" -Path "D:\Peta\package"
 #
 # The package must be the signed folder (manifest.json, basemap.pmtiles, style.json, glyphs\).
 # It is verified and swapped in by setup.ps1 -Mode install-basemap; the Cendoryx service is
@@ -10,14 +12,25 @@
 # installation itself, so it works with any Cendoryx version that has setup.ps1.
 param([string]$Path = '')
 $ErrorActionPreference = 'Stop'
+# "D:\folder\" typed in cmd arrives as D:\folder" : the backslash escaped the closing quote.
+$Path = $Path -replace '"$', '\'
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    # Relaunch elevated, keeping the arguments; the window stays open (see the cmd file).
+    # Relaunch elevated, keeping the arguments, and wait: the caller gets the real exit code.
+    # The elevated window closes by itself, so the result is reported here.
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
-    if ($Path) { $argList += @('-Path', "`"$Path`"") }
-    Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList | Out-Null
-    exit 0
+    # Trailing backslashes are doubled, or they would escape the closing quote.
+    if ($Path) { $argList += @('-Path', ('"{0}"' -f ($Path -replace '(\\+)$', '$1$1'))) }
+    try { $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList -Wait -PassThru }
+    catch {
+        Write-Host 'Peta belum dipasang: hak Administrator tidak diberikan (permintaan UAC dibatalkan atau ditolak). Jalankan lagi, lalu pilih Yes.'
+        Write-Host "Rincian: $($_.Exception.Message)"
+        exit 1
+    }
+    if ($p.ExitCode -eq 0) { Write-Host 'Peta terpasang. Buka dashboard Cendoryx; peta muncul setelah halaman dimuat ulang.' }
+    else { Write-Host "Peta belum terpasang (kode $($p.ExitCode): dibatalkan atau gagal). Lihat C:\ProgramData\Cendoryx\logs\setup.log." }
+    exit $p.ExitCode
 }
 
 $App = $PSScriptRoot
@@ -34,6 +47,8 @@ if (-not $Path) {
     $Path = $dialog.SelectedPath
 }
 $Path = (Resolve-Path -LiteralPath $Path -ErrorAction Stop).Path
+# Windows PowerShell 5.1 quotes an argument with spaces without escaping a trailing backslash.
+if ($Path.Length -gt 3) { $Path = $Path.TrimEnd('\') }
 if (-not (Test-Path -LiteralPath (Join-Path $Path 'manifest.json') -PathType Leaf)) {
     throw "folder ini bukan paket peta (manifest.json tidak ada): $Path"
 }

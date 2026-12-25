@@ -54,8 +54,11 @@ Program akan meminta hak **Administrator**, membuka jendela pemilihan folder unt
 **Cara B — Lewat PowerShell dengan jalur eksplisit** (ganti `D:\Peta\package` dengan lokasi folder paket peta Anda):
 
 ```powershell
-C:\Program Files\Cendoryx\Pasang-Peta.cmd -Path D:\Peta\package
+& "C:\Program Files\Cendoryx\Pasang-Peta.cmd" -Path "D:\Peta\package"
+$LASTEXITCODE
 ```
+
+Tanda kutip dan `&` wajib karena jalur `Program Files` berisi spasi. Skrip menunggu jendela Administrator selesai; `$LASTEXITCODE` berisi kode keluarnya (`0` berarti peta terpasang).
 
 Atau jalankan `setup.ps1` langsung dari PowerShell Administrator dengan melewati kebijakan eksekusi untuk satu kali perintah saja:
 

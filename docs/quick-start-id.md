@@ -19,12 +19,13 @@ Panduan ini menjelaskan pemasangan **Cendoryx MDM** secara end-to-end untuk **pe
   - Windows: `cendoryx-server-<versi>-x64.msi` (membawa PostgreSQL 16 privat).
 - **Artefak agen perangkat:**
   - **Android (`id.cendoryx.agent`):** file APK rilis yang sudah ditandatangani dengan APK Signature Scheme v2/v3 (bila mendaftarkan perangkat Android).
-  - **Windows (`cendoryx-agent.msi`):** file MSI agen Windows (bila mendaftarkan PC Windows; artefak ini **tidak** di-host oleh server Cendoryx). Siapkan dari paket rilis internal agen Windows, atau build dari repositori `agent-windows/` memakai Go dan WiX v4 (`4.0.5`):
+  - **Windows (`cendoryx-agent-<versi>-x64.msi`):** file MSI agen Windows (bila mendaftarkan PC Windows; artefak ini **tidak** di-host oleh server Cendoryx). Siapkan dari paket rilis internal agen Windows, atau build dari repositori `agent-windows/` memakai Go dan WiX v4 (`4.0.5`):
     ```powershell
     cd agent-windows
+    $env:GOOS = 'windows'; $env:GOARCH = 'amd64'
     go build -trimpath -o cendoryx-agent-windows.exe .
     cd installer
-    wix build agent.wxs -o cendoryx-agent.msi
+    wix build -arch x64 agent.wxs -o cendoryx-agent-<versi>-x64.msi
     ```
     *(Catatan: binary dan MSI hasil build internal belum ditandatangani Authenticode; tandatangani sebelum distribusi luas.)*
 
@@ -220,14 +221,14 @@ Cocok untuk penyiapan perangkat lewat kabel USB tanpa memindai QR (termasuk jari
 2. Pada halaman **Pendaftaran**, pilih tab platform **Windows**.
 3. Pilih **Grup tujuan** dan masa berlaku token (`1 jam`, `24 jam`, atau `7 hari` — token Windows selalu **sekali pakai / maks. 1 perangkat**).
 4. Klik **Terbitkan token Windows**.
-5. Letakkan file installer `cendoryx-agent.msi` (dari Bagian 1) di direktori kerja PowerShell pada PC Windows target *(catatan: MSI build internal saat ini belum ditandatangani Authenticode sehingga SmartScreen/AppLocker dapat memunculkan peringatan "Unknown publisher")*.
-6. Buka **PowerShell sebagai Administrator** pada PC target di folder tempat `cendoryx-agent.msi` berada, lalu jalankan perintah yang disalin dari UI atau unduh skrip `.ps1` via tombol **Unduh skrip .ps1** dan jalankan:
+5. Letakkan file installer `cendoryx-agent-<versi>-x64.msi` (dari Bagian 1) di direktori kerja PowerShell pada PC Windows target *(catatan: MSI build internal saat ini belum ditandatangani Authenticode sehingga SmartScreen/AppLocker dapat memunculkan peringatan "Unknown publisher")*.
+6. Buka **PowerShell sebagai Administrator** pada PC target di folder tempat `cendoryx-agent-<versi>-x64.msi` berada, lalu jalankan perintah yang disalin dari UI atau unduh skrip `.ps1` via tombol **Unduh skrip .ps1** dan jalankan:
    - Menjalankan skrip `.ps1` unduhan:
      ```powershell
      powershell -ExecutionPolicy Bypass -File .\enroll-windows-<id-singkat>.ps1
      ```
    - Atau menjalankan dua langkah langsung dari UI:
-     - Langkah 1: `msiexec /i cendoryx-agent.msi /qn`
+     - Langkah 1: `msiexec /i cendoryx-agent-<versi>-x64.msi /qn | Out-Null` (perintah dari UI mencari berkas ini sendiri)
      - Langkah 2: `& "C:\Program Files\Cendoryx Agent\cendoryx-agent-windows.exe" enroll -server '<https://...>' -token '<TOKEN>' -pin '<SPKI_PIN>'`
 7. **Segera hapus file `.ps1`** sementara dari PC target setelah pendaftaran berhasil karena file tersebut memuat token pendaftaran.
 

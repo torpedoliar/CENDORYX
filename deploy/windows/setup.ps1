@@ -87,13 +87,27 @@ $Task = 'Cendoryx custody retention'
 
 New-Item -ItemType Directory -Force -Path $Root, $Logs | Out-Null
 $LogFile = Join-Path $Logs 'setup.log'
+# Passwords never reach the log or the MSI log: psql quotes the failing statement back.
+$script:Secrets = @()
+function SanitizeLog([string]$text) {
+    if (-not $text) { return $text }
+    $s = [regex]::Replace($text, '(postgres://[^:\s]+:)[^@\s]+(@)', '$1***$2')
+    $s = [regex]::Replace($s, "(?i)(PASSWORD\s+E?')(?:[^']|'')*(')", '$1***$2')
+    # Also as psql writes it in SQL: quotes doubled, and backslashes too inside E'...'.
+    foreach ($secret in $script:Secrets) {
+        if (-not $secret) { continue }
+        $sql = $secret.Replace("'", "''")
+        foreach ($form in $sql.Replace('\', '\\'), $sql, $secret) { $s = $s.Replace($form, '***') }
+    }
+    return $s
+}
 function Log([string]$m) {
-    $line = '{0} {1}' -f (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'), $m
+    $line = '{0} {1}' -f (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'), (SanitizeLog $m)
     Add-Content -Path $LogFile -Value $line
     # Straight to the console (the MSI log captures it), never into a function's return value.
     [Console]::Out.WriteLine($line)
 }
-function Fail([string]$m) { Log ('ERROR ' + $m); throw $m }
+function Fail([string]$m) { Log ('ERROR ' + $m); throw (SanitizeLog $m) }
 
 function RandomString([int]$bytes) {
     $b = New-Object byte[] $bytes
@@ -105,11 +119,11 @@ function RandomPassword { return ((RandomString 32) -replace '[+/=]', '').Substr
 # Run a native tool; throw with its output when it fails.
 # PS 5.1 turns stderr (e.g. psql NOTICE:) redirected via 2>&1 into terminating errors under
 # $ErrorActionPreference = 'Stop'; temporarily relax it and rely on $LASTEXITCODE.
-function Exec([string]$file, [string[]]$arguments) {
+function Exec([string]$file, [string[]]$arguments, [string]$stdin) {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $out = & $file @arguments 2>&1
+        $out = if ($stdin) { $stdin | & $file @arguments 2>&1 } else { & $file @arguments 2>&1 }
         $rc = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prev
@@ -130,10 +144,19 @@ function SuperPassword {
     return (Get-Content -Raw $SuperPw).Trim()
 }
 
-function Psql([string]$database, [string[]]$arguments) {
+function Psql([string]$database, [string[]]$arguments, [string]$stdin) {
     $env:PGPASSWORD = SuperPassword
-    try { return Exec (Join-Path $PgBin 'psql.exe') (@('-h', '127.0.0.1', '-p', "$PgPort", '-U', 'postgres', '-d', $database, '-v', 'ON_ERROR_STOP=1', '-q', '-X') + $arguments) }
+    try { return Exec (Join-Path $PgBin 'psql.exe') (@('-h', '127.0.0.1', '-p', "$PgPort", '-U', 'postgres', '-d', $database, '-v', 'ON_ERROR_STOP=1', '-q', '-X') + $arguments) $stdin }
     finally { Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue }
+}
+# PsqlPassword runs SQL that sets a role password, written :'pw'. The password reaches psql
+# through the environment and the SQL through stdin, so neither is in an argument list; a
+# failing statement is not echoed back (terse) or written to the PostgreSQL server log.
+function PsqlPassword([string]$database, [string]$password, [string]$sql) {
+    $script:Secrets += $password
+    $env:CENDORYX_ROLE_PASSWORD = $password
+    try { Psql $database @('-f', '-') ("\getenv pw CENDORYX_ROLE_PASSWORD`n\set VERBOSITY terse`nSET log_min_error_statement = panic;`n" + $sql) | Out-Null }
+    finally { Remove-Item Env:CENDORYX_ROLE_PASSWORD -ErrorAction SilentlyContinue }
 }
 function Scalar([string]$database, [string]$sql) { return ((Psql $database @('-tAc', $sql)) -join '').Trim() }
 
@@ -306,9 +329,9 @@ function Migrate([string]$appPw) {
     }
     Log "migrations applied: $n"
     $exists = Scalar 'postgres' "SELECT count(*) FROM pg_roles WHERE rolname = 'cendoryx_app'"
-    if ($exists -ne '1') { Psql 'postgres' @('-c', "CREATE ROLE cendoryx_app LOGIN PASSWORD '$appPw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT") | Out-Null }
+    if ($exists -ne '1') { PsqlPassword 'postgres' $appPw "CREATE ROLE cendoryx_app LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT;" }
     Psql $Db @('-f', (Join-Path $App 'app-role.sql')) | Out-Null
-    Psql 'postgres' @('-c', "ALTER ROLE cendoryx_app PASSWORD '$appPw'") | Out-Null
+    PsqlPassword 'postgres' $appPw "ALTER ROLE cendoryx_app PASSWORD :'pw';"
     # In-app backup reads every table (pg_dump takes ACCESS SHARE locks) while the API role
     # deliberately cannot, so it gets a dedicated read-only role instead of a superuser.
     $bpwFile = Join-Path $Root 'backup-role.pw'
@@ -318,8 +341,8 @@ function Migrate([string]$appPw) {
         [IO.File]::WriteAllText($bpwFile, $bpw, (New-Object Text.UTF8Encoding $false))
     }
     $exists = Scalar 'postgres' "SELECT count(*) FROM pg_roles WHERE rolname = 'cendoryx_backup'"
-    if ($exists -ne '1') { Psql 'postgres' @('-c', "CREATE ROLE cendoryx_backup LOGIN PASSWORD '$bpw' NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS") | Out-Null }
-    Psql 'postgres' @('-c', "ALTER ROLE cendoryx_backup PASSWORD '$bpw'") | Out-Null
+    if ($exists -ne '1') { PsqlPassword 'postgres' $bpw "CREATE ROLE cendoryx_backup LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS;" }
+    PsqlPassword 'postgres' $bpw "ALTER ROLE cendoryx_backup PASSWORD :'pw';"
     Psql $Db @('-c', 'GRANT USAGE ON SCHEMA public TO cendoryx_backup', '-c', 'GRANT SELECT ON ALL TABLES IN SCHEMA public TO cendoryx_backup', '-c', 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO cendoryx_backup', '-c', 'GRANT USAGE ON SCHEMA cendoryx_deploy TO cendoryx_backup', '-c', 'GRANT SELECT ON ALL TABLES IN SCHEMA cendoryx_deploy TO cendoryx_backup', '-c', 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA cendoryx_deploy TO cendoryx_backup') | Out-Null
     $script:BackupRolePassword = $bpw
 }
@@ -743,7 +766,8 @@ function CompressDataDir([string]$destination) {
         Compress-Archive -LiteralPath $items.FullName -DestinationPath $destination -Force
     } else {
         # Create an empty zip archive if DataDir has no entries.
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        # ZipArchiveMode lives in the first assembly; Windows PowerShell loads neither.
+        Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::Open($destination, [IO.Compression.ZipArchiveMode]::Create).Dispose()
     }
 }
@@ -955,7 +979,7 @@ function DoRestore {
     if (-not $ProxyIp) { $script:ProxyIp = RememberedProxyIp }
     $pw = AppPassword
     if ((Scalar 'postgres' "SELECT count(*) FROM pg_roles WHERE rolname = 'cendoryx_app'") -ne '1') {
-        Psql 'postgres' @('-c', "CREATE ROLE cendoryx_app LOGIN PASSWORD '$pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT") | Out-Null
+        PsqlPassword 'postgres' $pw "CREATE ROLE cendoryx_app LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT;"
     }
     Log 'restoring the database'
     Psql 'postgres' @('-c', "DROP DATABASE IF EXISTS $Db WITH (FORCE)", '-c', "CREATE DATABASE $Db") | Out-Null
