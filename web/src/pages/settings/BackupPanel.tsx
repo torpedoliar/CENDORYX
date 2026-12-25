@@ -55,7 +55,7 @@ function RestoreGuide({ list }: { list: ApiBackupsList | null }) {
   const archive = last?.file_name ?? t('instance.backup.archivePlaceholder')
   // The backup folder is the server's own, in its own path style; the fallbacks are the defaults.
   const dir = last?.destination || list?.default_dir
-    || (kind === 'windows' ? 'C:\\ProgramData\\Cendoryx\\data\\backups' : '/var/lib/cendoryx/data/backups')
+    || (kind === 'windows' ? 'C:\\ProgramData\\Cendoryx\\data\\backups' : kind === 'linux' ? '/var/lib/cendoryx/backups' : '/var/lib/cendoryx/data/backups')
   const folder = dir.replace(/[\\/]+$/, '')
   const archivePath = `${folder}${folder.includes('\\') ? '\\' : '/'}${archive}`
   return (

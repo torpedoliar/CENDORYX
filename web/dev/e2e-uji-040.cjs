@@ -23,7 +23,7 @@ const NOW = '2026-01-01T00:00:00Z';
 
 const state = { role: 'owner', commands: [], setup: false, restore: null, tasks: [] };
 // The backup folder of the install kind under test, as the server reports it.
-const backupDir = () => (state.restore?.install_kind === 'windows' ? 'C:\\ProgramData\\Cendoryx\\data\\backups' : '/var/lib/cendoryx/data/backups');
+const backupDir = () => ({ windows: 'C:\\ProgramData\\Cendoryx\\data\\backups', linux: '/var/lib/cendoryx/backups' }[state.restore?.install_kind] ?? '/var/lib/cendoryx/data/backups');
 
 // Every text field empty, every number 1, every flag off: enough for the settings card to render.
 const SETTINGS = {
@@ -238,7 +238,7 @@ function startStaticServer() {
 
     for (const [kind, included, expected] of [
       ['docker', false, ['NOT enough', 'Back up now', 'Maps are not', 'cp api:/var/lib/cendoryx/data/backups/cendoryx-manual-1.tar.gz .', 'bash restore.sh cendoryx-manual-1.tar.gz']],
-      ['linux', true, ['master key are included', 'Maps are not', 'sudo bash install.sh restore "/var/lib/cendoryx/data/backups/cendoryx-manual-1.tar.gz"']],
+      ['linux', true, ['master key are included', 'Maps are not', 'sudo bash install.sh restore "/var/lib/cendoryx/backups/cendoryx-manual-1.tar.gz"']],
       ['windows', true, ['-File "C:\\Program Files\\Cendoryx\\setup.ps1" -Mode restore -Backup "C:\\ProgramData\\Cendoryx\\data\\backups\\cendoryx-manual-1.tar.gz"']],
     ]) {
       await check(`restore guide on ${kind}`, async () => {
