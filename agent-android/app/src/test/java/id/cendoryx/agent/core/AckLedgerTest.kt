@@ -64,4 +64,41 @@ class AckLedgerTest {
         }
         assertTrue(threw)
     }
+
+    @Test fun restoresAndEvictsPendingAcksAndSelfUpdates() {
+        val ledger = AckLedger(capacity = 2)
+        ledger.record("r-1", AckOutcome.Succeeded)
+        ledger.markAckPending("r-1")
+        ledger.markSelfUpdateStarted("u-1", 23L)
+
+        val restored = AckLedger(
+            capacity = 2,
+            initial = ledger.snapshot(),
+            startedIds = ledger.startedSnapshot(),
+            pendingAckIds = ledger.pendingAckIdsSnapshot(),
+            pendingSelfUpdates = ledger.pendingSelfUpdatesSnapshot(),
+        )
+        assertEquals(setOf("r-1"), restored.pendingAckIdsSnapshot())
+        assertEquals(mapOf("u-1" to 23L), restored.pendingSelfUpdatesSnapshot())
+        assertEquals(23L, restored.pendingSelfUpdateVersionOf("u-1"))
+
+        restored.record("c-3", AckOutcome.Succeeded)
+        assertTrue(restored.pendingAckIdsSnapshot().isEmpty())
+        assertEquals(mapOf("u-1" to 23L), restored.pendingSelfUpdatesSnapshot())
+
+        restored.record("u-1", AckOutcome.Succeeded)
+        assertTrue(restored.pendingSelfUpdatesSnapshot().isEmpty())
+    }
+
+    @Test fun recordingStartedCommandDoesNotDuplicateOrderOrEvictEarly() {
+        val ledger = AckLedger(capacity = 2)
+        ledger.markStarted("a")
+        ledger.record("a", AckOutcome.Succeeded)
+        ledger.markAckPending("a")
+        ledger.record("b", AckOutcome.Succeeded)
+
+        assertEquals(2, ledger.size)
+        assertEquals(AckOutcome.Succeeded, ledger.ackOf("a"))
+        assertEquals(setOf("a"), ledger.pendingAckIdsSnapshot())
+    }
 }
