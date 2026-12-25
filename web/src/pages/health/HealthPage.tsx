@@ -336,7 +336,9 @@ export function HealthPage() {
                 <MechLabel>{t('health.backup.title')}</MechLabel>
                 <div className="ml-auto">
                   <Badge tone={health.last_backup?.status === 'succeeded' ? 'ok' : health.last_backup?.status === 'failed' ? 'danger' : 'warn'}>
-                    {health.last_backup ? health.last_backup.status : t('health.backup.none')}
+                    {health.last_backup
+                    ? t('instance.backup.statusLabel.' + health.last_backup.status, { defaultValue: health.last_backup.status })
+                    : t('health.backup.none')}
                   </Badge>
                 </div>
               </div>

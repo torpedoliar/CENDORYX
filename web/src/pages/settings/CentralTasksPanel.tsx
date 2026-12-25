@@ -45,6 +45,30 @@ const STATUS_TONE: Record<string, 'ok' | 'danger' | 'warn' | 'neutral'> = {
   manual_recovery_required: 'danger',
 }
 
+// The server reports a failed task as an English error chain. Its stable prefixes (set in
+// server/internal/central/inprocess.go) pick a plain sentence, so the raw text stays off screen.
+const CAUSES: [RegExp, string][] = [
+  [/is not wired/, 'unavailable'],
+  [/^refresh status:/, 'statusSend'],
+  [/^(request approved license:|central returned no signed license)/, 'licenseFetch'],
+  [/^apply signed license:/, 'licenseApply'],
+  [/^local backup: a backup is already running/, 'backupBusy'],
+  [/^local backup: no backup destination/, 'backupNoFolder'],
+  [/^local backup:/, 'backupFailed'],
+  [/not connected to a license server/, 'notConnected'],
+  [/bundle download refused/, 'download'],
+  [/^(apply official upgrade:|record update run:)/, 'upgradeFailed'],
+]
+
+function causeOf(task: ApiCentralTask): string {
+  const error = task.error_message ?? ''
+  const known = CAUSES.find(([pattern]) => pattern.test(error))
+  if (known) return known[1]
+  // An update that fails later, inside the updater, carries free text; the summary names it.
+  if (task.result_summary === 'official upgrade failed') return 'upgradeFailed'
+  return error || task.result_summary ? 'unknown' : ''
+}
+
 export function CentralTasksPanel({ base }: { base: string }) {
   const { t } = useTranslation()
   const [tasks, setTasks] = useState<ApiCentralTask[]>([])
@@ -119,6 +143,7 @@ export function CentralTasksPanel({ base }: { base: string }) {
                 {tasks.map((task) => {
                   const pending = task.status === 'pending_customer_approval'
                   const executable = EXECUTABLE.has(task.action_type)
+                  const cause = task.status === 'failed' ? causeOf(task) : ''
                   return (
                     <tr key={task.id}>
                       <td>{actionName(task)}</td>
@@ -139,6 +164,7 @@ export function CentralTasksPanel({ base }: { base: string }) {
                         {pending && !executable && (
                           <span className="text-ink-3">{t('instance.centralTasks.notExecutable')}</span>
                         )}
+                        {cause && <span className="text-ink-2">{t('instance.centralTasks.cause.' + cause)}</span>}
                         {(task.status === 'manual_recovery_required' || task.status === 'manual_check_required') && (
                           // A recovery state is informational only: the runbook is a human
                           // procedure, so the panel never offers an automatic MSI downgrade.

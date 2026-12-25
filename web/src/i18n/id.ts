@@ -3025,6 +3025,19 @@ export const id: Shape<typeof en> = {
       "manual_check_required": "Perlu pemeriksaan manual",
       "manual_recovery_required": "Perlu pemulihan manual"
     },
+    "cause": {
+      "unavailable": "Server ini tidak bisa menjalankan tindakan ini.",
+      "statusSend": "Status tidak bisa dikirim ke konsol pusat. Periksa koneksi server ini ke License Server, lalu minta operator pusat mengirim tugasnya lagi.",
+      "licenseFetch": "Lisensi baru tidak bisa diambil dari License Server. Periksa koneksi server ini, lalu minta operator pusat mengirim tugasnya lagi.",
+      "licenseApply": "Lisensi sudah diterima, tetapi ditolak server ini. Hubungi penyedia layanan.",
+      "backupBusy": "Backup lain masih berjalan. Setelah selesai, minta operator pusat mengirim tugasnya lagi.",
+      "backupNoFolder": "Folder tujuan backup belum diisi. Isi di tab Backup.",
+      "backupFailed": "Backup tidak bisa dibuat. Periksa folder tujuan dan sisa ruang disk di tab Backup.",
+      "notConnected": "Server ini belum terhubung ke License Server.",
+      "download": "Paket pembaruan tidak bisa diunduh atau ditolak. Periksa koneksi dan status lisensi.",
+      "upgradeFailed": "Pembaruan tidak terpasang. Lihat riwayatnya di tab Pembaruan.",
+      "unknown": "Tugas gagal. Hubungi penyedia layanan dan sebutkan kapan terjadinya."
+    },
     "manualRequired": {
       "manual_recovery_required": "Upgrade tidak selesai dengan bersih setelah database dimigrasi. Ikuti runbook pemulihan memakai backup pra-upgrade {{backup}}; tidak ada downgrade otomatis.",
       "manual_check_required": "Hasil upgrade tidak dapat dipastikan. Periksa riwayat updater dan instalasi sebelum mencoba apa pun lagi. Backup terakhir: {{backup}}."
@@ -3098,6 +3111,8 @@ export const id: Shape<typeof en> = {
       "runSuccess": "Backup tersimpan: {{file}}",
       "runError": "Backup gagal.",
       "runFailed": "Backup gagal",
+      "triggerLabel": { "scheduled": "Terjadwal", "manual": "Manual" },
+      "statusLabel": { "running": "Sedang berjalan", "succeeded": "Berhasil", "failed": "Gagal" },
       "loadError": "Gagal memuat riwayat backup.",
       "restoreTitle": "Restore di server bersih",
       "restoreWarning": "Restore mengganti data di server tujuan dengan isi backup. Perubahan setelah backup dibuat akan hilang.",
