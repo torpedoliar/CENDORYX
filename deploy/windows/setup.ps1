@@ -761,8 +761,11 @@ function StartAll {
 function CompressDataDir([string]$destination) {
     # Regenerable data (map snapshots, updater downloads) stays out of the backup, and so do the
     # installer logs: msiexec holds the one of a running update open.
-    $items = @(Get-ChildItem -Force -Path $DataDir -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -notin 'backups', 'maps-cache', 'updater-cache', 'updater-logs' })
+    # No data folder still gives an empty zip; a folder that cannot be listed fails the backup.
+    $items = @(if (Test-Path -LiteralPath $DataDir) {
+            Get-ChildItem -Force -LiteralPath $DataDir -ErrorAction Stop |
+                Where-Object { $_.Name -notin 'backups', 'maps-cache', 'updater-cache', 'updater-logs' }
+        })
     if ($items) {
         # Stop: run through -Command, the module would otherwise leave unreadable files out silently.
         Compress-Archive -LiteralPath $items.FullName -DestinationPath $destination -Force -ErrorAction Stop

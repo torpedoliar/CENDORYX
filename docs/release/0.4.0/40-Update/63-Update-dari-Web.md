@@ -7,6 +7,8 @@
 
 > **Perbarui License Server dulu.** Dari 0.2.9, baca [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md) dulu.
 
+> **License Server 0.3.0 di Windows: jangan diperbarui lewat dashboard.** Jalankan MSI License Server 0.4.0 langsung di server, lihat [60-Update-Windows-MSI.md](60-Update-Windows-MSI.md) langkah 5a.
+
 **Letak menu berbeda sebelum dan sesudah pembaruan.** Di dashboard versi lama (yang sedang Anda pakai), buka menu **Pengaturan**, cari kartu **Pengaturan instalasi**, lalu pilih **Pembaruan**. Sesudah 0.4.0 terpasang, letaknya **Pengaturan**, **Server**, lalu **Pengaturan instalasi** dan **Pembaruan**.
 
 Catatan status uji: alur ini disusun dari kode dan tes, dan **belum diuji di mesin nyata atau VM**.
@@ -90,6 +92,20 @@ curl -fsS http://127.0.0.1:8080/v1/version
 - **Gagal saat verifikasi awal:** tidak ada berkas yang diubah; riwayat mencatat `failed` beserta alasannya.
 - **Gagal setelah penggantian berkas (`/readyz` tidak sehat dalam 45 detik):** Windows mengembalikan versi lama (`rolled_back`), atau menandai `failed` bila perlu pemulihan manual. Linux/Docker mengembalikan biner/image lama dan memulihkan database dari dump bila migrasi sudah berjalan.
 - **Gagal memulihkan database:** muncul pesan `also DB restore failed`; lakukan pemulihan manual dari cadangan pra-update.
+
+### MDM 0.3.0 di Windows: update tertulis "sedang berjalan" terus
+
+MDM 0.3.0 kadang tidak tahu bahwa update-nya sudah gagal. Riwayat tetap **sedang berjalan**, atau layar menulis **Perlu pemeriksaan manual**. Bila sudah lebih dari 15 menit dan versinya masih 0.3.0:
+
+1. Di server, buka PowerShell sebagai Administrator.
+2. Jalankan:
+
+```powershell
+Restart-Service CendoryxUpdater
+```
+
+3. Lihat alasan gagalnya di `C:\ProgramData\Cendoryx\logs\setup.log` (baris `ERROR` atau `FAILED` paling bawah), lalu perbaiki.
+4. Jalankan MSI 0.4.0 **langsung di server**, lihat [60-Update-Windows-MSI.md](60-Update-Windows-MSI.md) langkah 5b. Jangan ulangi lewat dashboard.
 
 ## 8. Rollback manual
 

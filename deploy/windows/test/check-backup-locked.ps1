@@ -75,7 +75,6 @@ try {
     "function Restart-Service { [CmdletBinding()] param([switch]`$Force, [Parameter(ValueFromPipeline = `$true)]`$InputObject) process { Set-Content '$mark' 1 } }`n"
     $data = Join-Path $programData 'Cendoryx\data'
     NewFile "$data\pki\ca.pem"
-    NewFile "$programData\Cendoryx\logs\setup.log"
     NewFile "$data\updater-logs\msi-1.log"
     Start-Sleep -Milliseconds 50
     NewFile "$data\updater-logs\msi-2.log"
@@ -91,7 +90,7 @@ try { Compress-Archive -Path '$data\*' -DestinationPath '$tmp\old.zip' -Force; e
         $code = RunCommand ($fakes + $command)
         Check 'update from 0.3.0: a retry with an older log backs up' ($code -eq 0 -and (Test-Path "$tmp\old.zip"))
         if ($code -ne 0) { $output }
-        Check 'update from 0.3.0: the older log is kept in logs\' (Test-Path "$programData\Cendoryx\logs\msi-1.log")
+        Check 'update from 0.3.0: the older log is kept in logs\, created if missing' (Test-Path "$programData\Cendoryx\logs\msi-1.log")
         Check 'a good backup restarts no service' (-not (Test-Path $mark))
         Set-Content "$app\setup.ps1" 'exit 1'
         $code = RunCommand ($fakes + $command)

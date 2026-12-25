@@ -107,6 +107,8 @@ Copy-Item "$env:ProgramData\Cendoryx\backups\cendoryx-manual-*.zip" \\nas\cendor
 
 ### 5a. Langkah 1 — Perbarui License Server lebih dulu
 
+> **License Server 0.3.0:** perbarui dengan MSI ini, langsung di server. Jangan lewat dashboard.
+
 Jalankan MSI License Server 0.4.0 sebagai Administrator (klik dua kali, atau mode senyap dengan log). Untuk mode senyap, PowerShell harus berada di folder `40-Update`:
 
 ```powershell
@@ -218,7 +220,9 @@ Agen Windows tidak memperbarui diri secara otomatis. Ikuti [65-Update-Windows-Ag
 
 ## 6. Alternatif lewat dashboard
 
-Jika layanan `CendoryxUpdater` aktif, Anda dapat memperbarui MDM dari dashboard lama (menu **Pengaturan**, kartu **Pengaturan instalasi**, **Pembaruan**); ikuti [63-Update-dari-Web.md](63-Update-dari-Web.md). License Server tetap harus diperbarui ke 0.4.0 terlebih dahulu.
+Jika layanan `CendoryxUpdater` aktif, Anda dapat memperbarui MDM dari dashboard lama (menu **Pengaturan**, kartu **Pengaturan instalasi**, **Pembaruan**); ikuti [63-Update-dari-Web.md](63-Update-dari-Web.md). License Server tetap harus diperbarui ke 0.4.0 terlebih dahulu, dan untuk License Server 0.3.0 pakai MSI langsung (langkah 5a), bukan dashboard.
+
+**Dashboard MDM 0.3.0 menulis "sedang berjalan" terus setelah gagal?** Bila sudah lebih dari 15 menit dan versinya masih 0.3.0, buka PowerShell sebagai Administrator di server, jalankan `Restart-Service CendoryxUpdater`, perbaiki penyebab yang tertulis di `C:\ProgramData\Cendoryx\logs\setup.log`, lalu pasang MSI 0.4.0 langsung di server (langkah 5b).
 
 ## 7. Rollback dan pemulihan
 
