@@ -4,7 +4,7 @@ Panduan ini disusun untuk administrator IT yang baru pertama kali memasang atau 
 
 Paket 0.4.0 hadir sebagai satu paket standar tanpa pemisahan berkas produksi dan uji coba. Di dalamnya terdapat installer Linux online dan offline (`amd64` dan `arm64`), installer Windows (MSI, yaitu berkas pemasangan seperti program Windows biasa), installer agen Windows, APK agen Android (berkas pemasangan untuk ponsel Android), arsip image Docker khusus `amd64` (wadah aplikasi siap pakai untuk server Linux ber-Docker), serta paket peta Indonesia `2026.12.16-z15` (`id-basemap-indonesia`) yang sama dengan rilis sebelumnya dan tetap valid dengan kunci peta `m1`.
 
-**Batas pengujian:** rakitan uji terakhir 0.4.0 sudah dicoba di Docker (pasang baru kedua produk, update MDM dari 0.3.0), di kontainer Ubuntu 24.04 tanpa jaringan (pasang baru kedua produk), dan di VM Windows 11 (update dan mundur kedua produk, update dari dashboard, update agen, perbaikan MSI, dan restore). Butir lain diuji pada rakitan sebelumnya. Perbaikan yang masuk sesudah rakitan uji itu belum diuji. Belum diuji juga: HP fisik dan QR pabrik, APK rilis di perangkat, Windows Server, server Linux fisik, lisensi dari License Server vendor pada paket rilis, serta pengiriman email dan Telegram. Rinciannya di `40-Update/Temuan-Update-0.4.0.md`. Tetap jalankan langkah verifikasi di tiap panduan. <!-- MENUNGGU-UJI-AKHIR -->
+**Batas pengujian:** paket akhir 0.4.0 sudah dicoba di Docker (pasang baru kedua produk, update MDM dari 0.3.0), di kontainer Ubuntu 24.04 tanpa jaringan (pasang baru kedua produk), dan di VM Windows 11 (pasang baru, update dari dashboard, restore, dan perbaikan MSI). Butir lain diuji pada rakitan sebelumnya. Aktivasi lisensi diuji dengan program MDM uji, bukan program rilis. Belum diuji: HP fisik dan QR pabrik, APK rilis di perangkat, Windows Server, server Linux fisik, lisensi dari License Server vendor pada paket rilis, serta pengiriman email dan Telegram. Rincian dan batasan yang diketahui ada di `40-Update/Temuan-Update-0.4.0.md`. Tetap jalankan langkah verifikasi di tiap panduan.
 
 ## Panduan berdasarkan tugas
 
@@ -31,8 +31,6 @@ Paket 0.4.0 hadir sebagai satu paket standar tanpa pemisahan berkas produksi dan
 ## Pelanggan edisi Essential
 
 Mulai rilis ini fitur Professional benar-benar terkunci di Essential. Baca `00-Panduan/94-Edisi-Essential.md` sebelum memperbarui pelanggan Essential.
-
-<!-- MENUNGGU-UJI-AKHIR -->
 
 ## Lokasi berkas installer
 

@@ -1,31 +1,43 @@
 # Temuan update 0.3.0 dan 0.2.9 ke 0.4.0 (apa yang diuji, apa yang belum)
 
-Catatan teknis, diperbarui 2026-12-25. Nilai SHA-256 dan ukuran berkas ada di `01-INSTALLER/SHA256SUMS.txt` dan `RINGKASAN-ARTEFAK.md`.
+Catatan teknis, diperbarui 2026-12-26. Nilai SHA-256 dan ukuran berkas ada di `01-INSTALLER/SHA256SUMS.txt` dan `RINGKASAN-ARTEFAK.md`.
 
 **Cara membaca catatan ini.** Paket 0.4.0 dirakit beberapa kali. Tiap baris menyebut rakitan yang diuji:
 
-- **Uji terakhir:** commit `e7f1611`, APK `versionCode` 24.
+- **Paket akhir:** commit `09d4357`, APK `versionCode` 25. Ini paket yang Anda pegang.
+- **Rakitan uji:** commit `e7f1611`, APK `versionCode` 24.
 - **Sebelumnya:** rakitan perbaikan sebelum `e7f1611`.
 - **Pertama:** commit `f3d785c`, 2026-12-24.
 
-Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emulator. Perbaikan yang masuk sesudah `e7f1611` belum diuji; daftarnya ada di bagian perbaikan di bawah.
+Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emulator. Aktivasi lisensi dan semua perilaku MDM yang membutuhkan lisensi diuji memakai image `api` uji (kunci License Server uji), bukan image rilis. Tes otomatis (server, agen Windows, web, Android, installer) pada kode sebelum paket akhir: 0 gagal.
 
-## Diuji dan berhasil pada uji terakhir
+## Diuji dan berhasil pada paket akhir
 
 | Hal | Lingkungan |
 |---|---|
 | License Server dan MDM: pasang baru, wizard, login 2FA, backup dari layar | Docker |
 | Update MDM dari 0.3.0, data dan login utuh | Docker |
 | License Server dan MDM `amd64` offline: pasang baru, wizard, login 2FA | kontainer systemd Ubuntu 24.04 tanpa jaringan |
+| License Server, MDM, dan agen: pasang baru, wizard, pendaftaran agen lewat **Tambah HP** | VM Windows 11 |
+| Update MDM dari dashboard: satu percobaan gagal (`rolled_back`, sebab terbaca) lalu berhasil, masing-masing satu baris | VM Windows 11 |
+| Restore arsip layar MDM, lalu perbaikan (*repair*) MSI tetap berhasil | VM Windows 11 |
+| Restore arsip layar License Server (`92-Backup-dan-Restore.md` bagian 6), arsip yang berisi nama berbahaya ditolak | VM Windows 11 |
+| Jalan keluar `msiexec /fav` dengan MSI di disk lokal | VM Windows 11 |
+| Kode aktivasi, ganti edisi, batalkan paket, impor berkas yang sama beralih ke offline | Docker, License Server paket akhir, program MDM **uji** |
+| Edisi Essential: fitur Professional terkunci di layar dan server, terbuka lagi di Professional | Docker, program MDM **uji** |
+| Helpdesk tidak bisa hapus isi HP (satuan); peran tanpa izin tidak melihat **Tambah HP** | Docker, program MDM **uji** |
+| Tugas yang disetujui saat License Server mati jalan tepat satu kali sesudah hidup lagi | Docker, program MDM **uji** |
+
+## Diuji dan berhasil pada rakitan uji (`e7f1611`)
+
+| Hal | Lingkungan |
+|---|---|
 | Update MSI License Server dan MDM dari 0.3.0, lalu mundur ke 0.3.0 dengan pemulihan cadangan | VM Windows 11 |
-| Update MDM dari dashboard 0.3.0: backup diblokir menghentikan update dan tercatat `rolled_back`, unggah ulang berhasil | VM Windows 11 |
-| Update agen dari 0.3.0 ke 64-bit, daftar ulang PC sesudah **Lepas perangkat** | VM Windows 11 |
-| Dialog **Lepas perangkat** untuk PC Windows tanpa wipe, QR, atau ADB | VM Windows 11 |
+| Update agen dari 0.3.0 ke 64-bit, daftar ulang PC sesudah **Lepas perangkat**, dialognya tanpa wipe, QR, atau ADB | VM Windows 11 |
 | Agen 0.3.0 dan 0.4.0 tetap tampil terhubung; agen yang dimatikan tampil terputus sekitar 20 menit kemudian | VM Windows 11 |
-| Perbaikan (*repair*) MSI agen, License Server, dan MDM tanpa restart sendiri | VM Windows 11 |
-| Perintah restore dari layar Backup | VM Windows 11 |
+| Perbaikan (*repair*) MSI agen dan License Server tanpa restart sendiri | VM Windows 11 |
 | License Server: daftar **Semua lisensi**, kesiapan kunci pengganti, backup dari layar dan terjadwal, restore arsip layar, pemulihan dengan paket pemulihan | Docker |
-| Tugas dari License Server (setujui, tolak, sinkronkan lisensi), membatalkan lisensi format lama tanpa mencabut paket, lisensi tanpa internet | Docker, program MDM **uji** dengan kunci License Server uji |
+| Tugas dari License Server (setujui, tolak, sinkronkan lisensi), membatalkan lisensi format lama tanpa mencabut paket, lisensi tanpa internet | Docker, program MDM **uji** |
 | Konfirmasi hapus aplikasi grup (PC Windows dilewati); backup MDM berisi katalog APK dan kunci utama, juga saat peta terpasang | Docker, program MDM **uji** |
 
 ## Diuji dan berhasil pada rakitan sebelumnya
@@ -52,42 +64,35 @@ Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emu
 | Hal | Catatan |
 |---|---|
 | HP Android fisik dan QR pada HP reset pabrik | perlu perangkat dan alamat HTTPS publik |
-| APK rilis versi 24 dan 25 di perangkat atau emulator | |
+| APK rilis versi 25 di perangkat atau emulator | |
 | Windows Server, PC Windows fisik | uji Windows memakai VM Windows 11 |
 | Server Linux fisik, `arm64`, arsip `online`, Debian | |
 | Lisensi dari License Server vendor pada paket rilis | paket rilis hanya mempercayai kunci vendor |
 | Pengiriman email dan Telegram ke penerima sungguhan | |
 | Update dari 0.2.9 | |
+| Lisensi habis karena lewat tanggal, tugas lewat tenggat, hapus isi HP massal | tidak diuji pada paket akhir |
 | Update dashboard online 1 klik, jendela terjadwal, tombol **Rollback**; update mandiri License Server; ganti identitas server | |
 
 ## Batasan yang diketahui
 
-- Pada uji terakhir, riwayat pembaruan dashboard yang berhasil tampil dua baris untuk satu pembaruan. Sudah diperbaiki di kode (lihat daftar di bawah).
-- Tugas **Backup server ini** dan **Perbarui versi server** dari License Server belum bisa disetujui dari layar MDM.
+- Lisensi yang dibatalkan tertulis **sudah berakhir** di layar MDM.
+- Sebab gagal tugas **Sinkronkan lisensi** tidak tampil di License Server; lihat di layar MDM.
+- Menyetujui tugas saat License Server mati menampilkan **gagal**, padahal persetujuan tercatat dan tugas jalan sendiri.
+- Update dashboard License Server 0.3.0 yang gagal bisa tercatat **Berhasil** setelah License Server dipasang lewat MSI.
 - Bila jawaban License Server hilang tepat saat MDM memulai tugas, tugas itu berhenti dan perlu dibatalkan lalu dibuat ulang. Layar License Server tidak menampilkan tombol **Batalkan** pada status **Sedang dijalankan**, jadi tunggu sampai tugas **Kedaluwarsa**.
-- Sebab gagal tugas **Sinkronkan lisensi** belum tampil di License Server.
+- Tugas **Backup server ini** dan **Perbarui versi server** dari License Server belum bisa disetujui dari layar MDM.
+- `msiexec /fav` harus memakai MSI di disk lokal; dari DVD atau USB, perbaikan berikutnya tetap gagal.
 - Setelah mengganti versi peta di Docker, kontainer `api` perlu dimulai ulang.
 
 ## Kegagalan yang ditemukan dan diperbaiki
 
-Sudah diuji ulang:
+Sudah diuji ulang (rakitan dan lingkungan ada di tabel di atas):
 
 - **MDM Linux** (0.2.9, 0.3.0, dan rakitan pertama 0.4.0): installer tidak menyiapkan hak akses database, sehingga server tidak menyala. Menjalankan installer 0.4.0 lagi memperbaikinya.
 - **Docker:** pemasang peta gagal untuk paket di atas 2 GB; dashboard `502` sesudah `api` dibuat ulang; backup dari layar License Server tidak bisa dibuat; backup MDM gagal bila peta terpasang.
-- **Windows:** MSI agen berupa paket 32-bit; update MSI MDM tetap jalan walau backup gagal; update dashboard yang gagal tertulis berjalan terus dan tidak bisa diulang; PC yang sehat tampil terputus; perbaikan MSI me-restart server sendiri.
-- **Lisensi dan dashboard** (dengan program MDM uji, kecuali yang di License Server): membatalkan lisensi format lama mencabut semua paket; tugas sinkron lisensi gagal; daftar "Semua lisensi" kosong; kesiapan rotasi kunci salah hitung; tugas pusat tidak bisa disetujui atau ditolak; hapus aplikasi grup tanpa konfirmasi; arsip backup tidak memuat katalog APK dan kunci utama.
+- **Windows:** MSI agen berupa paket 32-bit; update MSI MDM tetap jalan walau backup gagal; update dashboard yang gagal tertulis berjalan terus dan tidak bisa diulang; riwayat update tampil dua baris; PC yang sehat tampil terputus; perbaikan MSI me-restart server sendiri atau gagal `1603` sesudah restore.
+- **Lisensi dan dashboard:** membatalkan lisensi format lama mencabut semua paket; tugas sinkron lisensi gagal; daftar "Semua lisensi" kosong; kesiapan rotasi kunci salah hitung; tugas pusat tidak bisa disetujui atau ditolak; persetujuan saat License Server mati tidak pernah dijalankan; impor berkas yang sama tidak beralih ke offline; fitur Professional tidak terkunci di Essential; helpdesk bisa hapus isi HP lewat API; peran tanpa izin bisa membuka **Tambah HP**; hapus aplikasi grup tanpa konfirmasi; arsip backup tidak memuat katalog APK dan kunci utama.
 - **Android** (dengan APK uji): status perintah perbarui aplikasi dan restart tertahan.
-
-Diperbaiki sesudah `e7f1611`, belum diuji:
-
-- Perbaikan (*repair*) MSI MDM sesudah update dari dashboard lalu restore gagal `1603`. Jalan keluarnya ada di `../00-Panduan/90-Masalah-Umum.md`. <!-- MENUNGGU-UJI-AKHIR -->
-- Riwayat pembaruan tampil dua baris, dan alasan gagal dari installer tidak tampil di layar. <!-- MENUNGGU-UJI-AKHIR -->
-- Fitur Professional belum terkunci di edisi Essential (`../00-Panduan/94-Edisi-Essential.md`). <!-- MENUNGGU-UJI-AKHIR -->
-- Helpdesk bisa menghapus isi HP (wipe) lewat API; sekarang hanya pemilik dan admin. <!-- MENUNGGU-UJI-AKHIR -->
-- Peran tanpa izin masih bisa membuka **Tambah HP** lalu ditolak. <!-- MENUNGGU-UJI-AKHIR -->
-- Tugas yang disetujui saat License Server terputus tidak pernah dijalankan. Sekarang persetujuan dikirim ulang, dan lewat tenggat tugas menjadi **Kedaluwarsa**. <!-- MENUNGGU-UJI-AKHIR -->
-- Mengimpor berkas lisensi yang isinya sama dengan yang terpasang tidak mengalihkan MDM ke mode offline. <!-- MENUNGGU-UJI-AKHIR -->
-- Layar tugas License Server tidak menampilkan sebab tugas gagal. Sekarang tampil bila MDM mengirimnya. <!-- MENUNGGU-UJI-AKHIR -->
 
 ## Database dan format
 

@@ -100,7 +100,31 @@ sudo bash restore-license-server.sh "<nama-arsip>.zip" --use-local-env
 
 Berhasil bila muncul `License Server restore completed and verified`. Untuk pindah ke host lain, pakai arsip dari `backup-license-server.sh`, yang juga memuat pengaturan terkunci dan data.
 
-## 6. Bila gagal
+## 6. Memulihkan backup layar License Server di Windows
+
+Berlaku untuk arsip `.zip` yang dibuat dari layar License Server di Windows, dipulihkan di server yang sama. Layar License Server tidak menampilkan perintahnya, jadi pakai langkah di bawah.
+
+Pemulihan mengganti data License Server dengan isi arsip. Perubahan sesudah arsip dibuat akan hilang.
+
+1. Siapkan arsipnya. Arsip dibuat lewat **Pengaturan**, **Backup**, **Backup Sekarang**, dan tersimpan di `C:\ProgramData\CendoryxLicenseServer\data\backups\` dengan nama `cendoryx-license-manual-<waktu>.zip`.
+2. Saat akan memulihkan, buka PowerShell sebagai Administrator.
+3. Ganti `<waktu>` dengan nama arsip Anda, lalu jalankan blok di bawah. Saat diminta, ketik frasa sandi backup yang diisi di layar (huruf tidak tampil).
+
+```powershell
+& {
+  $arsip = "C:\ProgramData\CendoryxLicenseServer\data\backups\cendoryx-license-manual-<waktu>.zip"
+  if (-not (Test-Path -LiteralPath $arsip)) { throw "Arsip tidak ditemukan: $arsip" }
+  $sec = Read-Host -Prompt "Frasa sandi backup" -AsSecureString
+  $env:CENDORYX_BACKUP_PASSPHRASE = [Net.NetworkCredential]::new('', $sec).Password
+  try {
+    powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx License Server\setup-license-server.ps1" -Mode restore -Backup $arsip
+  } finally { Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue }
+}
+```
+
+Berhasil bila muncul `restore complete`. Sesudahnya masuk ke License Server dan pastikan daftar pelanggan sama seperti saat arsip dibuat.
+
+## 7. Bila gagal
 
 | Pesan | Tindakan |
 |---|---|
@@ -110,4 +134,4 @@ Berhasil bila muncul `License Server restore completed and verified`. Untuk pind
 | `a dashboard .zip backup carries no env file` | Tambahkan `--use-local-env`. |
 | `Backup gagal: alat pg_dump tidak ada di server ini.` | License Server masih memakai image lama. Perbarui ke 0.4.0. |
 
-Status uji: di Docker, arsip layar MDM berhasil dipulihkan ke server baru yang kosong, dan arsip layar License Server berhasil dipulihkan. Di VM Windows 11, perintah restore dari layar Backup berhasil dijalankan di server yang sama. Belum diuji: pemulihan arsip layar di Linux dan ke server Windows baru. Uji pemulihan Anda di server cadangan sebelum benar-benar membutuhkannya.
+Status uji: di VM Windows 11 dengan paket akhir 0.4.0, arsip layar MDM (perintah dari layar) dan arsip layar License Server (bagian 6) berhasil dipulihkan di server yang sama. Di Docker, arsip layar MDM berhasil dipulihkan ke server baru yang kosong, dan arsip layar License Server berhasil dipulihkan, keduanya dengan rakitan sebelum paket akhir. Belum diuji: pemulihan arsip layar di Linux dan ke server Windows baru. Uji pemulihan Anda di server cadangan sebelum benar-benar membutuhkannya.
