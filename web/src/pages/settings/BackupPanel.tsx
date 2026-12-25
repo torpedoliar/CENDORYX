@@ -53,7 +53,11 @@ function RestoreGuide({ list }: { list: ApiBackupsList | null }) {
   const kind = info?.install_kind
   const last = list?.runs.find((r) => r.status === 'succeeded' && r.file_name)
   const archive = last?.file_name ?? t('instance.backup.archivePlaceholder')
-  const folder = (last?.destination || list?.default_dir || '/var/lib/cendoryx/data/backups').replace(/\/$/, '')
+  // The backup folder is the server's own, in its own path style; the fallbacks are the defaults.
+  const dir = last?.destination || list?.default_dir
+    || (kind === 'windows' ? 'C:\\ProgramData\\Cendoryx\\data\\backups' : kind === 'linux' ? '/var/lib/cendoryx/backups' : '/var/lib/cendoryx/data/backups')
+  const folder = dir.replace(/[\\/]+$/, '')
+  const archivePath = `${folder}${folder.includes('\\') ? '\\' : '/'}${archive}`
   return (
     <>
       <p className="font-semibold">{t('instance.backup.restoreTitle')}</p>
@@ -77,9 +81,18 @@ function RestoreGuide({ list }: { list: ApiBackupsList | null }) {
         </ol>
       ) : (
         <>
-          <p>{t('instance.backup.nativeRestore')}</p>
-          {kind !== 'windows' && <p className={command}>sudo bash install.sh restore {archive}</p>}
-          {kind !== 'linux' && <p className={command}>setup.ps1 -Mode restore -Backup {archive} -Passphrase &lt;{t('instance.backup.passphrasePlaceholder')}&gt;</p>}
+          {kind !== 'windows' && (
+            <>
+              <p>{t('instance.backup.nativeRestore')}</p>
+              <p className={command}>sudo bash install.sh restore "{archivePath}"</p>
+            </>
+          )}
+          {kind !== 'linux' && (
+            <>
+              <p>{t('instance.backup.windowsRestore')}</p>
+              <p className={command}>powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup "{archivePath}" -Passphrase &lt;{t('instance.backup.passphrasePlaceholder')}&gt;</p>
+            </>
+          )}
         </>
       )}
     </>

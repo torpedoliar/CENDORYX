@@ -75,7 +75,7 @@ sudo bash restore.sh "<nama-arsip>" --use-local-env
 
 ## 4. Memulihkan di server Linux atau Windows
 
-Salin arsip ke server, lalu ikuti `91-Rollback-dan-Pemulihan.md` bagian 3 dengan nama arsip Anda. Di Linux, jalankan `install.sh` dari paket 0.4.0; installer menanyakan kata sandi backup bila arsipnya terkunci. Paket peta perlu dipasang lagi di server baru.
+Salin arsip ke server, lalu ikuti `91-Rollback-dan-Pemulihan.md` bagian 3 dengan jalur lengkap arsip Anda. Arsip yang dibuat dari layar di server itu sendiri ada di `C:\ProgramData\Cendoryx\data\backups\` (Windows) atau `/var/lib/cendoryx/backups/` (Linux), kecuali folder backup diubah di layar; layar Backup menampilkan perintah restore lengkap dengan jalurnya. Di Linux, jalankan `install.sh` dari paket 0.4.0; installer menanyakan kata sandi backup bila arsipnya terkunci. Paket peta perlu dipasang lagi di server baru.
 
 ## 5. Backup License Server di Docker
 

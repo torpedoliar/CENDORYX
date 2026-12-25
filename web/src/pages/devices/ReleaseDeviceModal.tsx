@@ -42,6 +42,8 @@ export function ReleaseDeviceModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const expected = (device.serial_number ?? '').trim() || device.id
+  // Windows gets its own wording (i18next context), and no wipe: the agent cannot do it.
+  const context = device.platform
   const confirmMatched = typed.trim() === expected
 
   const executeWipeRef = useRef<() => Promise<void>>(async () => {})
@@ -106,7 +108,7 @@ export function ReleaseDeviceModal({
     setErrorMsg(null)
     try {
       await dispatchDeviceCommand(base, device.id, { type: 'lock' }, newIdempotencyKey(), { credentials })
-      toast({ tone: 'ok', title: t('device.releaseModal.lockQueued') })
+      toast({ tone: 'ok', title: t('device.releaseModal.lockQueued', { context }) })
       onCommandDispatched('lock')
       onClose()
     } catch (e) {
@@ -130,7 +132,7 @@ export function ReleaseDeviceModal({
                   enabled: canRetire,
                   icon: <Archive className="size-4 text-ink-2" />,
                   title: t('device.releaseModal.optionRetireTitle'),
-                  desc: t('device.releaseModal.optionRetireDesc'),
+                  desc: t('device.releaseModal.optionRetireDesc', { context }),
                 },
                 {
                   id: 'wipe' as const,
@@ -143,11 +145,11 @@ export function ReleaseDeviceModal({
                   id: 'lock' as const,
                   enabled: canCommand,
                   icon: <Lock className="size-4 text-ink-2" />,
-                  title: t('device.releaseModal.optionLockTitle'),
-                  desc: t('device.releaseModal.optionLockDesc'),
+                  title: t('device.releaseModal.optionLockTitle', { context }),
+                  desc: t('device.releaseModal.optionLockDesc', { context }),
                 },
               ] as const
-            ).map((choice) => {
+            ).filter((choice) => choice.id !== 'wipe' || device.platform !== 'windows').map((choice) => {
               const selected = option === choice.id
               return (
                 <button
@@ -185,12 +187,12 @@ export function ReleaseDeviceModal({
 
           {option === 'retire' && canRetire && (
             <div className="space-y-3 rounded-ctl border border-line bg-sunken p-3.5">
-              <p className="text-[12px] text-ink-2">{t('device.liveRetireBody')}</p>
+              <p className="text-[12px] text-ink-2">{t('device.liveRetireBody', { context })}</p>
               <p
                 className="rounded-ctl border border-line bg-surface px-3 py-2 text-[12px] text-ink-2"
                 data-testid="modal-retire-reprovision-guidance"
               >
-                {t('device.retiredReprovisionHint')}
+                {t('device.retiredReprovisionHint', { context })}
               </p>
               <label className="block space-y-1.5">
                 <span className="block text-[12px] text-ink-2">
@@ -252,7 +254,7 @@ export function ReleaseDeviceModal({
 
           {option === 'lock' && (
             <div className="rounded-ctl border border-line bg-sunken px-3 py-2.5 text-[12px] text-ink-2">
-              {t('device.releaseModal.lockNote')}
+              {t('device.releaseModal.lockNote', { context })}
             </div>
           )}
 

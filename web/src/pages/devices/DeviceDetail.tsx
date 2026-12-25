@@ -358,9 +358,9 @@ function LiveDevice({ deviceId, base, source, onSource }: {
       {base && d?.retired_at != null && (
         <div role="status" className="mx-4 mb-4 space-y-2 rounded-card border border-line bg-sunken px-4 py-3 text-[13px] text-ink-2 sm:mx-6">
           <div className="flex items-center gap-2 font-semibold text-ink"><Archive className="size-4" aria-hidden />{t('device.retiredTitle')}</div>
-          <p>{t('device.retiredBody', { time: fmtDateTime(Date.parse(d.retired_at)) })}</p>
+          <p>{t('device.retiredBody', { context: d.platform, time: fmtDateTime(Date.parse(d.retired_at)) })}</p>
           <p className="rounded-ctl border border-line bg-surface px-3 py-2 text-[13px] text-ink-2" data-testid="retired-reprovision-hint">
-            {t('device.retiredReprovisionHint')}
+            {t('device.retiredReprovisionHint', { context: d.platform })}
           </p>
         </div>
       )}
@@ -387,9 +387,9 @@ function LiveDevice({ deviceId, base, source, onSource }: {
             <MechLabel>{t('device.releaseModal.title')}</MechLabel>
           </div>
           <div className="space-y-3 p-4 text-[13px] text-ink-2 sm:p-5">
-            <p>{t('device.liveRetireBody')}</p>
+            <p>{t('device.liveRetireBody', { context: d.platform })}</p>
             <p className="rounded-ctl border border-line bg-sunken px-3 py-2 text-[13px] text-ink-2" data-testid="retire-reprovision-guidance">
-              {t('device.retiredReprovisionHint')}
+              {t('device.retiredReprovisionHint', { context: d.platform })}
             </p>
             <div>
               <Button variant="danger" onClick={() => setReleaseOpen(true)}>

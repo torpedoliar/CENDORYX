@@ -81,7 +81,7 @@ Jika Anda tidak mengetahui *digest* image lama, jangan menebak nilainya; gunakan
 
 Bila Anda sedang mundur versi, pasang program lama **dulu** (bagian 7), baru jalankan *restore*.
 
-Untuk backup yang dibuat dari tombol di dashboard, atau pindah ke server Docker baru, ikuti `92-Backup-dan-Restore.md`.
+Untuk backup yang dibuat dari tombol di dashboard, atau pindah ke server Docker baru, ikuti `92-Backup-dan-Restore.md`. Di Windows, arsip dari tombol dashboard tersimpan di `C:\ProgramData\Cendoryx\data\backups\`; folder `C:\ProgramData\Cendoryx\backups\` pada contoh di bawah hanya berisi cadangan pra-update dan hasil `-Mode backup`.
 
 Peringatan: proses *restore* akan menimpa data dan database saat ini dengan isi berkas cadangan. Perubahan yang masuk setelah waktu cadangan tersebut akan hilang. Pastikan berkas cadangan pra-update tersedia dan Anda mengetahui frasa sandinya bila cadangan terenkripsi.
 
