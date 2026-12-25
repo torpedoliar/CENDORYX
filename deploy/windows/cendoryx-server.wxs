@@ -65,6 +65,9 @@
          backend, which leaves a suspended child that holds the cluster's shared memory.
          setup.ps1 stops both services itself before any file is replaced or removed. -->
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <!-- Windows Installer restarts a quiet installation by itself when a file was in use. The
+         server's restart is the administrator's call: the exit code is 3010 instead. -->
+    <Property Id="REBOOT" Value="ReallySuppress" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Cendoryx" />
@@ -96,6 +99,13 @@
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;New-Item -ItemType Directory -Force -Path (Join-Path $env:ProgramData 'Cendoryx\logs') -ErrorAction SilentlyContinue | Out-Null; Get-ChildItem (Join-Path $env:ProgramData 'Cendoryx\data\updater-logs') -Filter 'msi-*.log' -ErrorAction SilentlyContinue | Sort-Object CreationTime | Select-Object -SkipLast 1 | Move-Item -Destination (Join-Path $env:ProgramData 'Cendoryx\logs') -Force -ErrorAction SilentlyContinue; &amp; '[INSTALLFOLDER]setup.ps1' -Mode preupgrade; if ($LASTEXITCODE -ne 0) { $m = 'ERROR the update was stopped: the backup before it did not succeed, so nothing was replaced. Fix the cause logged above, then run the installer again.'; $m; Add-Content -Path (Join-Path $env:ProgramData 'Cendoryx\logs\setup.log') -Value $m; Get-Service CendoryxUpdater -ErrorAction SilentlyContinue | Where-Object Status -eq 'Running' | Restart-Service -Force -ErrorAction SilentlyContinue; exit 1 }&quot;" />
     <CustomAction Id="RunPreUpgrade" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
 
+    <!-- A repair replaces the files under the running services, so it stops them first and
+         RunSetup starts them again. Written here rather than in the installed script, which may
+         be the damaged file being repaired. -->
+    <SetProperty Id="RunRepairStop" Sequence="execute" Before="RunRepairStop"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Stop-Service CendoryxUpdater, Cendoryx, CendoryxPostgreSQL -Force -ErrorAction SilentlyContinue; $app = '[INSTALLFOLDER]'; Get-Process | Where-Object { $_.Path -like ($app + '*') } | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue&quot;" />
+    <CustomAction Id="RunRepairStop" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+
     <SetProperty Id="RunRollbackStart" Sequence="execute" Before="RunRollbackStart"
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup.ps1&quot; -Mode start" />
     <CustomAction Id="RunRollbackStart" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
@@ -114,9 +124,10 @@
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup.ps1&quot; -Mode uninstall" />
     <CustomAction Id="RunInstallRollback" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
-      <Custom Action="RunInstallRollback" Before="RunSetup" Condition="NOT WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunInstallRollback" Before="RunSetup" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
       <!-- Before the old product's files go: back up and stop both services. -->
-      <Custom Action="RunRollbackStart" Before="RunPreUpgrade" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunRollbackStart" Before="RunPreUpgrade" Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunRepairStop" After="RunRollbackStart" Condition="Installed AND NOT (REMOVE~=&quot;ALL&quot;)" />
       <Custom Action="RunPreUpgrade" Before="InstallFiles" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
       <Custom Action="RunSetup" After="RemoveExistingProducts" Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
       <Custom Action="RunUninstall" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND NOT PURGE" />

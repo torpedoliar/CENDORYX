@@ -25,6 +25,8 @@
          component owns. UpgradeCode must never change. -->
     <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Cendoryx Agent is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <!-- Never restart the PC by itself (a quiet install would); the exit code is 3010. -->
+    <Property Id="REBOOT" Value="ReallySuppress" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Cendoryx Agent" />
     </StandardDirectory>

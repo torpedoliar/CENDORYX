@@ -1,6 +1,7 @@
 # Checks the Windows installer sources without installing anything (CI, job agent-windows):
 #   1. agent.wxs builds only as an x64 package, and the built MSI's tables say so;
-#   2. the MDM and License Server MSIs stop an upgrade when the backup before it fails.
+#   2. the MDM and License Server MSIs stop an upgrade when the backup before it fails;
+#   3. no MSI restarts the machine by itself, and a repair stops the services before the files.
 # Needs the WiX v4 tool (dotnet tool install --global wix --version 4.0.5) on PATH.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
@@ -48,7 +49,58 @@ try {
     function Seq([string]$action) { [int](Column $db "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='$action'") }
     $rep = Seq 'RemoveExistingProducts'
     Check 'old product removed inside the transaction, before the new one' ($rep -gt (Seq 'InstallInitialize') -and $rep -lt (Seq 'ProcessComponents')) True
+    Check 'agent MSI never restarts by itself' (Column $db "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='REBOOT'") 'ReallySuppress'
+    Check 'agent service stops and starts around a repair' ([int](Column $db 'SELECT `Event` FROM `ServiceControl`') -band 3) 3
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
+
+    # --- server MSIs: the tables, built with placeholders for every file ----------------------
+    $ErrorActionPreference = 'Continue'
+    foreach ($ext in 'WixToolset.Util.wixext', 'WixToolset.UI.wixext') { & wix extension add -g "$ext/4.0.5" 2>&1 | Out-Null }
+    $ErrorActionPreference = 'Stop'
+    $stage = Join-Path $tmp 'stage'
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    Set-Content (Join-Path $tmp 'files.wxs') '<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"><Fragment><ComponentGroup Id="GeneratedFiles" /></Fragment></Wix>'
+    $packages = @(
+        @{ Wxs = 'cendoryx-server.wxs'; Ui = 'ui.wxs'; Script = 'setup.ps1' }
+        @{ Wxs = 'cendoryx-license-server.wxs'; Ui = 'ls-ui.wxs'; Script = 'setup-license-server.ps1' }
+    )
+    foreach ($package in $packages) {
+        $name = $package.Wxs
+        $source = Join-Path $root "deploy/windows/$name"
+        foreach ($m in [regex]::Matches((Get-Content -Raw $source), 'Source="\$\(var\.Stage\)\\([^"]+)"')) {
+            Set-Content -Path (Join-Path $stage $m.Groups[1].Value) -Value 'placeholder'
+        }
+        $out = [string](Join-Path $tmp "$name.msi")
+        $ErrorActionPreference = 'Continue'
+        $built = (& wix build -arch x64 -ext WixToolset.Util.wixext -ext WixToolset.UI.wixext -d Version=0.4.0 -d "Stage=$stage" -d "CaDll=$stage\VERSION" `
+                $source (Join-Path $root "deploy/windows/$($package.Ui)") (Join-Path $tmp 'files.wxs') -o $out 2>&1) -join "`n"
+        $ErrorActionPreference = 'Stop'
+        if ($LASTEXITCODE -ne 0) { throw "wix build $name failed: $built" }
+        $db = Com $installer 'OpenDatabase' @($out, 0)
+        function Value([string]$sql) { [string](Column $db $sql) }
+        function Condition([string]$action) { Value "SELECT ``Condition`` FROM ``InstallExecuteSequence`` WHERE ``Action``='$action'" }
+        Check "$name never restarts by itself" (Value "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='REBOOT'") 'ReallySuppress'
+        $actions = @(Column $db 'SELECT `Action` FROM `InstallExecuteSequence`')
+        Check "$name schedules no restart" (@($actions -match 'Reboot').Count) 0
+        $stop = Seq 'RunRepairStop'
+        Check "$name repair stops the services before the files" ($stop -gt (Seq 'InstallInitialize') -and $stop -lt (Seq 'InstallFiles')) True
+        Check "$name repair stop only on repair" (Condition 'RunRepairStop') 'Installed AND NOT (REMOVE~="ALL")'
+        Check "$name repair starts them again" ((Condition 'RunSetup') -eq 'NOT (REMOVE~="ALL")' -and (Seq 'RunSetup') -gt (Seq 'InstallFiles')) True
+        Check "$name failed repair starts them again" ((Condition 'RunRollbackStart') -eq '(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE~="ALL")' -and (Seq 'RunRollbackStart') -lt $stop) True
+        Check "$name failed repair does not uninstall" (Condition 'RunInstallRollback') 'NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT (REMOVE~="ALL")'
+        # The stop command is only parsed here: running it would stop this machine's services.
+        $line = Value "SELECT ``Target`` FROM ``CustomAction`` WHERE ``Action``='SetRunRepairStop'"
+        $command = [regex]::Match($line, '-Command "(.*)"$').Groups[1].Value
+        $errors = $null
+        [void][Management.Automation.Language.Parser]::ParseInput($command, [ref]$null, [ref]$errors)
+        Check "$name repair stop command parses" ($command -ne '' -and -not $errors) True
+        # MSI drops braces that hold a [Property], which would break the script block.
+        Check "$name repair stop braces keep their text" ($command -notmatch '\{[^}]*\[') True
+        $services = @([regex]::Matches((Get-Content -Raw (Join-Path $root "deploy/windows/$($package.Script)")), "(?m)^\`$(?:Pg|Updater)?Service = '([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+        $stopped = [regex]::Match($command, '^Stop-Service (.*?) -Force').Groups[1].Value -split ', '
+        Check "$name repair stop names every service of $($package.Script)" (@($services | Where-Object { $stopped -notcontains $_ }).Count -eq 0 -and $services.Count -eq 3) True
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
+    }
 
     # --- server MSIs: a failed pre-upgrade backup stops the upgrade ---------------------------
     foreach ($name in 'cendoryx-server.wxs', 'cendoryx-license-server.wxs') {
