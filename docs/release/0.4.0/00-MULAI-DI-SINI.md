@@ -4,7 +4,7 @@ Panduan ini disusun untuk administrator IT yang baru pertama kali memasang atau 
 
 Paket 0.4.0 hadir sebagai satu paket standar tanpa pemisahan berkas produksi dan uji coba. Di dalamnya terdapat installer Linux online dan offline (`amd64` dan `arm64`), installer Windows (MSI, yaitu berkas pemasangan seperti program Windows biasa), installer agen Windows, APK agen Android (berkas pemasangan untuk ponsel Android), arsip image Docker khusus `amd64` (wadah aplikasi siap pakai untuk server Linux ber-Docker), serta paket peta Indonesia `2026.12.16-z15` (`id-basemap-indonesia`) yang sama dengan rilis sebelumnya dan tetap valid dengan kunci peta `m1`.
 
-**Batas pengujian:** di server uji, paket 0.4.0 pertama sudah dicoba untuk Docker (pasang, update, mundur) dan License Server Linux. Pemasangan dan update MSI di Windows belum diuji, dan perbaikan sesudah uji itu belum diuji ulang pada paket rilis; rinciannya di `40-Update/Temuan-Update-0.4.0.md`. Jalankan langkah verifikasi di tiap panduan setelah memasang.
+**Batas pengujian:** rakitan terakhir paket 0.4.0 sudah dicoba di Docker (pasang baru kedua produk, update MDM dari 0.3.0), di kontainer Ubuntu 24.04 tanpa jaringan (pasang baru kedua produk), dan di VM Windows 11 (update MSI License Server, update MDM dari dashboard). Butir lain diuji pada rakitan sebelumnya. Belum diuji: HP fisik dan QR pabrik, APK rilis di perangkat, Windows Server, server Linux fisik, lisensi dari License Server vendor pada paket rilis, serta pengiriman email dan Telegram. Rinciannya di `40-Update/Temuan-Update-0.4.0.md`. Tetap jalankan langkah verifikasi di tiap panduan. <!-- MENUNGGU-TAHAP-D -->
 
 ## Panduan berdasarkan tugas
 

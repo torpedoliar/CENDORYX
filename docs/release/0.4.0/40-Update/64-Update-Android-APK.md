@@ -5,7 +5,7 @@
 - **Berapa layanan yang berhenti:** **0 layanan server** yang berhenti. Pada tiap perangkat Android, hanya proses aplikasi agen yang berhenti beberapa detik saat Android memasang versi baru.
 - **Titik di mana masih bisa mundur:** Sebelum rollout dinaikkan (atau saat persentase rollout masih kecil), Anda dapat menurunkan rollout ke `0%`. Perangkat yang **sudah** terpasang versi `24` tidak dapat diturunkan *in-place* karena Android menolak penurunan `versionCode`; pengembalian membutuhkan reset perangkat atau build baru dengan `versionCode` lebih tinggi.
 
-Catatan status uji: pembaruan APK ke `0.4.0` **belum diuji di perangkat Android nyata** (pembaruan mandiri sebelumnya pernah diuji di emulator).
+Catatan status uji: di emulator Android 15, pembaruan dari 0.3.0 lewat perintah dari server berhasil dengan APK rilis rakitan pertama (versi 22). Perbaikan status perintah perbarui aplikasi dan restart dibuktikan di emulator dengan APK uji, bukan APK rilis. APK rilis versi 24 dan HP fisik **belum diuji**.
 
 ## 1. Prasyarat
 

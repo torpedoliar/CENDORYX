@@ -2,42 +2,82 @@
 
 Catatan teknis, diperbarui 2026-12-25. Nilai SHA-256 dan ukuran berkas ada di `01-INSTALLER/SHA256SUMS.txt` dan `RINGKASAN-ARTEFAK.md`.
 
-**Cara membaca catatan ini.** Uji pada 2026-12-24 memakai paket 0.4.0 rakitan pertama (commit `f3d785c`). Uji itu menemukan kegagalan yang kemudian diperbaiki di kode (sampai `293d7cf`). Saat catatan ini ditulis, **perbaikannya belum diuji ulang pada paket rilis rakitan ulang**. "Berhasil" di bawah berlaku untuk paket pertama.
+**Cara membaca catatan ini.** Paket 0.4.0 dirakit beberapa kali. Tiap baris menyebut rakitan yang diuji:
 
-## Diuji dan berhasil
+- **Terakhir:** commit `e7f1611`, APK `versionCode` 24. Ini paket yang Anda pegang.
+- **Sebelumnya:** rakitan perbaikan sebelum `e7f1611`.
+- **Pertama:** commit `f3d785c`, 2026-12-24.
 
-| Hal | Cara |
+Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emulator.
+
+## Diuji dan berhasil pada paket terakhir
+
+| Hal | Lingkungan |
 |---|---|
-| License Server dan MDM Docker: pasang baru tanpa internet, wizard, 2FA, data bertahan sesudah restart | arsip image paket |
-| `backup-license-server.sh` dan `backup.sh`, pemulihannya, serta penolakan arsip rusak atau frasa sandi salah | Docker |
-| Update 0.3.0 ke 0.4.0 dan mundur ke 0.3.0, kedua produk | Docker |
-| License Server Linux `amd64` offline: pasang baru, update 0.3.0 ke 0.4.0, mundur ke 0.3.0 | kontainer systemd Ubuntu 24.04 tanpa jaringan |
-| Peta Indonesia tampil sesudah disalin ke volume secara manual | Docker |
-| Agen Android: pendaftaran lewat USB, kebijakan, perintah, kiosk, update 0.3.0 ke 0.4.0 | emulator Android 15 |
-| Dashboard MDM dan License Server: alur utama di layar, peran, riwayat aktivitas | peramban, HP dan PC tiruan |
-| Lisensi sampai aktif di MDM, tambah jatah, kedaluwarsa, pencabutan, jalur tanpa internet | program MDM **uji** dengan kunci License Server uji, bukan program rilis |
-| MSI: hash, isi paket, ekstraksi tanpa memasang | pemeriksaan berkas di Windows |
+| License Server dan MDM: pasang baru, wizard, login 2FA, backup dari layar | Docker |
+| Update MDM dari 0.3.0, data dan login utuh | Docker |
+| License Server dan MDM `amd64` offline: pasang baru, wizard, login 2FA | kontainer systemd Ubuntu 24.04 tanpa jaringan |
+| Update MSI License Server dari 0.3.0, data pelanggan utuh | VM Windows 11 |
+| Update MDM dari dashboard 0.3.0: backup diblokir tercatat `rolled_back`, unggah ulang berhasil | VM Windows 11 |
+| Dialog **Lepas perangkat** untuk PC Windows tanpa wipe, QR, atau ADB | VM Windows 11 |
+| PC dengan agen 0.3.0 tetap tampil terhubung di server 0.4.0 (dipantau 22 menit) | VM Windows 11 |
+
+<!-- MENUNGGU-TAHAP-D -->
+
+## Diuji dan berhasil pada rakitan sebelumnya
+
+| Hal | Lingkungan dan rakitan |
+|---|---|
+| MDM Linux: pulih dari pemasangan 0.3.0 yang gagal, `uninstall` dan `--purge`, `upgrade` di atas 0.4.0, `upgrade` gagal kembali otomatis | kontainer Ubuntu 24.04; sebelumnya |
+| License Server Linux: update dari 0.3.0, backup dari layar, `--purge` lalu pasang baru | kontainer Ubuntu 24.04; sebelumnya |
+| Peta Indonesia dipasang dengan skrip (PowerShell 5.1, PowerShell 7, Git Bash) dan ubinnya tersaji | Docker; sebelumnya |
+| Arsip layar MDM dipulihkan ke server baru yang kosong; arsip layar License Server dipulihkan | Docker; sebelumnya |
+| Restart `api` tidak lagi membuat `web` menjawab `502` | Docker; sebelumnya |
+| Update License Server dari 0.3.0, mundur kedua produk ke 0.3.0, penolakan arsip rusak atau frasa sandi salah | Docker; pertama |
+| License Server Linux: mundur ke 0.3.0 | kontainer Ubuntu 24.04; pertama |
+| MSI: pasang baru, reboot (layanan siap dalam 3 menit), update, mundur dengan pemulihan, copot, `PURGE=1` | VM Windows 11; sebelumnya <!-- MENUNGGU-TAHAP-D --> |
+| MDM MSI: update berhenti dengan `1603` bila backup gagal | VM Windows 11; sebelumnya <!-- MENUNGGU-TAHAP-D --> |
+| Agen Windows: update dari 0.3.0 dan dari paket 32-bit, mundur, pendaftaran lewat skrip, perintah dashboard, dan manual | VM Windows 11; sebelumnya <!-- MENUNGGU-TAHAP-D --> |
+| Peta lewat `Pasang-Peta.cmd`; backup dari layar lalu `restore` di server yang sama | VM Windows 11; sebelumnya <!-- MENUNGGU-TAHAP-D --> |
+| Agen Android: pendaftaran lewat ADB, kebijakan, perintah, kiosk, update dari 0.3.0 | emulator Android 15, APK rilis versi 22; pertama |
+| Agen Android: status perintah perbarui aplikasi dan restart | emulator Android 15, APK uji (bukan APK rilis); sebelumnya |
+| Lisensi sampai aktif di MDM, tambah jatah, kedaluwarsa, pencabutan, jalur tanpa internet | program MDM **uji** dengan kunci License Server uji, bukan program rilis; pertama |
+| Notifikasi email dan Telegram | penerima palsu lokal, program MDM uji; pertama |
 
 ## Belum diuji
 
-| Hal | Sebab |
+| Hal | Catatan |
 |---|---|
-| **Pemasangan, update, mundur, dan penghapusan MSI di Windows** (License Server, MDM, agen), layanan Windows, serta pemasang peta MSI | Uji pasang di Windows **belum selesai**: mesin virtual disiapkan, tetapi Windows belum terpasang karena RAM komputer uji tidak cukup |
-| Semua perbaikan pada daftar berikutnya, dijalankan dari paket rilis | paket rakitan ulang belum diuji |
-| Aktivasi lisensi dari ujung ke ujung dengan program MDM rilis | MDM rilis hanya mempercayai kunci vendor |
-| HP fisik, PC Windows nyata, QR pada HP reset pabrik | tidak ada perangkat dan alamat HTTPS publik |
-| Linux `arm64`, arsip `online`, Debian; update dari 0.2.9 | tidak dijalankan |
-| Update dari dashboard, update mandiri License Server, ganti identitas server | tidak ada pembaru di lingkungan uji |
+| HP Android fisik dan QR pada HP reset pabrik | perlu perangkat dan alamat HTTPS publik |
+| APK rilis versi 24 di perangkat atau emulator | |
+| Windows Server, PC Windows fisik | uji Windows memakai VM Windows 11 |
+| Server Linux fisik, `arm64`, arsip `online`, Debian | |
+| Lisensi dari License Server vendor pada paket rilis | paket rilis hanya mempercayai kunci vendor |
+| Pengiriman email dan Telegram ke penerima sungguhan | |
+| Update dari 0.2.9 | |
+| Update dashboard online 1 klik, jendela terjadwal, tombol **Rollback**; update mandiri License Server; ganti identitas server | |
+| Perbaikan MSI (`msiexec /f`) tidak lagi me-restart server sendiri | sudah diperbaiki di kode <!-- MENUNGGU-TAHAP-D --> |
 
-## Kegagalan yang ditemukan dan diperbaiki di kode
+## Batasan yang diketahui
 
-- **MDM Linux** (0.2.9, 0.3.0, dan 0.4.0 pertama): installer tidak menyiapkan hak akses database, sehingga server tidak menyala. Sandi peran backup tidak dikirim ke langkah migrasi dan kegagalannya tertelan. Menjalankan installer 0.4.0 lagi memperbaikinya.
-- **Backup:** License Server Docker tidak bisa membuat backup dari layar; backup MDM Docker gagal bila peta terpasang, dan arsipnya tidak memuat katalog APK serta kunci utama.
+- Riwayat pembaruan dashboard yang berhasil bisa tampil dua baris untuk satu pembaruan.
+- Tugas **Backup server ini** dan **Perbarui versi server** dari License Server belum bisa disetujui dari layar MDM.
+- Setelah mengganti versi peta di Docker, kontainer `api` perlu dimulai ulang.
+
+## Kegagalan yang ditemukan dan diperbaiki
+
+Sudah diuji ulang pada paket rilis:
+
+- **MDM Linux** (0.2.9, 0.3.0, dan rakitan pertama 0.4.0): installer tidak menyiapkan hak akses database, sehingga server tidak menyala. Menjalankan installer 0.4.0 lagi memperbaikinya.
+- **Docker:** pemasang peta gagal untuk paket di atas 2 GB; dashboard `502` sesudah `api` dibuat ulang; backup dari layar License Server tidak bisa dibuat; backup MDM gagal bila peta terpasang, dan arsipnya tidak memuat kunci utama.
+- **Windows:** MSI agen berupa paket 32-bit; update MSI MDM tetap jalan walau backup gagal; update dashboard yang gagal tertulis berjalan terus dan tidak bisa diulang; PC Windows yang sehat tampil terputus (baru diuji dengan agen 0.3.0). <!-- MENUNGGU-TAHAP-D -->
+
+Diperbaiki di kode, belum diuji ulang pada paket rilis:
+
 - **Lisensi:** membatalkan satu lisensi format lama mencabut semua paket; tugas sinkron lisensi gagal; daftar "Semua lisensi" kosong untuk server berpaket; kesiapan rotasi kunci salah hitung.
 - **Dashboard:** layar tugas konsol pusat tidak bisa menyetujui atau menolak; hapus aplikasi grup tanpa konfirmasi.
-- **Windows:** MSI agen berupa paket 32-bit; update MSI MDM tetap jalan walau backup gagal.
-- **Docker:** pemasang peta di Windows gagal untuk paket di atas 2 GB; dashboard `502` sesudah `api` dibuat ulang.
-- **Android:** status perintah perbarui aplikasi dan restart tertahan.
+- **Backup:** arsip dari layar MDM Docker tidak memuat katalog APK.
+- **Android:** status perintah perbarui aplikasi dan restart tertahan. Perbaikannya sudah dibuktikan dengan APK uji di emulator, belum dengan APK rilis.
 
 ## Database dan format
 

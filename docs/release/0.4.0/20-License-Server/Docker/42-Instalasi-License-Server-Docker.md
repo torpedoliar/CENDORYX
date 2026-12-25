@@ -2,7 +2,7 @@
 
 Panduan ini **khusus untuk vendor atau operator penerbit lisensi** yang menjalankan License Server di dalam kontainer Docker (wadah aplikasi siap pakai yang terisolasi dari program lain di server). Konfigurasi ini memakai berkas `compose.license-server.yml` yang terpisah dari server MDM.
 
-Status uji: pemasangan tanpa jaringan di Docker-in-Docker sudah diuji pada rilis 0.3.0 dengan `containerd image store` (berhasil) dan tanpa fitur itu (gagal pada `compose up --pull never`). Arsip image 0.4.0 rakitan pertama juga sudah dicoba menyala dengan `--pull never` pada Docker dengan `containerd image store`.
+Status uji: pemasangan tanpa jaringan di Docker-in-Docker sudah diuji pada rilis 0.3.0 dengan `containerd image store` (berhasil) dan tanpa fitur itu (gagal pada `compose up --pull never`). Arsip image rakitan terakhir 0.4.0 juga sudah dicoba dipasang baru di Docker dengan `containerd image store` dan berhasil.
 
 Peringatan wajib tentang kunci License Server: saat pertama kali menyala di database kosong, License Server membuat kunci otoritas acak. Padahal MDM hanya mempercayai kunci yang tertanam saat program dibuat (sidik jari paket ini `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`). Segera setelah setup selesai, ekspor **Paket Pemulihan Terenkripsi** dan simpan secara *offline* (terpisah dari frasa sandinya); **kehilangan Paket Pemulihan berarti semua MDM harus dibangun ulang**. Untuk server cadangan atau pengganti, pulihkan paket lama di wizard awal sebelum setup selesai. **Jangan menghapus bersih (*wipe* atau `down -v`) License Server produksi** karena kunci baru membuat semua MDM tidak cocok. Baca rinciannya di `../../00-Panduan/Memahami-Kunci.md`.
 

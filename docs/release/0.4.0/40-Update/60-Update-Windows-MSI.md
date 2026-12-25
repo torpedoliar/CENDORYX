@@ -7,7 +7,7 @@
 
 > **Versi asal 0.2.9?** Baca dulu [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md): sisa masa tenggang lisensi lama hangus saat konversi. Versi asal 0.3.0 tidak terdampak.
 
-Catatan status uji: alur di bawah disusun dari skrip installer dan **belum diuji di mesin Windows nyata atau VM** untuk 0.4.0. Berkas MSI juga belum ditandatangani Authenticode, sehingga SHA-256 wajib dicocokkan.
+Catatan status uji: di VM Windows 11, pembaruan License Server dari 0.3.0 (langkah 5a) berhasil dengan rakitan terakhir 0.4.0. Pembaruan MDM (langkah 5b) dan langkah mundur berhasil pada rakitan sebelumnya. Windows Server belum diuji. Berkas MSI belum ditandatangani Authenticode, sehingga SHA-256 wajib dicocokkan. <!-- MENUNGGU-TAHAP-D -->
 
 ## 1. Prasyarat
 
@@ -281,7 +281,7 @@ Untuk setiap perintah `msiexec` di bawah: kode keluar **`0`** berarti berhasil, 
 }
 ```
 
-Langkah mundur di atas **belum diuji di mesin Windows nyata**. Rincian batas mundur dan prosedur lengkap ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md).
+Langkah mundur di atas sudah dicoba di VM Windows 11 (0.4.0 ke 0.3.0, kedua produk) pada rakitan 0.4.0 sebelum yang terakhir. Mundur ke 0.2.9 dan di Windows Server belum diuji. Rincian batas mundur dan prosedur lengkap ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md). <!-- MENUNGGU-TAHAP-D -->
 
 ## 8. Masalah umum
 

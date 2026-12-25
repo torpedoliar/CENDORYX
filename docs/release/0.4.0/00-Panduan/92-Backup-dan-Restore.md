@@ -108,4 +108,4 @@ Berhasil bila muncul `License Server restore completed and verified`. Untuk pind
 | `a dashboard .zip backup carries no env file` | Tambahkan `--use-local-env`. |
 | `Backup gagal: alat pg_dump tidak ada di server ini.` | License Server masih memakai image lama. Perbarui ke 0.4.0. |
 
-Pemulihan arsip layar ke server baru belum diuji pada paket rilis; lihat `../40-Update/Temuan-Update-0.4.0.md`. Uji pemulihan Anda di server cadangan sebelum benar-benar membutuhkannya.
+Status uji, semuanya pada rakitan 0.4.0 sebelum yang terakhir: di Docker, arsip layar MDM berhasil dipulihkan ke server baru yang kosong, dan arsip layar License Server berhasil dipulihkan. Di VM Windows 11, arsip layar MDM berhasil dipulihkan di server yang sama. <!-- MENUNGGU-TAHAP-D --> Belum diuji: pemulihan arsip layar di Linux dan ke server Windows baru. Uji pemulihan Anda di server cadangan sebelum benar-benar membutuhkannya.

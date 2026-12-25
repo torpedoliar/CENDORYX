@@ -171,7 +171,7 @@ Versi 0.4.0 tidak menambah migrasi database dan tidak mengubah format lisensi di
 - **License Server Linux dan semua Docker:** pasang paket atau *image* 0.3.0, lalu `restore`.
 - **MDM Linux:** jangan diturunkan dengan installer 0.3.0 atau 0.2.9; installer itu tidak bisa memasang server dengan benar. Hubungi vendor.
 
-Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Langkah mundur ini belum diuji di mesin nyata.
+Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Mundur ke 0.3.0 sudah dicoba pada server uji (Docker, License Server Linux di kontainer Ubuntu 24.04, dan VM Windows 11) dengan rakitan 0.4.0 sebelum yang terakhir, belum di mesin fisik. <!-- MENUNGGU-TAHAP-D -->
 
 ## 8. Batas rollback ke 0.2.9 (lisensi bertumpuk)
 
@@ -185,4 +185,4 @@ Konversi lisensi v2 ke v3 terjadi di kedua sisi sekaligus: License Server mencat
 
 Jika biner MDM 0.2.9 dijalankan di atas data instalasi yang sudah v3, MDM lama tidak dapat memverifikasi set v3. Bila ada lebih dari satu paket aktif, License Server tidak mengirim lisensi dan menandai `legacy_mdm_on_v3`, sehingga MDM lama berubah menjadi `invalid` (hanya-baca). Jalur mundur sementara bila terpaksa memakai MDM lama: batalkan semua paket selain paket Utama di License Server (tombol **Batalkan lisensi**). Pada pemeriksaan lisensi (*check-in*) berikutnya, MDM lama akan menerima format v2 dari paket `base` dan kembali `valid`, tetapi semua paket tambahan hilang.
 
-MDM 0.3.0 dan 0.4.0 yang sudah memasang set v3 menolak format v2, jadi jangan mencoba menurunkan lisensinya di sana. Jalur *restore* cadangan MDM ditambah biner 0.2.9 setelah License Server sempat memegang set v3, serta *rollback* melalui installer MSI, Docker, dan Linux di mesin nyata, belum diuji langsung.
+MDM 0.3.0 dan 0.4.0 yang sudah memasang set v3 menolak format v2, jadi jangan mencoba menurunkan lisensinya di sana. Jalur *restore* cadangan MDM ditambah biner 0.2.9 setelah License Server sempat memegang set v3, belum diuji. *Rollback* melalui MSI, Docker, dan Linux baru dicoba di VM dan kontainer, belum di mesin fisik.

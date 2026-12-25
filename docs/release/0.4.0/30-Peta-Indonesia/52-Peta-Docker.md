@@ -63,4 +63,8 @@ Setelah itu, masuk ke dashboard MDM dan muat ulang halaman: peta Indonesia harus
 | Peta tidak tampil di dashboard | Kunci publik peta kosong atau tanda tangan tidak cocok | Pastikan kunci publik peta `m1` benar, lalu jalankan ulang kontainer `api`. |
 | `env file permissions ... too open` | Izin berkas `.env` terlalu longgar (misalnya `644`) | Jalankan `chmod 600 .env` di dalam folder deployment Docker. |
 
-Setelah berpindah versi peta, cukup muat ulang halaman dashboard karena kontainer `api` sudah dijalankan ulang otomatis oleh skrip.
+Setelah mengganti versi peta, mulai ulang kontainer `api` sendiri, lalu muat ulang halaman dashboard. Skrip tidak selalu memulai ulang kontainer itu:
+
+```bash
+docker compose --env-file .env -f compose.prod.yml restart api
+```

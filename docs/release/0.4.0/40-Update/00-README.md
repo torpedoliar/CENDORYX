@@ -55,7 +55,7 @@ Sesudah memperbarui License Server, buka **Pengaturan**, **Server & pemberitahua
 
 ## Kembali ke versi lama
 
-Pasang program versi lama **dulu**, baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Catat nama persis berkasnya; jangan memilih yang "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang. License Server Windows harus di-*uninstall* dulu (tanpa `PURGE=1`) karena installernya menolak diturunkan. MDM Linux tidak diturunkan dengan installer lama; hubungi vendor. Langkah mundur sudah dicoba di server uji untuk Docker dan License Server Linux; di Windows **belum diuji**. Rincian: `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
+Pasang program versi lama **dulu**, baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Catat nama persis berkasnya; jangan memilih yang "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang. License Server Windows harus di-*uninstall* dulu (tanpa `PURGE=1`) karena installernya menolak diturunkan. MDM Linux tidak diturunkan dengan installer lama; hubungi vendor. Langkah mundur sudah dicoba di server uji pada rakitan 0.4.0 sebelum yang terakhir: Docker, License Server Linux (kontainer Ubuntu 24.04), dan kedua produk di VM Windows 11. <!-- MENUNGGU-TAHAP-D --> Rincian: `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
 
 ## Pemeriksaan prasyarat (Windows)
 
@@ -79,4 +79,4 @@ Kode keluar `0` berarti lulus, termasuk ruang kosong minimal **2,4 GB** untuk me
 | `01-INSTALLER/Agent/Windows/` | `cendoryx-agent-0.4.0-x64.msi` |
 | `01-INSTALLER/Agent/Android/` | `cendoryx-agent-0.4.0.apk` (`versionCode` 24) |
 
-Pembaruan ke 0.4.0 lewat installer di mesin nyata belum diuji; lihat `Temuan-Update-0.4.0.md`.
+Pembaruan ke 0.4.0 sudah dicoba di Docker, kontainer Ubuntu 24.04, dan VM Windows 11, belum di server fisik; lihat `Temuan-Update-0.4.0.md`.

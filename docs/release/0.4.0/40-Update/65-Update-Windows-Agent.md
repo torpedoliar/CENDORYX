@@ -5,7 +5,7 @@
 - **Berapa layanan yang berhenti:** **1 layanan** berhenti sementara di masing-masing PC (`CendoryxAgent`) selama beberapa detik ketika MSI dijalankan, lalu menyala kembali otomatis.
 - **Titik di mana masih bisa mundur:** Kapan saja pada masing-masing PC dengan melakukan **uninstall** agen `0.4.0` terlebih dahulu (MSI menolak *downgrade* langsung), lalu memasang ulang MSI agen versi lama. Data pendaftaran di `C:\ProgramData\Cendoryx\agent-state.json` tetap utuh selama *uninstall* biasa.
 
-Catatan status uji: prosedur pembaruan MSI agen Windows di bawah disusun dari definisi installer dan **belum diuji langsung pada PC target**.
+Catatan status uji: di VM Windows 11, pembaruan dari agen 0.3.0 dan dari 0.4.0 lama (32-bit) berhasil, pembaruan yang sengaja digagalkan membiarkan agen lama tetap jalan, dan agen tetap terhubung sesudah restart. Ini diuji pada rakitan 0.4.0 sebelum yang terakhir; di PC fisik belum. <!-- MENUNGGU-TAHAP-D -->
 
 ## 1. Prasyarat
 
@@ -75,7 +75,7 @@ Untuk kembali ke versi `0.3.0` pada suatu PC (bila versi asalnya `0.2.9`, ganti 
 }
 ```
 
-Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**. Langkah *downgrade* agen Windows ini **belum diuji di PC nyata**. Jika MSI lama tidak tersedia, daftarkan ulang PC tersebut menggunakan token pendaftaran baru. *Uninstall* biasa tidak menghapus `C:\ProgramData\Cendoryx\agent-state.json`; hapus berkas itu hanya jika Anda memang ingin mendaftarkan ulang PC dari nol.
+Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**. Langkah *downgrade* ke 0.3.0 sudah dicoba di VM Windows 11 pada rakitan sebelumnya, belum di PC fisik. <!-- MENUNGGU-TAHAP-D --> Jika MSI lama tidak tersedia, daftarkan ulang PC tersebut menggunakan token pendaftaran baru. *Uninstall* biasa tidak menghapus `C:\ProgramData\Cendoryx\agent-state.json`; hapus berkas itu hanya jika Anda memang ingin mendaftarkan ulang PC dari nol.
 
 ## 6. Masalah umum
 

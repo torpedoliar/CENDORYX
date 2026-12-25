@@ -4,7 +4,7 @@ Panduan ini untuk operator **License Server** (penjual lisensi) dan admin **MDM*
 
 MDM yang selalu mengambil lisensi; License Server tidak pernah mengirim sendiri. Jalur utama lewat internet dengan **Kode Koneksi**. Berkas lisensi hanya dipakai bila MDM tidak bisa menjangkau License Server.
 
-Alur utama dan alur tanpa internet sudah dicoba pada server uji di satu komputer. Keduanya belum dicoba pada dua mesin terpisah lewat jaringan nyata.
+Alur utama dan alur tanpa internet sudah dicoba pada server uji di satu komputer. Keduanya belum dicoba pada dua mesin terpisah lewat jaringan nyata, dan belum dicoba dengan paket rilis melawan License Server vendor (uji memakai program MDM uji dengan kunci uji).
 
 ## Istilah
 
