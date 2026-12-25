@@ -61,7 +61,7 @@ Ukuran dan hash SHA-256 tiap installer tercantum di `01-INSTALLER/RINGKASAN-ARTE
 
 | Komponen | Versi pada rilis 0.4.0 |
 |---|---|
-| APK agen Android | `versionCode` 23, `versionName` 0.4.0 |
+| APK agen Android | `versionCode` 24, `versionName` 0.4.0 |
 | Installer agen Windows | MSI 0.4.0.0 |
 | Paket peta Indonesia | Terpisah dari MSI dan tarball; `id-basemap-indonesia` versi `2026.12.16-z15` |
 

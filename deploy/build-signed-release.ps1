@@ -13,7 +13,7 @@ param(
     [string]$MinFromVersion = '0.1.0',
     [string]$Notes = '',
     [string[]]$Arch = @('amd64', 'arm64'),
-    [int64]$AndroidVersionCode = 23,
+    [int64]$AndroidVersionCode = 24,
     [string]$PgZip = '',
     [string]$KeyId = 'r1',
     [string]$KeysDir = '',
