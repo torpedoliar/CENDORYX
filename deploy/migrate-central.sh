@@ -42,7 +42,11 @@ SQL
 done
 
 # The password reaches psql through the environment (\set from printenv), never its argument list.
+# A failing statement holds it: terse keeps psql from echoing the line, and panic keeps it out
+# of the PostgreSQL server log (the migrator is the cluster superuser).
 psql_run <<'SQL'
+\set VERBOSITY terse
+SET log_min_error_statement = panic;
 \set license_password `printenv CENDORYX_LICENSE_DB_PASSWORD`
 SELECT format('CREATE ROLE cendoryx_license LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT', :'license_password')
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_license')
@@ -50,6 +54,8 @@ SELECT format('CREATE ROLE cendoryx_license LOGIN PASSWORD %L NOSUPERUSER NOCREA
 SQL
 psql_run -f "$ROLE_SQL"
 psql_run <<'SQL'
+\set VERBOSITY terse
+SET log_min_error_statement = panic;
 \set license_password `printenv CENDORYX_LICENSE_DB_PASSWORD`
 ALTER ROLE cendoryx_license PASSWORD :'license_password';
 SQL

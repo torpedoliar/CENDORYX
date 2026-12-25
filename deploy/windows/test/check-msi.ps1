@@ -88,6 +88,23 @@ try {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ". '$root\deploy\windows\setup.ps1'; CompressDataDir '$zip'" 2>&1 | Out-Null
     } finally { $ErrorActionPreference = 'Stop'; Remove-Item Env:CENDORYX_SETUP_TEST_ROOT }
     Check 'the backup handles an empty data folder' (Test-Path $zip) True
+
+    # A password with quotes or backslashes is masked in every form psql may quote it back.
+    Set-Content (Join-Path $tmp 'mask.ps1') @'
+param($Script)
+. $Script
+$pw = "Zq'7\kW9"
+$script:Secrets += $pw
+$doubled = $pw.Replace("'", "''")
+SanitizeLog "LINE 1: ...ASSWORD E'$($doubled.Replace('\', '\\'))' x; '$doubled'; raw $pw; ALTER ROLE r PASSWORD 'Zq''other'; end"
+'@
+    foreach ($name in 'setup.ps1', 'setup-license-server.ps1') {
+        $env:CENDORYX_SETUP_TEST_ROOT = Join-Path $tmp 'setup-root'
+        $env:CENDORYX_LS_TEST_ROOT = Join-Path $tmp 'ls-root'
+        try { $masked = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'mask.ps1') -Script (Join-Path $root "deploy\windows\$name")) -join "`n" }
+        finally { Remove-Item Env:CENDORYX_SETUP_TEST_ROOT, Env:CENDORYX_LS_TEST_ROOT }
+        Check "$name masks a password with quotes" ($masked -match 'end$' -and $masked -notmatch 'Zq|kW9|other') True
+    }
 } finally {
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

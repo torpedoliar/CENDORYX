@@ -71,8 +71,13 @@ $script:Secrets = @()
 function SanitizeLog([string]$text) {
     if (-not $text) { return $text }
     $s = [regex]::Replace($text, '(postgres://[^:\s]+:)[^@\s]+(@)', '$1***$2')
-    $s = [regex]::Replace($s, "(?i)(PASSWORD\s+')[^']*(')", '$1***$2')
-    foreach ($secret in $script:Secrets) { if ($secret) { $s = $s.Replace($secret, '***') } }
+    $s = [regex]::Replace($s, "(?i)(PASSWORD\s+E?')(?:[^']|'')*(')", '$1***$2')
+    # Also as psql writes it in SQL: quotes doubled, and backslashes too inside E'...'.
+    foreach ($secret in $script:Secrets) {
+        if (-not $secret) { continue }
+        $sql = $secret.Replace("'", "''")
+        foreach ($form in $sql.Replace('\', '\\'), $sql, $secret) { $s = $s.Replace($form, '***') }
+    }
     if ($Passphrase) { $s = $s.Replace($Passphrase, '***') }
     if ($RecoveryPassphrase) { $s = $s.Replace($RecoveryPassphrase, '***') }
     if ($env:CENDORYX_BACKUP_PASSPHRASE) { $s = $s.Replace($env:CENDORYX_BACKUP_PASSPHRASE, '***') }
@@ -231,11 +236,11 @@ function Psql([string]$database, [string[]]$arguments, [string]$stdin) {
 }
 # PsqlPassword runs SQL that sets a role password, written :'pw'. The password reaches psql
 # through the environment and the SQL through stdin, so neither is in an argument list; a
-# failing statement is kept out of the PostgreSQL server log too.
+# failing statement is not echoed back (terse) or written to the PostgreSQL server log.
 function PsqlPassword([string]$database, [string]$password, [string]$sql) {
     $script:Secrets += $password
     $env:CENDORYX_ROLE_PASSWORD = $password
-    try { Psql $database @('-f', '-') ("\getenv pw CENDORYX_ROLE_PASSWORD`nSET log_min_error_statement = panic;`n" + $sql) | Out-Null }
+    try { Psql $database @('-f', '-') ("\getenv pw CENDORYX_ROLE_PASSWORD`n\set VERBOSITY terse`nSET log_min_error_statement = panic;`n" + $sql) | Out-Null }
     finally { Remove-Item Env:CENDORYX_ROLE_PASSWORD -ErrorAction SilentlyContinue }
 }
 function Scalar([string]$database, [string]$sql) { return ((Psql $database @('-tAc', $sql)) -join '').Trim() }
