@@ -33,7 +33,7 @@ Alasan: fitur khas pabrik (Shift Mode, OEMConfig) ada di **Professional**, supay
 
 ## Penguncian di server (keputusan owner 2026-12-25)
 
-Fitur Professional ditolak server pada lisensi Essential yang berlaku atau dalam masa tenggang, di API, kebijakan, pendaftaran PC Windows, dan data dari perangkat. Layar menampilkan "Tersedia di edisi Professional". Professional, Enterprise, masa coba, lisensi v2 lama, dan pemasangan tanpa lisensi tidak berubah. Lisensi kedaluwarsa atau dicabut mengikuti aturan baca-saja seperti sebelumnya.
+Fitur Professional ditolak server pada lisensi Essential yang berlaku atau dalam masa tenggang, di API, kebijakan, pendaftaran PC Windows, dan data dari perangkat. Layar menampilkan "Tersedia di edisi Professional". Professional, Enterprise, masa coba, lisensi v2 lama, dan pemasangan tanpa lisensi tidak berubah. Lisensi kedaluwarsa atau dicabut mengikuti aturan baca-saja seperti sebelumnya. Bila status lisensi belum bisa dibaca, tambahan atau perubahan fitur berbayar dijawab 503 "status lisensi belum bisa dibaca, coba lagi"; membaca, mengurangi, mematikan, dan perubahan lain tetap jalan.
 
 Turun edisi tidak menghapus data: kebijakan yang sudah terbit tetap berlaku dan boleh dikurangi atau dimatikan, PC Windows terdaftar tetap terkelola, operator boleh dinonaktifkan dan dihapus, grup bersama boleh tetap atau dikembalikan ke mode khusus. Naik edisi langsung membuka fitur (muat ulang halaman).
 

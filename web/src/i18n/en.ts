@@ -10,6 +10,7 @@ export const en = {
     impact: 'Group {{group}} · {{count}} active devices at review time, including offline devices.', cancel: 'Cancel', confirm: 'Confirm publish',
   },
   "edition": {
+    "removeDomain": "Remove {{domain}}",
     "proOption": "{{label}} (Professional)",
     "professional": "Available in the Professional edition.",
     "enterprise": "Available in the Enterprise edition."
@@ -3594,6 +3595,7 @@ export const en = {
       "domainNameInvalid": "The entry is not a valid domain name. Use hostnames without wildcards.",
       "setupCodeInvalid": "The setup code is not valid. Copy it again from the server log or setup-code.txt.",
       "androidOnly": "This action only works on Android devices, not on Windows PCs.",
+      "planUnreadable": "The license status cannot be read yet. Try again.",
       "editionLocked": "This feature is not part of your license edition. To use it, ask your Cendoryx supplier to upgrade the edition.",
       "duplicateName": "That name is already in use. Choose a different name.",
       "duplicateApkVersion": "This version of the app is already in the catalog. Upload an APK with a higher version number.",

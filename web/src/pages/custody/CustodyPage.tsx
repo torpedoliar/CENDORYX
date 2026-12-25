@@ -17,7 +17,7 @@ import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { DAY, HOUR, dayStart, durationLabel, examples, opName, sessionsIn, whoHeld, type Answer, type Row } from './custodyData'
 import { EmptyState } from '../../components/EmptyState'
-import { EditionNotice, useLocked } from '../../components/EditionNotice'
+import { EditionNotice, useReadLocked } from '../../components/EditionNotice'
 
 const SHIFT_BG = { 1: 'bg-shift-1', 2: 'bg-shift-2', 3: 'bg-shift-3' } as const
 const toLocalInput = (ts: number) => new Date(ts + 7 * HOUR).toISOString().slice(0, 16)
@@ -474,7 +474,7 @@ function LiveCustodyPanel() {
   // Mount and every applied-filter change run a fresh full fetch (dropping stale rows from
   // the previous filter). The cleanup aborts whatever is still in flight. A hidden panel
   // (demo, or a role without custody.read) must not fetch operator PII at all.
-  const locked = useLocked('shift_mode')
+  const locked = useReadLocked('shift_mode')
   useEffect(() => {
     if (!base || !canReadCustody || locked) return
     void run('', true)

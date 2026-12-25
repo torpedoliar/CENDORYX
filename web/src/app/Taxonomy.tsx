@@ -16,6 +16,8 @@ type Taxonomy = {
   groups: ApiGroup[]
   /** Features the license edition leaves out (GET /v1/license locked_features). */
   locked: string[]
+  /** License state behind `locked`; empty until the license is read. */
+  licenseState: string
   siteName: (id: string) => string
   groupName: (id: string) => string
   /** Re-read the names after a site or group was created, renamed or deleted. */
@@ -27,6 +29,7 @@ const fallback: Taxonomy = {
   sites: [],
   groups: [],
   locked: [],
+  licenseState: '',
   siteName: (id) => shortId(id),
   groupName: (id) => shortId(id),
   reload: () => {},
@@ -41,14 +44,14 @@ export function TaxonomyProvider({ children }: { children: ReactNode }) {
     tenant: null, sites: [], groups: [],
   })
   const [version, setVersion] = useState(0)
-  const [locked, setLocked] = useState<string[]>([])
+  const [license, setLicense] = useState<{ locked: string[]; licenseState: string }>({ locked: [], licenseState: '' })
 
   useEffect(() => {
     if (mode !== 'api' || !base) return
     const controller = new AbortController()
     // The server enforces the edition; without an answer the screens simply stay unlocked.
     fetchLicense(base, { signal: controller.signal, credentials: 'include' })
-      .then((license) => setLocked(license.locked_features ?? []))
+      .then((l) => setLicense({ locked: l.locked_features ?? [], licenseState: l.state }))
       .catch(() => {})
     return () => controller.abort()
   }, [mode, base, version])
@@ -74,12 +77,12 @@ export function TaxonomyProvider({ children }: { children: ReactNode }) {
     const groupById = new Map(names.groups.map((g) => [g.id, g.name]))
     return {
       ...names,
-      locked,
+      ...license,
       siteName: (id) => siteById.get(id) ?? shortId(id),
       groupName: (id) => groupById.get(id) ?? shortId(id),
       reload: () => setVersion((v) => v + 1),
     }
-  }, [names, locked])
+  }, [names, license])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

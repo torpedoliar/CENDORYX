@@ -1,4 +1,4 @@
-import { Lock } from 'lucide-react'
+import { Lock, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useTaxonomy } from '../app/Taxonomy'
 import { cx } from './ui'
@@ -9,6 +9,12 @@ const ENTERPRISE_ONLY = new Set(['remote_view', 'geofence'])
 /** True when this license edition leaves the feature out. Demo mode locks nothing. */
 export function useLocked(feature: string): boolean {
   return useTaxonomy().locked.includes(feature)
+}
+
+/** For screens that only read: the server refuses those reads only while the license is in force. */
+export function useReadLocked(feature: string): boolean {
+  const { locked, licenseState } = useTaxonomy()
+  return locked.includes(feature) && (licenseState === 'valid' || licenseState === 'grace')
 }
 
 /** Says which edition opens a locked feature; renders nothing when it is open. */
@@ -35,5 +41,24 @@ export function DeviceModeOptions({ current }: { current?: string }) {
         return <option key={mode} value={mode} disabled={off}>{off ? t('edition.proOption', { label }) : label}</option>
       })}
     </>
+  )
+}
+
+/** A locked domain list cannot be typed into; entries can still be taken out one by one. */
+export function RemovableDomains({ domains, onChange }: { domains: string[]; onChange?: (next: string[]) => void }) {
+  const { t } = useTranslation()
+  return (
+    <ul className="mt-1.5 divide-y divide-line rounded-ctl border border-line bg-sunken" data-testid="locked-domains">
+      {domains.map((domain) => (
+        <li key={domain} className="flex items-center gap-2 px-3 py-1 font-mono text-[13px]">
+          <span className="min-w-0 flex-1 truncate">{domain}</span>
+          {onChange && (
+            <button type="button" aria-label={t('edition.removeDomain', { domain })} onClick={() => onChange(domains.filter((d) => d !== domain))} className="rounded-ctl p-1.5 text-ink-3 hover:text-danger">
+              <X className="size-3.5" />
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
   )
 }

@@ -14,18 +14,22 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.
 const PRO = ['kiosk_multi', 'app_catalog', 'web_filter', 'shift_mode', 'oem_config', 'location', 'file_push', 'export', 'windows_agent']
 
 let locked = []
+let state = 'valid'
 const group = { id: 'grp-1', tenant_id: 'ten-1', site_id: 'site-1', name: 'Packing', device_mode: 'dedicated', created_at: '2026-01-01T00:00:00Z' }
 const policy = { id: 'pol-1', group_id: 'grp-1', name: 'Packing', revision: 1, published_version: 1, has_draft: false }
 const rules = { kiosk: { allowlist: ['com.company.wms'], items: [{ type: 'package', package: 'com.company.wms' }], layout: { mode: 'single' } } }
+// What a Professional customer had published before moving down: it can be removed, not typed.
+const kept = { web_filter: { mode: 'blocklist', domains: ['a.example.com', 'b.example.com'] }, oem_config: { package: 'com.zebra.oemconfig.common', restrictions: { scan: true } } }
+let published = rules
 
 function answer(p) {
   if (p === '/v1/auth/me') return { admin: { id: 'a1', email: 'o@example.com', display_name: 'Owner', role: 'owner', tenant_id: 'ten-1', tenant_name: 'PT Uji' } }
-  if (p === '/v1/license') return { configured: true, state: 'valid', edition: locked.length > 2 ? 'essential' : 'professional', devices_used: 0, locked_features: locked }
+  if (p === '/v1/license') return { configured: true, state, edition: locked.length > 2 ? 'essential' : 'professional', devices_used: 0, locked_features: locked }
   if (p === '/v1/tenant') return { id: 'ten-1', name: 'PT Uji' }
   if (p === '/v1/sites') return { sites: [{ id: 'site-1', tenant_id: 'ten-1', name: 'Gudang', time_zone: 'Asia/Jakarta' }], next_page_token: '' }
   if (p === '/v1/groups') return { groups: [group], next_page_token: '' }
   if (p === '/v1/policies') return { policies: [policy], next_page_token: '' }
-  if (p === '/v1/policies/pol-1') return { ...policy, versions: [{ id: 'v1', version_number: 1, state: 'published', rules, created_at: '2026-01-01T00:00:00Z' }] }
+  if (p === '/v1/policies/pol-1') return { ...policy, versions: [{ id: 'v1', version_number: 1, state: 'published', rules: published, created_at: '2026-01-01T00:00:00Z' }] }
   if (p === '/v1/devices') return { devices: [], next_page_token: '' }
   if (p === '/v1/operators') return { operators: [], next_page_token: '' }
   if (p === '/v1/apps') return { releases: [], apps: [], next_page_token: '' }
@@ -86,6 +90,36 @@ const SCREENS = [
       if (errors.length) { failures++; console.log('FAIL page errors:', errors.slice(0, 3)) }
       await page.context().close()
     }
+
+    const fresh = async () => (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage()
+    let page = await fresh()
+    const open = (screen) => page.goto(`${origin}/?api=${encodeURIComponent(origin)}#${screen}`, { waitUntil: 'networkidle' })
+    const check = (ok, name) => { if (!ok) failures++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`) }
+    published = kept
+    locked = [...PRO, 'remote_view', 'geofence']
+    await open('/groups/grp-1?tab=web')
+    const list = page.getByTestId('locked-domains')
+    await list.waitFor({ timeout: 5000 }).catch(() => {})
+    check(await list.locator('li').count() === 2 && await page.locator('textarea').count() === 0, 'locked domains are listed, not typed')
+    if (await list.count()) await list.locator('button').first().click()
+    check(await list.locator('li').count() === 1, 'a locked domain can be removed')
+    // A new page: the unsaved domain removal would otherwise hold the navigation.
+    await page.context().close()
+    page = await fresh()
+    await open('/groups/grp-1?tab=security')
+    const oem = page.getByRole('textbox', { name: /Aturan JSON datar|Restrictions JSON/ })
+    await oem.waitFor({ timeout: 5000 }).catch(() => {})
+        check(await oem.getAttribute('readonly', { timeout: 1000 }).catch(() => null) !== null, 'locked OEMConfig cannot be typed')
+
+    // A lapsed license locks the older write features, but reading history stays open.
+    state = 'expired'
+    locked = ['app_catalog', 'file_push', 'remote_view', 'geofence', 'shift_mode']
+    await page.reload({ waitUntil: 'networkidle' })
+    for (const screen of ['/custody', '/reports']) {
+      await open(screen)
+      check(await page.getByTestId('edition-lock-shift_mode').count() === 0, `expired license keeps ${screen} readable`)
+    }
+    await page.context().close()
   } finally {
     await browser.close()
     server.close()

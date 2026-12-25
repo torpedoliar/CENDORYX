@@ -13,6 +13,7 @@ export const id: Shape<typeof en> = {
     impact: 'Grup {{group}} · {{count}} perangkat aktif saat ditinjau, termasuk perangkat offline.', cancel: 'Batal', confirm: 'Konfirmasi terbitkan',
   },
   "edition": {
+    "removeDomain": "Hapus {{domain}}",
     "proOption": "{{label}} (Professional)",
     "professional": "Tersedia di edisi Professional.",
     "enterprise": "Tersedia di edisi Enterprise."
@@ -3597,6 +3598,7 @@ export const id: Shape<typeof en> = {
       "domainNameInvalid": "Entri bukan nama domain yang valid. Gunakan nama host tanpa wildcard.",
       "setupCodeInvalid": "Kode pengaturan tidak valid. Salin ulang dari log server atau berkas setup-code.txt.",
       "androidOnly": "Tindakan ini hanya untuk perangkat Android, bukan PC Windows.",
+      "planUnreadable": "Status lisensi belum bisa dibaca, coba lagi.",
       "editionLocked": "Fitur ini tidak termasuk dalam edisi lisensi Anda. Untuk memakainya, minta pemasok Cendoryx menaikkan edisi lisensi.",
       "duplicateName": "Nama itu sudah dipakai. Gunakan nama lain.",
       "duplicateApkVersion": "Versi aplikasi ini sudah ada di katalog. Unggah APK dengan nomor versi yang lebih tinggi.",
