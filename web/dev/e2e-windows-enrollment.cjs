@@ -120,6 +120,12 @@ function runHelperSecurityChecks() {
   });
   assert.ok(cmds.installCommand.startsWith('$msi = Get-ChildItem .\\cendoryx-agent-*-x64.msi |'));
   assert.ok(cmds.installCommand.endsWith(MSI_RUN));
+  // Only released names are candidates: anything else in the folder would break [version].
+  const released = new RegExp(cmds.installCommand.match(/-match '([^']+)'/)?.[1] ?? '.', 'i');
+  assert.ok(released.test('cendoryx-agent-0.4.0-x64.msi'));
+  for (const other of ['cendoryx-agent-backup-x64.msi', 'cendoryx-agent-0.4.0-rc1-x64.msi', 'cendoryx-agent-4-x64.msi', 'cendoryx-agent-0.4.0-copy-x64.msi']) {
+    assert.ok(!released.test(other), other);
+  }
   assert.ok(cmds.combinedCommand.startsWith(`${cmds.installCommand}\n`), 'combinedCommand must wait for msiexec before enroll');
   assert.ok(!cmds.installCommand.includes('CDX-VALID-1'));
   assert.ok(!cmds.installCommand.includes(pinA));
