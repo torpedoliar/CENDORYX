@@ -76,7 +76,7 @@ const check = (label, actual, expected) => {
     await page.getByLabel('Schedule time (HH:MM)').fill('03:15');
     await page.getByLabel('Backups kept').fill('5');
     await page.getByLabel('Destination folder').fill(backupDir);
-    await page.getByLabel('Bootstrap encryption passphrase (optional)').fill(passphrase);
+    await page.getByLabel('Backup passphrase').fill(passphrase);
     await saveSettings();
 
     // Reload and confirm persistence (passphrase never returned)

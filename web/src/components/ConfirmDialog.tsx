@@ -76,6 +76,7 @@ export function useConfirmDialog() {
 
   const finish = useCallback((ok: boolean) => {
     const cur = pendingRef.current
+    pendingRef.current = null
     setPending(null)
     cur?.resolve(ok)
   }, [])

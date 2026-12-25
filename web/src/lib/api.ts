@@ -953,7 +953,9 @@ export type ApiCertificates = {
   server_tls_not_after?: string
   device_ca_not_after?: string
   live_credentials?: number
-  expiring_in_30_days?: number
+  /** Certificates renew by themselves, so this counts the ones that did not. */
+  expiring_soon?: number
+  expiring_soon_days?: number
   expired?: number
 }
 
@@ -1930,6 +1932,8 @@ export type ApiBackupsList = {
   runs: ApiBackupRun[]
   running: boolean
   default_dir: string
+  /** Which restore steps fit this server, and what a backup taken now carries. */
+  restore?: { install_kind: 'docker' | 'linux' | 'windows' | string; bootstrap_included: boolean; maps_included: boolean }
 }
 
 export type ApiInstanceHealth = {

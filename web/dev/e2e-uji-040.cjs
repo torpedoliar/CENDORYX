@@ -18,9 +18,17 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const GROUP = '00000000-0000-4000-8000-000000000031';
 const DEV_A = '00000000-0000-4000-8000-0000000000a1';
 const DEV_W = '00000000-0000-4000-8000-0000000000a2';
+const DEV_X = '00000000-0000-4000-8000-0000000000a3';
 const NOW = '2026-01-01T00:00:00Z';
 
-const state = { role: 'owner', commands: [], setup: false };
+const state = { role: 'owner', commands: [], setup: false, restore: null };
+
+// Every text field empty, every number 1, every flag off: enough for the settings card to render.
+const SETTINGS = {
+  ...Object.fromEntries(['smtp_addr', 'smtp_from', 'smtp_user', 'alert_email_to', 'alert_telegram_chat_id', 'dashboard_url', 'dashboard_internal_url', 'agent_host', 'agent_extra_hosts', 'trusted_proxies', 'agent_apk_ca_pem', 'backup_time', 'backup_dir', 'updates_window_time', 'updates_channel', 'agent_update_channel', 'central_maintenance_window_start', 'central_maintenance_window_end', 'central_maintenance_window_timezone'].map((k) => [k, ''])),
+  ...Object.fromEntries(['session_hours', 'login_max_attempts', 'login_lock_seconds', 'login_lock_max_seconds', 'login_ip_burst', 'login_ip_per_minute', 'custody_retention_days', 'enroll_per_token_per_minute', 'enroll_global_per_minute', 'backup_retention_count', 'agent_update_rollout_percent'].map((k) => [k, 1])),
+  secrets_writable: true,
+};
 
 const device = (id, platform) => ({
   id, tenant_id: 't1', site_id: 's1', group_id: GROUP, name: platform === 'windows' ? 'PC Gudang' : 'HP Gudang', platform,
@@ -43,15 +51,28 @@ async function stub(route) {
     if (state.setup) return json({ status: 'setup_required' }, 503);
     return json({ admin: { id: 'a1', tenant_id: 't1', role: state.role, email: 'u@example.test', display_name: 'Uji', instance_admin: state.role === 'owner' }, expires_at: '2099-01-01T00:00:00Z' });
   }
-  if (p === '/v1/setup/verify') return json({ status: 'forbidden', reason: 'the setup code is not valid; use the code from the server log or setup-code.txt' }, 403);
+  if (p === '/v1/setup/verify') {
+    if (req.postDataJSON().code === 'GOOD') return json({ status: 'valid', suggested_agent_host: '' });
+    return json({ status: 'forbidden', reason: 'the setup code is not valid; use the code from the server log or setup-code.txt' }, 403);
+  }
+  if (p === '/v1/instance/settings') return json(SETTINGS);
+  if (p === '/v1/instance/backups') {
+    return json({
+      runs: [{ id: 'b1', trigger: 'manual', status: 'succeeded', started_at: NOW, file_name: 'cendoryx-manual-1.tar.gz', destination: '/var/lib/cendoryx/data/backups', size_bytes: 1000 }],
+      running: false, default_dir: '/var/lib/cendoryx/data/backups', restore: state.restore,
+    });
+  }
+  if (p === '/v1/instance/updates') return json({ current_version: '0.4.0', updater: { configured: false, reachable: false, busy: false, mode: 'docker' }, releases: [], history: [] });
+  if (p === '/v1/certificates') return json({ live_credentials: 3, expiring_soon: 1, expiring_soon_days: 7 });
   if (p === '/v1/groups') {
     if (m === 'POST') return json({ status: 'conflict', reason: 'a group with this name already exists' }, 409);
     return json({ groups: [{ id: GROUP, site_id: 's1', name: 'Gudang Scanner', device_mode: 'dedicated' }], next_page_token: '' });
   }
   if (p === '/v1/sites') return json({ sites: [{ id: 's1', name: 'Pusat', time_zone: 'Asia/Jakarta' }], next_page_token: '' });
-  if (p === '/v1/devices') return json({ devices: [device(DEV_A, 'android'), device(DEV_W, 'windows')], next_page_token: '' });
+  if (p === '/v1/devices') return json({ devices: [device(DEV_A, 'android'), device(DEV_X, 'android'), device(DEV_W, 'windows')], next_page_token: '' });
   if (p === `/v1/devices/${DEV_A}`) return json(device(DEV_A, 'android'));
   if (p === `/v1/devices/${DEV_W}`) return json(device(DEV_W, 'windows'));
+  if (p === `/v1/devices/${DEV_X}`) return json(device(DEV_X, ''));
   if (/\/v1\/devices\/[^/]+\/commands$/.test(p)) {
     if (m === 'POST') {
       state.commands.push(req.postDataJSON());
@@ -129,7 +150,7 @@ function startStaticServer() {
       const dialog = page.getByRole('dialog');
       await dialog.waitFor();
       const text = await dialog.innerText();
-      for (const part of ['id.gudang.scan', 'Gudang Scanner', 'Devices affected: 2']) assert.ok(text.includes(part), `dialog lacks "${part}": ${text}`);
+      for (const part of ['id.gudang.scan', 'Gudang Scanner', 'Devices affected: 2', 'Windows PCs skipped: 1']) assert.ok(text.includes(part), `dialog lacks "${part}": ${text}`);
       assert.equal(state.commands.length, 0, 'sent before confirmation');
       await page.getByTestId('confirm-dialog-cancel').click();
       await dialog.waitFor({ state: 'detached' });
@@ -137,6 +158,8 @@ function startStaticServer() {
       await page.getByRole('button', { name: 'Uninstall app' }).click();
       await page.getByTestId('confirm-dialog-proceed').click();
       await page.getByText('Queued for 2 of 2').waitFor();
+      await dialog.waitFor({ state: 'detached' });
+      await page.getByText('Windows PCs skipped: 1').waitFor();
       assert.equal(state.commands.length, 2);
     });
 
@@ -199,6 +222,41 @@ function startStaticServer() {
       await page.getByRole('button', { name: 'Queue command' }).waitFor();
       await page.getByText('PC Gudang').first().waitFor();
       assert.equal(await page.getByRole('button', { name: /Zebra/ }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Clear app data' }).count(), 0, 'app command offered for a PC');
+      await goto(`/devices/${DEV_X}`);
+      await page.getByRole('button', { name: 'Queue command' }).waitFor();
+      assert.equal(await page.getByRole('button', { name: /Zebra/ }).count(), 0, 'Zebra offered with no platform');
+    });
+
+    await check('certificates: only the ones that did not renew are counted', async () => {
+      await goto('/devices');
+      await page.getByText('1 certificate(s) did not renew and end within 7 days').waitFor();
+    });
+
+    for (const [kind, included, expected] of [
+      ['docker', false, ['NOT enough', 'Back up now', 'Maps are not', 'cp api:/var/lib/cendoryx/data/backups/cendoryx-manual-1.tar.gz .', 'bash restore.sh cendoryx-manual-1.tar.gz']],
+      ['linux', true, ['master key are included', 'Maps are not', 'install.sh restore cendoryx-manual-1.tar.gz']],
+      ['windows', true, ['setup.ps1 -Mode restore -Backup cendoryx-manual-1.tar.gz']],
+    ]) {
+      await check(`restore guide on ${kind}`, async () => {
+        state.restore = { install_kind: kind, bootstrap_included: included, maps_included: false };
+        await goto('/settings?tab=server');
+        await page.getByRole('radio', { name: 'Backups' }).click();
+        await page.getByText(expected[0], { exact: false }).first().waitFor();
+        const text = await page.locator('main').innerText();
+        for (const part of expected) assert.ok(text.includes(part), `missing "${part}"`);
+        if (kind !== 'docker') assert.doesNotMatch(text, /restore\.sh |NOT enough/);
+        if (kind === 'windows') assert.doesNotMatch(text, /install\.sh/);
+      });
+    }
+
+    await check('Docker updates are explained, not reported as a failure', async () => {
+      await goto('/settings?tab=server');
+      await page.getByRole('radio', { name: 'Updates' }).click();
+      await page.getByText('docker-update.sh').waitFor();
+      const text = await page.locator('main').innerText();
+      assert.doesNotMatch(text, /unconfigured|unreachable|failed/i);
+      assert.equal(await page.getByRole('button', { name: /Upload/ }).count(), 0);
     });
 
     await check('#94 an edition refusal talks about the edition, not permission', async () => {
@@ -243,6 +301,18 @@ function startStaticServer() {
       await page.getByRole('button', { name: 'Next' }).click();
       const alertText = await page.getByRole('alert').innerText();
       assert.doesNotMatch(alertText, /administrator/i);
+      await page.getByRole('textbox').first().fill('GOOD');
+      await page.getByRole('button', { name: 'Next' }).click();
+      await page.getByRole('textbox', { name: 'Organization name' }).fill('PT Contoh');
+      await page.getByRole('textbox', { name: 'First site' }).fill('Pusat');
+      await page.getByRole('combobox', { name: 'Site time zone' }).fill('Asia/Salah');
+      await page.getByRole('textbox', { name: 'First device group' }).fill('Gudang');
+      await page.getByRole('button', { name: 'Next' }).click();
+      assert.match(await page.getByRole('alert').innerText(), /time zone is not recognised/i);
+      assert.equal(await page.getByRole('textbox', { name: 'Your name' }).count(), 0, 'left the organization step');
+      await page.getByRole('combobox', { name: 'Site time zone' }).fill('asia/jakarta');
+      await page.getByRole('button', { name: 'Next' }).click();
+      await page.getByRole('textbox', { name: 'Your name' }).waitFor();
     });
 
     assert.deepEqual(pageErrors, [], 'page errors');

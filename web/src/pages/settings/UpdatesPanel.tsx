@@ -167,6 +167,8 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
   }
 
   const upd = data?.updater
+  // Docker ships no updater on purpose; the server is updated with a script instead.
+  const docker = upd?.mode === 'docker' && !upd.configured
 
   return (
     <div className="mt-4 space-y-6">
@@ -178,8 +180,8 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
             <span className="font-semibold">{t('instance.updates.currentVersion')}:</span>
             <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[12px]">{data?.current_version || '—'}</code>
             {upd ? (
-              <Badge tone={upd.reachable ? 'ok' : (upd.configured ? 'danger' : 'warn')}>
-                {upd.reachable ? t('instance.updates.updaterOnline', { mode: upd.mode || 'native' })
+              <Badge tone={upd.reachable ? 'ok' : (upd.configured ? 'danger' : docker ? 'neutral' : 'warn')}>
+                {docker ? t('instance.updates.dockerBadge') : upd.reachable ? t('instance.updates.updaterOnline', { mode: upd.mode || 'native' })
                   : (upd.configured ? t('instance.updates.updaterDown') : t('instance.updates.updaterUnconfigured'))}
               </Badge>
             ) : null}
@@ -189,6 +191,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
               </Badge>
             )}
           </div>
+          {docker && <p className="text-[12px] text-ink-2">{t('instance.updates.dockerHint')}</p>}
           {upd?.configured && !upd.reachable && upd.error && (
             <p className="text-[12px] text-ink-3">{formatUpdateErrorReason(upd.error, t)}</p>
           )}
@@ -359,7 +362,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
         </fieldset>
 
         {/* Offline bundle upload */}
-        <fieldset className="min-w-0 space-y-3 rounded-ctl border border-line p-4">
+        {!docker && <fieldset className="min-w-0 space-y-3 rounded-ctl border border-line p-4">
           <legend className="px-1 font-semibold">{t('instance.updates.offlineTitle')}</legend>
           <p className="text-[12px] text-ink-3">{t('instance.updates.offlineNote')}</p>
           <input
@@ -379,7 +382,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
               <Upload className="size-4" />{busy ? t('instance.updates.applying') : t('instance.updates.uploadAndApply')}
             </Button>
           </div>
-        </fieldset>
+        </fieldset>}
       </div>
 
       {/* Available releases from License Server */}

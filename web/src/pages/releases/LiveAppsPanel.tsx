@@ -98,43 +98,50 @@ export function LiveAppsPanel() {
     }
   }
 
-  const targets = async (): Promise<string[] | null> => {
+  // App commands are Android only (the server answers 400 for a Windows PC).
+  const targets = async (): Promise<{ ids: string[]; skipped: number } | null> => {
     if (targetKind === 'device') {
       const device = deviceId.trim()
       if (!APK_UUID_RE.test(device)) {
         setFailure(t('releases.live.invalidDevice'))
         return null
       }
-      return [device]
+      return { ids: [device], skipped: 0 }
     }
     if (!groupId) {
       setFailure(t('releases.live.pickGroup'))
       return null
     }
     const ids: string[] = []
+    let skipped = 0
     for (let token = '', guard = 0; guard < 50; guard++) {
       const page = await fetchDevices(base, { groupId, pageSize: 100, pageToken: token || undefined, credentials: 'include' })
-      ids.push(...page.devices.map((d) => d.id))
+      for (const d of page.devices) {
+        if (d.platform === 'windows') skipped++
+        else ids.push(d.id)
+      }
       if (!page.next_page_token) break
       token = page.next_page_token
     }
     if (ids.length === 0) {
-      setFailure(t('releases.live.groupEmpty'))
+      setFailure(t(skipped ? 'releases.live.onlyWindows' : 'releases.live.groupEmpty'))
       return null
     }
-    return ids
+    return { ids, skipped }
   }
 
   const dispatchTo = async (release: ApiAppRelease, kind: 'install_app' | 'uninstall_app') => {
     setBusy(true)
     setFailure('')
     try {
-      const ids = await targets()
-      if (!ids) return
+      const target = await targets()
+      if (!target) return
+      const { ids, skipped } = target
+      const skippedNote = skipped ? t('releases.live.windowsSkipped', { n: skipped }) : ''
       // Removing an app from a whole group cannot be undone: name what will happen first.
       if (kind === 'uninstall_app' && targetKind === 'group') {
         const words = { app: release.package, group: groups.find((g) => g.id === groupId)?.name ?? groupId, n: ids.length }
-        const ok = await askConfirm(t('releases.live.uninstallConfirm', words), {
+        const ok = await askConfirm([t('releases.live.uninstallConfirm', words), skippedNote].filter(Boolean).join(' '), {
           danger: true,
           title: t('releases.live.uninstallConfirmTitle', words),
           confirmLabel: t('releases.live.uninstall'),
@@ -159,7 +166,8 @@ export function LiveAppsPanel() {
       const title = kind === 'install_app'
         ? t('releases.live.dispatched', { pkg: release.package })
         : t('releases.live.uninstallDispatched', { pkg: release.package })
-      toast({ tone: failed ? 'info' : 'ok', title, body: ids.length > 1 ? t('releases.live.groupResult', { queued, total: ids.length, failed }) : undefined })
+      const body = [ids.length > 1 ? t('releases.live.groupResult', { queued, total: ids.length, failed }) : '', skippedNote].filter(Boolean).join(' ')
+      toast({ tone: failed ? 'info' : 'ok', title, body: body || undefined })
       if (failed && !queued) setFailure(formatUserError(firstError, t, 'releases.live.dispatchFailed'))
     } catch (e) {
       setFailure(formatUserError(e, t))

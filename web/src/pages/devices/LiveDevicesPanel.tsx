@@ -129,9 +129,9 @@ export function LiveDevicesPanel({ base }: { base: string }) {
         </div>
       </div>
       {certs && (certs.server_tls_not_after || certs.device_ca_not_after || typeof certs.live_credentials === 'number') &&
-        ((typeof certs.expiring_in_30_days === 'number' && certs.expiring_in_30_days > 0) || (typeof certs.expired === 'number' && certs.expired > 0)) &&
+        ((typeof certs.expiring_soon === 'number' && certs.expiring_soon > 0) || (typeof certs.expired === 'number' && certs.expired > 0)) &&
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-[12px] text-ink-2 sm:px-5">
-          {typeof certs.expiring_in_30_days === 'number' && certs.expiring_in_30_days > 0 && <Badge tone="warn">{t('live.certsExpiring', { count: certs.expiring_in_30_days })}</Badge>}
+          {typeof certs.expiring_soon === 'number' && certs.expiring_soon > 0 && <Badge tone="warn">{t('live.certsExpiring', { count: certs.expiring_soon, days: certs.expiring_soon_days ?? 7 })}</Badge>}
           {typeof certs.expired === 'number' && certs.expired > 0 && <Badge tone="warn">{t('live.certsExpired', { count: certs.expired })}</Badge>}
         </div>}
       {state.k === 'loading' && (
