@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -235,6 +237,15 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 		}
 		writeStoreError(w, "validate command", err)
 		return
+	}
+	// The digest passed validation, so it is safe as a file name. A device would only get
+	// 404 for a file that was never uploaded.
+	if req.Type == store.CommandPushFile && opts.APKDir != "" {
+		st, err := os.Stat(filepath.Join(opts.APKDir, "files", s.TenantID, req.PushSHA256+".bin"))
+		if err != nil || st.Size() != *req.PushSize {
+			invalid(w, "push_file names a file that was not uploaded; upload it first")
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +56,7 @@ func (f *fakeCommands) CancelCommand(_ context.Context, tenantID, commandID stri
 	return f.cmd, f.cancelErr
 }
 
-func commandsServer(t *testing.T, fc *fakeCommands, role string) (http.Handler, []*http.Cookie) {
+func commandsServer(t *testing.T, fc *fakeCommands, role string, mods ...func(*Options)) (http.Handler, []*http.Cookie) {
 	t.Helper()
 	secret, err := auth.NewTOTPSecret()
 	if err != nil {
@@ -64,7 +66,11 @@ func commandsServer(t *testing.T, fc *fakeCommands, role string) (http.Handler, 
 	fa.admin.Role = role
 	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011",
 		Email: "owner@example.com", DisplayName: "Owner", Role: role, ExpiresAt: time.Now().Add(time.Hour)}
-	h := New(Options{Auth: fa, Devices: &fakeReader{}, Commands: fc, AllowedOrigins: []string{"http://localhost:5173"}, Now: time.Now})
+	opts := Options{Auth: fa, Devices: &fakeReader{}, Commands: fc, AllowedOrigins: []string{"http://localhost:5173"}, Now: time.Now}
+	for _, mod := range mods {
+		mod(&opts)
+	}
+	h := New(opts)
 	code, _ := auth.TOTPCode(secret, uint64(time.Now().Unix()/30))
 	login := loginReq(t, h, "owner@example.com", testPassword, code)
 	return h, login.Result().Cookies()
@@ -427,5 +433,44 @@ func TestDispatchResumeKioskAndRetireOnWipe(t *testing.T) {
 	rr = doCmd(hErr, cookiesErr, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: "rw4", body: `{"type":"wipe","confirm":"SN-1","retire_on_wipe":true}`})
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("store.ErrForbidden status = %d, want 403", rr.Code)
+	}
+}
+
+// #85: a malformed push_file is 400 (not a database error), and only an uploaded digest queues.
+func TestDispatchPushFileNeedsAnUploadedFile(t *testing.T) {
+	dir := t.TempDir()
+	sha := strings.Repeat("a", 64)
+	files := filepath.Join(dir, "files", "00000000-0000-0000-0000-000000000011")
+	if err := os.MkdirAll(files, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(files, sha+".bin"), []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fc := &fakeCommands{cmd: queuedCommand(), created: true}
+	h, cookies := commandsServer(t, fc, "owner", func(o *Options) { o.APKDir = dir })
+	body := func(name, sha, url, size string) string {
+		return `{"type":"push_file","name":"` + name + `","sha256":"` + sha + `","size_bytes":` + size + `,"url":"` + url + `"}`
+	}
+	good := "/v1/agent/files/" + sha
+	missing := strings.Repeat("b", 64)
+	for label, b := range map[string]string{
+		"external url":   body("a.txt", sha, "https://evil.example/a", "3"),
+		"url of another": body("a.txt", sha, "/v1/agent/files/"+missing, "3"),
+		"upper sha":      body("a.txt", strings.ToUpper(sha), good, "3"),
+		"traversal sha":  body("a.txt", strings.Repeat("../", 21)+"a", good, "3"),
+		"nul name":       body(`a\u0000.txt`, sha, good, "3"),
+		"never uploaded": body("a.txt", missing, "/v1/agent/files/"+missing, "3"),
+		"wrong size":     body("a.txt", sha, good, "4"),
+	} {
+		if rr := doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), body: b, key: "k1"}); rr.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d %s, want 400", label, rr.Code, rr.Body.String())
+		}
+	}
+	if fc.dispatches != 0 {
+		t.Fatalf("refused commands reached the store %d times", fc.dispatches)
+	}
+	if rr := doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), body: body("a.txt", sha, good, "3"), key: "k2"}); rr.Code != http.StatusCreated {
+		t.Fatalf("uploaded file = %d %s", rr.Code, rr.Body.String())
 	}
 }
