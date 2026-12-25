@@ -418,7 +418,8 @@ func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandTyp
 	// RLS hides another tenant's device, so foreign and unknown read the same: not found.
 	var serial *string
 	var retiredAt *time.Time
-	if err := tx.QueryRow(ctx, "SELECT serial_number, retired_at FROM device WHERE id = $1 FOR UPDATE", dn).Scan(&serial, &retiredAt); err != nil {
+	var platform string
+	if err := tx.QueryRow(ctx, "SELECT serial_number, retired_at, platform FROM device WHERE id = $1 FOR UPDATE", dn).Scan(&serial, &retiredAt, &platform); err != nil {
 		if errors.Is(err, pgxErrNoRows) {
 			return Command{}, false, ErrDeviceNotFound
 		}
@@ -426,6 +427,10 @@ func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandTyp
 	}
 	if retiredAt != nil {
 		return Command{}, false, ErrDeviceRetired
+	}
+	// APK commands mean nothing to the Windows agent.
+	if platform == "windows" && (commandType == CommandInstallApp || commandType == CommandUninstallApp || commandType == CommandClearAppData) {
+		return Command{}, false, invalidCommand(commandType + " is only available for Android devices")
 	}
 	if commandType == CommandWipe && !wipeConfirmed(in.Confirm, dn, serial) {
 		return Command{}, false, ErrWipeConfirmMismatch
