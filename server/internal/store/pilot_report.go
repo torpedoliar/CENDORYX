@@ -50,8 +50,8 @@ func (p *PG) PilotReport(ctx context.Context, tenantID string, from, to, now tim
 
 		if err := tx.QueryRow(ctx, `SELECT
 			count(*) FILTER (WHERE retired_at IS NULL),
-			count(*) FILTER (WHERE retired_at IS NULL AND last_seen_at IS NOT NULL AND last_seen_at >= $1::timestamptz - interval '5 minutes')
-			FROM device`, now.UTC()).Scan(&out.ActiveDevices, &out.OnlineDevices); err != nil {
+			count(*) FILTER (WHERE retired_at IS NULL AND last_seen_at IS NOT NULL AND last_seen_at >= $1::timestamptz - `+onlineWindowSQL+`)
+			FROM device d`, now.UTC()).Scan(&out.ActiveDevices, &out.OnlineDevices); err != nil {
 			return err
 		}
 		if out.ActiveDevices > 0 {

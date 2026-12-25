@@ -118,7 +118,7 @@ const listDevicesSQL = `
 SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
        COALESCE(NULLIF(d.serial_number, ''), d.id::text) AS name,
        d.platform,
-       CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - interval '5 minutes'
+       CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - ` + onlineWindowSQL + `
             THEN 'offline' ELSE 'online' END AS connection_state,
        d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
        d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
@@ -219,7 +219,7 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 		// recorded at check-in, not the operator's current record.
 		return tx.QueryRow(ctx, `SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
 		       COALESCE(NULLIF(d.serial_number, ''), d.id::text), d.platform,
-		       CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - interval '5 minutes'
+		       CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - `+onlineWindowSQL+`
 		            THEN 'offline' ELSE 'online' END,
 	       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
 	       d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,

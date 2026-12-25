@@ -222,13 +222,14 @@ func (p *PG) InstanceHealthMetrics(ctx context.Context, now time.Time) (Instance
 				return err
 			}
 			cutoff := now.Add(-threshold).UTC()
+			windowsCutoff := now.Add(-max(threshold, windowsOfflineFloor)).UTC()
 			var tot, on, off, never int
 			if err := tx.QueryRow(ctx, `SELECT
 				count(*),
-				count(*) FILTER (WHERE last_seen_at IS NOT NULL AND last_seen_at >= $1),
-				count(*) FILTER (WHERE last_seen_at IS NOT NULL AND last_seen_at < $1),
+				count(*) FILTER (WHERE last_seen_at >= CASE WHEN platform = 'windows' THEN $2::timestamptz ELSE $1::timestamptz END),
+				count(*) FILTER (WHERE last_seen_at < CASE WHEN platform = 'windows' THEN $2::timestamptz ELSE $1::timestamptz END),
 				count(*) FILTER (WHERE last_seen_at IS NULL)
-				FROM device WHERE retired_at IS NULL`, cutoff).Scan(&tot, &on, &off, &never); err != nil {
+				FROM device WHERE retired_at IS NULL`, cutoff, windowsCutoff).Scan(&tot, &on, &off, &never); err != nil {
 				return fmt.Errorf("query device health: %w", err)
 			}
 			out.Devices.Total += tot
