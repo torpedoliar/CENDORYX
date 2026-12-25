@@ -1717,7 +1717,7 @@ func msiStatus(logPath string, exitCode int) int {
 }
 
 func msiLogContains(logPath, text string) bool {
-	raw, err := os.ReadFile(logPath)
+	raw, err := readLogTail(logPath)
 	return err == nil && strings.Contains(decodeMSILogBytes(raw), text)
 }
 
@@ -1727,7 +1727,7 @@ func ParseMSILogStatus(logPath string) (int, bool) {
 	if strings.TrimSpace(logPath) == "" {
 		return 0, false
 	}
-	raw, err := os.ReadFile(logPath)
+	raw, err := readLogTail(logPath)
 	if err != nil || len(raw) == 0 {
 		return 0, false
 	}
