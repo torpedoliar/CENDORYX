@@ -78,6 +78,16 @@ try {
             Check "stop message logged when setup.ps1 exits $rc" ([bool]((Test-Path $log) -and (Select-String -Path $log -Pattern 'update was stopped' -Quiet))) ([bool]$rc)
         }
     } finally { $env:ProgramData = $programData }
+
+    # A failing backup now stops the upgrade, so it must not fail by itself: an empty data
+    # folder, in a fresh Windows PowerShell 5.1 as the MSI starts it.
+    $zip = Join-Path $tmp 'empty-data.zip'
+    $env:CENDORYX_SETUP_TEST_ROOT = Join-Path $tmp 'setup-root'
+    try {
+        $ErrorActionPreference = 'Continue'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ". '$root\deploy\windows\setup.ps1'; CompressDataDir '$zip'" 2>&1 | Out-Null
+    } finally { $ErrorActionPreference = 'Stop'; Remove-Item Env:CENDORYX_SETUP_TEST_ROOT }
+    Check 'the backup handles an empty data folder' (Test-Path $zip) True
 } finally {
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

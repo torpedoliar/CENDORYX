@@ -758,7 +758,8 @@ function CompressDataDir([string]$destination) {
         Compress-Archive -Path (Join-Path $DataDir '*') -DestinationPath $destination -Force
     } else {
         # Create an empty zip archive if DataDir has no entries.
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        # ZipArchiveMode lives in the first assembly; Windows PowerShell loads neither.
+        Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::Open($destination, [IO.Compression.ZipArchiveMode]::Create).Dispose()
     }
 }
