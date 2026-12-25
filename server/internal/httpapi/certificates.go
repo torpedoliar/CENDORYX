@@ -17,7 +17,8 @@ type certificatesResponse struct {
 	ServerTLSNotAfter *string `json:"server_tls_not_after,omitempty"`
 	DeviceCANotAfter  *string `json:"device_ca_not_after,omitempty"`
 	LiveCredentials   *int    `json:"live_credentials,omitempty"`
-	ExpiringIn30Days  *int    `json:"expiring_in_30_days,omitempty"`
+	ExpiringSoon      *int    `json:"expiring_soon,omitempty"`
+	ExpiringSoonDays  int     `json:"expiring_soon_days,omitempty"`
 	Expired           *int    `json:"expired,omitempty"`
 }
 
@@ -55,7 +56,8 @@ func handleCertificates(w http.ResponseWriter, r *http.Request, opts Options, s 
 		return
 	}
 	out.LiveCredentials = &summary.Live
-	out.ExpiringIn30Days = &summary.ExpiringIn30d
+	out.ExpiringSoon = &summary.ExpiringSoon
+	out.ExpiringSoonDays = store.CredentialSoonDays
 	out.Expired = &summary.Expired
 	writeJSON(w, http.StatusOK, out)
 }

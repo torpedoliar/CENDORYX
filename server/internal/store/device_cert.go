@@ -75,14 +75,19 @@ func (p *PG) IssueDeviceCertificate(ctx context.Context, tenantID, deviceID stri
 	})
 }
 
+// CredentialSoonDays is when a certificate counts as expiring soon. Certificates live 30
+// days and the agents renew with 7 (Windows) to 10 (Android) days left, so anything closer
+// than this has missed its automatic renewal.
+const CredentialSoonDays = 7
+
 // CredentialExpiry summarises the tenant's live mTLS credentials for the dashboard's
 // certificate health card (ADR 0045 follow-up): how many are live, how many expire within
-// thirty days, and how many are already past notAfter (a misconfiguration or a stopped
+// CredentialSoonDays, and how many are already past notAfter (a misconfiguration or a stopped
 // renewal path — it should be zero).
 type CredentialExpiry struct {
-	Live          int
-	ExpiringIn30d int
-	Expired       int
+	Live         int
+	ExpiringSoon int
+	Expired      int
 }
 
 // CredentialExpirySummary computes the counts in one tenant-scoped query.
@@ -95,9 +100,9 @@ func (p *PG) CredentialExpirySummary(ctx context.Context, tenantID string) (Cred
 		return tx.QueryRow(ctx, `SELECT
 		       count(*) FILTER (WHERE revoked_at IS NULL),
 		       count(*) FILTER (WHERE revoked_at IS NULL AND not_after IS NOT NULL
-		                         AND not_after > now() AND not_after <= now() + interval '30 days'),
+		                         AND not_after > now() AND not_after <= now() + make_interval(days => $1)),
 		       count(*) FILTER (WHERE revoked_at IS NULL AND not_after IS NOT NULL AND not_after <= now())
-		  FROM device_credential WHERE kind = 'mtls-cert'`).Scan(&out.Live, &out.ExpiringIn30d, &out.Expired)
+		  FROM device_credential WHERE kind = 'mtls-cert'`, CredentialSoonDays).Scan(&out.Live, &out.ExpiringSoon, &out.Expired)
 	})
 	if err != nil {
 		return CredentialExpiry{}, err

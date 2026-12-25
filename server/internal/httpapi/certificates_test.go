@@ -25,7 +25,7 @@ func (f *fakeSummaryReader) CredentialExpirySummary(context.Context, string) (st
 func TestCertificatesEndpoint(t *testing.T) {
 	tlsExp := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
 	caExp := time.Date(2028, 6, 7, 8, 9, 10, 0, time.UTC)
-	reader := &fakeSummaryReader{summary: store.CredentialExpiry{Live: 7, ExpiringIn30d: 2, Expired: 0}}
+	reader := &fakeSummaryReader{summary: store.CredentialExpiry{Live: 7, ExpiringSoon: 2, Expired: 0}}
 	secret, err := auth.NewTOTPSecret()
 	if err != nil {
 		t.Fatalf("totp secret: %v", err)
@@ -56,7 +56,7 @@ func TestCertificatesEndpoint(t *testing.T) {
 	if out.DeviceCANotAfter == nil || *out.DeviceCANotAfter != "2028-06-07T08:09:10Z" {
 		t.Fatalf("ca=%v", out.DeviceCANotAfter)
 	}
-	if out.LiveCredentials == nil || *out.LiveCredentials != 7 || out.ExpiringIn30Days == nil || *out.ExpiringIn30Days != 2 {
+	if out.LiveCredentials == nil || *out.LiveCredentials != 7 || out.ExpiringSoon == nil || *out.ExpiringSoon != 2 || out.ExpiringSoonDays != 7 {
 		t.Fatalf("counts=%+v", out)
 	}
 }
