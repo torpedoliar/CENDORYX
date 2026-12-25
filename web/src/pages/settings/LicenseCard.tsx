@@ -25,6 +25,7 @@ import {
 import { formatUserError } from '../../lib/errors'
 import { checkInIntervalParts, daysUntil, isLegacyV2Grace, licenseView, type LicenseView } from '../../lib/licenseView'
 import { useSession } from '../../app/AuthSession'
+import { ENROLLMENT_ISSUE_ROLES } from '../../lib/roles'
 import { LicenseConnectDialog, type ConnectMode } from './LicenseConnectDialog'
 import { LicenseOfflineDialog } from './LicenseOfflineDialog'
 
@@ -433,7 +434,7 @@ export function LicenseCard() {
           )}
         </div>
 
-        {view === 'active' && used === 0 && (
+        {view === 'active' && used === 0 && (mode !== 'api' || ENROLLMENT_ISSUE_ROLES.has(admin?.role ?? '')) && (
           <div data-testid="license-active-next-step" className="flex flex-wrap items-center gap-3 border-t border-ok/30 bg-ok-soft px-5 py-3 text-[13px]">
             <Check className="size-4 shrink-0 text-ok" />
             <span className="min-w-0 flex-1 font-medium text-ink">{t('settings.license.ui.activeNextHint')}</span>

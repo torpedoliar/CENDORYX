@@ -64,6 +64,8 @@ async function stub(route) {
       running: false, default_dir: backupDir(), restore: state.restore,
     });
   }
+  if (p === '/v1/license') return json({ configured: true, state: 'valid', writes_blocked: false, devices_used: 1, seats: 5, edition: 'professional', term: 'annual' });
+  if (p === '/v1/overview') return json({ devices_total: 0, devices_online: 0, devices_offline: 0, alerts_open: 0, alerts_acknowledged: 0, shifts_active: 0, app_releases: 0 });
   if (p === '/v1/instance/central-tasks') return json({ tasks: state.tasks });
   if (p === '/v1/instance/updates') return json({ current_version: '0.4.0', updater: { configured: false, reachable: false, busy: false, mode: 'docker' }, releases: [], history: [] });
   if (p === '/v1/certificates') return json({ live_credentials: 3, expiring_soon: 1, expiring_soon_days: 7 });
@@ -229,6 +231,22 @@ function startStaticServer() {
       await goto(`/devices/${DEV_X}`);
       await page.getByRole('button', { name: 'Queue command' }).waitFor();
       assert.equal(await page.getByRole('button', { name: /Zebra/ }).count(), 0, 'Zebra offered with no platform');
+    });
+
+    await check('roles that cannot enroll get no way into "Add phone"', async () => {
+      const links = page.locator('a[href*="/enrollment"]');
+      await goto('/overview', 'owner');
+      await page.getByTestId('live-onboarding-checklist').waitFor();
+      assert.ok(await links.count() > 0, 'the owner lost the link');
+      for (const role of ['viewer', 'helpdesk', 'operator_manager']) {
+        await goto('/overview', role);
+        await page.getByTestId('live-onboarding-checklist').waitFor();
+        assert.equal(await links.count(), 0, `${role}: link on the overview`);
+        assert.equal(await page.getByText('Enroll your first device').count(), 0, `${role}: step listed`);
+        await goto('/enrollment', role);
+        await page.getByTestId('enroll-no-access').waitFor();
+        assert.doesNotMatch(await page.locator('main').innerText(), /QR|Windows/i, `${role}: wizard shown`);
+      }
     });
 
     await check('certificates: only the ones that did not renew are counted', async () => {

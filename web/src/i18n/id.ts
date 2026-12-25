@@ -1766,6 +1766,7 @@ export const id: Shape<typeof en> = {
   },
   "enroll": {
     "title": "Tambah HP",
+    "noAccess": "Peran Anda tidak bisa menambahkan HP. Minta pemilik atau admin menambahkannya.",
     "subtitle": "Tambahkan perangkat yang sudah di-reset pabrik ke grup dengan scan kode QR",
     "newToken": "Token pendaftaran baru",
     "tokens": "Token pendaftaran",

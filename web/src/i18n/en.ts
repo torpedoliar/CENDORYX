@@ -1763,6 +1763,7 @@ export const en = {
   },
   "enroll": {
     "title": "Add phone",
+    "noAccess": "Your role cannot add phones. Ask an owner or admin to add it.",
     "subtitle": "Add factory-reset devices to a group by scanning a QR code",
     "newToken": "New enrollment token",
     "tokens": "Enrollment tokens",

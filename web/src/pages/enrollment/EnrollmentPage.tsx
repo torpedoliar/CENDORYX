@@ -15,6 +15,7 @@ import { fmtAgo, fmtNum } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { useSession } from '../../app/AuthSession'
+import { ENROLLMENT_ISSUE_ROLES } from '../../lib/roles'
 import { latestAgent, useReleases } from '../../app/releases'
 import { resolveApiBase } from '../../lib/api'
 import { LiveEnrollmentPanel } from './LiveEnrollmentPanel'
@@ -30,14 +31,19 @@ export function EnrollmentPage() {
 
 function LiveEnrollmentOnlyPage() {
   const { t } = useTranslation()
+  const { admin } = useSession()
+  // The address can be typed or bookmarked: say who can do this instead of a wizard the server refuses.
+  const allowed = admin != null && ENROLLMENT_ISSUE_ROLES.has(admin.role)
   const apiBase = useMemo(resolveApiBase, [])
   return (
     <div className="pb-8">
       <div className="px-4 pt-4 sm:px-6">
         <Link to="/devices" className="text-[13px] font-medium text-ink-3 hover:text-ink">← {t('nav.devices')}</Link>
       </div>
-      <PageHeader title={t('enroll.title')} subtitle={t('enroll.subtitle')} />
-      {apiBase
+      <PageHeader title={t('enroll.title')} subtitle={allowed ? t('enroll.subtitle') : ''} />
+      {!allowed
+        ? <p data-testid="enroll-no-access" className="px-4 text-[13px] text-ink-2 sm:px-6">{t('enroll.noAccess')}</p>
+        : apiBase
         ? <EnrollmentWizard base={apiBase} />
         : <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}
     </div>
