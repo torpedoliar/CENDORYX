@@ -465,8 +465,9 @@ func (r *TaskRunner) PollOnce(ctx context.Context, polled []Task) error {
 		}
 		if p.Status == StatusApproved {
 			// Central still says "approved" for a task we already hold (approved here, then
-			// interrupted). Skip it; an unknown one is refused below, never executed.
+			// interrupted). Finish it; an unknown one is refused below, never executed.
 			if held, err := r.Store.GetTask(ctx, p.TaskID); err == nil && held.InstallationID == id {
+				r.resumeApproved(ctx, held, false, now)
 				continue
 			}
 		}
@@ -478,7 +479,9 @@ func (r *TaskRunner) PollOnce(ctx context.Context, polled []Task) error {
 			return err
 		}
 		if !created {
-			// Idempotent: never re-decide or re-execute a stored task.
+			// Idempotent: never re-decide or re-execute a stored task. An approval that Central
+			// never received is still waiting here, so send it now.
+			r.resumeApproved(ctx, stored, true, now)
 			continue
 		}
 		if err := r.gate(ctx, stored, policy, now); err != nil {
@@ -486,6 +489,32 @@ func (r *TaskRunner) PollOnce(ctx context.Context, polled []Task) error {
 		}
 	}
 	return nil
+}
+
+// resumeApproved finishes a task that was approved here but stopped before it started,
+// typically because Central could not be reached. execute's compare-and-swap from 'approved'
+// keeps it to one run. A failure only logs: the next poll tries again and the rest of the
+// queue still gets handled.
+func (r *TaskRunner) resumeApproved(ctx context.Context, t Task, sendApproval bool, now time.Time) {
+	if t.Status != StatusApproved || t.InstallationID != r.instanceID() {
+		return
+	}
+	var err error
+	if !now.Before(t.ExpiresAt) || outsideProposalWindow(t, now) {
+		_, err = r.Store.TransitionTask(ctx, t.TaskID, StatusApproved, StatusExpired, nil, now)
+		err = r.reportBestEffort(ctx, t.TaskID, err)
+	} else {
+		// A read-only task needs no approval and Central rejects one for it.
+		if sendApproval && t.ApprovalMode != "read_only" {
+			err = r.report(ctx, t)
+		}
+		if err == nil {
+			err = r.execute(ctx, t.TaskID, now)
+		}
+	}
+	if err != nil {
+		slog.Warn("resume approved task failed; will retry", "task_id", t.TaskID, "error", err)
+	}
 }
 
 // gate decides what a freshly stored task may do. Deny is the default: a task is executed
@@ -715,7 +744,11 @@ func (r *TaskRunner) execute(ctx context.Context, taskID string, now time.Time) 
 	// Report 'executing' before running: Central rejects a terminal report that arrives from
 	// a task it still believes is approved, and a crash mid-run then leaves it executing.
 	if err := r.report(ctx, executing); err != nil {
-		return err
+		// Nothing has run yet, so hand it back to 'approved' for the next poll to retry.
+		_, terr := r.Store.TransitionTask(ctx, taskID, StatusExecuting, StatusApproved, func(t *Task) {
+			t.StartedAt = nil
+		}, now)
+		return errors.Join(err, terr)
 	}
 	if r.Executor == nil {
 		_, err = r.Store.TransitionTask(ctx, taskID, StatusExecuting, StatusManualCheck, func(t *Task) {
