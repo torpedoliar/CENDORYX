@@ -11,7 +11,7 @@
 
 **Letak menu berbeda sebelum dan sesudah pembaruan.** Di dashboard versi lama (yang sedang Anda pakai), buka menu **Pengaturan**, cari kartu **Pengaturan instalasi**, lalu pilih **Pembaruan**. Sesudah 0.4.0 terpasang, letaknya **Pengaturan**, **Server**, lalu **Pengaturan instalasi** dan **Pembaruan**.
 
-Catatan status uji: di VM Windows 11 dengan rakitan terakhir 0.4.0, unggah bundel dari dashboard 0.3.0 berhasil, pembaruan yang sengaja digagalkan tercatat `rolled_back`, dan unggahan ulang sesudah penyebabnya diperbaiki berhasil. Belum diuji: pembaruan online 1 klik, jendela terjadwal, tombol **Rollback**, serta Linux. <!-- MENUNGGU-TAHAP-D -->
+Catatan status uji: di VM Windows 11 dengan rakitan uji terakhir 0.4.0, unggah bundel dari dashboard 0.3.0 berhasil, pembaruan yang sengaja digagalkan tercatat `rolled_back`, dan unggahan ulang sesudah penyebabnya diperbaiki berhasil. Belum diuji: pembaruan online 1 klik, jendela terjadwal, tombol **Rollback**, serta Linux.
 
 ## 1. Prasyarat
 
@@ -83,7 +83,7 @@ curl -fsS http://127.0.0.1:8080/v1/version
 
 - Pastikan `/v1/version` mengembalikan `0.4.0`.
 - Periksa layanan: `Get-Service Cendoryx, CendoryxPostgreSQL, CendoryxUpdater` (Windows) atau `systemctl status cendoryx cendoryx-updater` (Linux).
-- Di dashboard, riwayat pembaruan menampilkan versi lama ke `0.4.0` dengan status `succeeded`. Pembaruan yang berhasil bisa tampil dua baris dengan jam berbeda zona waktu; itu satu pembaruan yang sama.
+- Di dashboard, riwayat pembaruan menampilkan versi lama ke `0.4.0` dengan status `succeeded`. Pembaruan yang berhasil bisa tampil dua baris dengan jam berbeda zona waktu; itu satu pembaruan yang sama. <!-- MENUNGGU-UJI-AKHIR -->
 - Buka **Pengaturan**, **Lisensi**, klik **Periksa sekarang**, dan pastikan jatah dan masa berlaku sama seperti sebelumnya (bila status **Kedaluwarsa** disertai pemberitahuan konversi, hanya dari 0.2.9, perpanjang paket **Utama** di License Server lalu periksa lagi).
 - Pastikan peta Indonesia selesai diverifikasi di latar belakang (ruang kosong minimal **2,4 GB** di drive data) dan minimal satu perangkat mengirim *heartbeat*.
 
@@ -95,7 +95,7 @@ curl -fsS http://127.0.0.1:8080/v1/version
 
 ### MDM 0.3.0 di Windows: update tertulis "sedang berjalan" terus
 
-MDM 0.3.0 kadang tidak tahu bahwa update-nya sudah gagal. Riwayat tetap **sedang berjalan**, atau layar menulis **Perlu pemeriksaan manual**. Di VM uji dengan rakitan terakhir, status berubah sendiri menjadi `rolled_back` setelah halaman dimuat ulang. Alasan di layar hanya umum; sebab aslinya ada di `setup.log`. Bila sudah lebih dari 15 menit, status belum berubah, dan versinya masih 0.3.0:
+MDM 0.3.0 kadang tidak tahu bahwa update-nya sudah gagal. Riwayat tetap **sedang berjalan**, atau layar menulis **Perlu pemeriksaan manual**. Di VM uji dengan rakitan uji terakhir, status berubah sendiri menjadi `rolled_back` setelah halaman dimuat ulang. Alasan di layar hanya umum; sebab aslinya ada di `setup.log`. <!-- MENUNGGU-UJI-AKHIR --> Bila sudah lebih dari 15 menit, status belum berubah, dan versinya masih 0.3.0:
 
 1. Di server, buka PowerShell sebagai Administrator.
 2. Jalankan:
@@ -109,4 +109,4 @@ Restart-Service CendoryxUpdater
 
 ## 8. Rollback manual
 
-Tombol **Rollback ke v\<versi\>** muncul bila pembaruan terakhir sukses dan versi aktif sama dengan versi tersebut. Tombol ini mengembalikan program, tetapi tidak membatalkan perubahan database (hanya ada bila versi asal Anda 0.2.9). Untuk MDM di Linux, jangan memakai installer 0.2.9 atau 0.3.0; hubungi vendor. Untuk yang lain, cara yang bersih: pasang program lama **dulu** (License Server Windows harus di-*uninstall* dulu, tanpa `PURGE=1`), baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Data yang masuk sesudah cadangan itu akan hilang. Tombol **Rollback** belum diuji. Pemasangan ulang program lama lalu pemulihan cadangan sudah dicoba di server uji pada rakitan sebelumnya, belum di mesin fisik. <!-- MENUNGGU-TAHAP-D --> Lihat `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md).
+Tombol **Rollback ke v\<versi\>** muncul bila pembaruan terakhir sukses dan versi aktif sama dengan versi tersebut. Tombol ini mengembalikan program, tetapi tidak membatalkan perubahan database (hanya ada bila versi asal Anda 0.2.9). Untuk MDM di Linux, jangan memakai installer 0.2.9 atau 0.3.0; hubungi vendor. Untuk yang lain, cara yang bersih: pasang program lama **dulu** (License Server Windows harus di-*uninstall* dulu, tanpa `PURGE=1`), baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Data yang masuk sesudah cadangan itu akan hilang. Tombol **Rollback** belum diuji. Pemasangan program lama lalu pemulihan cadangan sudah dicoba di server uji (VM Windows 11 dengan rakitan uji terakhir; Docker dan Linux dengan rakitan pertama), belum di mesin fisik. Lihat `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md).

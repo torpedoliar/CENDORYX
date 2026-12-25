@@ -7,7 +7,7 @@
 
 > **Perbarui License Server dulu, baru MDM.** Dari 0.2.9, baca [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md) dulu: sisa masa tenggang lisensi lama hangus saat konversi.
 
-Catatan status uji: di Docker, update MDM dari 0.3.0 berhasil dengan rakitan terakhir 0.4.0. Update License Server dari 0.3.0 dan langkah mundur kedua produk berhasil pada rakitan pertama. Pada server produksi, dan dari 0.2.9, **belum diuji**.
+Catatan status uji: di Docker, update MDM dari 0.3.0 berhasil dengan rakitan uji terakhir 0.4.0. Update License Server dari 0.3.0 dan langkah mundur kedua produk berhasil pada rakitan pertama. Pada server produksi, dan dari 0.2.9, **belum diuji**.
 
 ## 1. Prasyarat
 

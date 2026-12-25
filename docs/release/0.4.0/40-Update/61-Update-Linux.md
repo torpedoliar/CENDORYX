@@ -9,7 +9,7 @@
 
 > **MDM di Linux: pakai paket 0.4.0.** Installer MDM 0.2.9 dan 0.3.0 tidak bisa memasang atau memperbarui server dengan benar. Bila pemeriksaan MDM di bagian 2 gagal karena percobaan lama, lanjutkan saja dengan paket 0.4.0; lihat juga `../10-Instalasi-MDM/Linux/20-Instalasi-MDM-Linux.md` bagian 8.
 
-Catatan status uji: semua uji Linux dilakukan di kontainer Ubuntu 24.04 `amd64` tanpa jaringan, bukan server fisik. Pada rakitan terakhir 0.4.0 hanya pemasangan baru yang dicoba. Pada rakitan sebelumnya berhasil: update License Server dari 0.3.0, `upgrade` MDM di atas 0.4.0 (termasuk yang sengaja digagalkan lalu kembali otomatis), dan pemulihan MDM dari pemasangan 0.3.0 yang gagal. Belum diuji: `arm64`, arsip `online`, Debian, dan update dari 0.2.9.
+Catatan status uji: semua uji Linux dilakukan di kontainer Ubuntu 24.04 `amd64` tanpa jaringan, bukan server fisik. Pada rakitan uji terakhir 0.4.0 hanya pemasangan baru yang dicoba. Pada rakitan sebelumnya berhasil: update License Server dari 0.3.0, `upgrade` MDM di atas 0.4.0 (termasuk yang sengaja digagalkan lalu kembali otomatis), dan pemulihan MDM dari pemasangan 0.3.0 yang gagal. Belum diuji: `arm64`, arsip `online`, Debian, dan update dari 0.2.9.
 
 ## 1. Prasyarat
 
