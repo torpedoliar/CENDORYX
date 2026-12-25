@@ -1,0 +1,257 @@
+#!/usr/bin/env node
+// Self-contained Playwright harness (stubbed API) for the 0.4.0 web test findings:
+// #41 confirm before uninstalling from a group, #48 alert counts ignore the status tab,
+// #30 no sample apps in live mode, #60 forms and menus follow the role, plus the smaller ones.
+//
+// Usage (from web/, after `pnpm build`):  node dev/e2e-uji-040.cjs
+// PORT (default 21700) and DIST (default web/dist) override the served build.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { chromium } = require('playwright-core');
+
+const distDir = path.resolve(process.env.DIST || path.join(__dirname, '..', 'dist'));
+const PORT = Number(process.env.PORT || 21700);
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+
+const GROUP = '00000000-0000-4000-8000-000000000031';
+const DEV_A = '00000000-0000-4000-8000-0000000000a1';
+const DEV_W = '00000000-0000-4000-8000-0000000000a2';
+const NOW = '2026-01-01T00:00:00Z';
+
+const state = { role: 'owner', commands: [], setup: false };
+
+const device = (id, platform) => ({
+  id, tenant_id: 't1', site_id: 's1', group_id: GROUP, name: platform === 'windows' ? 'PC Gudang' : 'HP Gudang', platform,
+  connection_state: 'online', compliance_state: 'compliant', attention_reasons: [], last_seen_at: NOW,
+});
+const release = { id: '00000000-0000-4000-8000-0000000000b1', package: 'id.gudang.scan', version_name: '2.0', version_code: 2, sha256: 'a'.repeat(64), size_bytes: 1000000, channel: 'stable', created_at: NOW };
+const alert = (n, status) => ({ id: `al${n}`, type: 'device.offline', severity: 'warning', status, summary: '', raised_at: NOW });
+const ALERTS = [alert(1, 'open'), alert(2, 'open'), alert(3, 'acknowledged')];
+const policy = { id: 'p1', group_id: GROUP, name: 'Aturan Gudang', revision: 1, has_draft: false, created_at: NOW, updated_at: NOW };
+
+const forbiddenEdition = { status: 'forbidden', reason: 'the essential edition does not include this feature' };
+
+async function stub(route) {
+  const req = route.request();
+  const url = new URL(req.url());
+  const p = url.pathname;
+  const m = req.method();
+  const json = (body, status = 200) => route.fulfill({ status, json: body });
+  if (p === '/v1/auth/me') {
+    if (state.setup) return json({ status: 'setup_required' }, 503);
+    return json({ admin: { id: 'a1', tenant_id: 't1', role: state.role, email: 'u@example.test', display_name: 'Uji', instance_admin: state.role === 'owner' }, expires_at: '2099-01-01T00:00:00Z' });
+  }
+  if (p === '/v1/setup/verify') return json({ status: 'forbidden', reason: 'the setup code is not valid; use the code from the server log or setup-code.txt' }, 403);
+  if (p === '/v1/groups') {
+    if (m === 'POST') return json({ status: 'conflict', reason: 'a group with this name already exists' }, 409);
+    return json({ groups: [{ id: GROUP, site_id: 's1', name: 'Gudang Scanner', device_mode: 'dedicated' }], next_page_token: '' });
+  }
+  if (p === '/v1/sites') return json({ sites: [{ id: 's1', name: 'Pusat', time_zone: 'Asia/Jakarta' }], next_page_token: '' });
+  if (p === '/v1/devices') return json({ devices: [device(DEV_A, 'android'), device(DEV_W, 'windows')], next_page_token: '' });
+  if (p === `/v1/devices/${DEV_A}`) return json(device(DEV_A, 'android'));
+  if (p === `/v1/devices/${DEV_W}`) return json(device(DEV_W, 'windows'));
+  if (/\/v1\/devices\/[^/]+\/commands$/.test(p)) {
+    if (m === 'POST') {
+      state.commands.push(req.postDataJSON());
+      return json({ id: 'c1', type: 'uninstall_app', status: 'queued', payload: {}, created_at: NOW }, 201);
+    }
+    return json({ commands: [{ id: 'c0', type: 'lock', status: 'queued', payload: {}, created_at: NOW, created_by: 'owner' }], next_page_token: '' });
+  }
+  if (p === '/v1/apps') return json({ releases: [release] });
+  if (p === '/v1/alerts') {
+    const status = url.searchParams.get('status');
+    return json({ alerts: status ? ALERTS.filter((a) => a.status === status) : ALERTS, next_page_token: '' });
+  }
+  if (p === '/v1/policies') return json({ policies: [policy], next_page_token: '' });
+  if (p === '/v1/policies/p1') return json({ ...policy, versions: [] });
+  if (p === '/v1/operators') {
+    if (m === 'POST') return json(forbiddenEdition, 403);
+    return json({ operators: [{ id: 'o1', site_id: 's1', employee_id: 'EMP001', name: 'Budi', active: true }], next_page_token: '' });
+  }
+  if (p === '/v1/operators/o1') return json({ status: 'conflict', reason: 'the operator has custody history and cannot be deleted' }, 409);
+  return json({ status: 'not_found' }, 404);
+}
+
+function startStaticServer() {
+  return new Promise((resolve) => {
+    const srv = http.createServer((req, res) => {
+      const rel = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname).replace(/^\/+/, '');
+      const file = path.join(distDir, rel || 'index.html');
+      if (!file.startsWith(distDir) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return res.writeHead(404).end();
+      res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+      fs.createReadStream(file).pipe(res);
+    });
+    srv.listen(PORT, '127.0.0.1', () => resolve({ server: srv, url: `http://127.0.0.1:${PORT}` }));
+  });
+}
+
+(async () => {
+  assert.ok(fs.existsSync(path.join(distDir, 'index.html')), 'web/dist/index.html missing; run pnpm build first');
+  const { server, url } = await startStaticServer();
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const failures = [];
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    await page.addInitScript(() => {
+      if (location.protocol.startsWith('http')) localStorage.setItem('cendoryx.lang', 'en');
+    });
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(String(e)));
+    await page.route('**/v1/**', stub);
+
+    const goto = async (hash, role = 'owner') => {
+      state.role = role;
+      await page.goto('about:blank');
+      await page.goto(`${url}/?api=${encodeURIComponent(url)}#${hash}`, { waitUntil: 'networkidle' });
+    };
+    const visible = (text) => page.getByText(text).first().isVisible();
+    const check = async (name, fn) => {
+      state.commands = [];
+      state.setup = false;
+      try {
+        await fn();
+        console.log('ok   ' + name);
+      } catch (e) {
+        failures.push(name);
+        console.log('FAIL ' + name + ' — ' + e.message.split('\n')[0]);
+      }
+    };
+
+    await check('#41 uninstall to a group asks first, naming app, group and device count', async () => {
+      await goto('/apps');
+      await page.getByRole('radio', { name: 'Device group' }).check();
+      await page.getByRole('combobox', { name: 'Device group' }).selectOption(GROUP);
+      await page.getByRole('button', { name: 'Uninstall app' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.waitFor();
+      const text = await dialog.innerText();
+      for (const part of ['id.gudang.scan', 'Gudang Scanner', 'Devices affected: 2']) assert.ok(text.includes(part), `dialog lacks "${part}": ${text}`);
+      assert.equal(state.commands.length, 0, 'sent before confirmation');
+      await page.getByTestId('confirm-dialog-cancel').click();
+      await dialog.waitFor({ state: 'detached' });
+      assert.equal(state.commands.length, 0, 'sent after cancel');
+      await page.getByRole('button', { name: 'Uninstall app' }).click();
+      await page.getByTestId('confirm-dialog-proceed').click();
+      await page.getByText('Queued for 2 of 2').waitFor();
+      assert.equal(state.commands.length, 2);
+    });
+
+    await check('#48 alert counts do not follow the status tab', async () => {
+      await goto('/alerts');
+      const counts = () => page.locator('div.grid.gap-3.p-5 > div > span.tnum').allInnerTexts();
+      await page.getByText('2 open alerts').waitFor();
+      const filtered = page.waitForResponse(/status=acknowledged/);
+      await page.getByRole('button', { name: 'Acknowledged', exact: true }).click();
+      await filtered;
+      await page.waitForTimeout(500);
+      await page.getByText(/open alerts/).waitFor();
+      assert.deepEqual(await counts(), ['2', '1', '0']);
+      assert.ok(await visible('2 open alerts'));
+      assert.equal(await page.getByRole('button', { name: 'Acknowledge', exact: true }).count(), 0, 'list is not filtered');
+    });
+
+    await check('#30 live kiosk builder offers no sample apps', async () => {
+      await goto(`/groups/${GROUP}?tab=kiosk`);
+      await page.getByText('Camera', { exact: true }).first().waitFor();
+      for (const name of ['WMS Scanner', 'Stock Lookup', 'MES Operator']) {
+        assert.equal(await page.getByRole('button', { name }).count(), 0, `sample app "${name}" offered`);
+      }
+    });
+
+    for (const role of ['viewer', 'operator_manager']) {
+      await check(`#60 ${role}: no command form, no menus the role cannot open`, async () => {
+        await goto(`/devices/${DEV_A}`, role);
+        await page.getByText('Server commands', { exact: false }).or(page.getByText('Commands', { exact: true })).first().waitFor();
+        assert.equal(await page.getByRole('button', { name: 'Queue command' }).count(), 0, 'command form shown');
+        assert.equal(await page.getByRole('button', { name: 'Cancel', exact: true }).count(), 0, 'cancel shown');
+        await goto('/reports', role);
+        assert.equal(await page.getByRole('tab', { name: 'Activity history' }).or(page.getByRole('link', { name: 'Activity history' })).count(), 0, 'audit tab shown');
+        await page.keyboard.press('Control+k');
+        const palette = page.getByRole('dialog');
+        await palette.waitFor();
+        assert.equal(await palette.getByText('Add phone', { exact: true }).count(), 0, 'Add phone in search');
+        assert.equal(await palette.getByText('Activity history', { exact: true }).count(), 0, 'audit in search');
+      });
+    }
+
+    await check('#60 viewer: no acknowledge button, no uninstall button', async () => {
+      await goto('/alerts', 'viewer');
+      await page.getByText('2 open alerts').waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Acknowledge', exact: true }).count(), 0);
+      await goto('/apps', 'viewer');
+      await page.getByText('id.gudang.scan').first().waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Uninstall app' }).count(), 0);
+    });
+
+    await check('#60 helpdesk keeps the command form', async () => {
+      await goto(`/devices/${DEV_A}`, 'helpdesk');
+      await page.getByRole('button', { name: 'Queue command' }).waitFor();
+    });
+
+    await check('#90 Zebra recovery only for Android', async () => {
+      await goto(`/devices/${DEV_A}`);
+      await page.getByRole('button', { name: /Zebra/ }).waitFor();
+      await goto(`/devices/${DEV_W}`);
+      await page.getByRole('button', { name: 'Queue command' }).waitFor();
+      await page.getByText('PC Gudang').first().waitFor();
+      assert.equal(await page.getByRole('button', { name: /Zebra/ }).count(), 0);
+    });
+
+    await check('#94 an edition refusal talks about the edition, not permission', async () => {
+      await goto('/operators');
+      await page.getByPlaceholder('Employee ID', { exact: true }).fill('EMP002');
+      await page.getByPlaceholder('Name', { exact: true }).fill('Sari');
+      await page.getByRole('combobox', { name: 'Site' }).selectOption('s1');
+      await page.getByRole('button', { name: 'Add operator' }).click();
+      const alertText = await page.getByRole('alert').first().innerText();
+      assert.match(alertText, /edition/i);
+      assert.doesNotMatch(alertText, /permission|administrator who/i);
+    });
+
+    await check('#44 a refused operator delete stays on screen', async () => {
+      await goto('/operators');
+      await page.getByRole('button', { name: 'Delete Budi' }).click();
+      await page.getByTestId('confirm-dialog-proceed').click();
+      await page.getByRole('alert').filter({ hasText: 'cannot be deleted' }).waitFor();
+    });
+
+    await check('K11 simulator and style tile are closed in the release build', async () => {
+      for (const hash of ['/agent', '/design']) {
+        await goto(hash);
+        await page.waitForURL(/#\/overview/);
+      }
+    });
+
+    await check('K12 dialog close button is translated', async () => {
+      await page.addInitScript(() => { if (location.protocol.startsWith('http')) localStorage.setItem('cendoryx.lang', 'id'); });
+      await goto('/operators');
+      await page.getByRole('button', { name: /Budi/ }).last().click();
+      await page.getByRole('dialog').waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Close', exact: true }).count(), 0);
+    });
+
+    await check('K1 K2 setup wizard: wrong code and unknown time zone', async () => {
+      state.setup = true;
+      await page.addInitScript(() => { if (location.protocol.startsWith('http')) localStorage.setItem('cendoryx.lang', 'en'); });
+      await page.goto('about:blank');
+      await page.goto(`${url}/?api=${encodeURIComponent(url)}#/overview`, { waitUntil: 'networkidle' });
+      await page.getByRole('textbox').first().fill('WRONG');
+      await page.getByRole('button', { name: 'Next' }).click();
+      const alertText = await page.getByRole('alert').innerText();
+      assert.doesNotMatch(alertText, /administrator/i);
+    });
+
+    assert.deepEqual(pageErrors, [], 'page errors');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  if (failures.length) {
+    console.log(`${failures.length} failed`);
+    process.exit(1);
+  }
+})().catch((e) => { console.error(e); process.exit(1); });

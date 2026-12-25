@@ -30,7 +30,7 @@ function LiveWebFilterPage() {
     <div className="pb-8">
       <PageHeader
         title={t('webFilter.title')}
-        subtitle={t('webFilter.subtitle')}
+        subtitle={t('webFilter.live.subtitle')}
         actions={<Link to="/groups"><Button variant="primary">{t('groupHub.legacyOpenGroup')} →</Button></Link>}
       />
       <GroupsTabs />

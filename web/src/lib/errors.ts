@@ -51,6 +51,11 @@ const KNOWN_ERROR_CODES = new Set([
 ])
 
 const REASON_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/edition does not include/i, 'editionLocked'],
+  [/name already exists/i, 'duplicateName'],
+  [/package and version code already exists/i, 'duplicateApkVersion'],
+  [/employee id already exists/i, 'duplicateEmployeeId'],
+  [/admin with this email already exists/i, 'duplicateEmail'],
   [/not a valid domain name/i, 'domainNameInvalid'],
   [/setup code is not valid/i, 'setupCodeInvalid'],
   [/not signed with APK Signature/i, 'apkNotSigned'],
@@ -166,7 +171,7 @@ const SAYS_WHAT_TO_DO = new Set([
   ...[
     'domainNameInvalid', 'lastOwner', 'invalidPageToken', 'licenseInvalidReadOnly', 'licenseV1NotAccepted',
     'licenseOverCapacityReadOnly', 'licenseUnknownKey', 'licenseFloorAfterRevocation', 'licenseOfflineNewRequired',
-    'licensePending',
+    'licensePending', 'editionLocked', 'duplicateName', 'duplicateApkVersion', 'duplicateEmployeeId', 'duplicateEmail', 'setupCodeInvalid',
   ].map((r) => `errors.reasons.${r}`),
   'errors.http.400',
   'errors.http.401',

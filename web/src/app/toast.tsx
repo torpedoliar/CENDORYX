@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Check, Info, X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { dur, snap } from '../lib/motion'
 import { cx } from '../components/ui'
 
@@ -9,6 +10,7 @@ const Ctx = createContext<(t: Omit<Toast, 'id'>) => void>(() => {})
 let seq = 0
 
 export function ToastProvider({ children }: { children: ReactNode }) {
+  const { t: tr } = useTranslation()
   const [items, setItems] = useState<Toast[]>([])
   const dismiss = (id: number) => setItems((s) => s.filter((x) => x.id !== id))
   const push = useCallback((t: Omit<Toast, 'id'>) => {
@@ -39,7 +41,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 <div className="text-[14px] font-semibold break-words whitespace-pre-line">{t.title}</div>
                 {t.body && <div className="mt-0.5 text-[13px] text-ink-3">{t.body}</div>}
               </div>
-              <button onClick={() => dismiss(t.id)} aria-label="Dismiss" className="self-start text-ink-3 hover:text-ink"><X className="size-4" /></button>
+              <button onClick={() => dismiss(t.id)} aria-label={tr('common.close')} className="self-start text-ink-3 hover:text-ink"><X className="size-4" /></button>
             </motion.div>
           ))}
         </AnimatePresence>

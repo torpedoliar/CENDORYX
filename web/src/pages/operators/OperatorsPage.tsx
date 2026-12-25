@@ -106,12 +106,13 @@ function LiveOperatorsPanel() {
   const remove = async (o: ApiOperator) => {
     if (!(await askConfirm(t('ops.live.deleteConfirm', { name: o.name, emp: o.employee_id }), { danger: true, title: t('ops.live.delete', { name: o.name }), confirmLabel: t('ops.live.delete', { name: o.name }) }))) return
     setRowBusy(o.id)
+    setFailure('')
     try {
       await deleteOperator(base, o.id, 'include')
       toast({ tone: 'ok', title: t('ops.live.deleted', { name: o.name }) })
       await load()
     } catch (e) {
-      toast({ tone: 'info', title: e instanceof ApiError && e.status === 409 ? t('ops.live.deleteInUse') : formatUserError(e, t, 'ops.live.error') })
+      setFailure(e instanceof ApiError && e.status === 409 ? t('ops.live.deleteInUse') : formatUserError(e, t, 'ops.live.error'))
     } finally {
       setRowBusy(null)
     }

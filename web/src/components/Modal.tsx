@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { dur, snap } from '../lib/motion'
 import { cx } from './ui'
 
@@ -21,6 +22,7 @@ export function getFocusable(root: HTMLElement | null): HTMLElement[] {
 }
 
 export function Modal({ open, onClose, closeDisabled = false, title, children, footer, width = 520 }: { open: boolean; onClose: () => void; closeDisabled?: boolean; title: ReactNode; children: ReactNode; footer?: ReactNode; width?: number }) {
+  const { t } = useTranslation()
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const prevFocusRef = useRef<HTMLElement | null>(null)
@@ -105,7 +107,7 @@ export function Modal({ open, onClose, closeDisabled = false, title, children, f
             className={cx('flex max-h-[calc(100vh-32px)] w-full flex-col overflow-hidden rounded-card border border-line bg-surface shadow-[0_24px_60px_rgba(0,0,0,.25)] outline-none')} style={{ maxWidth: width }}>
             <div className="flex items-center border-b border-line px-5 py-3.5">
               <h2 id={titleId} className="text-[16px] font-semibold">{title}</h2>
-              <button type="button" aria-label="Close" disabled={closeDisabled} onClick={() => { if (!closeDisabled) onClose() }} className="ml-auto flex size-8 items-center justify-center rounded-ctl text-ink-3 hover:bg-sunken hover:text-ink disabled:pointer-events-none disabled:opacity-40"><X className="size-4" /></button>
+              <button type="button" aria-label={t('common.close')} disabled={closeDisabled} onClick={() => { if (!closeDisabled) onClose() }} className="ml-auto flex size-8 items-center justify-center rounded-ctl text-ink-3 hover:bg-sunken hover:text-ink disabled:pointer-events-none disabled:opacity-40"><X className="size-4" /></button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
             {footer && <div className="flex items-center justify-end gap-2 border-t border-line bg-sunken px-5 py-3">{footer}</div>}

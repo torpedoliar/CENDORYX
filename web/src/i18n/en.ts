@@ -387,6 +387,8 @@ export const en = {
       "pickGroup": "Choose a group",
       "groupHint": "One command per device in the group, each audited and visible in that device's command list.",
       "groupEmpty": "That group has no devices.",
+      "uninstallConfirmTitle": "Uninstall {{app}} from group {{group}}?",
+      "uninstallConfirm": "The app {{app}} will be removed from all devices in group {{group}}. Devices affected: {{n}}. Data stored in the app on those devices is lost.",
       "groupResult": "Queued for {{queued}} of {{total}} devices ({{failed}} failed).",
       "dispatchFailed": "The command could not be queued for this device.",
       "readOnly": "Your role can read the catalog but not upload.",
@@ -1361,7 +1363,8 @@ export const en = {
     "title": "Custody",
     "subtitle": "Who held which device, and when",
     "liveTitle": "Live custody (server data)",
-    "liveHint": "Real shift sessions from the server, newest first. The explorer below is a sample mockup.",
+    "liveHint": "Real shift sessions from the server, newest first.",
+    "durationValue": "{{h}}h {{m}}m",
     "sampleNote": "Sample mockup below (not live data)",
     "deviceId": "Device ID (UUID)",
     "deviceIdInvalid": "Device ID must be a UUID (for example 00000000-0000-0000-0000-000000000000).",
@@ -1712,6 +1715,7 @@ export const en = {
     "disabled": "Two-factor authentication is off. Sign in again with your password."
   },
   "common": {
+    "clear": "Clear",
     "save": "Save",
     "saved": "Saved",
     "cancel": "Cancel",
@@ -2004,7 +2008,7 @@ export const en = {
       "deleted": "{{name}} deleted",
       "deleteInUse": "This operator has custody history and cannot be deleted. Deactivate them instead.",
       "invalid": "Employee ID, name and site are required (Employee ID 1-64 characters).",
-      "error": "Could not reach the operator server.",
+      "error": "The operator request did not go through.",
       "created": "Operator registered"
     },
     "title": "Operators & shifts",
@@ -2134,6 +2138,7 @@ export const en = {
     "subtitle": "Domains and categories blocked by the agent’s local DNS filter",
     "mockBanner": "The KPIs, categories, hit counts and bypass toggles below are sample data. Enforcement itself is real: the web_filter rule of a published policy drives the agent's DNS VPN — it is mirrored in the live panel above. Author rules in Policies.",
     "live": {
+      "subtitle": "Which websites each group may or may not open on its devices",
       "title": "Active web filter rules",
       "hint": "web_filter rules from published policies — what the agent's DNS VPN enforces",
       "error": "Could not read policies.",
@@ -2350,6 +2355,7 @@ export const en = {
     }
   },
   "commands": {
+    "readOnly": "You can read the command history. Only an owner, admin or helpdesk can send or cancel commands.",
     "title": "Commands",
     "summaryScope": "Organization-wide command status",
     "cancel": "Cancel",
@@ -2446,8 +2452,8 @@ export const en = {
       "seats": {
         "title": "Device quota",
         "ok": "{{free}} of {{total}} free",
-        "okUnlicensed": "No license yet. Phones can still be added.",
-        "okNoLimit": "No limit on the number of phones.",
+        "okUnlicensed": "No license yet. Devices can still be added.",
+        "okNoLimit": "No limit on the number of devices.",
         "missingNoLicense": "License is not active yet.",
         "missingFull": "Device quota is full ({{used}} of {{total}}).",
         "missingState": "License is inactive or read-only.",
@@ -2673,7 +2679,7 @@ export const en = {
       "readinessBlockedTitle": "Windows enrollment is not ready",
       "readinessBlockedHint": "Windows enrollment requires a reachable HTTPS agent URL (non-localhost) and server certificate fingerprint. Android APK settings are not required.",
       "msiBlockerTitle": "MSI installer notice (unsigned)",
-      "msiBlockerBody": "cendoryx-agent.msi from the internal release package is currently unsigned (Windows SmartScreen / AppLocker may warn \"Unknown publisher\") and is not hosted on the server yet while awaiting a code-signing certificate from the owner. Place cendoryx-agent.msi in your PowerShell working directory before running Step 1.",
+      "msiBlockerBody": "The Windows installer is not digitally signed yet, so Windows may warn \"Unknown publisher\". This server does not offer it for download: copy cendoryx-agent-<version>-x64.msi from the Cendoryx package into the PowerShell working directory and rename it to cendoryx-agent.msi before running Step 1.",
       "group": "Target group",
       "ttl": "Valid for",
       "ttl1h": "1 hour",
@@ -2945,6 +2951,7 @@ export const en = {
     "sitePlaceholder": "Cikarang plant",
     "timeZone": "Site time zone",
     "timeZoneHint": "IANA name, for example Asia/Jakarta.",
+    "timeZoneUnknown": "Site time zone is not recognised. Pick one from the list, for example Asia/Jakarta.",
     "group": "First device group",
     "groupPlaceholder": "Warehouse scanners",
     "groupHint": "Devices enroll into a group. More sites and groups can be added later.",
@@ -3540,7 +3547,12 @@ export const en = {
     },
     "reasons": {
       "domainNameInvalid": "The entry is not a valid domain name. Use hostnames without wildcards.",
-      "setupCodeInvalid": "The setup code is not valid.",
+      "setupCodeInvalid": "The setup code is not valid. Copy it again from the server log or setup-code.txt.",
+      "editionLocked": "This feature is not part of your license edition. To use it, ask your Cendoryx supplier to upgrade the edition.",
+      "duplicateName": "That name is already in use. Choose a different name.",
+      "duplicateApkVersion": "This version of the app is already in the catalog. Upload an APK with a higher version number.",
+      "duplicateEmployeeId": "That employee ID is already registered. Use a different ID.",
+      "duplicateEmail": "An administrator with that email already exists. Use a different email.",
       "apkNotSigned": "The APK is not signed with APK Signature Scheme v2 or v3.",
       "apkNotReadable": "The uploaded file is not a readable APK.",
       "apkWrongPackage": "The uploaded APK is not the Cendoryx agent package.",

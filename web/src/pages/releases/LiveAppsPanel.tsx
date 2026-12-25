@@ -12,6 +12,7 @@ import { useToast } from '../../app/toast'
 import { newIdempotencyKey } from '../devices/LiveCommandsPanel'
 import { formatUserError } from '../../lib/errors'
 import { EmptyState } from '../../components/EmptyState'
+import { useConfirmDialog } from '../../components/ConfirmDialog'
 
 const APK_UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const sizeLabel = (n: number) => (n / 1_000_000).toFixed(1) + ' MB'
@@ -44,6 +45,7 @@ export function LiveAppsPanel() {
   const [versionCode, setVersionCode] = useState('')
   const [channel, setChannel] = useState<'pilot' | 'stable'>('pilot')
   const [file, setFile] = useState<File | null>(null)
+  const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
 
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
@@ -129,8 +131,19 @@ export function LiveAppsPanel() {
     try {
       const ids = await targets()
       if (!ids) return
+      // Removing an app from a whole group cannot be undone: name what will happen first.
+      if (kind === 'uninstall_app' && targetKind === 'group') {
+        const words = { app: release.package, group: groups.find((g) => g.id === groupId)?.name ?? groupId, n: ids.length }
+        const ok = await askConfirm(t('releases.live.uninstallConfirm', words), {
+          danger: true,
+          title: t('releases.live.uninstallConfirmTitle', words),
+          confirmLabel: t('releases.live.uninstall'),
+        })
+        if (!ok) return
+      }
       let queued = 0
       let failed = 0
+      let firstError: unknown
       for (const id of ids) {
         try {
           const input = kind === 'install_app'
@@ -138,7 +151,8 @@ export function LiveAppsPanel() {
             : { type: kind, package: release.package } as const
           await dispatchDeviceCommand(base, id, input, newIdempotencyKey(), { credentials: 'include' })
           queued++
-        } catch {
+        } catch (e) {
+          firstError ??= e
           failed++
         }
       }
@@ -146,7 +160,7 @@ export function LiveAppsPanel() {
         ? t('releases.live.dispatched', { pkg: release.package })
         : t('releases.live.uninstallDispatched', { pkg: release.package })
       toast({ tone: failed ? 'info' : 'ok', title, body: ids.length > 1 ? t('releases.live.groupResult', { queued, total: ids.length, failed }) : undefined })
-      if (failed && ids.length === 1) setFailure(t('releases.live.dispatchFailed'))
+      if (failed && !queued) setFailure(formatUserError(firstError, t, 'releases.live.dispatchFailed'))
     } catch (e) {
       setFailure(formatUserError(e, t))
     } finally {
@@ -246,8 +260,10 @@ export function LiveAppsPanel() {
                               {r.approved_for_kiosk ? t('releases.live.revokeKiosk') : t('releases.live.approveKiosk')}
                             </Button>
                           )}
-                          <Button size="sm" disabled={busy || !canCommand} onClick={() => void install(r)}>{t('releases.live.install')}</Button>
-                          <Button size="sm" variant="ghost" disabled={busy || !canCommand} onClick={() => void uninstall(r)}>{t('releases.live.uninstall')}</Button>
+                          {canCommand && <>
+                            <Button size="sm" disabled={busy} onClick={() => void install(r)}>{t('releases.live.install')}</Button>
+                            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void uninstall(r)}>{t('releases.live.uninstall')}</Button>
+                          </>}
                         </span>
                       </td>
                     </tr>
@@ -262,7 +278,7 @@ export function LiveAppsPanel() {
           <span>{t('releases.live.selfUpdateBody')}</span>
         </div>
         <div className="grid gap-3 border-t border-line p-5 lg:grid-cols-2">
-          <div className="space-y-2 text-[12px] text-ink-3">
+          {canCommand && <div className="space-y-2 text-[12px] text-ink-3">
             <div className="flex gap-3" role="radiogroup" aria-label={t('releases.live.target')}>
               <label className="flex items-center gap-1.5"><input type="radio" checked={targetKind === 'device'} onChange={() => setTargetKind('device')} />{t('releases.live.targetOneDevice')}</label>
               <label className="flex items-center gap-1.5"><input type="radio" checked={targetKind === 'group'} onChange={() => setTargetKind('group')} />{t('releases.live.targetGroup')}</label>
@@ -284,7 +300,7 @@ export function LiveAppsPanel() {
                 <span className="mt-1 block">{t('releases.live.groupHint')}</span>
               </label>
             )}
-          </div>
+          </div>}
           {canUpload ? (
             <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void submitUpload() }}>
               <div className="text-[12px] text-ink-3">{t('releases.live.upload')}</div>
@@ -309,6 +325,7 @@ export function LiveAppsPanel() {
           )}
         </div>
       </Card>
+      {confirmDialog}
     </div>
   )
 }

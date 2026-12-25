@@ -19,7 +19,7 @@ function readWebFilter(rules: Record<string, unknown>): { mode: WebFilterMode; d
   if (!wf || typeof wf !== 'object') return { mode: 'off', domains: [] }
   const mode: WebFilterMode = wf.mode === 'blocklist' || wf.mode === 'allowlist' ? wf.mode : 'off'
   const domains = Array.isArray(wf.domains)
-    ? wf.domains.filter((x): x is string => typeof x === 'string')
+    ? [...new Set(wf.domains.filter((x): x is string => typeof x === 'string'))]
     : []
   return { mode, domains }
 }
@@ -58,7 +58,7 @@ export function GroupWebTab({
       if (!trimmed) return
       if (!validDomain(trimmed)) {
         lineErrors.push({ line: idx + 1, value: line.trim() })
-      } else {
+      } else if (!domains.includes(trimmed)) {
         domains.push(trimmed)
       }
     })

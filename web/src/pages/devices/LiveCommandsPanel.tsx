@@ -66,9 +66,14 @@ export function LiveCommandsPanel({
   refreshKey = 0,
   onChanged,
   onCommandsLoaded,
+  platform,
+  readOnly = false,
 }: {
   base: string
   deviceId: string
+  platform?: string
+  /** The role lacks devices.command: history only, no form and no cancel. */
+  readOnly?: boolean
   refreshKey?: number
   onChanged?: () => void
   onCommandsLoaded?: (commands: ApiCommand[]) => void
@@ -219,7 +224,7 @@ export function LiveCommandsPanel({
   }
 
   return (
-    <div className="mx-4 mb-4 grid gap-4 sm:mx-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+    <div className={cx('mx-4 mb-4 grid gap-4 sm:mx-6', !readOnly && 'xl:grid-cols-[minmax(0,1fr)_380px]')}>
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
           <MechLabel>{t('commands.title')}</MechLabel>
@@ -229,7 +234,7 @@ export function LiveCommandsPanel({
             </Button>
           </div>
         </div>
-        <p className="border-b border-line px-4 py-2 text-[13px] text-ink-3 sm:px-5">{t('commands.note')}</p>
+        <p className="border-b border-line px-4 py-2 text-[13px] text-ink-3 sm:px-5">{t(readOnly ? 'commands.readOnly' : 'commands.note')}</p>
 
         {state.k === 'loading' && (
           <div className="space-y-2 p-5" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-9 animate-pulse rounded-ctl bg-sunken" />)}</div>
@@ -266,7 +271,7 @@ export function LiveCommandsPanel({
                       <td className="px-5 py-2.5">
                         <Badge tone={statusTone(c.status)}>{t('device.cmdStatus.' + c.status, { defaultValue: c.status })}</Badge>
                         {c.failure_reason && <div className="mt-1 max-w-[220px] text-[11px] text-danger">{formatCommandFailureReason(c.failure_reason, t)}</div>}
-                        {c.status === 'queued' && (
+                        {c.status === 'queued' && !readOnly && (
                           <div className="mt-1.5">
                             <Button size="sm" disabled={cancelling === c.id} onClick={() => void cancelQueued(c)}>
                               {cancelling === c.id ? <Loader2 className="size-3.5 animate-spin" /> : <X className="size-3.5" />}{t('commands.cancel')}
@@ -294,7 +299,7 @@ export function LiveCommandsPanel({
         )}
       </Card>
 
-      <Card className="h-fit overflow-hidden">
+      {!readOnly && <Card className="h-fit overflow-hidden">
         <div className="border-b border-line bg-sunken px-5 py-2.5"><MechLabel>{t('commands.form.title')}</MechLabel></div>
         <div className="p-5">
           <div role="group" aria-label={t('commands.form.type')} className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -372,7 +377,7 @@ export function LiveCommandsPanel({
           </Button>
           <p className="mt-2 text-[11px] text-ink-3">{t('commands.form.keyNote')}</p>
 
-          <div className="mt-4 border-t border-line pt-4">
+          {platform === 'android' && <div className="mt-4 border-t border-line pt-4">
             {!zebraConfirm ? (
               <Button size="sm" className="w-full" disabled={busy} onClick={() => { setZebraConfirm(true); resetAttempt() }}>
                 <ScanBarcode className="size-3.5" />{t('commands.form.zebraRecoverBtn')}
@@ -392,7 +397,7 @@ export function LiveCommandsPanel({
                 </div>
               </div>
             )}
-          </div>
+          </div>}
 
           {outcome && (
             <div
@@ -434,7 +439,7 @@ export function LiveCommandsPanel({
           )}
 
         </div>
-      </Card>
+      </Card>}
     </div>
   )
 }

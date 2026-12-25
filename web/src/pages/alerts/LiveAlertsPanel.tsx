@@ -7,6 +7,8 @@ import { formatAlertSummary, formatAlertType, formatUserError } from '../../lib/
 import { fmtAgo, fmtDateTime, fmtNum } from '../../lib/format'
 import { useToast } from '../../app/toast'
 import { EmptyState } from '../../components/EmptyState'
+import { useSession } from '../../app/AuthSession'
+import { ALERTS_ACK_ROLES } from '../../lib/roles'
 
 type State =
   | { k: 'loading' }
@@ -29,14 +31,22 @@ export function LiveAlertsPanel({ base }: { base: string }) {
   const [status, setStatus] = useState<string>('all')
   const [state, setState] = useState<State>({ k: 'loading' })
   const [busy, setBusy] = useState<string | null>(null)
+  // Counted over every status, so picking a tab never changes the summary.
+  const [all, setAll] = useState<ApiAlert[]>([])
+  const { mode, admin } = useSession()
+  const canAck = mode !== 'api' || (admin != null && ALERTS_ACK_ROLES.has(admin.role))
 
   const load = useCallback(async (wantStatus: string) => {
     setState({ k: 'loading' })
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 6000)
     try {
-      const alerts = await fetchAlerts(base, { status: wantStatus === 'all' ? undefined : wantStatus, signal: controller.signal })
-      setState({ k: 'ready', alerts })
+      const [everything, filtered] = await Promise.all([
+        fetchAlerts(base, { signal: controller.signal }),
+        wantStatus === 'all' ? null : fetchAlerts(base, { status: wantStatus, signal: controller.signal }),
+      ])
+      setAll(everything)
+      setState({ k: 'ready', alerts: filtered ?? everything })
     } catch (e) {
       const message = formatUserError(e, t, 'alerts.liveError')
       setState({ k: 'error', message })
@@ -63,7 +73,7 @@ export function LiveAlertsPanel({ base }: { base: string }) {
   }
 
   const alerts = state.k === 'ready' ? state.alerts : []
-  const openCount = alerts.filter((a) => a.status === 'open').length
+  const openCount = all.filter((a) => a.status === 'open').length
 
   return (
     <Card className="mx-4 mb-4 overflow-hidden sm:mx-6">
@@ -88,7 +98,7 @@ export function LiveAlertsPanel({ base }: { base: string }) {
           <div key={s} className="rounded-ctl border border-line bg-surface px-4 py-3">
             <Led tone={s === 'open' ? 'danger' : s === 'acknowledged' ? 'info' : 'offline'} size={8} label={t('alerts.status.' + s)} />
             <span className="mt-1 block text-[13px] text-ink-2">{t('alerts.status.' + s)}</span>
-            <span className="font-display text-[26px] font-semibold tnum">{fmtNum(alerts.filter((a) => a.status === s).length)}</span>
+            <span className="font-display text-[26px] font-semibold tnum">{fmtNum(all.filter((a) => a.status === s).length)}</span>
           </div>
         ))}
       </div>
@@ -122,7 +132,7 @@ export function LiveAlertsPanel({ base }: { base: string }) {
                   <time dateTime={a.raised_at} title={fmtDateTime(Date.parse(a.raised_at))}>{fmtAgo(Date.parse(a.raised_at))}</time>
                 </div>
               </div>
-              {a.status === 'open' && (
+              {a.status === 'open' && canAck && (
                 <Button size="sm" disabled={busy === a.id} onClick={() => void acknowledge(a.id)}>
                   <Check className="size-3.5" />{busy === a.id ? t('alerts.acknowledging') : t('alerts.acknowledge')}
                 </Button>

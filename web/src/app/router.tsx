@@ -27,8 +27,10 @@ import { DeviceDetail } from '../pages/devices/DeviceDetail'
 import { Soon } from '../pages/Soon'
 import { StyleTile } from '../styletile/StyleTile'
 import { allNavItems } from './nav'
+import { INTERNAL_SCREENS } from '../lib/build'
 
 const root = createRootRoute({ component: Shell })
+const devOnly = () => { if (!INTERNAL_SCREENS) throw redirect({ to: '/overview' }) }
 const index = createRoute({ getParentRoute: () => root, path: '/', beforeLoad: () => { throw redirect({ to: '/overview' }) } })
 const overviewRoute = createRoute({ getParentRoute: () => root, path: '/overview', component: OverviewPage })
 const STATUS = ['online', 'warning', 'danger', 'offline'] as const
@@ -42,7 +44,7 @@ export const devicesRoute = createRoute({
 const deviceRoute = createRoute({ getParentRoute: () => root, path: '/devices/$deviceId', component: DeviceDetail })
 const custodyRoute = createRoute({ getParentRoute: () => root, path: '/custody', component: CustodyPage })
 const kioskRoute = createRoute({ getParentRoute: () => root, path: '/kiosk', component: KioskBuilderPage })
-const agentRoute = createRoute({ getParentRoute: () => root, path: '/agent', component: AgentSimulatorPage })
+const agentRoute = createRoute({ getParentRoute: () => root, path: '/agent', component: AgentSimulatorPage, beforeLoad: devOnly })
 const enrollRoute = createRoute({ getParentRoute: () => root, path: '/enrollment', component: EnrollmentPage })
 export const policiesRoute = createRoute({ getParentRoute: () => root, path: '/policies', component: PoliciesPage, validateSearch: (search: Record<string, unknown>): Partial<InventoryAppIntent> => parseInventoryIntent(search) ?? {} })
 const operatorsRoute = createRoute({ getParentRoute: () => root, path: '/operators', component: OperatorsPage })
@@ -95,7 +97,7 @@ const organizationRoute = createRoute({ getParentRoute: () => root, path: '/orga
 const partnerRoute = createRoute({ getParentRoute: () => root, path: '/partner', component: PartnerPage })
 const reportsRoute = createRoute({ getParentRoute: () => root, path: '/reports', component: ReportsPage })
 const auditRoute = createRoute({ getParentRoute: () => root, path: '/audit', component: AuditLogPage })
-const designRoute = createRoute({ getParentRoute: () => root, path: '/design', component: StyleTile })
+const designRoute = createRoute({ getParentRoute: () => root, path: '/design', component: StyleTile, beforeLoad: devOnly })
 const soonRoutes = allNavItems
   .filter((n) => !n.ready)
   .map((n) => createRoute({ getParentRoute: () => root, path: n.to, component: () => <Soon navKey={n.key} /> }))
