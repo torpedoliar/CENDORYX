@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -125,6 +126,12 @@ type setupVerifyResponse struct {
 }
 
 var netInterfaces = net.Interfaces
+
+// inContainer: a container only sees its own network, which no device can reach.
+var inContainer = func() bool {
+	_, err := os.Stat("/.dockerenv")
+	return err == nil
+}
 
 func parsePortOrDefault(addr string, fallback int) int {
 	addr = strings.TrimSpace(addr)
@@ -256,7 +263,7 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 		agentPort := parsePortOrDefault(opts.AgentListenAddr, 8443)
 		dashPort := parsePortOrDefault(opts.ListenAddr, 8080)
 		suggested := ""
-		if ip := detectLANIPv4(); ip != "" {
+		if ip := detectLANIPv4(); ip != "" && !inContainer() {
 			suggested = net.JoinHostPort(ip, strconv.Itoa(agentPort))
 		}
 		writeJSON(w, http.StatusOK, setupVerifyResponse{
