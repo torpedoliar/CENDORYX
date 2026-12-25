@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -27,6 +28,8 @@ var (
 	// ErrDeviceSiteMismatch refuses reactivating a retired device through a token of another
 	// site: its custody history is keyed by (site, device), so the row cannot move sites.
 	ErrDeviceSiteMismatch = errors.New("retired device belongs to another site")
+	// ErrEditionNotIncluded refuses a new device whose platform the license edition lacks.
+	ErrEditionNotIncluded = errors.New("the license edition does not include this platform")
 	// ErrDeviceCredentialInUse refuses a same-token re-enroll after the device already used
 	// its credential: only a lost-response retry may rotate (re-enroll hijack, go-live audit).
 	ErrDeviceCredentialInUse = errors.New("device already used its credential; retire it to re-enroll")
@@ -235,7 +238,7 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 	// handset retrying or rotating its own enrollment (handled above) already holds its
 	// seat. No license row means licensing is not in force for this tenant (dev, or a SaaS
 	// tenant awaiting activation) and nothing is refused.
-	if err := p.checkSeat(ctx, tx, tok.TenantID, now); err != nil {
+	if err := p.checkSeat(ctx, tx, tok.TenantID, req.Platform, now); err != nil {
 		return EnrolledDevice{}, err
 	}
 
@@ -311,7 +314,7 @@ func (p *PG) reactivateDevice(ctx context.Context, tx pgx.Tx, tok EnrollmentToke
 	if tok.Status(now) == "exhausted" {
 		return EnrolledDevice{}, ErrEnrollmentExhausted
 	}
-	if err := p.checkSeat(ctx, tx, tok.TenantID, now); err != nil {
+	if err := p.checkSeat(ctx, tx, tok.TenantID, req.Platform, now); err != nil {
 		return EnrolledDevice{}, err
 	}
 	var uses int
@@ -444,7 +447,7 @@ func (p *PG) authenticateByHash(ctx context.Context, hash []byte, kind string, n
 // expired, revoked, invalid, or (in Phase 2 strict mode) unlicensed. An installation-scoped
 // transaction advisory lock serialises concurrent enrollments across all tenants, so two
 // handsets enrolling at once cannot both take the last seat.
-func (p *PG) checkSeat(ctx context.Context, tx pgx.Tx, tenantID string, now time.Time) error {
+func (p *PG) checkSeat(ctx context.Context, tx pgx.Tx, tenantID, platform string, now time.Time) error {
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('cendoryx.seat:instance', 0))"); err != nil {
 		return fmt.Errorf("lock seats: %w", err)
 	}
@@ -467,6 +470,11 @@ func (p *PG) checkSeat(ctx context.Context, tx pgx.Tx, tenantID string, now time
 		slog.Warn("allowing new device enrollment without an active license (Phase 1 compatibility mode)", "tenant_id", tenantID)
 		return nil
 	case LicenseStatusValid, LicenseStatusGrace:
+		// New Windows PCs need the Windows agent row of editions.md; enrolled ones keep
+		// rotating through the path that never reaches this check.
+		if platform == "windows" && !license.HasFeature(eff.EffectiveEdition(), "windows_agent") {
+			return ErrEditionNotIncluded
+		}
 		seats := eff.EffectiveSeats()
 		if seats <= 0 {
 			return ErrLicenseInvalid

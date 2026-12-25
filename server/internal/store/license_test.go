@@ -715,3 +715,83 @@ func TestCheckSeatExpiredRevokedInvalidAndUnlicensedStrict(t *testing.T) {
 		t.Fatalf("revoked enroll = %v, want ErrLicenseRevoked", err)
 	}
 }
+
+// New Windows PCs need Professional (docs/editions.md); PCs already enrolled and Android
+// phones are not touched.
+func TestEnrollWindowsNeedsProfessional(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenant = "00000000-0000-0000-0000-000000000011"
+	const group = "00000000-0000-0000-0000-000000000031"
+	now := time.Now().UTC()
+	suffix := now.UnixNano()
+	cleanup := func() {
+		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, `DELETE FROM instance_license`)
+		_, _ = pMig.pool.Exec(bg, `DELETE FROM license WHERE tenant_id = $1::uuid`, tenant)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE serial_number LIKE $1", "WIN-%")
+	}
+	cleanup()
+	defer cleanup()
+
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	pApp.SetLicenseVerifier(license.KeyRing{"default": pub}, nil, license.Policy{})
+	activate := func(edition string, at time.Time) {
+		lp := license.Payload{
+			InstanceID: fmt.Sprintf("22222222-2222-4333-8444-55555555%04x", suffix%0xffff),
+			Seats:      1000, Edition: edition, Term: "annual", IssuedAt: at,
+			ExpiresAt: func() *time.Time { e := at.AddDate(1, 0, 0); return &e }(),
+		}
+		canonical, _ := json.Marshal(lp)
+		if _, err := pMig.ActivateLicense(ctx, tenant, lp, canonical, base64.StdEncoding.EncodeToString(ed25519.Sign(priv, canonical)), at); err != nil {
+			t.Fatalf("activate %s: %v", edition, err)
+		}
+	}
+	token := func(n int) string {
+		raw := fmt.Sprintf("win-%d-%d", suffix, n)
+		if _, err := pMig.pool.Exec(ctx, `INSERT INTO enrollment_token (id, tenant_id, group_id, token_hash, created_at, expires_at, max_uses, uses_count, server_address)
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, $5, 1, 0, 'https://mdm.example')`,
+			tenant, group, HashEnrollmentToken(raw), now, now.Add(time.Hour)); err != nil {
+			t.Fatalf("issue token: %v", err)
+		}
+		return raw
+	}
+	enroll := func(raw string, n int, platform string) error {
+		_, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{
+			DeviceKey: fmt.Sprintf("win:%d:%d", suffix, n), Platform: platform, SerialNumber: fmt.Sprintf("WIN-%d-%d", suffix, n),
+		}, now)
+		return err
+	}
+
+	activate("professional", now.Add(-time.Minute))
+	first := token(1)
+	if err := enroll(first, 1, "windows"); err != nil {
+		t.Fatalf("windows on professional: %v", err)
+	}
+	activate("essential", now)
+	if err := enroll(token(2), 2, "windows"); !errors.Is(err, ErrEditionNotIncluded) {
+		t.Fatalf("new windows PC on essential = %v, want ErrEditionNotIncluded", err)
+	}
+	if err := enroll(token(3), 3, "android"); err != nil {
+		t.Fatalf("android on essential: %v", err)
+	}
+	if err := enroll(first, 1, "windows"); err != nil {
+		t.Fatalf("enrolled windows PC on essential: %v", err)
+	}
+}

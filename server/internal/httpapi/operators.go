@@ -130,12 +130,6 @@ func handleCreateOperator(w http.ResponseWriter, r *http.Request, opts Options, 
 }
 
 func handleUpdateOperator(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
-	// Shift Mode is a Professional+ feature (editions.md); the gate only binds when a
-	// license is actually configured — dev mode stays open, honestly labelled.
-	if !editionGate(opts, w, r, s, "shift_mode") {
-		return
-	}
-
 	store_ := opts.Devices.(store.OperatorStore)
 	var in struct {
 		Name              *string `json:"name"`
@@ -147,6 +141,12 @@ func handleUpdateOperator(w http.ResponseWriter, r *http.Request, opts Options, 
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "body must be a known operator patch"})
+		return
+	}
+	// Deactivating (and deleting, below) stays open after a downgrade; anything else needs
+	// Shift Mode (Professional+, editions.md).
+	deactivateOnly := in.Active != nil && !*in.Active && in.Name == nil && in.Department == nil && in.PreferredLanguage == nil
+	if !deactivateOnly && !editionGate(opts, w, r, s, "shift_mode") {
 		return
 	}
 	patch := store.OperatorPatch{Department: in.Department, PreferredLanguage: in.PreferredLanguage, Active: in.Active}
@@ -173,12 +173,6 @@ func handleUpdateOperator(w http.ResponseWriter, r *http.Request, opts Options, 
 }
 
 func handleDeleteOperator(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
-	// Shift Mode is a Professional+ feature (editions.md); the gate only binds when a
-	// license is actually configured — dev mode stays open, honestly labelled.
-	if !editionGate(opts, w, r, s, "shift_mode") {
-		return
-	}
-
 	store_ := opts.Devices.(store.OperatorStore)
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()

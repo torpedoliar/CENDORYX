@@ -64,6 +64,9 @@ func handleIssueEnrollmentScript(w http.ResponseWriter, r *http.Request, opts Op
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "platform must be windows or unix"})
 		return
 	}
+	if req.Platform == "windows" && !requireEdition(opts, w, r, s, "windows_agent") {
+		return
+	}
 	ttlSecs := int64(defaultADBScriptTTL)
 	if req.TTLSeconds != nil {
 		ttlSecs = *req.TTLSeconds
@@ -218,22 +221,28 @@ func handleIssueEnrollmentScript(w http.ResponseWriter, r *http.Request, opts Op
 }
 
 func resolveScriptGroupName(ctx context.Context, opts Options, tenantID, groupID string) (string, error) {
-	norm := ids.Normalize(groupID)
 	if opts.Taxonomy == nil {
+		norm := ids.Normalize(groupID)
 		if len(norm) >= 8 {
 			return norm[:8], nil
 		}
 		return norm, nil
 	}
+	g, err := findGroup(ctx, opts, tenantID, groupID)
+	return g.Name, err
+}
+
+func findGroup(ctx context.Context, opts Options, tenantID, groupID string) (store.Group, error) {
+	norm := ids.Normalize(groupID)
 	pageToken := ""
 	for i := 0; i < 50; i++ {
 		page, err := opts.Taxonomy.ListGroups(ctx, tenantID, "", 100, pageToken)
 		if err != nil {
-			return "", err
+			return store.Group{}, err
 		}
 		for _, g := range page.Groups {
 			if ids.Normalize(g.ID) == norm {
-				return g.Name, nil
+				return g, nil
 			}
 		}
 		if page.NextToken == "" {
@@ -241,7 +250,7 @@ func resolveScriptGroupName(ctx context.Context, opts Options, tenantID, groupID
 		}
 		pageToken = page.NextToken
 	}
-	return "", store.ErrGroupNotFound
+	return store.Group{}, store.ErrGroupNotFound
 }
 
 func validateScriptInputs(cfg provisioningConfig) error {

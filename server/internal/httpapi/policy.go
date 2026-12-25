@@ -177,6 +177,9 @@ func handleSaveDraft(w http.ResponseWriter, r *http.Request, opts Options, s sto
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	if !keepsPaidParts(ctx, w, opts, s.TenantID, id, rules) {
+		return
+	}
 	d, err := opts.Policies.SaveDraft(ctx, s.TenantID, id, *req.Revision, rules, opts.Now(), sessionActor(s))
 	if err != nil {
 		writePolicyError(w, "save policy draft", err)
@@ -213,6 +216,9 @@ func handlePublishPolicy(w http.ResponseWriter, r *http.Request, opts Options, s
 				return
 			}
 		}
+	}
+	if !keepsPaidParts(ctx, w, opts, s.TenantID, id, nil) {
+		return
 	}
 	d, err := opts.Policies.PublishPolicy(ctx, s.TenantID, id, *req.Revision, opts.Now(), sessionActor(s))
 	if err != nil {

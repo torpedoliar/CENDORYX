@@ -285,6 +285,10 @@ func handleCreateGroup(w http.ResponseWriter, r *http.Request, opts Options, s s
 		badRequest(w, "site_id must be a UUID, name 1-200 characters, device_mode one of "+strings.Join(store.DeviceModes, ", "))
 		return
 	}
+	// Shared devices are Shift Mode (editions.md).
+	if in.DeviceMode != "dedicated" && !requireEdition(opts, w, r, s, "shift_mode") {
+		return
+	}
 	g, _, err := opts.Org.CreateGroup(r.Context(), s.TenantID, in.SiteID, in.Name, in.DeviceMode, sessionActor(s))
 	if err != nil {
 		if strings.Contains(err.Error(), "referenced row does not exist") {
@@ -307,6 +311,10 @@ func handleUpdateGroup(w http.ResponseWriter, r *http.Request, opts Options, s s
 	}
 	if (in.Name != nil && !validName(*in.Name)) || (in.DeviceMode != nil && !slices.Contains(store.DeviceModes, *in.DeviceMode)) {
 		badRequest(w, "name must be 1-200 characters and device_mode one of "+strings.Join(store.DeviceModes, ", "))
+		return
+	}
+	if in.DeviceMode != nil && *in.DeviceMode != "dedicated" && !keepsDeviceMode(r, opts, s.TenantID, r.PathValue("id"), *in.DeviceMode) &&
+		!requireEdition(opts, w, r, s, "shift_mode") {
 		return
 	}
 	g, err := opts.Org.UpdateGroup(r.Context(), s.TenantID, r.PathValue("id"), in.Name, in.DeviceMode, sessionActor(s))
@@ -478,4 +486,14 @@ func handleUsePasswordReset(w http.ResponseWriter, r *http.Request, opts Options
 		Status string `json:"status"`
 		Email  string `json:"email"`
 	}{Status: "password_set", Email: email})
+}
+
+// keepsDeviceMode reports whether the group already has this mode, so resending it is not
+// a new use of Shift Mode.
+func keepsDeviceMode(r *http.Request, opts Options, tenantID, groupID, mode string) bool {
+	if opts.Taxonomy == nil {
+		return false
+	}
+	g, err := findGroup(r.Context(), opts, tenantID, groupID)
+	return err == nil && g.DeviceMode == mode
 }

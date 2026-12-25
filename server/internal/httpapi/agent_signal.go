@@ -1,14 +1,17 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/policyrules"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -166,6 +169,7 @@ func handleAgentUploadEvents(w http.ResponseWriter, r *http.Request, opts Option
 			Payload: we.Payload, OccurredAt: occurred,
 		})
 	}
+	events, refused := refuseUnlicensedLocation(r.Context(), opts, dev, events)
 	results, watermark, err := opts.Agent.UploadEvents(r.Context(), dev.TenantID, dev.DeviceID, events, opts.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrEventBatchTooLarge) {
@@ -180,9 +184,37 @@ func handleAgentUploadEvents(w http.ResponseWriter, r *http.Request, opts Option
 		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "upload failed"})
 		return
 	}
+	results = append(results, refused...)
 	out := eventsResponse{Results: make([]eventResult, 0, len(results)), Watermark: watermark}
 	for _, res := range results {
 		out.Results = append(out.Results, eventResult{ClientEventID: res.ClientEventID, Disposition: res.Disposition, Reason: res.Reason})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// refuseUnlicensedLocation takes location events out of a batch when the edition has no
+// location tracking and the group's published policy does not already have it on.
+func refuseUnlicensedLocation(ctx context.Context, opts Options, dev store.EnrolledDevice, events []store.AgentEvent) ([]store.AgentEvent, []store.EventResult) {
+	if !slices.ContainsFunc(events, func(e store.AgentEvent) bool { return e.Kind == "location" }) ||
+		!opts.hasLicenseEnforcement() || !lockedUnder(opts, resolveEffectiveLicense(ctx, opts, dev.TenantID), "location") {
+		return events, nil
+	}
+	if opts.AgentPolicy != nil {
+		pol, err := opts.AgentPolicy.PublishedPolicyForGroup(ctx, dev.TenantID, dev.GroupID)
+		if err == nil && policyrules.LocationOn(pol.Rules) {
+			return events, nil
+		}
+		if err != nil && !errors.Is(err, store.ErrNoPublishedPolicy) {
+			return events, nil // never drop data because a read failed
+		}
+	}
+	kept, refused := []store.AgentEvent{}, []store.EventResult{}
+	for _, e := range events {
+		if e.Kind == "location" {
+			refused = append(refused, store.EventResult{ClientEventID: e.ClientEventID, Disposition: store.EventRejected, Reason: "edition"})
+			continue
+		}
+		kept = append(kept, e)
+	}
+	return kept, refused
 }
