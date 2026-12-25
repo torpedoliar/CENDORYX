@@ -186,8 +186,9 @@ function startStaticServer(dir) {
     await reload();
     await page.getByTestId('live-onboarding-checklist').waitFor({ timeout: 10000 });
     check('viewer sees no policy write CTA', await count('onboarding-step-2-action'), 0);
-    check('viewer sees no enrollment CTA', await count('onboarding-step-3-action'), 0);
-    check('viewer keeps the read-only device check', await count('onboarding-step-4-action'), 1);
+    check('viewer gets no enrollment step or link', await page.locator('a[href*="/enrollment"]').count(), 0);
+    check('viewer keeps the read-only device check', await count('onboarding-step-3-action'), 1);
+    check('viewer checklist has three steps', await count('onboarding-step-4'), 0);
     check('viewer gets no Settings CTA', await count('onboarding-license-settings'), 0);
 
     // ── 4. strict unlicensed: enrollment needs a license; the read-only hub stays visible ──
@@ -232,27 +233,22 @@ function startStaticServer(dir) {
     check('an unrecognised license state is unknown, not ready', await page.getByTestId('onboarding-step-1').getAttribute('data-done'), 'false');
     check('an unrecognised license state never guesses a write permission', await count('onboarding-step-3-action'), 0);
 
-    // ── 6. viewer, blocked enrollment: no write CTA, and the destination is read-only ───────
+    // ── 6. viewer, blocked enrollment: no way in, and a typed address explains itself ──────
     scenario.licenseStatus = 200;
     scenario.role = 'viewer';
     scenario.license = { configured: true, state: 'unlicensed', strict_unlicensed: true, writes_blocked: false, devices_used: 0 };
     await reload();
     await page.getByTestId('live-onboarding-checklist').waitFor({ timeout: 10000 });
-    check('viewer under strict unlicensed gets no enrollment CTA', await count('onboarding-step-3-action'), 0);
+    check('viewer under strict unlicensed gets no enrollment step or link', await page.locator('a[href*="/enrollment"]').count(), 0);
     check('viewer under strict unlicensed gets no policy write CTA', await count('onboarding-step-2-action'), 0);
-    check('viewer under strict unlicensed still gets read-only navigation', await page.getByTestId('onboarding-step-3').locator('a').count(), 1);
 
-    // The reviewed link must not land on an actionable enrollment page: render it and look.
-    await page.getByTestId('onboarding-step-3').locator('a').first().click();
-    await page.getByTestId('enrollment-readonly-notice').waitFor({ timeout: 10000 });
-    check('the enrollment page tells a viewer it is read-only', (await page.getByTestId('enrollment-readonly-notice').innerText()).includes('Read-only'), true);
+    // The server refuses every enrollment read without enrollment.issue, so the page says so.
+    await page.goto(`${dashboard}/?api=${apiBase}#/enrollment`, { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('enroll-no-access').waitFor({ timeout: 10000 });
     check('a viewer sees no issue-token action', await count('enrollment-issue-card'), 0);
     check('a viewer sees no ADB script action', await count('adb-script-card'), 0);
     check('a viewer sees no revoke action', await count('enrollment-revoke'), 0);
-    check('a viewer still sees the token list (read-only navigation)', await page.getByTestId('enrollment-tokens-card').count(), 1);
-    // The Windows tab is the other write surface on that page.
-    await page.getByRole('radio', { name: 'Windows' }).first().click();
-    await page.waitForTimeout(300);
+    check('a viewer sees no token list', await count('enrollment-tokens-card'), 0);
     check('a viewer sees no Windows issue action', await count('windows-issue-card'), 0);
 
     // ── 6b. owner with an expired license: same read-only enrollment page ─────────────────

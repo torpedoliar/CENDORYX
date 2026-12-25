@@ -148,8 +148,8 @@ export function LiveOverviewBody() {
   // Unknown never grants a write permission: the dashboard must not assume the server will
   // accept a mutation it could not vouch for.
   const licenseKnown = licenseStep != null && licenseStep.k !== 'unknown'
-  // Enrollment needs enrollment.issue (owner/admin) and a license that permits new devices;
-  // without both the step stays a read-only link, never an action CTA.
+  // Enrollment needs enrollment.issue (owner/admin): without the role there is no step at all.
+  // With the role but no license for new devices the step stays a read-only link.
   const isViewerEnrollment = admin == null || !ENROLLMENT_ISSUE_ROLES.has(admin.role)
   const canWritePolicy = licenseKnown && admin != null && POLICY_WRITE_ROLES.has(admin.role) && licenseWriteState(license, licenseUnread) === 'ok'
   const canEnroll = licenseKnown && !isViewerEnrollment && licenseWriteState(license, licenseUnread) === 'ok' && !licenseBlocksEnrollment(license)
@@ -168,10 +168,10 @@ export function LiveOverviewBody() {
       { key: 'license' as const, done: licenseStep.done, action: false, link: null, label: 'license' },
       // The label names the destination, never a deeper screen the click does not open.
       { key: 'kioskPolicy' as const, done: step2, action: canWritePolicy, link: kiosk, label: kiosk.to === '/organization' ? 'kioskPolicyNoSite' : kiosk.to === '/groups' ? (groups.length === 0 ? 'kioskPolicyNoGroup' : 'kioskPolicyManyGroups') : 'kioskPolicy' },
-      { key: 'enroll' as const, done: step3, action: canEnroll, link: { to: '/enrollment' } as const, label: 'enroll' },
+      ...(isViewerEnrollment ? [] : [{ key: 'enroll' as const, done: step3, action: canEnroll, link: { to: '/enrollment' } as const, label: 'enroll' }]),
       { key: 'online' as const, done: step4, action: true, link: { to: '/devices' } as const, label: 'online' },
     ]
-  }, [overview, sites, groups, policies, licenseStep, canWritePolicy, canEnroll])
+  }, [overview, sites, groups, policies, licenseStep, canWritePolicy, canEnroll, isViewerEnrollment])
 
   const completedSteps = checklistSteps ? checklistSteps.filter((s) => s.done).length : 0
   const nextStep = checklistSteps?.find((s) => !s.done)?.key

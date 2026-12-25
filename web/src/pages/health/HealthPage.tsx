@@ -9,6 +9,7 @@ import { formatUserError } from '../../lib/errors'
 import { enrollmentFixSearch } from '../../lib/enrollmentIssues'
 import { fmtDateTime } from '../../lib/format'
 import { useSession } from '../../app/AuthSession'
+import { ENROLLMENT_ISSUE_ROLES } from '../../lib/roles'
 import { SettingsTabs } from '../../app/AppTabs'
 
 function fmtBytes(bytes: number): string {
@@ -199,7 +200,7 @@ export function HealthPage() {
               )}
               <div className="flex flex-wrap gap-3 text-[12px] font-medium">
                 <Link to="/settings" search={enrollmentFixSearch(health.provisioning.issues)} className="underline underline-offset-2 hover:opacity-80">{t('health.provisioning.openSettings')} →</Link>
-                <Link to="/enrollment" className="underline underline-offset-2 hover:opacity-80">{t('health.provisioning.openEnrollment')} →</Link>
+                {admin != null && ENROLLMENT_ISSUE_ROLES.has(admin.role) && <Link to="/enrollment" className="underline underline-offset-2 hover:opacity-80">{t('health.provisioning.openEnrollment')} →</Link>}
               </div>
             </Card>
           )}
