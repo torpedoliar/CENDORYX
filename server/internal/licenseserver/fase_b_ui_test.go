@@ -241,8 +241,10 @@ async function afterLogin(dom) {
     await voidBtns[0].onclick();
     await tick(6);
     const warnTxt = collectText(getEl('void-modal-warn-text'));
+    assert(warnTxt.includes('Sesudah dibatalkan'), 'the dialog states what the cancel leaves behind: ' + warnTxt);
     if (voidBtns.length === 1) {
       assert(warnTxt.includes('lisensi aktif terakhir'), 'expected last package warning on final void, got ' + warnTxt);
+      assert(warnTxt.includes('MDM hanya bisa dibaca'), 'last cancel: read-only must be named: ' + warnTxt);
     }
     getEl('void-reason').value = 'UI void #' + i;
     getEl('void-password').value = OP_PASS;

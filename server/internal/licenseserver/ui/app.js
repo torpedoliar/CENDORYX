@@ -225,6 +225,31 @@
   const STATE_LABELS = { valid: 'Aktif', grace: 'Masa tenggang', expired: 'Habis', revoked: 'Dicabut', unlicensed: 'Belum berlisensi' };
 
   const PKG_LABELS = { base: 'Utama', seats: 'Tambahan jatah', edition: 'Tambahan edisi', trial: 'Uji coba' };
+  const FEATURE_LABELS = {
+    kiosk_multi: 'kiosk banyak aplikasi', app_catalog: 'katalog aplikasi', web_filter: 'kontrol situs web',
+    shift_mode: 'Shift Mode dan laporan serah terima', oem_config: 'pengaturan pabrikan (OEMConfig)', location: 'lokasi GPS',
+    file_push: 'kirim berkas', export: 'unduh laporan CSV', windows_agent: 'pendaftaran PC Windows baru',
+    remote_view: 'lihat layar', geofence: 'geofence'
+  };
+
+  function lockedText(plan) {
+    const lost = (plan.downgrade && plan.downgrade.removed_features) || [];
+    if (!lost.length) return '';
+    return 'Terkunci sesudahnya: ' + lost.map((f) => FEATURE_LABELS[f] || f).join(', ') + '. Pengaturan yang sudah terpasang tetap jalan, tetapi tidak bisa ditambah.';
+  }
+
+  // What the customer is left with after a cancel, from the server's own plan.
+  function cancelEffect(plan) {
+    const a = plan.after;
+    if (a.state !== 'valid') {
+      return ['Sesudah dibatalkan tidak ada lisensi yang berlaku: MDM hanya bisa dibaca dan HP baru tidak bisa ditambah. HP yang sudah terdaftar tetap jalan.'];
+    }
+    const b = plan.before;
+    const lines = [`Sesudah dibatalkan: edisi ${cap(a.edition)} (sekarang ${cap(b.edition)}), jatah ${a.seats_total} HP (sekarang ${b.seats_total}).`];
+    if (a.devices_used > a.seats_total) lines.push(`${a.devices_used} HP sudah terdaftar, lebih dari jatah: MDM hanya bisa dibaca sampai jatah ditambah atau HP dilepas.`);
+    lines.push(lockedText(plan) || 'Tidak ada fitur yang tambah terkunci.');
+    return lines;
+  }
 
   function fmtDate(iso) {
     if (!iso) return '—';
@@ -2450,6 +2475,7 @@
       // after.expires_at is the first package to end, so the total only holds until then.
       line(`Hasil akhir: ${plan.after.seats_total} jatah, edisi ${cap(plan.after.edition)}. Jumlah ini berlaku ${until(plan.after)}.`, true);
       for (const w of plan.warnings) line(w.message);
+      if (lockedText(plan)) line(lockedText(plan));
       if (plan.requires.includes('acknowledge_downgrade')) line('Jatah atau edisi turun: centang persetujuan di bawah sebelum membuat file.');
     }
     line('Bila tidak sesuai, ubah isian lalu periksa lagi.');
@@ -2858,6 +2884,8 @@
     state.voidOpener = document.activeElement;
     modal.classList.remove('hidden');
     $('void-reason').focus();
+    const effect = el('div', 'mt-xs', 'Menghitung akibatnya…');
+    warnEl.appendChild(effect);
     try {
       const pr = await api('POST', '/v1/installations/' + encodeURIComponent(inst.id) + '/license-plan', {
         action: 'void',
@@ -2865,12 +2893,16 @@
       });
       if (state.voidTarget && state.voidTarget.pkg && state.voidTarget.pkg.package_id === pkg.package_id) {
         state.voidTarget.plan = pr.data;
+        clearEl(effect);
+        for (const t of cancelEffect(pr.data)) effect.appendChild(el('div', 'mt-xs', t));
         if (pr.data && Array.isArray(pr.data.requires) && pr.data.requires.includes('confirm_conversion')) {
           state.voidTarget.confirmConversion = true;
           $('void-confirm-label').textContent += ' Konversi ke v3 juga menghanguskan sisa masa tenggang v2.';
         }
       }
-    } catch { /* fallback handled on submit */ }
+    } catch {
+      effect.textContent = 'Akibatnya belum bisa dihitung. Tutup dialog ini lalu coba lagi.';
+    }
   }
 
   function openVoidDialog(lic, inst) {
@@ -2888,7 +2920,7 @@
     clearEl(warnEl);
     if (isLatest) {
       warnEl.appendChild(el('strong', '', 'Pembatalan tidak bisa diurungkan.'));
-      warnEl.appendChild(document.createTextNode(' MDM server ini akan menampilkan “Dicabut” saat terhubung berikutnya dan pembatasan fitur berlaku. Untuk memulihkan, Anda harus memberikan lisensi baru.'));
+      warnEl.appendChild(document.createTextNode(' MDM server ini akan menampilkan “Dicabut” saat terhubung berikutnya: hanya bisa dibaca dan HP baru tidak bisa ditambah. HP yang sudah terdaftar tetap jalan. Untuk memulihkan, Anda harus memberikan lisensi baru.'));
       $('void-confirm-label').textContent = 'Saya mengerti lisensi ini akan dibatalkan dan server tidak berlisensi sampai lisensi baru diberikan.';
       $('void-foot-hint').textContent = 'Setelah dibatalkan, tombol “Beri lisensi baru” muncul di halaman ini.';
     } else {
@@ -3645,6 +3677,7 @@
       for (const warn of (plan.warnings || [])) {
         body.appendChild(el('div', 'notice warn mt-sm', warn.message));
       }
+      if (lockedText(plan)) body.appendChild(el('div', 'notice warn mt-sm', lockedText(plan)));
 
       const reqs = Array.isArray(plan.requires) ? plan.requires : [];
       if (reqs.length) {

@@ -104,6 +104,45 @@ func TestPlanChangeRules(t *testing.T) {
 		}
 	})
 
+	t.Run("void_lists_what_gets_locked", func(t *testing.T) {
+		baseID, seatsID := newUUIDString(), newUUIDString()
+		pkg := func(id, kind string, seats int) LicensePackageRecord {
+			return LicensePackageRecord{
+				ID: id, InstallationID: instID, Kind: kind, Seats: seats, Edition: "professional", Term: "annual",
+				IssuedAt: now.Add(-24 * time.Hour), ExpiresAt: testTimePtr(now.AddDate(0, 12, 0)),
+			}
+		}
+		records := []LicensePackageRecord{pkg(baseID, license.PackageKindBase, 5), pkg(seatsID, license.PackageKindSeats, 9)}
+		set := license.Set{FormatVersion: license.SetFormatVersion, Sequence: 2}
+		for _, r := range records {
+			set.Packages = append(set.Packages, license.Package{
+				PackageID: r.ID, Kind: r.Kind, Seats: r.Seats, Edition: r.Edition, Term: r.Term,
+				IssuedAt: r.IssuedAt, ExpiresAt: r.ExpiresAt,
+			})
+		}
+		raw, err := json.Marshal(license.SetFile{Set: set})
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := PlanChange(PlanInput{
+			Now: now, InstallationID: instID, SupportsV3: true, LastSequence: 2, HasAnyHistory: true,
+			CurrentSet: &LicenseSetRecord{FormatVersion: 3, Sequence: 2, SignedFile: raw}, ActivePackages: records,
+		}, PlanRequest{Action: "void", PackageID: baseID})
+		if err != nil {
+			t.Fatalf("void plan: %v", err)
+		}
+		if plan.After.Edition != "essential" || plan.After.SeatsTotal != 9 {
+			t.Fatalf("after = %+v", plan.After)
+		}
+		want := []string{"kiosk_multi", "app_catalog", "web_filter", "shift_mode", "oem_config", "location", "file_push", "export", "windows_agent"}
+		if !slices.Equal(plan.Downgrade.RemovedFeatures, want) {
+			t.Fatalf("removed features = %v, want %v", plan.Downgrade.RemovedFeatures, want)
+		}
+		if len(plan.Requires) != 0 {
+			t.Fatalf("a cancel needs no extra acknowledgement, got %v", plan.Requires)
+		}
+	})
+
 	t.Run("stacked_validation_and_trial_guards", func(t *testing.T) {
 		_, err := PlanChange(PlanInput{Now: now, InstallationID: instID, SupportsV3: true}, PlanRequest{
 			Action: "seats", Seats: intPtr(10), Term: "annual", Months: intPtr(12),
