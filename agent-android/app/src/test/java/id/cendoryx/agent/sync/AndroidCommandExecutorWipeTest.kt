@@ -26,34 +26,44 @@ class AndroidCommandExecutorWipeTest {
         return app
     }
 
-    @Test fun wipeReturningWithoutResetReportsFailed() {
+    @Test fun wipeReturningWithoutExceptionReportsSucceededWithoutWaiting() {
         val app = appAsDeviceOwner()
-        var sleptMs = -1L
         var resetCalled = false
         val executor = AndroidCommandExecutor(
             context = app,
             store = AgentStore(app),
             resetRunner = { resetCalled = true },
-            wipeReturnWaitMs = 5_000L,
-            sleep = { sleptMs = it },
+        )
+
+        val t0 = System.nanoTime()
+        val result = executor.execute(CommandAction.Wipe)
+        val elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)
+
+        assertTrue("factoryReset must be invoked", resetCalled)
+        assertEquals(ExecutionResult.Succeeded, result)
+        assertTrue("wipe must not sleep waiting for reset (took ${elapsedMs}ms)", elapsedMs < 1_000L)
+    }
+
+    @Test fun wipeInterruptedExceptionIsNotReportedAsFailed() {
+        val app = appAsDeviceOwner()
+        val executor = AndroidCommandExecutor(
+            context = app,
+            store = AgentStore(app),
+            resetRunner = { throw InterruptedException("process dying") },
         )
 
         val result = executor.execute(CommandAction.Wipe)
 
-        assertTrue("factoryReset must be invoked", resetCalled)
-        assertEquals(5_000L, sleptMs)
-        assertTrue("returning without reset must report Failed, got $result", result is ExecutionResult.Failed)
-        assertEquals("wipe did not reset the device", (result as ExecutionResult.Failed).reason)
+        assertEquals(ExecutionResult.Succeeded, result)
+        assertTrue("interrupt flag must be restored", Thread.interrupted())
     }
 
-    @Test fun wipeThrowingExceptionReportsFailed() {
+    @Test fun wipeThrowingRuntimeExceptionReportsFailed() {
         val app = appAsDeviceOwner()
         val executor = AndroidCommandExecutor(
             context = app,
             store = AgentStore(app),
             resetRunner = { throw SecurityException("denied") },
-            wipeReturnWaitMs = 5_000L,
-            sleep = {},
         )
 
         val result = executor.execute(CommandAction.Wipe)

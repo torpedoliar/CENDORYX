@@ -534,6 +534,36 @@ class SyncEngineWipeIntentTest {
         assertTrue(SyncEngine.isWipeIntentExpired(intent, 20_001L))
     }
 
+    @Test fun wipeWithoutExceptionClearsIntentAndAllowsNextHeartbeat() {
+        val api = WipeApi().apply {
+            claimResponses.add(AgentResponse.Success(listOf(AgentCommand("w-alive", "wipe", emptyMap(), null))))
+            ackResponses.add(AgentResponse.Success(AckReceipt("w-alive", credential.deviceId, "succeeded")))
+        }
+        val exec = WipeExecutor().apply { result = ExecutionResult.Succeeded }
+        val store = RecordingWipeIntentStore()
+        val eng = SyncEngine(
+            api,
+            exec,
+            AckLedger(),
+            AgentSession(AgentState(AgentPhase.ENROLLED, credential), {}),
+            Retrier(BackoffPolicy(baseMs = 10, maxMs = 100, maxAttempts = 1), random = { 1.0 }, sleep = {}),
+            now = { 10_000L },
+            wipeIntentStore = store,
+        )
+
+        val first = eng.sync(facts)
+        assertEquals(SyncOutcome.SYNCED, first.outcome)
+        assertEquals(1, exec.actions.size)
+        assertNull("wipe intent must be cleared so subsequent heartbeats run normally", store.load())
+
+        // Device survived without resetting: next sync sends a normal heartbeat (for server K2 detection).
+        val heartbeatsBefore = api.heartbeatCalls
+        val second = eng.sync(facts)
+        assertEquals(SyncOutcome.SYNCED, second.outcome)
+        assertTrue(second.heartbeat)
+        assertEquals(heartbeatsBefore + 1, api.heartbeatCalls)
+    }
+
     @Test fun failedWipeAfterAckReportsFailedOn200And409AndAllowsRedelivery() {
         for (response in listOf(
             AgentResponse.Success(AckReceipt("w-fail", credential.deviceId, "failed")),
@@ -544,7 +574,7 @@ class SyncEngineWipeIntentTest {
                 ackResponses.add(AgentResponse.Success(AckReceipt("w-fail", credential.deviceId, "succeeded")))
                 ackResponses.add(response)
             }
-            val exec = WipeExecutor().apply { result = ExecutionResult.Failed("wipe did not reset the device") }
+            val exec = WipeExecutor().apply { result = ExecutionResult.Failed("wipe rejected by the device: SecurityException") }
             val store = RecordingWipeIntentStore()
             val ledger = AckLedger()
             val eng = SyncEngine(
@@ -560,7 +590,7 @@ class SyncEngineWipeIntentTest {
             val first = eng.sync(facts)
             assertEquals(SyncOutcome.SYNCED, first.outcome)
             assertEquals(
-                listOf(AckOutcome.Succeeded, AckOutcome.failed("wipe did not reset the device")),
+                listOf(AckOutcome.Succeeded, AckOutcome.failed("wipe rejected by the device: SecurityException")),
                 api.acked,
             )
             assertNull("failed wipe intent must be cleared so it does not loop", store.load())
@@ -627,9 +657,13 @@ private class WipeApi : AgentApi {
     val ackResponses = ArrayDeque<AgentResponse<AckReceipt>>()
     val acked = mutableListOf<AckOutcome>()
     var claimCalls = 0
+    var heartbeatCalls = 0
     var beforeAck: () -> Unit = {}
     override fun enroll(token: String, facts: DeviceFacts): AgentResponse<EnrollmentGrant> = AgentResponse.Rejected(500, "unused")
-    override fun heartbeat(credential: String, facts: HeartbeatFacts) = AgentResponse.Success(AgentWire.HeartbeatReply(deviceMode = null))
+    override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<AgentWire.HeartbeatReply> {
+        heartbeatCalls++
+        return AgentResponse.Success(AgentWire.HeartbeatReply(deviceMode = null))
+    }
     override fun fetchPolicy(credential: String) = AgentResponse.Success<PublishedAgentPolicy?>(null)
     override fun claimCommands(credential: String, limit: Int): AgentResponse<List<AgentCommand>> {
         claimCalls++
