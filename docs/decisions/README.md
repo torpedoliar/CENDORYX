@@ -62,3 +62,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0058: Setup pertama dari dashboard dan file bootstrap](0058-first-run-setup.md)
 - [ADR 0064: Lewati 2FA untuk sekarang pada setup awal owner pertama (MDM #225)](0064-first-run-skip-2fa.md)
 - [ADR 0066: Lisensi bertumpuk (paket seat) — format v3, 0.3.0](0066-lisensi-bertumpuk.md)
+- [ADR 0067: Kebijakan kosong dan pelepasan HP dua tahap](0067-empty-policy-and-two-stage-release.md)

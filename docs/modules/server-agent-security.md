@@ -33,4 +33,5 @@ Menangani siklus hidup dan keamanan perangkat di sisi server: Managed PKI & pene
 - Verifikasi mTLS di `tls.Config` memakai `tls.VerifyClientCertIfGiven`, tetapi identitas request tetap dicek lewat fingerprint di DB (`server/cmd/cendoryx/main.go:653-664`).
 - `checkAttestationStatus` dalam mode `warn` (default bila bukan `enforce`) hanya mencatat log agar daftar status basi tidak mengunci enrollment seluruh armada (`handler.go:231-251`).
 - `remote/` sudah terimplementasi sebagai WebSocket relay (`server/internal/remote/ws.go`, `migrations/0051_remote_view.sql`) — catatan di `PRODUCT.md` ("Remote view and OEMConfig are not done") sudah tertinggal sebagian.
+- `GET /v1/agent/policy` tanpa versi terbit menjawab `rules:{}` berversi `store.NoPolicyVersion` (ADR 0067), dan itu **mencabut semua pembatasan** di HP. Hanya `ErrNoPublishedPolicy` yang boleh menuju ke sana; grup tidak sah/tak terlihat harus jadi error (500).
 - Saat shutdown, `Signals.Close()` dan `RemoteHub.Close()` wajib dipanggil sebelum `srv.Shutdown()` agar long-poll (hingga 270 dtk) tidak memblokir shutdown (`cmd/cendoryx/main.go:704-712`).

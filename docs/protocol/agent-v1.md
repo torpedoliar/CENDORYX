@@ -126,6 +126,7 @@ Transisi hanya maju (queued → sent → acknowledged → succeeded|failed). Lap
 - Versi diinginkan = versi terbit terbaru group perangkat (ADR 0014). **Tidak ada penurunan versi oleh agent**: agent hanya menerapkan `version > applied`, kecuali server secara eksplisit memindahkan perangkat ke group lain (versi group baru boleh lebih kecil; agent mendeteksi via `group_id` berubah).
 - **Enforcement (ADR 0041):** agent menerapkan tiap rule yang didukung skema secara idempoten, mencatat hasil per item (applied/unsupported/failed) tahan-crash, lalu mengirim `applied_policy_version` + `policy_apply_state` + `policy_rule_status` lewat heartbeat. `policy_version_seen` tetap berarti versi yang baru diterima, bukan bukti penerapan. Rule di luar skema dilaporkan `unsupported`, tidak dieksekusi setengah jalan.
 - Policy terakhir **tetap berlaku offline** dan setelah reboot (disimpan terenkripsi lokal).
+- **Tanpa kebijakan (ADR 0067):** bila grup perangkat tidak punya versi terbit, `GET /v1/agent/policy` menjawab `200 {"policy_id":"00000000-0000-0000-0000-000000000000","version":2147483647,"published_at":"<RFC3339>","rules":{}}` (bukan 204): `rules` kosong mencabut semua pembatasan yang pernah diterapkan. `2147483647` adalah penanda (agent lama menolak versi 0); agent melaporkannya apa adanya dan server menyimpannya sebagai `0`. Kesalahan baca, grup tidak sah, atau grup yang tidak terlihat oleh tenant dijawab 5xx, tidak pernah kebijakan kosong.
 
 ## 8. Outbox event
 

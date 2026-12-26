@@ -664,3 +664,18 @@ func TestHeartbeatAcceptsWaitingRuleStateAndDeviceSDKABIs(t *testing.T) {
 		t.Fatalf("kiosk_pause_remaining_ms = %v (status=%d)", ag.hb.KioskPauseRemainingMs, rrPause.Code)
 	}
 }
+
+// ADR 0067: the empty policy's wire version is stored as 0, "no policy".
+func TestHeartbeatStoresTheEmptyPolicyMarkerAsZero(t *testing.T) {
+	a := &fakeAgent{}
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: a, Now: time.Now})
+	rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", `{"policy_version_seen":2147483647,"applied_policy_version":2147483647,"policy_apply_state":"applied"}`, "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rr.Code, rr.Body.String())
+	}
+	for name, v := range map[string]*uint64{"seen": a.hb.PolicyVersionSeen, "applied": a.hb.AppliedPolicyVersion} {
+		if v == nil || *v != 0 {
+			t.Fatalf("%s policy version stored as %v, want 0", name, v)
+		}
+	}
+}

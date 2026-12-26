@@ -347,8 +347,8 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		BatteryPercent: req.BatteryPercent, StorageFreeBytes: req.StorageFreeBytes, AgentVersion: req.AgentVersion,
 		OsVersion: req.OsVersion, SecurityPatch: req.SecurityPatch, BatteryCycleCount: req.BatteryCycleCount,
 		Charging: req.Charging, AgentVersionCode: req.AgentVersionCode,
-		PolicyVersionSeen:    uint64Ptr(req.PolicyVersionSeen),
-		AppliedPolicyVersion: uint64Ptr(req.AppliedPolicyVersion), PolicyApplyState: statePtr,
+		PolicyVersionSeen:    storedPolicyVersion(req.PolicyVersionSeen),
+		AppliedPolicyVersion: storedPolicyVersion(req.AppliedPolicyVersion), PolicyApplyState: statePtr,
 		PolicyApplyDetail: stringPtr(detail),
 		IMEI:              req.IMEI, MEID: req.MEID, WifiMAC: req.WifiMAC, WifiSSID: req.WifiSSID,
 		IPAddress: req.IPAddress, Carrier: req.Carrier, SignalDBM: req.SignalDBM,
@@ -531,6 +531,14 @@ func uint64Ptr(v *int64) *uint64 {
 	}
 	n := uint64(*v)
 	return &n
+}
+
+// storedPolicyVersion turns the wire marker of the empty policy back into 0, "no policy".
+func storedPolicyVersion(v *int64) *uint64 {
+	if v != nil && *v == store.NoPolicyVersion {
+		return new(uint64)
+	}
+	return uint64Ptr(v)
 }
 
 // stringPtr maps an empty string to nil: an empty detail means "not reported", and the

@@ -85,18 +85,17 @@ func TestPublishedPolicyForGroup(t *testing.T) {
 	if _, err = f.app.PublishPolicy(ctx, probeTenantB, f.policyB, d.Policy.Revision, now, f.actor); err != nil {
 		t.Fatalf("publish in tenant B: %v", err)
 	}
-	if _, err := f.app.PublishedPolicyForGroup(ctx, probeTenantA, f.groupB); !errors.Is(err, ErrNoPublishedPolicy) {
-		t.Fatalf("tenant A read tenant B's group: err = %v, want ErrNoPublishedPolicy", err)
-	}
-	if _, err := f.app.PublishedPolicyForGroup(ctx, probeTenantB, f.groupA); !errors.Is(err, ErrNoPublishedPolicy) {
-		t.Fatalf("tenant B read tenant A's group: err = %v, want ErrNoPublishedPolicy", err)
+	// A group this tenant cannot see is a failed read, never "no policy": the latter is served
+	// as an empty rule set and would lift the device's restrictions (ADR 0067).
+	for _, c := range []struct{ tenant, group string }{
+		{probeTenantA, f.groupB}, {probeTenantB, f.groupA}, {probeTenantA, "not-a-uuid"},
+		{probeTenantA, "00000000-0000-0000-0000-00000000dead"},
+	} {
+		if _, err := f.app.PublishedPolicyForGroup(ctx, c.tenant, c.group); err == nil || errors.Is(err, ErrNoPublishedPolicy) {
+			t.Fatalf("tenant %s group %s: err = %v, want a read failure", c.tenant, c.group, err)
+		}
 	}
 	if _, err := f.app.PublishedPolicyForGroup(ctx, probeTenantB, f.groupB); err != nil {
 		t.Fatalf("tenant B cannot read its own published policy: %v", err)
-	}
-
-	// A malformed group id is answered like "no policy", never with a SQL cast error.
-	if _, err := f.app.PublishedPolicyForGroup(ctx, probeTenantA, "not-a-uuid"); !errors.Is(err, ErrNoPublishedPolicy) {
-		t.Fatalf("malformed group err = %v, want ErrNoPublishedPolicy", err)
 	}
 }

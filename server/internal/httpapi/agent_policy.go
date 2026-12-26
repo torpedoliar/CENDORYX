@@ -39,17 +39,27 @@ type agentPolicyDTO struct {
 	KioskPrerequisites []store.KioskPrerequisiteHydrated `json:"kiosk_prerequisites,omitempty"`
 }
 
+// emptyAgentPolicy is "no restrictions": the agent reverts every category it had applied.
+func emptyAgentPolicy(now time.Time) agentPolicyDTO {
+	return agentPolicyDTO{
+		PolicyID:    "00000000-0000-0000-0000-000000000000",
+		Version:     store.NoPolicyVersion,
+		PublishedAt: now.UTC().Format(time.RFC3339),
+		Rules:       json.RawMessage("{}"),
+	}
+}
+
 // handleAgentPolicy answers the agent with the policy that applies to its own group. The
 // tenant and the group come from the authenticated device row; a query parameter or body
-// naming a tenant is simply never read. A group with no published policy answers 204, not
-// 404: the agent is authenticated and the resource simply does not exist yet.
+// naming a tenant is simply never read. A group with no published policy answers an empty
+// policy so the agent lifts what an earlier group applied (ADR 0067); a 204 would keep it.
 func handleAgentPolicy(w http.ResponseWriter, r *http.Request, opts Options, dev store.EnrolledDevice) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	pol, err := opts.AgentPolicy.PublishedPolicyForGroup(ctx, dev.TenantID, dev.GroupID)
 	if err != nil {
 		if errors.Is(err, store.ErrNoPublishedPolicy) {
-			w.WriteHeader(http.StatusNoContent)
+			writeJSON(w, http.StatusOK, emptyAgentPolicy(opts.Now()))
 			return
 		}
 		slog.Error("read the device's policy failed", "error", err)
