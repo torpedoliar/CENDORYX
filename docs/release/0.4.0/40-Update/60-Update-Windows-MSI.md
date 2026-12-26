@@ -11,7 +11,7 @@
 
 Catatan status uji: di VM Windows 11, pembaruan kedua produk dari 0.3.0 (langkah 5a dan 5b) dan langkah mundur (bagian 7) berhasil dengan rakitan 0.4.0 sebelum paket akhir. Windows Server belum diuji. Berkas MSI belum ditandatangani Authenticode, sehingga SHA-256 wajib dicocokkan.
 
-<!-- MENUNGGU-UJI-AKHIR: catatan uji merujuk rakitan sebelum perbaikan simulasi -->
+<!-- MENUNGGU-TAHAP-F: catatan uji Windows merujuk rakitan sebelum perbaikan simulasi -->
 
 ## 1. Prasyarat
 

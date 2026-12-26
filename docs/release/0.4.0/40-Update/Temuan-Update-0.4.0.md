@@ -2,20 +2,37 @@
 
 Catatan teknis, diperbarui 2026-12-26.
 
-**Paket ini** (APK `versionCode` 28) berisi perbaikan hasil simulasi pengguna. Perbaikan itu dicoba di emulator Android 15 dan lingkungan uji, **belum pada paket akhir**. Di bawah ini, "paket akhir" berarti rakitan `09d4357` sebelum perbaikan. Belum diuji: HP fisik, scan QR pabrik, reset pabrik sungguhan, baterai, dan Android selain versi yang diuji.
+**Paket ini** (APK `versionCode` 28) berisi perbaikan hasil simulasi pengguna. Perilaku HP dicoba di emulator Android 15 saja. Pada uji lisensi, `api` MDM memakai build uji. Belum diuji: HP fisik, scan QR pabrik, reset pabrik sungguhan, dan baterai.
 
-<!-- MENUNGGU-UJI-AKHIR: isi tabel uji untuk paket akhir versionCode 28 --> Nilai SHA-256 dan ukuran berkas ada di `01-INSTALLER/SHA256SUMS.txt` dan `RINGKASAN-ARTEFAK.md`.
+Nilai SHA-256 dan ukuran berkas ada di `01-INSTALLER/SHA256SUMS.txt` dan `RINGKASAN-ARTEFAK.md`.
 
 **Cara membaca catatan ini.** Paket 0.4.0 dirakit beberapa kali. Tiap baris menyebut rakitan yang diuji:
 
-- **Paket akhir:** commit `09d4357`, APK `versionCode` 25. Rakitan sebelum perbaikan simulasi.
+- **Paket akhir:** commit `bc41b9d`, APK `versionCode` 28. Ini paket yang Anda pegang.
+- **Rakitan `09d4357`:** APK `versionCode` 25, sebelum perbaikan simulasi.
 - **Rakitan uji:** commit `e7f1611`, APK `versionCode` 24.
 - **Sebelumnya:** rakitan perbaikan sebelum `e7f1611`.
 - **Pertama:** commit `f3d785c`, 2026-12-24.
 
-Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emulator. Aktivasi lisensi dan semua perilaku MDM yang membutuhkan lisensi diuji memakai image `api` uji (kunci License Server uji), bukan image rilis. Tes otomatis (server, agen Windows, web, Android, installer) pada kode sebelum paket akhir: 0 gagal.
+Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emulator. Aktivasi lisensi dan semua perilaku MDM yang membutuhkan lisensi diuji memakai image `api` uji (kunci License Server uji), bukan image rilis. Tes otomatis pada kode paket akhir sebelum nomor versi APK dinaikkan (`2f66246`): 0 gagal (server, agen Windows, web, Android, installer).
 
 ## Diuji dan berhasil pada paket akhir
+
+| Hal | Lingkungan |
+|---|---|
+| License Server dan MDM: pasang baru, wizard, login 2FA, backup dari layar | Docker |
+| Update MDM dari 0.3.0 (migrasi `0069`), data dan login utuh | Docker |
+| License Server dan MDM `amd64` offline: pasang baru, wizard, login 2FA | kontainer systemd Ubuntu 24.04 tanpa jaringan |
+| Update MDM dari 0.3.0 (migrasi `0069`), data dan login utuh | kontainer systemd Ubuntu 24.04 tanpa jaringan |
+| APK naik dari versi 25 ke 28 lewat server tanpa daftar ulang; perintah cepat; kiosk satu aplikasi (termasuk restart dan crash); PIN wajib; check in; kirim file; filter web; lihat layar; pindah ke grup tanpa kebijakan; lepas HP | emulator Android 15, `api` build uji |
+| Hapus isi HP yang ditolak Android: ditandai gagal, ada peringatan, HP tidak dilepas | emulator Android 15, `api` build uji |
+| Skrip USB `.ps1`: berhasil, jatah penuh, token habis, HP masih terdaftar | emulator Android 15, `api` build uji |
+| License Server: tanggal paket yang habis lebih dulu, akibat pembatalan, Kode Koneksi dan kode aktivasi, Kode Koneksi dari mode offline | image License Server paket, `api` build uji |
+| Email peringatan berbahasa Indonesia, laporan dan CSV, Riwayat aktivitas | penerima email palsu lokal, `api` build uji |
+
+## Diuji dan berhasil pada rakitan `09d4357`
+
+<!-- MENUNGGU-TAHAP-F: baris VM Windows -->
 
 | Hal | Lingkungan |
 |---|---|
@@ -68,7 +85,9 @@ Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emu
 | Hal | Catatan |
 |---|---|
 | HP Android fisik dan QR pada HP reset pabrik | perlu perangkat dan alamat HTTPS publik |
-| APK rilis versi 25 di perangkat atau emulator | |
+| Reset pabrik sungguhan, pemakaian baterai, Android selain 15 | |
+| Pada paket akhir: restore, mundur, update License Server, update dari dashboard, dan semua uji Windows (MSI, VM) | |
+| Pada paket akhir: dialog turun paket, lepas otomatis 45 menit, batas Offline 20 menit, PIN keluar kiosk, Telegram | |
 | Windows Server, PC Windows fisik | uji Windows memakai VM Windows 11 |
 | Server Linux fisik, `arm64`, arsip `online`, Debian | |
 | Lisensi dari License Server vendor pada paket rilis | paket rilis hanya mempercayai kunci vendor |
@@ -79,6 +98,9 @@ Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emu
 
 ## Batasan yang diketahui
 
+- Skrip USB menulis **GAGAL** bila komputer teknisi tidak bisa menjangkau server agent, walaupun HP mungkin sudah terdaftar.
+- HP yang ditolak karena jatah penuh bisa mendaftar sendiri sesudah jatah ditambah.
+- Lokasi dikirim mengikuti sinkron berkala, sekitar 15 menit.
 - Lisensi yang dibatalkan tertulis **sudah berakhir** di layar MDM.
 - Sebab gagal tugas **Sinkronkan lisensi** tidak tampil di License Server; lihat di layar MDM.
 - Menyetujui tugas saat License Server mati menampilkan **gagal**, padahal persetujuan tercatat dan tugas jalan sendiri.

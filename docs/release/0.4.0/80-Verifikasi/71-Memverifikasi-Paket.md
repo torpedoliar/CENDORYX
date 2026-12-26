@@ -61,8 +61,6 @@ Remove-Item -Recurse -Force $tmp
 
 Keluaran yang diharapkan (verifikasi ini sudah dijalankan pada 26 Desember 2026 terhadap paket akhir 0.4.0):
 
-<!-- MENUNGGU-UJI-AKHIR: catatan uji merujuk rakitan sebelum perbaikan simulasi -->
-
 ```text
 VERIFIED product=cendoryx version=0.4.0 artifacts=15 key_id=r1
 VERIFIED product=cendoryx-license-server version=0.4.0 artifacts=9 key_id=r1

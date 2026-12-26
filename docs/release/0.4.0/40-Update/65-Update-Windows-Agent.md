@@ -7,7 +7,7 @@
 
 Catatan status uji: di VM Windows 11, pembaruan dari agen 0.3.0 (langkah 3) berhasil dengan rakitan sebelum paket akhir; pemasangan baru agen sudah dicoba dengan paket akhir. Pada rakitan sebelumnya juga berhasil: pembaruan dari 0.4.0 lama (32-bit), pembaruan yang sengaja digagalkan (agen lama tetap jalan), dan agen tetap terhubung sesudah restart. Di PC fisik belum diuji.
 
-<!-- MENUNGGU-UJI-AKHIR: catatan uji merujuk rakitan sebelum perbaikan simulasi -->
+<!-- MENUNGGU-TAHAP-F: catatan uji Windows merujuk rakitan sebelum perbaikan simulasi -->
 
 ## 1. Prasyarat
 

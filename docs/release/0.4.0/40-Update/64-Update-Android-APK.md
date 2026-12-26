@@ -5,9 +5,7 @@
 - **Berapa layanan yang berhenti:** **0 layanan server** yang berhenti. Pada tiap perangkat Android, hanya proses aplikasi agen yang berhenti beberapa detik saat Android memasang versi baru.
 - **Titik di mana masih bisa mundur:** Sebelum rollout dinaikkan (atau saat persentase rollout masih kecil), Anda dapat menurunkan rollout ke `0%`. Perangkat yang **sudah** terpasang versi `28` tidak dapat diturunkan *in-place* karena Android menolak penurunan `versionCode`; pengembalian membutuhkan reset perangkat atau build baru dengan `versionCode` lebih tinggi.
 
-Catatan status uji: di emulator Android 15, pembaruan dari 0.3.0 lewat perintah dari server berhasil dengan APK rilis rakitan pertama (versi 22). Perbaikan status perintah perbarui aplikasi dan restart dibuktikan di emulator dengan APK uji, bukan APK rilis. APK rilis versi 28 dan HP fisik **belum diuji**.
-
-<!-- MENUNGGU-UJI-AKHIR: APK rilis versionCode 28 -->
+Catatan status uji: di emulator Android 15, pembaruan dari 0.3.0 lewat perintah dari server berhasil dengan APK rilis rakitan pertama (versi 22). Perbaikan status perintah perbarui aplikasi dan restart dibuktikan di emulator dengan APK uji, bukan APK rilis. Pada paket akhir, HP emulator Android 15 naik dari versi 25 ke 28 lewat server tanpa daftar ulang (sinkron dipicu manual). Bila kebijakan mewajibkan PIN dan HP belum punya, statusnya menjadi **Menunggu** sampai PIN dibuat. HP fisik dan pembaruan tanpa sinkron manual **belum diuji**.
 
 ## 1. Prasyarat
 

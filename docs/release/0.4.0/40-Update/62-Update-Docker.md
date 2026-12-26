@@ -11,8 +11,6 @@
 
 Catatan status uji: di Docker, update MDM dari 0.3.0 berhasil dengan paket akhir 0.4.0. Update License Server dari 0.3.0 dan langkah mundur kedua produk berhasil pada rakitan pertama. Pada server produksi, dan dari 0.2.9, **belum diuji**.
 
-<!-- MENUNGGU-UJI-AKHIR: catatan uji merujuk rakitan sebelum perbaikan simulasi -->
-
 ## 1. Prasyarat
 
 - Docker Engine + plugin `docker compose` v2, `bash`, `curl`, `tar`, dan `awk`.

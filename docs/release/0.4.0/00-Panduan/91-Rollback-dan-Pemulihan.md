@@ -31,7 +31,7 @@ Meskipun *rollback* otomatis berhasil, tetap periksa `/readyz`, versi aplikasi, 
 
 **Sebelum mundur:** bila ada HP di bagian **Sedang dilepas**, selesaikan dulu (nyalakan dan sambungkan HP sampai bagian itu kosong). Server lama menolak HP tersebut, sehingga pembatasannya tidak tercabut.
 
-<!-- MENUNGGU-UJI-AKHIR: rollback saat ada HP sedang dilepas -->
+Langkah **Sedang dilepas** ini belum diuji.
 
 Gunakan langkah ini hanya jika *rollback* otomatis gagal atau Anda sengaja ingin mengembalikan program ke versi sebelumnya.
 
@@ -175,9 +175,9 @@ Versi 0.4.0 menambah satu migrasi database MDM (`0069`, dua kolom) dan tidak men
 - **License Server Linux dan semua Docker:** pasang paket atau *image* 0.3.0, lalu `restore`.
 - **MDM Linux:** jangan diturunkan dengan installer 0.3.0 atau 0.2.9; installer itu tidak bisa memasang server dengan benar. Hubungi vendor.
 
-Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Mundur ke 0.3.0 sudah dicoba pada server uji: Docker dan License Server Linux (kontainer Ubuntu 24.04) dengan rakitan pertama 0.4.0, serta kedua produk di VM Windows 11 dengan rakitan 0.4.0 sebelum paket akhir. Di mesin fisik belum diuji.
+Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Mundur ke 0.3.0 sudah dicoba pada server uji: Docker dan License Server Linux (kontainer Ubuntu 24.04) dengan rakitan pertama 0.4.0, serta kedua produk di VM Windows 11 dengan rakitan 0.4.0 sebelum paket akhir. Mundur belum diulang pada paket akhir. Di mesin fisik belum diuji.
 
-<!-- MENUNGGU-UJI-AKHIR: catatan uji merujuk rakitan sebelum perbaikan simulasi -->
+<!-- MENUNGGU-TAHAP-F: mundur di VM Windows merujuk rakitan sebelum perbaikan simulasi -->
 
 ## 8. Batas rollback ke 0.2.9 (lisensi bertumpuk)
 

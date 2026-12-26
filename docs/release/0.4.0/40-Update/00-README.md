@@ -83,6 +83,4 @@ Kode keluar `0` berarti lulus, termasuk ruang kosong minimal **2,4 GB** untuk me
 | `01-INSTALLER/Agent/Windows/` | `cendoryx-agent-0.4.0-x64.msi` |
 | `01-INSTALLER/Agent/Android/` | `cendoryx-agent-0.4.0.apk` (`versionCode` 28) |
 
-Pembaruan ke 0.4.0 sudah dicoba di Docker, kontainer Ubuntu 24.04, dan VM Windows 11, belum di server fisik; lihat `Temuan-Update-0.4.0.md`.
-
-<!-- MENUNGGU-UJI-AKHIR: update dengan paket akhir -->
+Pada paket akhir, update MDM dari 0.3.0 berhasil di Docker dan di kontainer Ubuntu 24.04 tanpa jaringan. Update License Server dan update di VM Windows 11 baru diuji pada rakitan sebelumnya; server fisik belum diuji; lihat `Temuan-Update-0.4.0.md`.

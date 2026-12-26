@@ -50,7 +50,7 @@ Catatan khusus **Docker**: port web dashboard yang benar adalah `8902` (nginx ba
 
 Bila proxy di depan port `8443` memutus koneksi yang diam, setel batas waktunya minimal **300 detik**. Bila lebih pendek, perintah ke HP bisa terlambat.
 
-<!-- MENUNGGU-UJI-AKHIR: batas waktu proxy -->
+Pengaturan proxy ini belum diuji.
 
 ### 1. DNS
 

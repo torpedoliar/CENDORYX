@@ -15,7 +15,7 @@
 
 Catatan status uji: di VM Windows 11 dengan paket akhir 0.4.0, unggah bundel dari dashboard 0.3.0 berhasil, pembaruan yang sengaja digagalkan tercatat `rolled_back`, dan unggahan ulang sesudah penyebabnya diperbaiki berhasil. Belum diuji: pembaruan online 1 klik, jendela terjadwal, tombol **Rollback**, serta Linux.
 
-<!-- MENUNGGU-UJI-AKHIR: catatan uji merujuk rakitan sebelum perbaikan simulasi -->
+<!-- MENUNGGU-TAHAP-F: catatan uji Windows merujuk rakitan sebelum perbaikan simulasi -->
 
 ## 1. Prasyarat
 

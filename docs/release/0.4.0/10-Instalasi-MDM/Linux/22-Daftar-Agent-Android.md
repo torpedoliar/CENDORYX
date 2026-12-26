@@ -56,9 +56,7 @@ Halaman memeriksa sendiri. Bila lama, tekan **Periksa status**. Setelah HP benar
 
 ## 4. Membatalkan kode dan mengulang
 
-Skrip USB menulis **SUKSES** hanya bila server menerima HP itu. Komputer teknisi harus bisa menjangkau server agent (port `8443`). Skrip yang diunduh sebelum update perlu diunduh ulang.
-
-<!-- MENUNGGU-UJI-AKHIR: skrip USB -->
+Skrip USB menulis **SUKSES** hanya bila server menerima HP itu. Komputer teknisi harus bisa menjangkau server agent (port `8443`); bila tidak, skrip menulis **GAGAL** walaupun HP mungkin sudah terdaftar, jadi periksa menu **Perangkat**. Skrip yang diunduh sebelum update perlu diunduh ulang.
 
 - **Kode salah dibuat:** buka **Lanjutan: skrip USB, token, ekspor, dan progres** pada langkah Sambungkan (atau **Lanjutan: token, skrip ADB, & daftar kode** pada langkah pertama), lalu tekan **Cabut**. HP yang sudah terdaftar tidak terpengaruh.
 - **HP gagal di tengah jalan:** reset pabrik lagi, lalu ulangi dengan kode QR baru.
