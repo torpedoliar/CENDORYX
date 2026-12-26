@@ -57,9 +57,9 @@ class KioskSingleAppGuardTest {
         assertTrue(json.contains("\"crashing\":true"))
         val retryCrash = KioskSingleAppGuard.onResume(retryLaunch, pkg, nowMs = 77_000L)
         assertTrue(retryCrash.state.toJson().contains("\"crashing\":true"))
-        // Clock jumped backwards 10 hours -> remaining backoff clamped to <= 60s.
+        // Clock jumped backwards >60s -> treat backoff as expired (0L).
         assertEquals(
-            KioskSingleAppGuard.CRASH_BACKOFF_MS,
+            0L,
             KioskSingleAppGuard.remainingBackoffMs(state, pkg, nowMs = 0L),
         )
         // onLaunch while in backoff must NOT clear backoff.

@@ -368,7 +368,7 @@ class SyncEngineTest {
         assertEquals(4L, api.lastHeartbeatFacts?.policyVersionSeen)
     }
 
-    @Test fun policyFetchFailureKeepsHeartbeatMovingButReturnsRetryLater() {
+    @Test fun policyFetchFailureKeepsHeartbeatMovingAndReturnsSyncedWithRetryFlag() {
         val api = FakeApi()
         val failingPolicy = object : AgentApi by api {
             override fun fetchPolicy(credential: String): AgentResponse<PublishedAgentPolicy?> =
@@ -377,7 +377,8 @@ class SyncEngineTest {
         val report = SyncEngine(failingPolicy, FakeExecutor(), AckLedger(), session(), retrier(), now = { 10_000L })
             .sync(heartbeatFacts)
         assertTrue(report.heartbeat)
-        assertEquals(SyncOutcome.RETRY_LATER, report.outcome)
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        assertTrue(report.policyFetchFailed)
     }
 
     @Test fun policyUnauthorizedClearsCredentialBeforeHeartbeat() {

@@ -48,6 +48,9 @@ class KioskLauncherActivity : Activity() {
     private enum class ScheduledKind { NONE, AUTO_LAUNCH, UPDATE_RETRY, BACKOFF_RETRY }
 
     private val store by lazy { AgentStore(this) }
+    private val exitGesture by lazy {
+        KioskExitGesture(this, store, onExit = { leaveKiosk() }, onTap = { cancelAutoLaunchForExitGesture() })
+    }
     private val autoLaunchHandler = Handler(Looper.getMainLooper())
     private var pendingAutoLaunch: Runnable? = null
     private var scheduledKind: ScheduledKind = ScheduledKind.NONE
@@ -382,11 +385,9 @@ class KioskLauncherActivity : Activity() {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setTextColor(onGraphite)
         }
-        // Both targets count toward the same five taps, including when changing targets.
-        KioskExitGesture(this, store, onExit = { leaveKiosk() }, onTap = { cancelAutoLaunchForExitGesture() }).apply {
-            attach(label)
-            logo?.let(::attach)
-        }
+        // Both targets count toward the same five taps across re-renders (e.g. 2s update/deleted retry).
+        exitGesture.attach(label)
+        logo?.let(exitGesture::attach)
 
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

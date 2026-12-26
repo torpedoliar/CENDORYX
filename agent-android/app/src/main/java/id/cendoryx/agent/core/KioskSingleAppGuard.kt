@@ -58,10 +58,12 @@ object KioskSingleAppGuard {
         val enteredBackoff: Boolean,
     )
 
-    fun remainingBackoffMs(state: State, packageName: String, nowMs: Long): Long =
-        if (state.packageName == packageName && state.crashBackoffUntilMs > nowMs) {
-            (state.crashBackoffUntilMs - nowMs).coerceAtMost(CRASH_BACKOFF_MS)
-        } else 0L
+    fun remainingBackoffMs(state: State, packageName: String, nowMs: Long): Long {
+        if (state.packageName != packageName || state.crashBackoffUntilMs <= nowMs) return 0L
+        val left = state.crashBackoffUntilMs - nowMs
+        // Clock jumped backwards past the backoff length: treat the backoff as expired.
+        return if (left > CRASH_BACKOFF_MS) 0L else left
+    }
 
     fun isInBackoff(state: State, packageName: String, nowMs: Long): Boolean =
         remainingBackoffMs(state, packageName, nowMs) > 0L

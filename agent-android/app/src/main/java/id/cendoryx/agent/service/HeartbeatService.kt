@@ -125,9 +125,11 @@ class HeartbeatService : Service() {
                     }
                     is DoorbellLoop.NextAction.SyncNow -> {
                         store.saveDoorbell(decision.nextHoldSeconds, decision.lastGoodSeconds, decision.lockedUntilEpochMs)
+                        var policyFetchFailed = false
                         val drain = DoorbellLoop.drainSync(
                             runSyncOnce = {
                                 val report = runSyncWithWakeLock { AgentSync.runOnce(applicationContext) }
+                                if (report.sync?.policyFetchFailed == true) policyFetchFailed = true
                                 (report.kind == AgentSync.RunKind.OK) to (report.sync?.claimed ?: 0)
                             },
                             isUnauthorized = { store.state().phase != AgentPhase.ENROLLED },
@@ -140,6 +142,10 @@ class HeartbeatService : Service() {
                             // Persist cursor ONLY after sync succeeds so a failed pass never loses the signal.
                             decision.cursorToSave?.let(store::saveDoorbellCursor)
                             failureStreak = 0
+                            if (policyFetchFailed) {
+                                // Retry policy fetch once with jitter without stalling outbox, commands, or hold.
+                                AgentScheduler.scheduleRetryAfter(applicationContext, DoorbellLoop.backoffDelayMs(0))
+                            }
                         } else {
                             val delayMs = DoorbellLoop.backoffDelayMs(failureStreak)
                             failureStreak++

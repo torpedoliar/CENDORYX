@@ -292,6 +292,21 @@ class KioskLauncherActivityTest {
         val afterTapLabels = descendants(activity.findViewById<ViewGroup>(android.R.id.content))
             .filterIsInstance<TextView>().map { it.text.toString() }.toList()
         assertFalse(activity.getString(R.string.kiosk_launch_paused) in afterTapLabels)
+
+        // Five taps spread across a 2-second retry re-render must still open the PIN exit dialog.
+        repeat(2) {
+            descendants(activity.findViewById<ViewGroup>(android.R.id.content))
+                .filterIsInstance<TextView>().first { it.text == "Deleted Kiosk" }.performClick()
+        }
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+        repeat(2) {
+            descendants(activity.findViewById<ViewGroup>(android.R.id.content))
+                .filterIsInstance<TextView>().first { it.text == "Deleted Kiosk" }.performClick()
+        }
+        assertEquals(
+            activity.getString(R.string.kiosk_exit_no_pin),
+            org.robolectric.shadows.ShadowToast.getTextOfLatestToast(),
+        )
     }
 
     @Test fun bootReceiverOpensKioskLauncherLocallyWithoutNetwork() {

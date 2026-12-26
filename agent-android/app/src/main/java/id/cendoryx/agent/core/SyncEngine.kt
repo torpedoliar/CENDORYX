@@ -37,6 +37,7 @@ data class SyncReport(
     val skipped: Int = 0,
     val appliedPolicy: PolicyApplyResult? = null,
     val detail: String? = null,
+    val policyFetchFailed: Boolean = false,
 )
 
 enum class EnrollOutcome { ENROLLED, NO_TOKEN, REFUSED, RETRY_LATER, PERMANENT_FAILURE }
@@ -354,10 +355,11 @@ class SyncEngine(
         }
 
         return SyncReport(
-            if (policyFetchFailed) SyncOutcome.RETRY_LATER else SyncOutcome.SYNCED,
+            SyncOutcome.SYNCED,
             heartbeat = true, claimed = commands.size, executed = executed,
             acked = acked, skipped = skipped, appliedPolicy = applyResult,
             detail = policyFetchDetail ?: detail,
+            policyFetchFailed = policyFetchFailed,
         )
     }
 
