@@ -161,7 +161,8 @@
         <service
             android:name=".service.HeartbeatService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="systemExempted|dataSync"
+            tools:ignore="ForegroundServicePermission" />
 
         <activity
             android:name=".ui.RemoteConsentActivity"
