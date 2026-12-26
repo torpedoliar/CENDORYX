@@ -44,6 +44,7 @@
     <string name="shift_active">Sudah check in (antre)</string>
     <string name="shift_active_confirmed">Sudah check in</string>
     <string name="shift_rejected_unknown_operator">Check in ditolak: Employee ID tidak dikenal atau nonaktif</string>
+    <string name="shift_rejected_not_shared_login">Check in ditolak: perangkat ini tidak memakai shift</string>
     <string name="shift_rejected_other">Check in ditolak: %1$s</string>
     <string name="shift_none">Belum check in</string>
     <string name="shift_employee_hint">Employee ID</string>

@@ -382,11 +382,13 @@ class StatusActivity : Activity() {
         text(R.id.service, R.string.status_service, getString(if (HeartbeatService.isRunning) R.string.running else R.string.stopped))
 
         val activeShift = store.activeShift() != null
+        val sharedLogin = store.deviceMode() == "shared_login"
         val shiftRejection = if (!activeShift) store.shiftRejectReason() else null
         val shiftStatusText = when {
             activeShift && store.shiftSyncState() == AgentStore.SHIFT_STATE_ACCEPTED ->
                 getString(R.string.shift_active_confirmed)
             activeShift -> getString(R.string.shift_active)
+            shiftRejection == "unknown_operator" && !sharedLogin -> getString(R.string.shift_rejected_not_shared_login)
             shiftRejection == "unknown_operator" -> getString(R.string.shift_rejected_unknown_operator)
             shiftRejection != null -> getString(R.string.shift_rejected_other, shiftRejection)
             else -> getString(R.string.shift_none)
@@ -396,7 +398,6 @@ class StatusActivity : Activity() {
         // reject the login anywhere else with an alert, and until a heartbeat has named the
         // mode the screen stays closed (fail closed on an unknown mode). End Shift remains
         // so a locally queued shift can still be ended.
-        val sharedLogin = store.deviceMode() == "shared_login"
         findViewById<EditText>(R.id.shift_employee).visibility = if (sharedLogin) View.VISIBLE else View.GONE
         findViewById<Button>(R.id.check_in).visibility = if (sharedLogin) View.VISIBLE else View.GONE
         findViewById<EditText>(R.id.shift_employee).isEnabled = !activeShift

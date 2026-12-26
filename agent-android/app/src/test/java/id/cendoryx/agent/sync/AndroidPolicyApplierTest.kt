@@ -382,4 +382,31 @@ class AndroidPolicyApplierTest {
         assertEquals(AndroidPolicyApplier.REASON_PASSWORD_NOT_SET, kioskWaiting.reason)
         assertNull(shadowOf(app).nextStartedActivity)
     }
+
+    @Test fun passwordRuleWithoutMinLengthStillWaitsUntilPinSufficientAndDoesNotRepostSameNotification() {
+        shadowOf(dpm).setDeviceOwner(admin)
+        val pm = app.getSystemService(android.os.PowerManager::class.java)
+        shadowOf(pm).setIsInteractive(true)
+        shadowOf(dpm).setActivePasswordSufficient(false)
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+        val nm = app.getSystemService(android.app.NotificationManager::class.java)
+        val rule = id.cendoryx.agent.core.PasswordRule("numeric", null)
+
+        val first = applier.applyAll(listOf(rule)).first { it.rule == "password" }
+        assertEquals(RuleApplyState.WAITING, first.state)
+        assertEquals(AndroidPolicyApplier.REASON_PASSWORD_NOT_SET, first.reason)
+        val firstNotif = nm.activeNotifications.first { it.id == 4 }.notification
+        assertTrue(firstNotif.flags and android.app.Notification.FLAG_ONLY_ALERT_ONCE != 0)
+
+        // Second sync with identical requirement & still insufficient: must NOT call notify() again.
+        val second = applier.applyAll(listOf(rule)).first { it.rule == "password" }
+        assertEquals(RuleApplyState.WAITING, second.state)
+        val secondNotif = nm.activeNotifications.first { it.id == 4 }.notification
+        org.junit.Assert.assertSame(firstNotif, secondNotif)
+
+        // Quality "none" still exits early and clears notification.
+        val cleared = applier.applyAll(listOf(id.cendoryx.agent.core.PasswordRule("none", null))).first { it.rule == "password" }
+        assertEquals(RuleApplyState.APPLIED, cleared.state)
+        assertTrue(nm.activeNotifications.isEmpty())
+    }
 }

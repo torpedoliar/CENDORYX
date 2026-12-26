@@ -479,5 +479,14 @@ class StatusActivityTest {
             activity.getString(R.string.shift_start_title),
             activity.findViewById<TextView>(R.id.shift_title).text.toString(),
         )
+
+        // On non-shared_login group, unknown_operator rejection explains shifts aren't used here.
+        store.saveDeviceMode("dedicated")
+        store.saveShiftRejected("unknown_operator")
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            activity.getString(R.string.shift_rejected_not_shared_login),
+            activity.findViewById<TextView>(R.id.shift_status).text.toString(),
+        )
     }
 }

@@ -44,6 +44,7 @@
     <string name="shift_active">Checked in (queued)</string>
     <string name="shift_active_confirmed">Checked in</string>
     <string name="shift_rejected_unknown_operator">Check in rejected: unknown or inactive Employee ID</string>
+    <string name="shift_rejected_not_shared_login">Check in rejected: this device does not use shifts</string>
     <string name="shift_rejected_other">Check in rejected: %1$s</string>
     <string name="shift_none">Not checked in</string>
     <string name="shift_employee_hint">Employee ID</string>

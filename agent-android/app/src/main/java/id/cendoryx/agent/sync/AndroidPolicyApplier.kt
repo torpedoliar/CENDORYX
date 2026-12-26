@@ -903,7 +903,7 @@ class AndroidPolicyApplier(
             }
         }
         if (applied.state != RuleApplyState.APPLIED) return applied
-        if (rule.quality == "none" || rule.minLength == null) {
+        if (rule.quality == "none") {
             clearPasswordPrompt()
             return applied
         }
@@ -936,11 +936,20 @@ class AndroidPolicyApplier(
     private fun postPasswordRequiredNotification() {
         runCatching {
             val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return
+            val title = context.getString(id.cendoryx.agent.R.string.password_notif_title)
+            val text = context.getString(id.cendoryx.agent.R.string.password_notif_text)
+            val existing = nm.activeNotifications.firstOrNull { it.id == PASSWORD_NOTIFICATION_ID }?.notification
+            if (existing != null &&
+                existing.extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() == title &&
+                existing.extras?.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() == text
+            ) {
+                return
+            }
             if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(PASSWORD_CHANNEL_ID) == null) {
                 nm.createNotificationChannel(
                     android.app.NotificationChannel(
                         PASSWORD_CHANNEL_ID,
-                        context.getString(id.cendoryx.agent.R.string.password_notif_title),
+                        title,
                         android.app.NotificationManager.IMPORTANCE_HIGH,
                     ),
                 )
@@ -952,10 +961,11 @@ class AndroidPolicyApplier(
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
             )
             val notif = android.app.Notification.Builder(context, PASSWORD_CHANNEL_ID)
-                .setContentTitle(context.getString(id.cendoryx.agent.R.string.password_notif_title))
-                .setContentText(context.getString(id.cendoryx.agent.R.string.password_notif_text))
+                .setContentTitle(title)
+                .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_lock_lock)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
                 .setContentIntent(pending)
                 .build()
             nm.notify(PASSWORD_NOTIFICATION_ID, notif)
