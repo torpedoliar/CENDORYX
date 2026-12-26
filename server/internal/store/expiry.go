@@ -242,8 +242,11 @@ const ShiftSessionMaxOpenHours = 72
 
 // WipeRetireGracePeriod is how long a succeeded wipe command with retire_on_wipe waits
 // before the sweeper retires the device. Keeping credentials active across this window
-// lets an agent that missed the 200 ack response replay the ack and execute the reset.
-const WipeRetireGracePeriod = 15 * time.Minute
+// lets an agent that missed the 200 ack response replay the ack and execute the reset, and
+// lets a handset whose reset failed show up: agents report every 15 minutes.
+// shortcut: a handset silent for longer (Doze, no network) is released unnoticed; keeping
+// the credential past retirement would be needed to catch it.
+const WipeRetireGracePeriod = 45 * time.Minute
 
 // SweepRetireOnWipe retires active devices whose wipe command carrying retire_on_wipe=true
 // was acknowledged succeeded at or before now - WipeRetireGracePeriod. Devices already
@@ -309,6 +312,10 @@ func (p *PG) SweepRetireOnWipe(ctx context.Context, tenantID string, now time.Ti
 			}
 			if retiredAt != nil {
 				return nil
+			}
+			// A doorbell alone also proves the handset is still there: judge before retiring.
+			if err := p.failSurvivedWipesTx(ctx, tx, tn, dn, now); err != nil {
+				return err
 			}
 			var stillDue bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (

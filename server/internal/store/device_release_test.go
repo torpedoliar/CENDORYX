@@ -23,6 +23,8 @@ func openReleaseProbe(t *testing.T, ctx context.Context) releaseProbe {
 		sub := "(SELECT id FROM device WHERE group_id = ANY($1::uuid[]))"
 		groups := []string{f.groupA, f.groupB}
 		for _, q := range []string{
+			"DELETE FROM alert_notification WHERE alert_id IN (SELECT id FROM alert WHERE device_id IN " + sub + ")",
+			"DELETE FROM alert WHERE device_id IN " + sub,
 			"DELETE FROM command WHERE device_id IN " + sub,
 			"DELETE FROM audit_event WHERE device_id IN " + sub,
 			"DELETE FROM device_credential WHERE device_id IN " + sub,

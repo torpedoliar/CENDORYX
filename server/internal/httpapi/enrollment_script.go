@@ -614,7 +614,7 @@ function Resolve-AdbPath {
     return ''
 }
 
-function Download-ApkStrict([string]$Url, [string]$OutPath, [string]$CaPem) {
+function Initialize-PinnedTls([string]$CaPem) {
     # Additive TLS trust (consistent with .sh): accept system-trusted HTTPS certs (e.g. public
     # reverse proxy/CDN for AgentAPKUrl) OR chains terminating in embedded ServerCAPEM.
     # Redirects are followed manually (max 5 hops) so any downgrade to http:// is rejected.
@@ -661,8 +661,8 @@ public static class CendoryxPinnedTls {
         }
     }
 
-    public static void Download(string url, string outPath, IList<X509Certificate2> caCerts, IList<string> caSha256s) {
-        using (HttpClientHandler handler = new HttpClientHandler()) {
+    private static HttpClientHandler NewHandler(IList<X509Certificate2> caCerts, IList<string> caSha256s) {
+            HttpClientHandler handler = new HttpClientHandler();
             handler.AllowAutoRedirect = false;
             handler.ServerCertificateCustomValidationCallback = delegate(HttpRequestMessage req, X509Certificate2 cert, X509Chain chain, SslPolicyErrors sslPolicyErrors) {
                 if (cert == null) return false;
@@ -699,6 +699,29 @@ public static class CendoryxPinnedTls {
                     return caSha256s.Contains(rootSha256);
                 }
             };
+            return handler;
+    }
+
+    // Asks the server what became of one enrollment; the token travels in a header only.
+    public static string PostJson(string url, string bearer, string body, IList<X509Certificate2> caCerts, IList<string> caSha256s) {
+        using (HttpClientHandler handler = NewHandler(caCerts, caSha256s))
+        using (HttpClient client = new HttpClient(handler))
+        using (HttpRequestMessage msg = new HttpRequestMessage(HttpMethod.Post, new Uri(url))) {
+            if (!msg.RequestUri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)) {
+                throw new InvalidOperationException("Refusing non-HTTPS URL scheme: " + msg.RequestUri.Scheme);
+            }
+            client.Timeout = TimeSpan.FromSeconds(10);
+            msg.Headers.TryAddWithoutValidation("Authorization", "Bearer " + bearer);
+            msg.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+            using (HttpResponseMessage resp = client.SendAsync(msg).GetAwaiter().GetResult()) {
+                resp.EnsureSuccessStatusCode();
+                return resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            }
+        }
+    }
+
+    public static void Download(string url, string outPath, IList<X509Certificate2> caCerts, IList<string> caSha256s) {
+        using (HttpClientHandler handler = NewHandler(caCerts, caSha256s)) {
             using (HttpClient client = new HttpClient(handler)) {
                 client.Timeout = TimeSpan.FromSeconds(120);
                 Uri current = new Uri(url);
@@ -743,7 +766,34 @@ public static class CendoryxPinnedTls {
             Add-Type -TypeDefinition $pinTypeDef
         }
     }
-    [CendoryxPinnedTls]::Download($Url, $OutPath, $caCerts, $caSha256s)
+    return [pscustomobject]@{ Certs = $caCerts; Shas = $caSha256s }
+}
+
+function Download-ApkStrict([string]$Url, [string]$OutPath, [string]$CaPem) {
+    $tls = Initialize-PinnedTls -CaPem $CaPem
+    [CendoryxPinnedTls]::Download($Url, $OutPath, $tls.Certs, $tls.Shas)
+}
+
+# Only the server can say the device is really registered. Returns 'accepted',
+# 'license', 'device', 'token', or 'none' (no answer within the wait).
+function Get-EnrollmentResult([string]$Token, [string]$DeviceSerial) {
+    $wait = 90
+    if ($env:CENDORYX_ENROLL_WAIT_SECONDS -match '^\d+$') { $wait = [int]$env:CENDORYX_ENROLL_WAIT_SECONDS }
+    $tls = Initialize-PinnedTls -CaPem $ServerCaPem
+    $body = @{ serial_number = $DeviceSerial } | ConvertTo-Json -Compress
+    $url = $ServerUrl.TrimEnd('/') + '/v1/agent/enroll/result'
+    $deadline = [DateTime]::UtcNow.AddSeconds($wait)
+    while ($true) {
+        try {
+            $res = [CendoryxPinnedTls]::PostJson($url, $Token, $body, $tls.Certs, $tls.Shas) | ConvertFrom-Json
+            if ($res.result -eq 'accepted') { return 'accepted' }
+            if ($res.result -eq 'refused') { return [string]$res.category }
+        } catch {
+            Write-Verbose $_.Exception.Message
+        }
+        if ([DateTime]::UtcNow -ge $deadline) { return 'none' }
+        Start-Sleep -Seconds 2
+    }
 }
 
 $tmpDir = Join-Path $tmpBase ('cdx-adb-' + [guid]::NewGuid().ToString('N').Substring(0, 10))
@@ -786,7 +836,6 @@ try {
 
     $results = New-Object System.Collections.Generic.List[object]
     $hasFailure = $false
-    $hasUnverified = $false
     $hasSkipped = $false
     $okCount = 0
     $targets = New-Object System.Collections.Generic.List[string]
@@ -1019,7 +1068,6 @@ try {
             if ($null -ne $item) { $broadcastLines.Add([string]$item) }
         }
         $broadcastOut = $broadcastLines.ToArray() -join "<<BT>>n"
-        $tok = ''
         $broadcastCmd = ''
         $qToken = ''
 
@@ -1042,7 +1090,6 @@ try {
             continue
         }
 
-        $hasBroadcastOk = ($broadcastOut -match 'data="OK"')
         Start-Sleep -Seconds 1
         $logLines = @()
         if ($sinceTs) {
@@ -1075,12 +1122,24 @@ try {
             continue
         }
 
-        if (-not $hasBroadcastOk) {
-            $hasUnverified = $true
+        Write-Host '  Menunggu jawaban server... / Waiting for the server...'
+        $snRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'shell', 'getprop', 'ro.serialno')
+        $deviceSerial = if ($snRes.ExitCode -eq 0) { $snRes.Text.Trim() } else { '' }
+        if (-not $deviceSerial) { $deviceSerial = $dev }
+        $verdict = Get-EnrollmentResult -Token $tok -DeviceSerial $deviceSerial
+        $tok = ''
+        if ($verdict -ne 'accepted') {
+            $hasFailure = $true
+            $reason = switch ($verdict) {
+                'license' { "Server menolak: jatah perangkat penuh atau lisensi tidak aktif. Perangkat BELUM terdaftar. Tambah jatah di menu Lisensi (atau lepas perangkat lain), unduh skrip baru, jalankan dengan -Reprovision. / Server refused: device seats are full or the license is inactive. Not registered. Add seats (or release another device), download a new script, run it with -Reprovision." }
+                'device' { "Server menolak: perangkat ini masih terdaftar (atau terdaftar di lokasi lain). Di menu Perangkat lepas perangkat ini, unduh skrip baru untuk grup di lokasi yang sama, jalankan dengan -Reprovision. / Server refused: this device is still registered (or belongs to another site). Release it under Devices, download a new script for a group of the same site, run it with -Reprovision." }
+                'token' { "Server menolak: token habis, kedaluwarsa, atau dicabut. Perangkat BELUM terdaftar. Unduh skrip baru, jalankan dengan -Reprovision. / Server refused: the token is used up, expired or revoked. Not registered. Download a new script, run it with -Reprovision." }
+                default { "Tidak ada jawaban dari server bahwa perangkat ini terdaftar. Periksa internet perangkat dan komputer ini, lalu lihat menu Perangkat. Bila tidak ada di sana, unduh skrip baru dan jalankan dengan -Reprovision. / The server never confirmed this device. Check the network of the device and this computer, then look under Devices. If it is not there, download a new script and run it with -Reprovision." }
+            }
             $results.Add([pscustomobject]@{
                 Serial = $masked
-                Status = 'UNVERIFIED'
-                Reason = "Broadcast terkirim, tetapi agen versi lama tidak mengirim konfirmasi; cek layar perangkat dan /devices. / Broadcast sent, but older agent did not send confirmation; check device screen and /devices."
+                Status = 'FAILED'
+                Reason = $reason
             })
             continue
         }
@@ -1090,7 +1149,7 @@ try {
         $results.Add([pscustomobject]@{
             Serial = $masked
             Status = 'OK'
-            Reason = "Berhasil diprovisikan. Periksa 'Status: enrolled' di layar perangkat & /devices. / Provisioned. Verify 'Status: enrolled' on device & /devices."
+            Reason = "Terdaftar di server. / Registered on the server."
         })
     }
 
@@ -1102,8 +1161,10 @@ try {
     }
     Write-Host ("Sisa token batch / Remaining batch tokens: {0} / {1}" -f $remaining, $totalTokens)
 
-    if ($hasFailure -or $hasUnverified) {
+    if ($hasFailure) {
         Write-LeftoverTokenWarning -Remaining $remaining -Total $totalTokens
+        Write-Host ""
+        Write-Host "GAGAL / FAILED: ada perangkat yang belum terdaftar. Lihat sebab dan langkahnya di ringkasan di atas. / Some devices are not registered. See the reason and next step in the summary above." -ForegroundColor Red
         exit 1
     }
 
@@ -1111,7 +1172,7 @@ try {
         Write-LeftoverTokenWarning -Remaining $remaining -Total $totalTokens
     }
 
-    if (-not $KeepScript -and -not $hasFailure -and -not $hasUnverified -and -not $hasSkipped -and $remaining -eq 0 -and $okCount -gt 0 -and $PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
+    if (-not $KeepScript -and -not $hasFailure -and -not $hasSkipped -and $remaining -eq 0 -and $okCount -gt 0 -and $PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
         Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $stateFile) {
             Remove-Item -LiteralPath $stateFile -Force -ErrorAction SilentlyContinue
@@ -1369,6 +1430,35 @@ compute_sha256() {
   fi
 }
 
+# Only the server can say the device is really registered. Prints accepted, license,
+# device, token, or none (no answer within the wait). The token never enters argv.
+enrollment_result() {
+  local tok="$1" sn="$2" wait="${CENDORYX_ENROLL_WAIT_SECONDS:-90}"
+  [[ "$wait" =~ ^[0-9]+$ ]] || wait=90
+  sn="${sn//[^A-Za-z0-9._:-]/}"
+  local url="${SERVER_URL%/}/v1/agent/enroll/result" deadline=$((SECONDS + wait)) out="" rc=0
+  local tls=(--proto '=https' --tlsv1.2)
+  while true; do
+    rc=0
+    if [[ -f "$TMP_DIR/server-ca.pem" ]]; then
+      out="$(printf 'header = "Authorization: Bearer %s"\n' "$tok" | curl -fsS --max-time 10 --config - "${tls[@]}" --cacert "$TMP_DIR/server-ca.pem" -H 'Content-Type: application/json' -d "{\"serial_number\":\"$sn\"}" "$url" 2>/dev/null)" || rc=$?
+    else
+      rc=60
+    fi
+    if [[ "$rc" -eq 60 || "$rc" -eq 77 ]]; then
+      out="$(printf 'header = "Authorization: Bearer %s"\n' "$tok" | curl -fsS --max-time 10 --config - "${tls[@]}" -H 'Content-Type: application/json' -d "{\"serial_number\":\"$sn\"}" "$url" 2>/dev/null)" || out=""
+    fi
+    case "$out" in
+      *'"result":"accepted"'*) echo accepted; return 0 ;;
+      *'"category":"license"'*) echo license; return 0 ;;
+      *'"category":"device"'*) echo device; return 0 ;;
+      *'"category":"token"'*) echo token; return 0 ;;
+    esac
+    if (( SECONDS >= deadline )); then echo none; return 0; fi
+    sleep 2
+  done
+}
+
 main() {
   local total_tokens=${#TOKENS[@]}
   local token_index=0
@@ -1407,7 +1497,6 @@ main() {
   local res_serial=() res_status=() res_reason=()
   local targets=()
   local has_failure=0
-  local has_unverified=0
   local has_skipped=0
   local ok_count=0
 
@@ -1635,7 +1724,6 @@ main() {
     q_pins="$(sh_sq "$SPKI_PINS")"
     local b_out="" b_rc=0
     b_out="$(printf "am broadcast -n id.cendoryx.agent/.admin.UsbProvisionReceiver -a id.cendoryx.agent.USB_PROVISION --es server %s --es token %s --es server_spki_pins %s\n" "$q_server" "$q_tok" "$q_pins" | "$adb_cmd" -s "$dev" shell 2>&1)" || b_rc=$?
-    tok=""
     q_tok=""
 
     if printf '%s\n' "$b_out" | grep -Eq 'data="(ERR_[^"]+)"'; then
@@ -1655,10 +1743,6 @@ main() {
       continue
     fi
 
-    local has_broadcast_ok=0
-    if grep -Eq 'data="OK"' <<<"$b_out"; then
-      has_broadcast_ok=1
-    fi
     sleep 1
     local log_text=""
     if [[ -n "$since_ts" ]]; then
@@ -1685,11 +1769,22 @@ main() {
       continue
     fi
 
-    if [[ "$has_broadcast_ok" -ne 1 ]]; then
-      has_unverified=1
+    echo "  Menunggu jawaban server... / Waiting for the server..."
+    local device_serial="" verdict=""
+    device_serial="$("$adb_cmd" -s "$dev" shell getprop ro.serialno 2>/dev/null | head -n 1 | tr -d '\r')" || device_serial=""
+    [[ -n "$device_serial" ]] || device_serial="$dev"
+    verdict="$(enrollment_result "$tok" "$device_serial")"
+    tok=""
+    if [[ "$verdict" != "accepted" ]]; then
+      has_failure=1
       res_serial+=("$masked")
-      res_status+=("UNVERIFIED")
-      res_reason+=("Broadcast terkirim, tetapi agen versi lama tidak mengirim konfirmasi; cek layar perangkat dan /devices. / Broadcast sent, but older agent did not send confirmation; check device screen and /devices.")
+      res_status+=("FAILED")
+      case "$verdict" in
+        license) res_reason+=("Server menolak: jatah perangkat penuh atau lisensi tidak aktif. Perangkat BELUM terdaftar. Tambah jatah di menu Lisensi (atau lepas perangkat lain), unduh skrip baru, jalankan dengan --reprovision. / Server refused: device seats are full or the license is inactive. Not registered. Add seats (or release another device), download a new script, run it with --reprovision.") ;;
+        device) res_reason+=("Server menolak: perangkat ini masih terdaftar (atau terdaftar di lokasi lain). Di menu Perangkat lepas perangkat ini, unduh skrip baru untuk grup di lokasi yang sama, jalankan dengan --reprovision. / Server refused: this device is still registered (or belongs to another site). Release it under Devices, download a new script for a group of the same site, run it with --reprovision.") ;;
+        token) res_reason+=("Server menolak: token habis, kedaluwarsa, atau dicabut. Perangkat BELUM terdaftar. Unduh skrip baru, jalankan dengan --reprovision. / Server refused: the token is used up, expired or revoked. Not registered. Download a new script, run it with --reprovision.") ;;
+        *) res_reason+=("Tidak ada jawaban dari server bahwa perangkat ini terdaftar. Periksa internet perangkat dan komputer ini, lalu lihat menu Perangkat. Bila tidak ada di sana, unduh skrip baru dan jalankan dengan --reprovision. / The server never confirmed this device. Check the network of the device and this computer, then look under Devices. If it is not there, download a new script and run it with --reprovision.") ;;
+      esac
       continue
     fi
 
@@ -1697,7 +1792,7 @@ main() {
     ok_count=$((ok_count + 1))
     res_serial+=("$masked")
     res_status+=("OK")
-    res_reason+=("Berhasil diprovisikan. Periksa 'Status: enrolled' di layar perangkat & /devices. / Provisioned. Verify 'Status: enrolled' on device & /devices.")
+    res_reason+=("Terdaftar di server. / Registered on the server.")
   done
 
   local remaining
@@ -1709,8 +1804,10 @@ main() {
   done
   echo "Sisa token batch / Remaining batch tokens: $remaining / $total_tokens"
 
-  if [[ "$has_failure" -ne 0 || "$has_unverified" -ne 0 ]]; then
+  if [[ "$has_failure" -ne 0 ]]; then
     warn_leftover_tokens "$remaining" "$total_tokens"
+    echo "" >&2
+    echo "GAGAL / FAILED: ada perangkat yang belum terdaftar. Lihat sebab dan langkahnya di ringkasan di atas. / Some devices are not registered. See the reason and next step in the summary above." >&2
     exit 1
   fi
 
@@ -1718,7 +1815,7 @@ main() {
     warn_leftover_tokens "$remaining" "$total_tokens"
   fi
 
-  if [[ "$KEEP_SCRIPT" -eq 0 && "$has_failure" -eq 0 && "$has_unverified" -eq 0 && "$has_skipped" -eq 0 && "$remaining" -eq 0 && "$ok_count" -gt 0 && -f "$SCRIPT_SELF" ]]; then
+  if [[ "$KEEP_SCRIPT" -eq 0 && "$has_failure" -eq 0 && "$has_skipped" -eq 0 && "$remaining" -eq 0 && "$ok_count" -gt 0 && -f "$SCRIPT_SELF" ]]; then
     rm -f -- "$SCRIPT_SELF" || true
     if [[ -f "$STATE_FILE" ]]; then
       rm -f -- "$STATE_FILE" || true

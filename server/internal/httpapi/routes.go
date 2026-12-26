@@ -117,6 +117,12 @@ func registerAgentRoutes(mux *http.ServeMux, opts Options) {
 	mux.HandleFunc("POST /v1/agent/enroll", func(w http.ResponseWriter, req *http.Request) {
 		handleAgentEnroll(w, req, opts)
 	})
+	// The USB script asks whether the handset really arrived, with the token it just used.
+	if results, ok := opts.Enrollment.(store.EnrollmentResulter); ok {
+		mux.HandleFunc("POST /v1/agent/enroll/result", func(w http.ResponseWriter, req *http.Request) {
+			handleEnrollmentResult(w, req, opts, results)
+		})
+	}
 	// The attestation nonce is issued before the key exists (ADR 0032 §2).
 	mux.HandleFunc("POST /v1/agent/enroll/begin", func(w http.ResponseWriter, req *http.Request) {
 		handleAgentEnrollBegin(w, req, opts)
