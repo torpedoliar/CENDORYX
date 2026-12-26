@@ -94,4 +94,6 @@
     <string name="battery_onboarding_hint">Matikan optimasi baterai agar agen tetap aktif saat layar mati. Pada Xiaomi (MIUI/HyperOS), aktifkan juga Autostart dan pilih "Tanpa pembatasan" di Penghemat baterai.</string>
     <string name="open_battery_settings">Matikan Optimasi Baterai</string>
     <string name="open_xiaomi_autostart">Buka Autostart Xiaomi</string>
+    <string name="password_notif_title">Kunci layar wajib dipasang</string>
+    <string name="password_notif_text">Ketuk untuk memasang PIN atau kata sandi sesuai kebijakan organisasi.</string>
 </resources>

@@ -95,6 +95,7 @@
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
                 <!-- Legacy (API 26-28) completion signal; still delivered on newer releases. -->
                 <action android:name="android.app.action.PROFILE_PROVISIONING_COMPLETE" />
+                <action android:name="android.app.action.ACTION_PASSWORD_CHANGED" />
             </intent-filter>
         </receiver>
 

@@ -94,4 +94,6 @@
     <string name="battery_onboarding_hint">Disable battery optimization so Cendoryx survives sleep/Doze. On Xiaomi (MIUI/HyperOS), also enable Autostart and select "No restrictions" under Battery saver.</string>
     <string name="open_battery_settings">Disable battery optimization</string>
     <string name="open_xiaomi_autostart">Open Xiaomi Autostart settings</string>
+    <string name="password_notif_title">Screen lock required</string>
+    <string name="password_notif_text">Tap to set a PIN or password that meets your organization policy.</string>
 </resources>

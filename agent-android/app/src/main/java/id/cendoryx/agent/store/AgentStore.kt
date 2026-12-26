@@ -800,6 +800,16 @@ class AgentStore(context: Context) {
             .apply()
     }
 
+    fun passwordPromptLastAtMs(): Long = prefs.getLong(KEY_PASSWORD_PROMPT_AT, 0L)
+
+    fun savePasswordPromptLastAtMs(epochMs: Long) {
+        prefs.edit().putLong(KEY_PASSWORD_PROMPT_AT, epochMs).apply()
+    }
+
+    fun clearPasswordPromptLastAtMs() {
+        prefs.edit().remove(KEY_PASSWORD_PROMPT_AT).apply()
+    }
+
     fun lastRun(): RunInfo? {
         val at = prefs.getLong(KEY_LAST_RUN_AT, 0L)
         if (at <= 0L) return null
@@ -835,6 +845,7 @@ class AgentStore(context: Context) {
         const val MAX_KIOSK_PAUSE_MS = 15 * 60 * 1000L
         const val KEY_LAST_SAFE_KIOSK = "last_safe_kiosk_plan"
         const val KEY_KIOSK_SINGLE_APP_GUARD = "kiosk_single_app_guard"
+        const val KEY_PASSWORD_PROMPT_AT = "password_prompt_last_at_ms"
         const val KEY_KIOSK_PREREQ_STATE = "kiosk_prereq_state"
         const val KEY_EXIT_PIN_FAILURES = "exit_pin_failures"
         const val KEY_EXIT_PIN_LOCKED_UNTIL = "exit_pin_locked_until"

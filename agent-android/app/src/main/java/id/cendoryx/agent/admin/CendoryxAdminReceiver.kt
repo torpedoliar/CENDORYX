@@ -32,6 +32,12 @@ class CendoryxAdminReceiver : DeviceAdminReceiver() {
         }
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onPasswordChanged(context: Context, intent: Intent) {
+        Log.i(TAG, "screen lock changed; scheduling sync")
+        runCatching { AgentScheduler.syncNow(context) }
+    }
+
     companion object {
         private const val TAG = "CendoryxAdmin"
         fun component(context: Context) = ComponentName(context, CendoryxAdminReceiver::class.java)

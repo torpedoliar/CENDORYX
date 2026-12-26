@@ -345,4 +345,41 @@ class AndroidPolicyApplierTest {
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, app.packageManager.getComponentEnabledSetting(kiosk))
         assertEquals(stock.packageName, app.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName)
     }
+
+    @Test fun passwordRuleWaitsUntilSufficientPromptsOutsideKioskAndClearsOnCompliance() {
+        shadowOf(dpm).setDeviceOwner(admin)
+        val pm = app.getSystemService(android.os.PowerManager::class.java)
+        shadowOf(pm).setIsInteractive(true)
+        shadowOf(dpm).setActivePasswordSufficient(false)
+        val am = shadowOf(app.getSystemService(ActivityManager::class.java))
+        am.setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_NONE)
+        val rule = id.cendoryx.agent.core.PasswordRule("numeric", 6)
+
+        // 1. Without PIN -> WAITING password_not_set + prompt launched + ongoing notification posted.
+        val waiting = applier.applyAll(listOf(rule)).first { it.rule == "password" }
+        assertEquals(RuleApplyState.WAITING, waiting.state)
+        assertEquals(AndroidPolicyApplier.REASON_PASSWORD_NOT_SET, waiting.reason)
+        assertEquals(DevicePolicyManager.ACTION_SET_NEW_PASSWORD, shadowOf(app).nextStartedActivity?.action)
+        val nm = app.getSystemService(android.app.NotificationManager::class.java)
+        assertTrue(shadowOf(nm).allNotifications.isNotEmpty())
+
+        // 2. Within 15-min cooldown -> still WAITING, does NOT re-open Settings.
+        val waitingAgain = applier.applyAll(listOf(rule)).first { it.rule == "password" }
+        assertEquals(RuleApplyState.WAITING, waitingAgain.state)
+        assertNull(shadowOf(app).nextStartedActivity)
+
+        // 3. After PIN set -> APPLIED in one sync, notification cancelled.
+        shadowOf(dpm).setActivePasswordSufficient(true)
+        val applied = applier.applyAll(listOf(rule)).first { it.rule == "password" }
+        assertEquals(RuleApplyState.APPLIED, applied.state)
+        assertTrue(shadowOf(nm).allNotifications.isEmpty())
+
+        // 4. Requirement raised -> WAITING again; inside kiosk -> does NOT open Settings.
+        shadowOf(dpm).setActivePasswordSufficient(false)
+        am.setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+        val kioskWaiting = applier.applyAll(listOf(id.cendoryx.agent.core.PasswordRule("alphanumeric", 8))).first { it.rule == "password" }
+        assertEquals(RuleApplyState.WAITING, kioskWaiting.state)
+        assertEquals(AndroidPolicyApplier.REASON_PASSWORD_NOT_SET, kioskWaiting.reason)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
 }
