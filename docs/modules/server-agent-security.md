@@ -37,3 +37,4 @@ Menangani siklus hidup dan keamanan perangkat di sisi server: Managed PKI & pene
 - HP yang sedang dilepas (ADR 0067) tetap lolos autentikasi. `requireDevice` menolaknya (409) secara bawaan; hanya rute yang sengaja memakai `requireDeviceOrReleasing` yang boleh, jadi **jangan** pakai itu untuk endpoint baru yang memberi data.
 - Saat shutdown, `Signals.Close()` dan `RemoteHub.Close()` wajib dipanggil sebelum `srv.Shutdown()` agar long-poll (hingga 270 dtk) tidak memblokir shutdown (`cmd/cendoryx/main.go:704-712`).
 - Jendela online satu untuk semua platform: `store.onlineWindow` (20 menit, `store/online_window.go`); jangan buat salinan kedua.
+- Broadcast USB hanya berarti agen menyimpan konfigurasi; bukti terdaftar hanya dari `POST /v1/agent/enroll/result` (`store/enroll_result.go`). Jangan menulis SUKSES dari jawaban HP saja, dan jangan menambah isi jawaban itu melebihi kategori penolakan.

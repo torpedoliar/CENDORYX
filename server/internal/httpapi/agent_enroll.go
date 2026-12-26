@@ -273,6 +273,40 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 	writeJSON(w, http.StatusCreated, resp)
 }
 
+// handleEnrollmentResult answers "accepted", "refused" (with the same category a refused
+// enrollment carries) or "pending" for the token's holder. An unknown token is "pending".
+func handleEnrollmentResult(w http.ResponseWriter, r *http.Request, opts Options, results store.EnrollmentResulter) {
+	if !enrollAllowed(w, r, opts, "result") {
+		return
+	}
+	var req struct {
+		SerialNumber string `json:"serial_number"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&req); err != nil || req.SerialNumber == "" {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "body must be JSON with serial_number"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	res, err := results.EnrollmentResult(ctx, bearerToken(r), req.SerialNumber, opts.Now())
+	if err != nil {
+		slog.Error("read enrollment result failed", "error", err)
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "could not read the result"})
+		return
+	}
+	out := struct {
+		Result   string `json:"result"`
+		Category string `json:"category,omitempty"`
+	}{Result: "pending"}
+	switch {
+	case res.Accepted:
+		out.Result = "accepted"
+	case res.Refused != "":
+		out.Result, out.Category = "refused", res.Refused
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // enrollAllowed charges the global ceiling, then the bucket of this token (Task 3). The
 // token hash is the key, not the address: through a stream proxy every device arrives from
 // the proxy's address, and a site enrolls through one NAT. A guesser minting a new token
