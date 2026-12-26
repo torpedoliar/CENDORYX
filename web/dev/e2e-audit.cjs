@@ -48,12 +48,13 @@ const check = (label, actual, expected) => {
 
   // 2. The trace: the audit page reads it back from /v1/audit-events.
   await page.goto(`${dashboard}/?api=${api}#/audit`, { waitUntil: 'domcontentloaded' });
-  await page.getByText('Append-only', { exact: true }).first().waitFor({ timeout: 20000 });
-  const rows = page.getByText('alert.acknowledge', { exact: true });
+  await page.getByText('Cannot be edited', { exact: true }).first().waitFor({ timeout: 20000 });
+  const rows = page.getByText(/acknowledged the alert/);
   // The trail list loads async after the page chrome; wait for it like every other read.
   await rows.first().waitFor({ timeout: 20000 }).catch(() => {});
   check('the acknowledge is in the trail', await rows.count() >= 1, true);
-  check('the actor is recorded', await page.getByText(email, { exact: true }).count() >= 1, true);
+  // The raw code and address sit in the collapsed details of each row.
+  check('the actor is recorded', (await page.locator('body').textContent()).includes(email), true);
   check('no page errors', pageErrors.length, 0);
 
   await browser.close();

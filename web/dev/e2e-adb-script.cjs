@@ -557,8 +557,10 @@ async function readDownloadText(download) {
 
     // Audit trail records enrollment.adb_script with device_count without raw tokens.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/audit`, { waitUntil: 'domcontentloaded' });
-    await page.getByText('enrollment.adb_script').first().waitFor({ timeout: 10000 });
-    const auditBody = await page.locator('body').innerText();
+    await page.getByText(/USB enrollment script|skrip pendaftaran lewat USB/).first().waitFor({ timeout: 10000 });
+    // textContent, not innerText: the collapsed details must not carry a token either.
+    const auditBody = await page.locator('body').textContent();
+    assert.match(auditBody, /enrollment\.adb_script/, 'the action code is kept in the details');
     assert.equal(auditBody.includes('e2e_secret_tok_'), false, 'audit UI must never show raw token');
     assert.equal(state.auditEvents.some((e) => e.action === 'enrollment.adb_script' && e.details.device_count === '3'), true);
     console.log('ok: audit page records enrollment.adb_script with device_count and no raw token');
