@@ -23,12 +23,19 @@ const (
 	// agent supports Stage 3 verified pre-kiosk prerequisite APK installation.
 	KioskCapabilityPrereqInstallV1 = "kiosk_prereq_install_v1"
 
+	// KioskCapabilitySingleV1 is the heartbeat capability token proving the Android agent
+	// holds a one-app kiosk itself. Agents without it (0.4.0 and older) only fill the
+	// allowlist for a non-agent app and wait for that app to pin itself, which never
+	// happens: they accept the policy and report it applied while nothing is held.
+	KioskCapabilitySingleV1 = "kiosk_single_v1"
+
 	// PublishBlockedNoCapableTargetDevices marks preflight reports for category / PR2-only
 	// kiosk policies when the target group has zero active Android devices.
 	PublishBlockedNoCapableTargetDevices = "no_capable_target_devices"
 
 	// PublishBlockedAgentUpgradeRequired marks preflight reports when one or more target
-	// devices have not reported KioskCapabilityCategoriesV1 (or KioskCapabilityPrereqInstallV1).
+	// devices have not reported the capability the kiosk shape needs: KioskCapabilityCategoriesV1,
+	// KioskCapabilityPrereqInstallV1, or KioskCapabilitySingleV1.
 	PublishBlockedAgentUpgradeRequired = "agent_upgrade_required"
 
 	// PublishBlockedItemsAllowlistMismatch marks preflight reports for package-only
@@ -247,6 +254,84 @@ func hasCapability(caps []string, target string) bool {
 		}
 	}
 	return false
+}
+
+// kioskNeedsSingleAppCapability reports whether the kiosk rule holds exactly one app that is
+// not the agent itself. A category resolves per device and the agent alone pins itself, so
+// neither needs kiosk_single_v1. Any other one-app kiosk does: an agent without the
+// capability only fills the allowlist and waits for that app to pin itself, reports the rule
+// applied and never holds the device.
+func kioskNeedsSingleAppCapability(rawKiosk []byte) bool {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(rawKiosk, &obj); err != nil {
+		return false
+	}
+	var items []policyrules.KioskItem
+	_ = json.Unmarshal(obj["items"], &items)
+	var allowlist []string
+	if raw, ok := obj["allowlist"]; ok {
+		_ = json.Unmarshal(raw, &allowlist)
+	}
+	hasCategory, selfPin := false, false
+	apps := make(map[string]bool, len(items)+len(allowlist))
+	for _, it := range items {
+		switch {
+		case it.Type == "category":
+			hasCategory = true
+		case it.Package == kioskAgentPackage:
+			selfPin = true
+		case it.Package != "":
+			apps[it.Package] = true
+		}
+	}
+	for _, pkg := range allowlist {
+		if pkg == kioskAgentPackage {
+			selfPin = true
+		} else {
+			apps[pkg] = true
+		}
+	}
+	return !hasCategory && !selfPin && len(apps) == 1
+}
+
+// kioskAlreadyPublishedTx reports whether the group's latest published version holds the
+// same kiosk content as rawKiosk. Publishing it again changes nothing on the devices, so it
+// must not be refused over the kiosk_single_v1 capability: the hold is already live.
+func kioskAlreadyPublishedTx(ctx context.Context, tx pgx.Tx, policyID string, rawKiosk []byte) (bool, error) {
+	var published []byte
+	err := tx.QueryRow(ctx, `SELECT v.rules FROM policy p
+		  JOIN policy_version v ON v.tenant_id = p.tenant_id AND v.policy_id = p.id
+		 WHERE p.id = $1 AND v.state = 'published'
+		 ORDER BY v.version_number DESC LIMIT 1`, policyID).Scan(&published)
+	if errors.Is(err, pgxErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read published kiosk: %w", err)
+	}
+	var prev map[string]json.RawMessage
+	if err := json.Unmarshal(published, &prev); err != nil {
+		return false, fmt.Errorf("read published kiosk: %w", err)
+	}
+	return sameKioskContent(rawKiosk, prev["kiosk"]), nil
+}
+
+// sameKioskContent compares the kiosk fields the agents act on, ignoring styling such as
+// layout: a re-styled kiosk holds the same app and needs no new capability.
+func sameKioskContent(a, b json.RawMessage) bool {
+	type content struct {
+		Allowlist      []string                         `json:"allowlist"`
+		Items          []policyrules.KioskItem          `json:"items"`
+		ModelOverrides []policyrules.KioskModelOverride `json:"model_overrides"`
+		Prerequisites  []policyrules.KioskPrerequisite  `json:"prerequisites"`
+	}
+	var ca, cb content
+	if json.Unmarshal(a, &ca) != nil || json.Unmarshal(b, &cb) != nil {
+		return false
+	}
+	ja, _ := json.Marshal(ca)
+	jb, _ := json.Marshal(cb)
+	return string(ja) == string(jb)
 }
 
 func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rules []byte, now time.Time) (KioskPreflightReport, error) {
@@ -479,6 +564,16 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 		return report, nil
 	}
 
+	needsSingleCap := kioskNeedsSingleAppCapability(rawKiosk)
+	if needsSingleCap {
+		alreadyPublished, err := kioskAlreadyPublishedTx(ctx, tx, policyID, rawKiosk)
+		if err != nil {
+			return KioskPreflightReport{}, err
+		}
+		// The same kiosk is already live in this group, so republishing it must not be
+		// refused over the capability: the devices already hold it.
+		needsSingleCap = !alreadyPublished
+	}
 	anyMissingCatCap := false
 	for _, devID := range deviceOrder {
 		dev := devices[devID]
@@ -493,7 +588,8 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 		}
 
 		if (requiresPR2 && !hasCapability(dev.agentCapabilities, KioskCapabilityCategoriesV1)) ||
-			(hasPrerequisites && !hasCapability(dev.agentCapabilities, KioskCapabilityPrereqInstallV1)) {
+			(hasPrerequisites && !hasCapability(dev.agentCapabilities, KioskCapabilityPrereqInstallV1)) ||
+			(needsSingleCap && !hasCapability(dev.agentCapabilities, KioskCapabilitySingleV1)) {
 			anyMissingCatCap = true
 			report.UnmetDevices = append(report.UnmetDevices, KioskPreflightUnmetDevice{
 				DeviceID:            dev.id,
@@ -586,7 +682,8 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 		// on pre-PR2 devices or diverge from allowlist.
 		report.Ready = false
 		report.PublishBlockedReason = PublishBlockedItemsAllowlistMismatch
-	} else if requiresPR2 && anyMissingCatCap {
+	} else if anyMissingCatCap {
+		// Only PR2 shapes and the single-app gate set this; both need a newer agent.
 		report.Ready = false
 		report.PublishBlockedReason = PublishBlockedAgentUpgradeRequired
 	} else if unapprovedReleaseReason != "" {
