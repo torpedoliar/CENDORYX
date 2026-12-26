@@ -388,7 +388,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           className="mx-4 mb-4 flex flex-wrap items-center gap-3 rounded-card border border-danger/30 bg-danger-soft px-4 py-3 text-[13px] text-danger sm:mx-6"
         >
           <TriangleAlert className="size-4 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1">{t('device.retireOnWipeBanner')}</span>
+          <span className="min-w-0 flex-1">{t(liveCommands?.some((c) => c.type === 'wipe' && c.status === 'succeeded') ? 'commands.wipeStatus.receivedNote' : 'device.retireOnWipeBanner')}</span>
           {canRetire && (
             <Button size="sm" variant="danger" disabled={retiringNow} onClick={() => void handleRetireNowWithoutWipe()}>
               {retiringNow ? <Loader2 className="size-3.5 animate-spin" /> : <Archive className="size-3.5" />}

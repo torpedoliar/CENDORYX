@@ -307,6 +307,11 @@ export function LiveCommandsPanel({
               <tbody>
                 {state.commands.map((c) => {
                   const payload = commandDetail(c)
+                  // A wipe is acked before the reset (ADR 0053): neither "succeeded" nor an
+                  // unconfirmed "failed" says what happened to the data.
+                  const wipe = c.type !== 'wipe' ? ''
+                    : c.status === 'succeeded' || c.status === 'acknowledged' ? 'received'
+                      : c.failure_reason?.startsWith('not confirmed: ') ? 'unconfirmed' : ''
                   return (
                     <tr key={c.id} className="border-b border-line align-top last:border-0">
                       <td className="max-w-[320px] px-5 py-2.5">
@@ -315,8 +320,11 @@ export function LiveCommandsPanel({
                         <div className="mt-0.5 font-mono text-[11px] text-ink-3" title={c.id}>{shortId(c.id)}</div>
                       </td>
                       <td className="px-5 py-2.5">
-                        <Badge tone={statusTone(c.status)}>{t('device.cmdStatus.' + c.status, { defaultValue: c.status })}</Badge>
-                        {c.failure_reason && <div className="mt-1 max-w-[220px] text-[11px] text-danger">{formatCommandFailureReason(c.failure_reason, t)}</div>}
+                        <Badge tone={wipe === 'received' ? 'info' : wipe ? 'warn' : statusTone(c.status)}>
+                          {wipe ? t('commands.wipeStatus.' + wipe) : t('device.cmdStatus.' + c.status, { defaultValue: c.status })}
+                        </Badge>
+                        {c.failure_reason && <div className={cx('mt-1 max-w-[220px] text-[11px]', wipe ? 'text-safety-ink' : 'text-danger')}>{formatCommandFailureReason(c.failure_reason, t)}</div>}
+                        {c.status === 'succeeded' && c.payload.retire_on_wipe === true && <div className="mt-1 max-w-[220px] text-[11px] text-ink-2">{t('commands.wipeStatus.receivedNote')}</div>}
                         {c.status === 'queued' && !readOnly && (
                           <div className="mt-1.5">
                             <Button size="sm" disabled={cancelling === c.id} onClick={() => void cancelQueued(c)}>

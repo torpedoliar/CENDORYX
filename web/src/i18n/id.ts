@@ -572,6 +572,7 @@ export const id: Shape<typeof en> = {
       "license.package_expiring": "Paket lisensi segera berakhir",
       "license.package_expired": "Paket lisensi sudah berakhir",
       "license.v2_grace_forfeited": "Lisensi lama berakhir tanpa masa tenggang",
+      "device.wipe_failed": "Hapus data HP perlu diperiksa",
       "license.set_conflict": "Lisensi baru ditolak",
       "offline": "Perangkat offline",
       "low_battery": "Baterai lemah",
@@ -595,6 +596,8 @@ export const id: Shape<typeof en> = {
       "licensePackageExpiring": "Paket lisensi untuk {{seats}} perangkat berakhir {{date}} (sisa {{days}} hari). Perpanjang sebelum tanggal itu agar jumlah perangkat atau fitur tidak berkurang.",
       "licensePackageExpired": "Paket lisensi untuk {{seats}} perangkat berakhir {{date}}. Perpanjang untuk memakainya lagi.",
       "licenseGraceForfeited": "Lisensi lama sudah berakhir dan tidak ada masa tambahan. Dashboard hanya bisa dibaca sampai lisensi diperpanjang. Hubungi pemasok Cendoryx.",
+      "wipeSurvived": "{{device}} masih menghubungi server, jadi reset tidak terjadi dan datanya masih ada di HP. Kirim ulang hapus data, atau lepas HP.",
+      "wipeUnconfirmed": "{{device}} melaporkan reset gagal, tetapi ini belum pasti. Periksa HP-nya, lalu kirim ulang hapus data atau lepas HP.",
       "licenseSetConflict": "Berkas lisensi yang baru tidak cocok dengan yang sudah terpasang, jadi tidak dipakai. Lisensi lama tetap berlaku. Hubungi pemasok Cendoryx.",
       "deviceOffline": "{{device}} offline ({{silent}} mnt tanpa heartbeat, ambang {{threshold}} mnt)",
       "deviceBatteryLow": "Baterai {{device}} di {{pct}}% dan tidak mengisi daya",
@@ -1248,7 +1251,7 @@ export const id: Shape<typeof en> = {
       "error": "Gagal memindahkan grup perangkat"
     },
     "releaseBtn": "Lepas perangkat",
-    "retireOnWipeBanner": "Menunggu HP menghapus semua datanya, lalu dilepas. Jika HP tidak pernah online lagi, Anda bisa melepas jatah lisensinya sekarang.",
+    "retireOnWipeBanner": "Menunggu HP menerima perintah hapus data. Sesudah diterima, bila HP tidak menghubungi lagi dalam 45 menit, HP dilepas. Jika HP tidak pernah online lagi, Anda bisa melepas jatah lisensinya sekarang.",
     "retireNowWithoutWipeBtn": "Lepas sekarang tanpa menunggu wipe",
     "retireNowConfirm": "Lepas {{name}} sekarang? Jika HP belum menerima perintah hapus data, perintah itu batal dan data di HP tetap ada. HP keluar dari pengelolaan; tidak bisa dibatalkan.",
     "releaseModal": {
@@ -1258,7 +1261,7 @@ export const id: Shape<typeof en> = {
       "optionRetireDesc": "HP tidak lagi terhubung, jatah lisensinya dibebaskan, shift yang terbuka ditutup, dan perintah yang antre dibatalkan. Data di HP tidak dihapus.",
       "optionRetireDesc_windows": "PC tidak lagi terhubung, jatah lisensinya dibebaskan, shift yang terbuka ditutup, dan perintah yang antre dibatalkan. Data di PC tidak dihapus.",
       "optionWipeTitle": "Hilang / Dicuri — Hapus semua data HP & lepas",
-      "optionWipeDesc": "Mengirim perintah hapus semua data HP, lalu melepasnya otomatis setelah data dipastikan terhapus.",
+      "optionWipeDesc": "Mengirim perintah hapus semua data HP. Sesudah HP menerimanya, bila HP tidak menghubungi lagi dalam 45 menit, HP dilepas; bila masih menghubungi, Anda diberi peringatan.",
       "optionLockTitle": "Kunci & Lacak (sementara dicurigai hilang)",
       "optionLockTitle_windows": "Kunci (sementara dicurigai hilang)",
       "optionLockDesc": "Mengunci layar seketika. HP tetap terhubung dan tetap melaporkan lokasi.",
@@ -1268,7 +1271,7 @@ export const id: Shape<typeof en> = {
       "noRetirePerm": "Hanya peran owner dan admin yang dapat melepas HP atau menghapus datanya.",
       "retireSubmit": "Lepas perangkat",
       "wipeSubmit": "Hapus semua data HP & lepas",
-      "wipeQueued": "Perintah hapus data diantrekan — HP otomatis dilepas setelah datanya terhapus",
+      "wipeQueued": "Perintah hapus data diantrekan. Sesudah HP menerimanya, bila HP tidak menghubungi lagi dalam 45 menit, HP dilepas.",
       "wipeDispatchError": "Gagal mengantrekan perintah hapus data",
       "lockNote": "Perangkat tetap terdaftar dan terus mengirim heartbeat serta titik lokasi.",
       "lockNote_windows": "PC tetap terdaftar dan terus mengirim heartbeat.",
@@ -1517,7 +1520,7 @@ export const id: Shape<typeof en> = {
       "replaced_on_other_device": "Digantikan di perangkat lain",
       "late_offline": "Ditutup otomatis — perangkat terlalu lama luring",
       "re_enrolled": "Ditutup — perangkat didaftarkan ulang",
-      "wiped": "Ditutup — perangkat di-wipe"
+      "wiped": "Ditutup — HP diperintah hapus data"
     }
   },
   "kiosk": {
@@ -2383,7 +2386,7 @@ export const id: Shape<typeof en> = {
       "policy_publish": "Kebijakan diterbitkan",
       "policy_applied": "Kebijakan diterapkan",
       "remote_wipe": "Wipe jarak jauh",
-      "wipe_ack": "Wipe dikonfirmasi",
+      "wipe_ack": "Perintah hapus diterima HP",
       "token_create": "Token pendaftaran dibuat",
       "token_revoke": "Token pendaftaran dicabut",
       "operator_login": "Login operator",
@@ -2511,7 +2514,10 @@ export const id: Shape<typeof en> = {
       "timeout": "Permintaan melewati batas waktu. Perintah mungkin sudah diantrekan atau belum: coba lagi dengan kunci yang sama untuk memastikannya.",
       "failed": "Permintaan gagal: {{message}}"
     },
+    "wipeStatus": { "received": "Diterima HP", "unconfirmed": "Belum pasti", "receivedNote": "Perintah sudah diterima HP; bila HP tidak menghubungi lagi dalam 45 menit, HP dilepas." },
     "failureReasons": {
+      "wipeUnconfirmed": "Belum pasti: HP melaporkan reset gagal, tetapi reset masih bisa jalan. Periksa HP-nya.",
+      "wipeSurvived": "HP menghubungi server lagi: reset tidak terjadi dan datanya masih ada. Kirim ulang hapus data atau lepas HP.",
       "unsupported": "Perintah ini tidak didukung oleh perangkat.",
       "packageNotFound": "Paket aplikasi target belum terpasang di perangkat.",
       "permissionDenied": "Izin ditolak oleh perangkat.",

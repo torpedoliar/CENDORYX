@@ -569,6 +569,7 @@ export const en = {
       "license.package_expiring": "License package ending soon",
       "license.package_expired": "License package ended",
       "license.v2_grace_forfeited": "Old license ended with no grace period",
+      "device.wipe_failed": "Phone wipe needs attention",
       "license.set_conflict": "New license refused",
       "offline": "Device offline",
       "low_battery": "Low battery",
@@ -592,6 +593,8 @@ export const en = {
       "licensePackageExpiring": "The license package for {{seats}} devices ends on {{date}} ({{days}} days left). Renew before then so you do not lose devices or features.",
       "licensePackageExpired": "The license package for {{seats}} devices ended on {{date}}. Renew it to use it again.",
       "licenseGraceForfeited": "The old license has ended and there is no extra time. The dashboard is read-only until the license is renewed. Contact your Cendoryx supplier.",
+      "wipeSurvived": "{{device}} contacted the server again, so the reset did not happen and its data is still on the phone. Send the wipe again, or release the phone.",
+      "wipeUnconfirmed": "{{device}} reported that the reset failed, but this is not certain yet. Check the phone, then send the wipe again or release it.",
       "licenseSetConflict": "The new license file does not match the one already installed, so it was not used. The current license stays in force. Contact your Cendoryx supplier.",
       "deviceOffline": "{{device}} offline ({{silent}}m without a heartbeat, threshold {{threshold}}m)",
       "deviceBatteryLow": "{{device}} battery at {{pct}}% and not charging",
@@ -1245,7 +1248,7 @@ export const en = {
       "error": "Could not move device group"
     },
     "releaseBtn": "Release device",
-    "retireOnWipeBanner": "Factory wipe & release is pending device acknowledgement. If the handset will never come back online, you can release its license seat now.",
+    "retireOnWipeBanner": "Waiting for the phone to receive the wipe command. Once received, if it does not contact the server again within 45 minutes, it is released. If the phone will never come back online, you can release its license seat now.",
     "retireNowWithoutWipeBtn": "Release now without waiting for wipe",
     "retireNowConfirm": "Release {{name}} now? If the phone has not received the wipe command, the command is cancelled and its data stays on it. The phone leaves management; this cannot be undone.",
     "releaseModal": {
@@ -1255,7 +1258,7 @@ export const en = {
       "optionRetireDesc": "Revokes credentials, frees the license seat, closes open shifts, and cancels queued commands without resetting device storage.",
       "optionRetireDesc_windows": "Revokes credentials, frees the license seat, closes open shifts, and cancels queued commands. Nothing on the PC is erased.",
       "optionWipeTitle": "Lost / Stolen — Factory wipe & release",
-      "optionWipeDesc": "Dispatches a factory reset first and automatically retires the device once the wipe acknowledgement returns.",
+      "optionWipeDesc": "Sends the command to erase all data on the phone. Once the phone receives it, if it does not contact the server again within 45 minutes it is released; if it does, you get an alert.",
       "optionLockTitle": "Lock & Track (suspected missing)",
       "optionLockTitle_windows": "Lock (suspected missing)",
       "optionLockDesc": "Locks the screen immediately while keeping credentials and location reporting active.",
@@ -1265,7 +1268,7 @@ export const en = {
       "noRetirePerm": "Only owner and admin roles can remove or wipe-release devices.",
       "retireSubmit": "Release from fleet",
       "wipeSubmit": "Start factory wipe & release",
-      "wipeQueued": "Factory wipe queued — device will be removed once wipe completes",
+      "wipeQueued": "Wipe command queued. Once the phone receives it, if it does not contact the server again within 45 minutes, it is released.",
       "wipeDispatchError": "Could not queue factory wipe",
       "lockNote": "The device remains enrolled and continues reporting heartbeats and location fixes.",
       "lockNote_windows": "The PC stays enrolled and keeps reporting heartbeats.",
@@ -1514,7 +1517,7 @@ export const en = {
       "replaced_on_other_device": "Replaced on another device",
       "late_offline": "Closed automatically — device offline too long",
       "re_enrolled": "Closed — device was re-enrolled",
-      "wiped": "Closed — device was wiped"
+      "wiped": "Closed — wipe sent to the phone"
     }
   },
   "kiosk": {
@@ -2380,7 +2383,7 @@ export const en = {
       "policy_publish": "Policy published",
       "policy_applied": "Policy applied",
       "remote_wipe": "Remote wipe",
-      "wipe_ack": "Wipe acknowledged",
+      "wipe_ack": "Wipe received by the phone",
       "token_create": "Enrollment token created",
       "token_revoke": "Enrollment token revoked",
       "operator_login": "Operator login",
@@ -2508,7 +2511,10 @@ export const en = {
       "timeout": "The request timed out. The command may or may not have been queued: retry with the same key to find out.",
       "failed": "Request failed: {{message}}"
     },
+    "wipeStatus": { "received": "Received by the phone", "unconfirmed": "Not confirmed", "receivedNote": "The phone has received the command; if the phone does not contact the server again within 45 minutes, it is released." },
     "failureReasons": {
+      "wipeUnconfirmed": "Not certain: the phone reported that the reset failed, but it may still run. Check the phone.",
+      "wipeSurvived": "The phone contacted the server again: the reset did not happen and its data is still on it. Send the wipe again or release the phone.",
       "unsupported": "This command is not supported on the device.",
       "packageNotFound": "Target application package is not installed on the device.",
       "permissionDenied": "Permission was refused by the device.",

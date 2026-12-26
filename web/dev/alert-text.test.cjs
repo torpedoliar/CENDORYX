@@ -17,7 +17,7 @@ function loadTS(relPath, customRequire) {
   return mod.exports;
 }
 
-const { formatAlertType, formatAlertSummary, formatRuleApplyReason } = loadTS('src/lib/errors.ts', () => ({}));
+const { formatAlertType, formatAlertSummary, formatRuleApplyReason, formatCommandFailureReason } = loadTS('src/lib/errors.ts', () => ({}));
 
 // server/internal: store/device_alerts.go, store/events.go, store/backup_health.go,
 // licenseserver/reminders.go and lifecycle.go. Summaries below are the server's own wording.
@@ -34,6 +34,8 @@ const SENT = {
   'license.package_expiring': 'Paket lisensi 1a2b3c4d (base, 50 seat, edisi professional) akan berakhir dalam <=14 hari (sisa 12 hari, berakhir 2027-01-07 10:00 UTC). Perpanjang sebelum tanggal berakhir agar kapasitas/edisi tidak berkurang seketika.',
   'license.package_expired': 'Paket lisensi 1a2b3c4d (base, 50 seat, edisi professional) berakhir pada 2026-12-01 10:00 UTC. Tidak ada masa tenggang pada format v3; perpanjang paket melalui License Server agar kuota/fitur kembali aktif.',
   'license.v2_grace_forfeited': 'Lisensi v2 (1a2b3c4d, 50 seat, edisi professional) berakhir 2026-12-01 UTC dan masa tenggang 14 hari (hingga 2026-12-15 UTC) hangus setelah konversi ke format v3. Status menjadi kedaluwarsa dan dashboard masuk mode baca-saja sampai paket base diperpanjang.',
+  // server/internal/store/wipe_failed.go and agent.go
+  'device.wipe_failed': 'TC52 did not reset: its data is still on it. Send the wipe again.',
   'license.set_conflict': 'Set lisensi #7 ditolak karena sha256 berbeda dari set #7 yang sudah terpasang.',
 };
 
@@ -59,6 +61,16 @@ for (const lang of ['id', 'en']) {
   // A type this dashboard does not know shows the server's own message.
   assert.equal(formatAlertSummary({ type: 'future.check', summary: 'Server says this.' }, t), 'Server says this.');
   assert.equal(formatAlertSummary({ type: 'future.check', summary: '' }, t), t('alerts.summaries.unknown'));
+
+  // A wipe the phone only reported as failed is not confirmed: neither failed nor erased.
+  const unsure = formatAlertSummary({ type: 'device.wipe_failed', summary: 'TC52 reported that the factory reset failed. Not confirmed: check the handset, then send the wipe again or release it.' }, t);
+  const survived = formatAlertSummary({ type: 'device.wipe_failed', summary: SENT['device.wipe_failed'] }, t);
+  assert.match(unsure, lang === 'id' ? /TC52.*belum pasti.*lepas/is : /TC52.*not (yet )?certain.*release/is, unsure);
+  assert.match(survived, lang === 'id' ? /TC52.*data.*masih.*lepas/is : /TC52.*data.*still.*release/is, survived);
+  const reasonUnsure = formatCommandFailureReason('not confirmed: security exception', t);
+  assert.match(reasonUnsure, lang === 'id' ? /belum pasti/i : /not certain/i, reasonUnsure);
+  const reasonSurvived = formatCommandFailureReason('the handset contacted the server again: the factory reset did not happen', t);
+  assert.match(reasonSurvived, lang === 'id' ? /masih ada/i : /still on/i, reasonSurvived);
 
   const crash = formatRuleApplyReason('kiosk_app_crashing', t);
   assert.match(crash, lang === 'id' ? /tetap terkunci.*tiap 60 detik/ : /stays locked.*every 60 seconds/, `${lang}: ${crash}`);

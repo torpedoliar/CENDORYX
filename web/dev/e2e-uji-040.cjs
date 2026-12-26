@@ -75,7 +75,7 @@ async function stub(route) {
   }
   if (p === '/v1/sites') return json({ sites: [{ id: 's1', name: 'Pusat', time_zone: 'Asia/Jakarta' }], next_page_token: '' });
   if (p === '/v1/devices') return json({ devices: [device(DEV_A, 'android'), device(DEV_X, 'android'), device(DEV_W, 'windows')], next_page_token: '' });
-  if (p === `/v1/devices/${DEV_A}`) return json(device(DEV_A, 'android'));
+  if (p === `/v1/devices/${DEV_A}`) return json({ ...device(DEV_A, 'android'), retire_on_wipe: !!state.history?.some((c) => c.status === 'succeeded') });
   if (p === `/v1/devices/${DEV_W}`) return json(device(DEV_W, 'windows'));
   if (p === `/v1/devices/${DEV_X}`) return json(device(DEV_X, ''));
   if (/\/v1\/devices\/[^/]+\/commands$/.test(p)) {
@@ -83,6 +83,7 @@ async function stub(route) {
       state.commands.push(req.postDataJSON());
       return json({ id: 'c1', type: 'uninstall_app', status: 'queued', payload: {}, created_at: NOW }, 201);
     }
+    if (state.history) return json({ commands: state.history, next_page_token: '' });
     return json({ commands: [{ id: 'c0', type: 'lock', status: 'queued', payload: {}, created_at: NOW, created_by: 'owner' }], next_page_token: '' });
   }
   if (p === '/v1/apps') return json({ releases: [release] });
@@ -212,6 +213,26 @@ function startStaticServer() {
       await page.getByRole('button', { name: 'Clear app data' }).click();
       await page.getByText('has not reported its apps yet').waitFor();
     });
+
+    for (const [name, over, label, sentence] of [
+      ['received', { status: 'succeeded' }, 'Received by the phone', 'if the phone does not contact the server again within 45 minutes, it is released'],
+      ['not confirmed', { status: 'failed', failure_reason: 'not confirmed: boom' }, 'Not confirmed', 'not certain'],
+      ['survived', { status: 'failed', failure_reason: 'the handset contacted the server again: the factory reset did not happen' }, 'Failed', 'still on'],
+    ]) {
+      await check(`K2 wipe ${name}: the history says only what is known`, async () => {
+        state.history = [{ id: 'w1', type: 'wipe', payload: { retire_on_wipe: true }, created_at: NOW, created_by: 'owner', ...over }];
+        try {
+          await goto(`/devices/${DEV_A}`);
+          const row = page.getByRole('row').filter({ hasText: 'Factory reset & wipe' });
+          await row.getByText(label, { exact: true }).waitFor();
+          assert.match(await row.innerText(), new RegExp(sentence, 'i'));
+          assert.doesNotMatch(await row.innerText(), /Succeeded|erased/i);
+          if (name === 'received') assert.match(await page.getByTestId('retire-on-wipe-banner').innerText(), new RegExp(sentence, 'i'));
+        } finally {
+          state.history = null;
+        }
+      });
+    }
 
     await check('#48 alert counts do not follow the status tab', async () => {
       await goto('/alerts');
