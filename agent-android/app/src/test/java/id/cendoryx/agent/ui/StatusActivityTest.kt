@@ -480,13 +480,135 @@ class StatusActivityTest {
             activity.findViewById<TextView>(R.id.shift_title).text.toString(),
         )
 
-        // On non-shared_login group, unknown_operator rejection explains shifts aren't used here.
+        // On non-shared_login group, stale rejection is cleared/hidden rather than shown.
         store.saveDeviceMode("dedicated")
         store.saveShiftRejected("unknown_operator")
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(
-            activity.getString(R.string.shift_rejected_not_shared_login),
+            activity.getString(R.string.shift_none),
             activity.findViewById<TextView>(R.id.shift_status).text.toString(),
+        )
+
+        // Switching mode clears any stored shift rejection reason (even when entering shared_login).
+        store.saveDeviceMode("shared_login")
+        assertEquals(null, store.shiftRejectReason())
+        store.saveShiftRejected("unknown_operator")
+        assertEquals(
+            activity.getString(R.string.shift_rejected_unknown_operator),
+            activity.findViewById<TextView>(R.id.shift_status).text.toString(),
+        )
+        store.saveDeviceMode("shared_anonymous")
+        assertEquals(null, store.shiftRejectReason())
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            activity.getString(R.string.shift_none),
+            activity.findViewById<TextView>(R.id.shift_status).text.toString(),
+        )
+    }
+
+    @Test
+    fun releasedDeviceSurvivesCredentialWipeOnReal401FlowWhilePartialAndReenrollStayNormal() {
+        val emptySentinel = 2147483647L
+        val cred = id.cendoryx.agent.core.AgentCredential(
+            deviceId = "dev-1",
+            tenantId = "t-1",
+            groupId = "g-1",
+            secret = "tok-1",
+            expiresAtEpochMs = null,
+        )
+        val enrolled = id.cendoryx.agent.core.AgentState(id.cendoryx.agent.core.AgentPhase.ENROLLED, cred, null)
+
+        val prefs = app.getSharedPreferences("cendoryx_agent", android.content.Context.MODE_PRIVATE)
+
+        // 1. Real release flow: enrolled -> apply empty sentinel (level=applied) -> 401 wipes KEY_POLICY_APPLY -> open screen.
+        prefs.edit().putString("phase", id.cendoryx.agent.core.AgentPhase.ENROLLED.name).commit()
+        store.savePolicy(PublishedAgentPolicy("00000000-0000-0000-0000-000000000000", emptySentinel, "", emptyMap()))
+        store.savePolicyApply(
+            id.cendoryx.agent.core.PolicyApplyResult(
+                emptySentinel,
+                listOf(id.cendoryx.agent.core.RuleOutcome("kiosk", id.cendoryx.agent.core.RuleApplyState.APPLIED, null)),
+            ),
+        )
+        store.saveState(id.cendoryx.agent.core.AgentStateMachine.onUnauthorized(enrolled, "heartbeat refused (HTTP 401)"))
+        assertEquals(null, store.policyApplyResult())
+
+        val releasedController = buildStatusController()
+        val releasedActivity = releasedController.get()
+        assertEquals(View.VISIBLE, releasedActivity.findViewById<View>(R.id.enroll_progress).visibility)
+        assertEquals(
+            releasedActivity.getString(R.string.released_title),
+            releasedActivity.findViewById<TextView>(R.id.enroll_title).text.toString(),
+        )
+        val releasedBody = releasedActivity.findViewById<TextView>(R.id.enroll_body).text.toString()
+        assertEquals(releasedActivity.getString(R.string.released_body), releasedBody)
+        assertFalse("released copy must not tell user to keep Wi-Fi on", releasedBody.contains("Wi-Fi", ignoreCase = true))
+        assertEquals(View.GONE, releasedActivity.findViewById<View>(R.id.enroll_step_owner).visibility)
+        assertTrue(
+            releasedActivity.findViewById<TextView>(R.id.phase).text.toString()
+                .contains(releasedActivity.getString(R.string.phase_released)),
+        )
+
+        // Subsequent 401 while already REENROLL_REQUIRED (KEY_POLICY_APPLY already wiped) keeps released marker.
+        store.saveState(id.cendoryx.agent.core.AgentState(id.cendoryx.agent.core.AgentPhase.REENROLL_REQUIRED, null, "HTTP 401"))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            releasedActivity.getString(R.string.released_title),
+            releasedActivity.findViewById<TextView>(R.id.enroll_title).text.toString(),
+        )
+
+        // 2. Re-enroll clears released flag.
+        prefs.edit().putString("phase", id.cendoryx.agent.core.AgentPhase.ENROLLED.name).commit()
+        store.saveState(id.cendoryx.agent.core.AgentState(id.cendoryx.agent.core.AgentPhase.UNENROLLED, null, null))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            releasedActivity.getString(R.string.enroll_title),
+            releasedActivity.findViewById<TextView>(R.id.enroll_title).text.toString(),
+        )
+        assertEquals(View.VISIBLE, releasedActivity.findViewById<View>(R.id.enroll_step_owner).visibility)
+
+        // 3. Partial empty policy (level=partial) + 401 must NOT show released screen.
+        prefs.edit().putString("phase", id.cendoryx.agent.core.AgentPhase.ENROLLED.name).commit()
+        store.savePolicy(PublishedAgentPolicy("00000000-0000-0000-0000-000000000000", emptySentinel, "", emptyMap()))
+        store.savePolicyApply(
+            id.cendoryx.agent.core.PolicyApplyResult(
+                emptySentinel,
+                listOf(id.cendoryx.agent.core.RuleOutcome("kiosk", id.cendoryx.agent.core.RuleApplyState.FAILED, "err")),
+            ),
+        )
+        store.saveState(id.cendoryx.agent.core.AgentStateMachine.onUnauthorized(enrolled, "heartbeat refused (HTTP 401)"))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            releasedActivity.getString(R.string.enroll_title),
+            releasedActivity.findViewById<TextView>(R.id.enroll_title).text.toString(),
+        )
+        assertEquals(
+            releasedActivity.getString(R.string.enroll_body),
+            releasedActivity.findViewById<TextView>(R.id.enroll_body).text.toString(),
+        )
+        assertEquals(View.VISIBLE, releasedActivity.findViewById<View>(R.id.enroll_step_owner).visibility)
+        assertTrue(
+            releasedActivity.findViewById<TextView>(R.id.phase).text.toString()
+                .contains(releasedActivity.getString(R.string.phase_reenroll)),
+        )
+
+        // 4. Normal non-empty policy (v5) + 401 must NOT show released screen.
+        prefs.edit().putString("phase", id.cendoryx.agent.core.AgentPhase.ENROLLED.name).commit()
+        store.savePolicy(PublishedAgentPolicy("p-5", 5L, "", emptyMap()))
+        store.savePolicyApply(
+            id.cendoryx.agent.core.PolicyApplyResult(
+                5L,
+                listOf(id.cendoryx.agent.core.RuleOutcome("kiosk", id.cendoryx.agent.core.RuleApplyState.APPLIED, null)),
+            ),
+        )
+        store.saveState(id.cendoryx.agent.core.AgentStateMachine.onUnauthorized(enrolled, "heartbeat refused (HTTP 401)"))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            releasedActivity.getString(R.string.enroll_title),
+            releasedActivity.findViewById<TextView>(R.id.enroll_title).text.toString(),
+        )
+        assertTrue(
+            releasedActivity.findViewById<TextView>(R.id.phase).text.toString()
+                .contains(releasedActivity.getString(R.string.phase_reenroll)),
         )
     }
 }

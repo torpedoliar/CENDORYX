@@ -263,9 +263,19 @@ class KioskLauncherActivity : Activity() {
         val nowMs = System.currentTimeMillis()
         val current = store.singleAppGuardState()
         if (KioskSingleAppGuard.isInBackoff(current, targetPkg, nowMs)) return
-        store.saveSingleAppGuardState(KioskSingleAppGuard.onLaunch(current, targetPkg, nowMs))
+        val nextState = KioskSingleAppGuard.onLaunch(current, targetPkg, nowMs)
+        store.saveSingleAppGuardState(nextState)
         try {
             startActivity(launch)
+            // After a crash loop, report recovery once the app survives past CRASH_WINDOW_MS.
+            if (nextState.crashing) {
+                runCatching {
+                    AgentScheduler.scheduleRetryAfter(
+                        applicationContext,
+                        KioskSingleAppGuard.CRASH_WINDOW_MS + 1_000L,
+                    )
+                }
+            }
         } catch (_: Exception) {
             val failed = KioskSingleAppGuard.onLaunchFailed(store.singleAppGuardState(), targetPkg, nowMs)
             store.saveSingleAppGuardState(failed.state)

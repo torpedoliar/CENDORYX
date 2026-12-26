@@ -87,6 +87,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_KIOSK_PREREQ_STATE)
                 .remove(KEY_ACK_PENDING)
                 .remove(KEY_ACK_SELF_UPDATES)
+                .remove(KEY_DEVICE_RELEASED)
                 .apply()
             saveState(AgentStateMachine.Initial)
         }
@@ -149,8 +150,11 @@ class AgentStore(context: Context) {
 
     @Synchronized
     fun saveDeviceMode(mode: String?) {
+        val normalized = mode?.takeIf { it.isNotBlank() }
+        val previous = prefs.getString(KEY_DEVICE_MODE, null)?.takeIf { it.isNotBlank() }
         val ed = prefs.edit()
-        if (mode.isNullOrBlank()) ed.remove(KEY_DEVICE_MODE) else ed.putString(KEY_DEVICE_MODE, mode)
+        if (normalized == null) ed.remove(KEY_DEVICE_MODE) else ed.putString(KEY_DEVICE_MODE, normalized)
+        if (previous != normalized || normalized != "shared_login") ed.remove(KEY_SHIFT_REJECT_REASON)
         ed.apply()
     }
 
@@ -274,14 +278,23 @@ class AgentStore(context: Context) {
 
     @Synchronized
     fun saveState(state: AgentState) {
+        // Capture released marker BEFORE clearing KEY_POLICY_APPLY: only when the last applied
+        // policy is the empty sentinel AND fully applied (not partial/failed). On subsequent 401
+        // writes after KEY_POLICY_APPLY is already wiped, keep the marker until phase changes.
+        val lastApply = policyApplyResult()
+        val released = when {
+            state.phase != AgentPhase.REENROLL_REQUIRED -> false
+            lastApply != null -> lastApply.version == NO_POLICY_VERSION && lastApply.level() == "applied"
+            else -> prefs.getBoolean(KEY_DEVICE_RELEASED, false)
+        }
         val editor = prefs.edit()
             .putString(KEY_PHASE, state.phase.name)
+        if (released) editor.putBoolean(KEY_DEVICE_RELEASED, true) else editor.remove(KEY_DEVICE_RELEASED)
         if (state.lastError == null) editor.remove(KEY_LAST_ERROR) else editor.putString(KEY_LAST_ERROR, state.lastError)
-        editor.apply()
         val credential = state.credential
         if (credential == null) {
             secure.remove(KEY_CREDENTIAL)
-            prefs.edit()
+            editor
                 .remove(KEY_DEVICE_ID)
                 .remove(KEY_TENANT_ID)
                 .remove(KEY_GROUP_ID)
@@ -305,11 +318,14 @@ class AgentStore(context: Context) {
                 .remove(KEY_KIOSK_PREREQ_STATE)
                 .remove(KEY_ACK_PENDING)
                 .remove(KEY_ACK_SELF_UPDATES)
-                .apply()
         } else {
             writeCredential(credential)
         }
+        editor.commit()
     }
+
+    /** True after the server revoked credentials on a device whose last policy was empty and applied. */
+    fun isDeviceReleased(): Boolean = prefs.getBoolean(KEY_DEVICE_RELEASED, false)
 
     fun deviceId(): String? = prefs.getString(KEY_DEVICE_ID, null)
 
@@ -641,6 +657,13 @@ class AgentStore(context: Context) {
         prefs.edit().remove(KEY_KIOSK_SINGLE_APP_GUARD).commit()
     }
 
+    @Synchronized fun kioskOwnsErrorDialogRestriction(): Boolean =
+        prefs.getBoolean(KEY_KIOSK_OWNS_ERROR_DIALOGS, false)
+
+    @Synchronized fun setKioskOwnsErrorDialogRestriction(owned: Boolean) {
+        prefs.edit().putBoolean(KEY_KIOSK_OWNS_ERROR_DIALOGS, owned).commit()
+    }
+
     fun exitPinThrottle(): id.cendoryx.agent.core.ExitPinThrottle = id.cendoryx.agent.core.ExitPinThrottle(
         prefs.getInt(KEY_EXIT_PIN_FAILURES, 0), prefs.getLong(KEY_EXIT_PIN_LOCKED_UNTIL, 0L),
     )
@@ -863,6 +886,8 @@ class AgentStore(context: Context) {
     companion object {
         const val SHIFT_STATE_QUEUED = "queued"
         const val SHIFT_STATE_ACCEPTED = "accepted"
+        /** Server sentinel version for "no published policy" / releasing device (ADR 0067). */
+        const val NO_POLICY_VERSION = 2147483647L
 
         private val STATUS_UI_KEYS = setOf(
             KEY_LAST_RUN_AT,
@@ -872,6 +897,7 @@ class AgentStore(context: Context) {
             KEY_LAST_ERROR,
             KEY_POLICY_VERSION_SEEN,
             KEY_POLICY_APPLY,
+            KEY_DEVICE_RELEASED,
             KEY_DEVICE_MODE,
             KEY_SHIFT_EMPLOYEE,
             KEY_SHIFT_EVENT,
@@ -905,6 +931,7 @@ class AgentStore(context: Context) {
         const val MAX_KIOSK_PAUSE_MS = 15 * 60 * 1000L
         const val KEY_LAST_SAFE_KIOSK = "last_safe_kiosk_plan"
         const val KEY_KIOSK_SINGLE_APP_GUARD = "kiosk_single_app_guard"
+        const val KEY_KIOSK_OWNS_ERROR_DIALOGS = "kiosk_owns_error_dialogs"
         const val KEY_PASSWORD_PROMPT_AT = "password_prompt_last_at_ms"
         const val KEY_KIOSK_PREREQ_STATE = "kiosk_prereq_state"
         const val KEY_EXIT_PIN_FAILURES = "exit_pin_failures"
@@ -917,6 +944,7 @@ class AgentStore(context: Context) {
         const val KEY_SHIFT_EVENT = "shift_login_event_id"
         const val KEY_SHIFT_SYNC_STATE = "shift_sync_state"
         const val KEY_SHIFT_REJECT_REASON = "shift_reject_reason"
+        const val KEY_DEVICE_RELEASED = "device_released"
         const val KEY_DEVICE_MODE = "device_mode"
         const val KEY_INVENTORY_HASH = "inventory_hash"
         const val KEY_INVENTORY_AT = "inventory_reported_at"
