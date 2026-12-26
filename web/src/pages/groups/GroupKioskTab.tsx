@@ -358,6 +358,7 @@ export function GroupKioskTab({
           groupName={groupName}
           deviceCount={deviceCount}
           draft={draft}
+          exitPinSet={pinConfigured || newPin.trim() !== ''}
           busy={policy.busy}
           preflight={preflight}
           preflightLoading={preflightLoading}

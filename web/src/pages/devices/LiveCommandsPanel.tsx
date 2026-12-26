@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, BellRing, Eraser, KeyRound, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, ScanBarcode, Send, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AlertTriangle, BellRing, Eraser, FileUp, KeyRound, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, ScanBarcode, Send, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
-import { ApiError, cancelDeviceCommand, dispatchDeviceCommand, fetchDeviceCommands, shortId, type ApiCommand, type ApiCommandType } from '../../lib/api'
+import { ApiError, MAX_PUSH_FILE_BYTES, cancelDeviceCommand, dispatchDeviceCommand, fetchDeviceCommands, shortId, uploadPushFile, type ApiCommand, type ApiCommandInput, type ApiCommandType } from '../../lib/api'
+import { EditionNotice, useLocked } from '../../components/EditionNotice'
 import { formatCommandFailureReason, formatUserError } from '../../lib/errors'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
@@ -53,7 +54,8 @@ const statusTone = (status: string): 'ok' | 'warn' | 'info' | 'danger' | 'neutra
 const commandDetail = (command: ApiCommand): string =>
   typeof command.payload.text === 'string' ? command.payload.text
     : typeof command.payload.package === 'string' ? command.payload.package
-      : ''
+      : typeof command.payload.name === 'string' ? command.payload.name
+        : ''
 
 /**
  * The real device command surface (ADR 0028). Reading and writing both go to the API;
@@ -89,6 +91,10 @@ export function LiveCommandsPanel({
   const [password, setPassword] = useState('')
   const [pkg, setPkg] = useState('')
   const [zebraConfirm, setZebraConfirm] = useState(false)
+  const [file, setFile] = useState<File | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const fileLocked = useLocked('file_push')
   const [pendingKey, setPendingKey] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [cancelling, setCancelling] = useState<string | null>(null)
@@ -130,7 +136,9 @@ export function LiveCommandsPanel({
   const passwordValid = type !== 'reset_password' || (password.length >= 4 && password.length <= 64 && password.trim() === password)
   const trimmedPkg = pkg.trim()
   const pkgValid = type !== 'clear_app_data' || (trimmedPkg.length >= 1 && trimmedPkg.length <= 200 && trimmedPkg.toLowerCase() !== 'id.cendoryx.agent')
-  const canSend = !busy && messageValid && passwordValid && pkgValid
+  const fileProblem = !file ? '' : file.size === 0 ? 'commands.form.pushFileEmpty' : file.size > MAX_PUSH_FILE_BYTES ? 'commands.form.pushFileTooBig' : ''
+  const fileValid = type !== 'push_file' || (!fileLocked && file != null && !fileProblem)
+  const canSend = !busy && messageValid && passwordValid && pkgValid && fileValid
 
   const resetAttempt = () => {
     setPendingKey(null)
@@ -146,17 +154,27 @@ export function LiveCommandsPanel({
     setOutcome(null)
     const input = type === 'message' ? { type, text } : type === 'reset_password' ? { type, password } : type === 'clear_app_data' ? { type, package: trimmedPkg } : { type }
     try {
-      const result = await dispatchDeviceCommand(base, deviceId, input, key, { credentials })
+      let payload: ApiCommandInput = input
+      if (type === 'push_file' && file) {
+        // shortcut: a retry uploads again (storage is content-addressed, same payload); cache the answer if 100 MB retries hurt.
+        setUploading(true)
+        const up = await uploadPushFile(base, file, { credentials })
+        setUploading(false)
+        payload = { type, name: file.name, sha256: up.sha256, sizeBytes: up.size_bytes, url: up.url }
+      }
+      const result = await dispatchDeviceCommand(base, deviceId, payload, key, { credentials })
       setOutcome({ replayed: result.replayed, command: result.command })
       setPendingKey(null)
       if (type === 'message') setText('')
       if (type === 'reset_password') setPassword('')
       if (type === 'clear_app_data') setPkg('')
+      if (type === 'push_file') { setFile(null); if (fileRef.current) fileRef.current.value = '' }
       await load()
       onChanged?.()
     } catch (e) {
       setFailure(toFailure(e))
     } finally {
+      setUploading(false)
       setBusy(false)
     }
   }
@@ -195,7 +213,8 @@ export function LiveCommandsPanel({
       switch (f.status) {
         case 400: return t('commands.error.invalid', { reason: formatUserError(f.err, t) })
         case 401: return t('commands.error.auth')
-        case 403: return t('commands.error.forbidden')
+        // A 403 is either the role or the license edition; the latter names itself.
+        case 403: return /edition does not include|lisensi/i.test(f.err.reason ?? '') ? formatUserError(f.err, t) : t('commands.error.forbidden')
         case 404: return t('commands.error.notFound')
         case 409: return t('commands.error.conflict')
         default: return formatUserError(f.err, t)
@@ -310,12 +329,13 @@ export function LiveCommandsPanel({
               { value: 'reset_password', icon: <KeyRound className="size-3.5" />, label: t('device.cmdType.reset_password') },
               { value: 'message', icon: <MessageSquare className="size-3.5" />, label: t('device.cmdType.message') },
               { value: 'clear_app_data', icon: <Eraser className="size-3.5" />, label: t('device.cmdType.clear_app_data') },
-            ] as const).filter((option) => option.value !== 'clear_app_data' || platform !== 'windows').map((option) => {
+              { value: 'push_file', icon: <FileUp className="size-3.5" />, label: t('device.cmdType.push_file') },
+            ] as const).filter((option) => (option.value !== 'clear_app_data' && option.value !== 'push_file') || platform !== 'windows').map((option) => {
               const on = type === option.value
               return (
                 <button
                   key={option.value} type="button" aria-pressed={on} disabled={busy}
-                  onClick={() => { setType(option.value); resetAttempt() }}
+                  onClick={() => { setType(option.value); setFile(null); resetAttempt() }}
                   className={cx(
                     'inline-flex h-9 items-center justify-center gap-1.5 rounded-ctl border text-[13px] font-medium transition-colors',
                     on ? 'border-graphite bg-graphite text-on-graphite'
@@ -368,12 +388,28 @@ export function LiveCommandsPanel({
             </label>
           )}
 
+          {type === 'push_file' && (
+            <div className="mt-4 flex flex-col gap-1.5">
+              <EditionNotice feature="file_push" />
+              <label className="flex flex-col gap-1.5">
+                <span className="label-mech">{t('commands.form.pushFileChoose')}</span>
+                <input
+                  ref={fileRef} type="file" disabled={busy || fileLocked}
+                  onChange={(e) => { setFile(e.target.files?.[0] ?? null); resetAttempt() }}
+                  className="block w-full text-[13px] disabled:opacity-60"
+                />
+              </label>
+              <span className="text-[11px] text-ink-3">{t('commands.form.pushFileHint')}</span>
+              {fileProblem && <span role="alert" className="text-[13px] text-danger">{t(fileProblem)}</span>}
+            </div>
+          )}
+
           <Button
             variant="primary" className="mt-4 w-full"
             disabled={!canSend} onClick={send}
           >
             {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-            {busy ? t('commands.form.sending') : t('commands.form.send')}
+            {uploading ? t('commands.form.pushFileUploading') : busy ? t('commands.form.sending') : t('commands.form.send')}
           </Button>
           <p className="mt-2 text-[11px] text-ink-3">{t('commands.form.keyNote')}</p>
 

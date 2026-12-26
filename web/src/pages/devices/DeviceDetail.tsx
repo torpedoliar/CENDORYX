@@ -16,6 +16,7 @@ import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { dispatchDeviceCommand, fetchDevice, resolveApiBase, retireDevice, type ApiCommand, type ApiDeviceDetail } from '../../lib/api'
 import { formatRuleApplyReason, formatUserError } from '../../lib/errors'
+import { policyVersionLabel, releaseView } from '../../lib/releaseState'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { InstalledAppsPanel } from './InstalledAppsPanel'
 import { useSession } from '../../app/AuthSession'
@@ -166,6 +167,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
     return () => c.abort()
   }, [load])
   const d = detail.k === 'ready' ? detail.device : null
+  const release = d ? releaseView(d, t) : null
   const kioskPausedUntilMs = d?.platform === 'android' && d.retired_at == null && d.kiosk_paused_until
     ? Date.parse(d.kiosk_paused_until)
     : NaN
@@ -194,7 +196,10 @@ function LiveDevice({ deviceId, base, source, onSource }: {
     setRetiringNow(true)
     try {
       const out = await retireDevice(base, d.id, { credentials })
-      toast({ tone: 'ok', title: t('device.retireDone', { commands: out.commands_cancelled, shifts: out.shifts_closed }) })
+      toast({
+        tone: 'ok',
+        title: out.release_state === 'pending' ? t('device.retirePending') : t('device.retireDone', { commands: out.commands_cancelled, shifts: out.shifts_closed }),
+      })
       setSummaryRevision((n) => n + 1)
       await load()
     } catch (e) {
@@ -234,8 +239,12 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         {d && canRemote && d.retired_at == null && <EditionNotice feature="remote_view" className="mt-3" />}
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <MechLabel>{t('device.liveDetailTitle')}</MechLabel>
-          {d && <Badge tone={d.connection_state === 'online' ? 'ok' : 'neutral'}>{t('status.' + d.connection_state, { defaultValue: d.connection_state })}</Badge>}
-          {d?.control_available && <Badge tone="ok">{t('device.remoteView.controlAvailable')}</Badge>}
+          {release
+            ? <span data-testid="release-state"><Badge tone={d?.release_state === 'pending' ? 'warn' : 'neutral'}>{release}</Badge></span>
+            : <>
+                {d && <Badge tone={d.connection_state === 'online' ? 'ok' : 'neutral'}>{t('status.' + d.connection_state, { defaultValue: d.connection_state })}</Badge>}
+                {d?.control_available && <Badge tone="ok">{t('device.remoteView.controlAvailable')}</Badge>}
+              </>}
           {kioskPaused && <Badge tone="warn">{t('device.kioskPausedBadge')}</Badge>}
         </div>
         <h1 className="mt-2 break-all font-mono text-[22px] leading-tight font-semibold">{d?.name ?? deviceId}</h1>
@@ -287,8 +296,8 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           {(d.carrier || d.signal_dbm != null) && <span>{t('device.carrier')}: <span className="font-mono">{[d.carrier, d.signal_dbm != null ? `${d.signal_dbm} dBm` : null].filter(Boolean).join(' · ')}</span></span>}
           <span>{t('device.battery')}: <span className="font-mono">{d.battery_percent == null ? '—' : d.battery_percent + '%'}{d.battery_cycle_count != null ? ` · ${t('device.cycles', { n: d.battery_cycle_count })}` : ''}</span></span>
           <span>{t('device.agent')}: <span className="font-mono">{d.agent_version ?? '—'}</span></span>
-          <span>{t('device.policySeen')}: <span className="font-mono">{d.policy_version_seen ?? '—'}</span></span>
-          <span>{t('device.policyApplied')}: <span className="font-mono">{d.applied_policy_version ?? '—'}</span>
+          <span>{t('device.policySeen')}: <span className="font-mono">{policyVersionLabel(d.policy_version_seen) ?? t('device.noPolicy')}</span></span>
+          <span>{t('device.policyApplied')}: <span className="font-mono">{policyVersionLabel(d.applied_policy_version) ?? t('device.noPolicy')}</span>
             {d.policy_apply_state && <Badge tone={d.policy_apply_state === 'applied' ? 'ok' : d.policy_apply_state === 'partial' ? 'warn' : 'neutral'}>{t('device.policyApplyState.' + d.policy_apply_state, { defaultValue: d.policy_apply_state })}</Badge>}
           </span>
           <span>{t('device.lastSeen')}: <span className="font-mono">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : '—'}</span></span>
@@ -361,6 +370,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
       {base && d?.retired_at != null && (
         <div role="status" className="mx-4 mb-4 space-y-2 rounded-card border border-line bg-sunken px-4 py-3 text-[13px] text-ink-2 sm:mx-6">
           <div className="flex items-center gap-2 font-semibold text-ink"><Archive className="size-4" aria-hidden />{t('device.retiredTitle')}</div>
+          {d.release_state === 'pending' && <p data-testid="release-pending-note">{t('device.releasePendingNote')}</p>}
           <p>{t('device.retiredBody', { context: d.platform, time: fmtDateTime(Date.parse(d.retired_at)) })}</p>
           <p className="rounded-ctl border border-line bg-surface px-3 py-2 text-[13px] text-ink-2" data-testid="retired-reprovision-hint">
             {t('device.retiredReprovisionHint', { context: d.platform })}
@@ -391,6 +401,11 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           </div>
           <div className="space-y-3 p-4 text-[13px] text-ink-2 sm:p-5">
             <p>{t('device.liveRetireBody', { context: d.platform })}</p>
+            {d.platform === 'android' && (
+              <p role="note" className="rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[13px] text-safety-ink" data-testid="retire-phone-note">
+                {t('device.liveRetirePhoneNote')}
+              </p>
+            )}
             <p className="rounded-ctl border border-line bg-sunken px-3 py-2 text-[13px] text-ink-2" data-testid="retire-reprovision-guidance">
               {t('device.retiredReprovisionHint', { context: d.platform })}
             </p>

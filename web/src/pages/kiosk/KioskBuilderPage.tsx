@@ -383,6 +383,7 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
           groupName={active.group_name}
           deviceCount={active.device_count}
           draft={draft}
+          exitPinSet={pinConfigured || newPin.trim() !== ''}
           busy={busy}
           preflight={preflight}
           preflightLoading={preflightLoading}

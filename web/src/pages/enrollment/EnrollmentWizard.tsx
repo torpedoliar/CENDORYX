@@ -87,6 +87,7 @@ export function EnrollmentWizard({ base }: { base: string }) {
   const [issueError, setIssueError] = useState<string | null>(null)
   const [issued, setIssued] = useState<ApiIssuedEnrollmentToken | null>(null)
   const [enrolledDevice, setEnrolledDevice] = useState<{ id: string; serial_number?: string; last_seen_at?: string } | null>(null)
+  const [enrolledCount, setEnrolledCount] = useState(0)
   const [checkingStatus, setCheckingStatus] = useState(false)
   const [showBatch, setShowBatch] = useState(false)
   const [revoking, setRevoking] = useState(false)
@@ -240,16 +241,35 @@ export function EnrollmentWizard({ base }: { base: string }) {
   // A slow answer about a token the operator has moved on from must not finish the wizard.
   const currentTokenId = useRef<string | undefined>(undefined)
   currentTokenId.current = issued?.id
+  // The QR token is one of the batch; a USB script enrolls with its own tokenIds. A
+  // device enrolled through the script still belongs to this wizard step.
+  const watchedTokenIds = useMemo(() => {
+    const ids = new Set<string>()
+    if (issued?.id) ids.add(issued.id)
+    for (const id of downloadedScript?.tokenIds ?? []) ids.add(id)
+    return [...ids]
+  }, [issued?.id, downloadedScript])
+  const watchedTokenKey = watchedTokenIds.join(',')
 
-  // Poll the real server for a device enrolled with the current issued token.
+  // Poll the real server for a device enrolled with the QR token or any script token.
   const checkEnrolled = useCallback(async (signal?: AbortSignal) => {
-    if (!issued || enrolledDevice) return
+    const ids = watchedTokenKey ? watchedTokenKey.split(',') : []
+    if (ids.length === 0 || enrolledDevice) return
     setCheckingStatus(true)
     try {
-      const progress = await fetchEnrollmentBatchProgress(base, issued.id, '', signal)
-      if (signal?.aborted || currentTokenId.current !== issued.id) return
-      if (progress.devices && progress.devices.length > 0) {
-        setEnrolledDevice(progress.devices[0])
+      const results = await Promise.allSettled(
+        ids.map((id) => fetchEnrollmentBatchProgress(base, id, '', signal)),
+      )
+      if (signal?.aborted || currentTokenId.current !== issued?.id) return
+      const seen = new Map<string, { id: string; serial_number?: string; last_seen_at?: string }>()
+      for (const r of results) {
+        if (r.status !== 'fulfilled') continue
+        for (const dev of r.value.devices ?? []) seen.set(dev.id, dev)
+      }
+      const devices = [...seen.values()]
+      if (devices.length > 0) {
+        setEnrolledCount(devices.length)
+        setEnrolledDevice(devices[0])
         setStep(4)
         // Refresh license counts so Step 4 shows real remaining quota. Not tied to the poll's
         // signal: leaving step 3 aborts that one.
@@ -262,14 +282,14 @@ export function EnrollmentWizard({ base }: { base: string }) {
     } finally {
       if (!signal?.aborted) setCheckingStatus(false)
     }
-  }, [base, credentials, enrolledDevice, issued])
+  }, [base, credentials, enrolledDevice, issued?.id, watchedTokenKey])
 
   useEffect(() => {
-    if (step !== 3 || !issued || enrolledDevice) return
+    if (step !== 3 || watchedTokenKey === '' || enrolledDevice) return
     const c = new AbortController()
     const id = setInterval(() => { void checkEnrolled(c.signal) }, POLL_MS)
     return () => { clearInterval(id); c.abort() }
-  }, [step, issued, enrolledDevice, checkEnrolled])
+  }, [step, watchedTokenKey, enrolledDevice, checkEnrolled])
 
   const groupName = (id: string) =>
     groups.k === 'ready' ? groups.data.find((g) => g.id === id)?.name ?? shortId(id) : shortId(id)
@@ -299,7 +319,10 @@ export function EnrollmentWizard({ base }: { base: string }) {
       ])
       if (cfg) setEnrollConfig({ k: 'ready', data: cfg })
       setIssued(tok)
+      // The previous batch's script tokens are spent or abandoned: stop watching them.
+      setDownloadedScript(null)
       setEnrolledDevice(null)
+      setEnrolledCount(0)
       setShowBatch(false)
       setStep(3)
       toast({ tone: 'ok', title: t('enrollLive.issued') })
@@ -811,6 +834,11 @@ export function EnrollmentWizard({ base }: { base: string }) {
                   group: groupName(issued?.group_id || groupId),
                 })}
               </p>
+              {enrolledCount > 1 && (
+                <p className="mt-1 text-[13px] text-ink-2" data-testid="enroll-done-count">
+                  {t('enrollWizard.doneCount', { count: enrolledCount })}
+                </p>
+              )}
               {license && (license.seats ?? 0) > 0 && (
                 <p className="mt-1 text-[13px] text-ink-2">
                   {t('enrollWizard.doneSeats', { used: license.devices_used ?? 0, total: license.seats ?? 0 })}

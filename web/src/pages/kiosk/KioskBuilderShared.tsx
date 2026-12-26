@@ -184,6 +184,7 @@ export function KioskReviewPanel({
   groupName,
   deviceCount,
   draft,
+  exitPinSet = false,
   busy,
   preflight,
   preflightLoading,
@@ -196,6 +197,8 @@ export function KioskReviewPanel({
   groupName: string
   deviceCount: number
   draft: KioskConfig
+  /** A PIN is saved, or one is typed but not yet saved; the warning is advice, never a block. */
+  exitPinSet?: boolean
   busy: boolean
   preflight: ApiKioskPreflight | null
   preflightLoading: boolean
@@ -223,6 +226,16 @@ export function KioskReviewPanel({
         </Button>
       </div>
       <p className="mt-1 text-[13px] text-ink-2">{t('kiosk.reviewScope', { group: groupName, n: fmtNum(deviceCount) })}</p>
+      {draft.mode === 'single' && previewAllow.length > 0 && !exitPinSet && (
+        <p
+          role="note"
+          data-testid="kiosk-no-exit-pin-warn"
+          className="mt-2 flex items-start gap-2 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[13px] text-safety-ink"
+        >
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>{t('kiosk.noExitPinWarn')}</span>
+        </p>
+      )}
       <div className="mt-3 space-y-1 overflow-x-auto rounded-ctl border border-line bg-sunken p-3 font-mono text-[12px] text-ink-2">
         <div>items: {previewAllow.join(', ') || '[] (kiosk off)'}</div>
         <div>layout: mode={draft.mode}, columns={draft.columns}, tile={draft.tile}, wallpaper={draft.wallpaper}, title=&quot;{draft.headerTitle || '—'}&quot;, logo={String(draft.showLogo)}</div>

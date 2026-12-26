@@ -8,10 +8,13 @@
 //   node dev/e2e-commands.cjs <totp-code>
 //
 // Same prerequisites as dev/e2e-audit.cjs: authenticated API on 18778 with
-// CENDORYX_ALLOWED_ORIGINS=http://localhost:5173, and `pnpm dev` on 5173. The seed must
+// CENDORYX_ALLOWED_ORIGINS=http://localhost:5173 and CENDORYX_APK_DIR (file uploads), and `pnpm dev` on 5173. The seed must
 // leave at least one device (go run ./cmd/seed does). This script starts no servers.
 // Cleanup cancels the commands it queued, so a dev tenant keeps no running probe; rows
 // stay as cancelled history because the command API has no delete.
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { chromium } = require('playwright-core');
 const { hasTotpInput, resolveTotpCode } = require('./totp.cjs');
 
@@ -110,6 +113,41 @@ const check = (label, actual, expected) => {
   await page.getByText(message, { exact: true }).first().waitFor({ timeout: 15000 });
   check('the message is in the command list', await page.getByText(message, { exact: true }).count() >= 1, true);
 
+  // Send a file: upload, then the push_file command that names it.
+  const fileName = tag + '.txt';
+  await page.getByRole('button', { name: 'Send a file' }).click();
+  const chooser = page.getByLabel('Choose file');
+  const send = page.getByRole('button', { name: 'Queue command' });
+  await chooser.setInputFiles({ name: fileName, mimeType: 'text/plain', buffer: Buffer.from('e2e ' + tag) });
+  await send.click();
+  await page.getByText(fileName, { exact: true }).first().waitFor({ timeout: 15000 });
+  check('the file is in the command list', await page.getByText(fileName, { exact: true }).count() >= 1, true);
+
+  // One byte over 100 MiB is refused in the browser, before any upload. Sparse file: Playwright caps buffers at 50 MB.
+  const big = path.join(os.tmpdir(), tag + '.bin');
+  fs.writeFileSync(big, '');
+  fs.truncateSync(big, 100 * 1024 * 1024 + 1);
+  let uploads = 0;
+  page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/v1/files')) uploads++; });
+  await chooser.setInputFiles(big);
+  await page.getByText('This file is larger than 100 MB.', { exact: false }).waitFor({ timeout: 15000 });
+  check('a file over the limit keeps send disabled', await send.isDisabled(), true);
+  check('nothing was uploaded', uploads, 0);
+  fs.rmSync(big);
+
+  // An edition without file_push shows the lock. Only the license answer is stubbed (a dev
+  // API has no license installed); the rest is the real API.
+  await page.route('**/v1/license', (route) => route.fulfill({
+    headers: { 'Access-Control-Allow-Origin': dashboard, 'Access-Control-Allow-Credentials': 'true' },
+    json: { state: 'valid', locked_features: ['file_push'] },
+  }));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'Send a file' }).click();
+  await page.getByTestId('edition-lock-file_push').waitFor({ timeout: 15000 });
+  check('a locked edition disables the file chooser', await chooser.isDisabled(), true);
+  check('a locked edition keeps send disabled', await send.isDisabled(), true);
+  await page.unroute('**/v1/license');
+
   // The UI guards a mismatched wipe confirm client-side inside ReleaseDeviceModal (the submit
   // button stays disabled), so the server rule itself is exercised directly in the replay block below (wipeWrong).
   // Here we assert the guard: a wrong confirm must not enable dispatch.
@@ -146,6 +184,7 @@ const check = (label, actual, expected) => {
     const ours = (list.commands || []).filter((c) =>
       c.status === 'queued' && (
         (c.payload && typeof c.payload.text === 'string' && c.payload.text.includes(tag)) ||
+        (c.payload && typeof c.payload.name === 'string' && c.payload.name.includes(tag)) ||
         (wipeRight.payload && c.id === wipeRight.payload.id)
       ));
     const cancelStatuses = [];
