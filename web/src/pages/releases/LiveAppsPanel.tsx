@@ -3,7 +3,7 @@ import { Download, Info, UploadCloud } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import {
-  adminApkDownloadUrl, dispatchDeviceCommand, fetchDevices, fetchGroups, listApkReleases, resolveApiBase, setApkReleaseKioskApproval, shortId, uploadApk,
+  adminApkDownloadUrl, dispatchDeviceCommand, fetchDevices, fetchGroups, listApkReleases, resolveApiBase, setApkReleaseKioskApproval, uploadApk,
   type ApiAppRelease, type ApiDevice, type ApiGroup,
 } from '../../lib/api'
 import { DEVICES_COMMAND_ROLES, DEVICES_MANAGE_ROLES, POLICY_WRITE_ROLES } from '../../lib/roles'
@@ -13,22 +13,12 @@ import { newIdempotencyKey } from '../devices/LiveCommandsPanel'
 import { formatUserError } from '../../lib/errors'
 import { EmptyState } from '../../components/EmptyState'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
+import { PhoneSelect } from '../../components/PhoneSelect'
 import { EditionNotice, useLocked } from '../../components/EditionNotice'
 
 const sizeLabel = (n: number) => (n / 1_000_000).toFixed(1) + ' MB'
 const AGENT_PKG = 'id.cendoryx.agent'
 const PROTECTED_KIOSK_PKGS = new Set(['id.cendoryx.agent', 'android', 'com.android.systemui'])
-
-async function allDevices(base: string, opts: { groupId?: string; signal?: AbortSignal }): Promise<ApiDevice[]> {
-  const all: ApiDevice[] = []
-  for (let token = '', guard = 0; guard < 50; guard++) {
-    const page = await fetchDevices(base, { ...opts, pageSize: 100, pageToken: token || undefined, credentials: 'include' })
-    all.push(...page.devices)
-    if (!page.next_page_token) break
-    token = page.next_page_token
-  }
-  return all
-}
 
 /**
  * The live APK catalog (Fase 2). Any signed-in API user may read and download APKs;
@@ -46,6 +36,7 @@ export function LiveAppsPanel() {
   const canApproveKiosk = signedIn && admin != null && POLICY_WRITE_ROLES.has(admin.role)
   const [releases, setReleases] = useState<ApiAppRelease[] | null>(null)
   const [devices, setDevices] = useState<ApiDevice[]>([])
+  const [moreDevices, setMoreDevices] = useState(false)
   const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
   const [deviceId, setDeviceId] = useState('')
@@ -64,10 +55,12 @@ export function LiveAppsPanel() {
     try {
       const [relResp, devResp] = await Promise.all([
         listApkReleases(base, { signal, credentials: 'include' }),
-        allDevices(base, { signal }).catch(() => [] as ApiDevice[]),
+        fetchDevices(base, { pageSize: 100, signal, credentials: 'include' }).catch(() => ({ devices: [] as ApiDevice[], next_page_token: '' })),
       ])
       setReleases(relResp.releases)
-      setDevices(devResp)
+      setDevices(devResp.devices)
+      // The adoption count below only saw this page; the server has no per-tenant total for it.
+      setMoreDevices(!!devResp.next_page_token)
       setFailure('')
     } catch (e) {
       if (!signal?.aborted) setFailure(formatUserError(e, t, 'releases.live.error'))
@@ -85,8 +78,6 @@ export function LiveAppsPanel() {
   if (!base || !signedIn) return null
 
   const activeDevices = devices
-  // shortcut: a plain select with type-ahead; add a search box if fleets make it too long.
-  const phones = devices.filter((d) => d.platform !== 'windows').sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
 
   const submitUpload = async () => {
     if (busy || !file) return
@@ -127,9 +118,14 @@ export function LiveAppsPanel() {
     }
     const ids: string[] = []
     let skipped = 0
-    for (const d of await allDevices(base, { groupId })) {
-      if (d.platform === 'windows') skipped++
-      else ids.push(d.id)
+    for (let token = '', guard = 0; guard < 50; guard++) {
+      const page = await fetchDevices(base, { groupId, pageSize: 100, pageToken: token || undefined, credentials: 'include' })
+      for (const d of page.devices) {
+        if (d.platform === 'windows') skipped++
+        else ids.push(d.id)
+      }
+      if (!page.next_page_token) break
+      token = page.next_page_token
     }
     if (ids.length === 0) {
       setFailure(t(skipped ? 'releases.live.onlyWindows' : 'releases.live.groupEmpty'))
@@ -259,7 +255,7 @@ export function LiveAppsPanel() {
                           : <Badge tone="neutral">{t('releases.live.kioskNotApproved')}</Badge>}
                       </td>
                       <td className="py-1.5 pr-4 font-mono text-[12px] text-ink-2">
-                        {onAgent != null ? t('releases.live.adoptionAgent', { n: onAgent, total: activeDevices.length }) : t('releases.live.adoptionApp')}
+                        {onAgent != null ? t(moreDevices ? 'releases.live.adoptionAgentFirst' : 'releases.live.adoptionAgent', { n: onAgent, total: activeDevices.length }) : t('releases.live.adoptionApp')}
                       </td>
                       <td className="py-1.5 pr-4 font-mono text-[12px]">{sizeLabel(r.size_bytes)}</td>
                       <td className="py-1.5 text-right">
@@ -301,14 +297,10 @@ export function LiveAppsPanel() {
               <label className="flex items-center gap-1.5"><input type="radio" checked={targetKind === 'group'} onChange={() => setTargetKind('group')} />{t('releases.live.targetGroup')}</label>
             </div>
             {targetKind === 'device' ? (
-              <label className="block">
+              <div>
                 {t('releases.live.targetDevice')}
-                <select value={deviceId} onChange={(e) => setDeviceId(e.target.value)} aria-label={t('releases.live.targetDevice')}
-                  className="mt-1 h-9 w-full rounded-ctl border border-line-strong bg-surface px-2 text-[13px] text-ink outline-none focus:border-ink">
-                  <option value="">{t('releases.live.pickDevice')}</option>
-                  {phones.map((d) => <option key={d.id} value={d.id}>{[d.name, d.serial_number || d.model || shortId(d.id)].filter(Boolean).join(' · ')}</option>)}
-                </select>
-              </label>
+                <PhoneSelect base={base} value={deviceId} onChange={setDeviceId} label={t('releases.live.targetDevice')} />
+              </div>
             ) : (
               <label className="block">
                 {t('releases.live.targetGroup')}

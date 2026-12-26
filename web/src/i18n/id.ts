@@ -395,7 +395,6 @@ export const id: Shape<typeof en> = {
       "uninstallDispatched": "Penghapusan dikirim untuk {{pkg}}",
       "install_app": "Pasang aplikasi",
       "targetDevice": "HP tujuan",
-      "pickDevice": "Pilih HP",
       "upload": "Unggah APK",
       "versionName": "Nama versi",
       "versionCode": "Kode versi",
@@ -420,6 +419,7 @@ export const id: Shape<typeof en> = {
       "download": "Unduh APK",
       "adoption": "Melapor",
       "adoptionAgent": "{{n}} / {{total}} agen",
+      "adoptionAgentFirst": "{{n}} / {{total}} agen, dari {{total}} HP pertama saja",
       "adoptionApp": "Pasang via perintah",
       "channelPick": "Jalur rilis",
       "compatibility": "Kompatibilitas",
@@ -655,7 +655,7 @@ export const id: Shape<typeof en> = {
       "noData": "—",
       "incidents": {
         "title": "Catatan reset HP", "error": "Catatan reset tidak bisa dimuat atau disimpan.",
-        "id": "Nomor catatan", "device": "ID perangkat", "when": "Waktu kejadian (waktu lokal)",
+        "id": "Nomor catatan", "device": "HP", "pickDevice": "Pilih HP-nya dulu.", "when": "Waktu kejadian (waktu lokal)",
         "classification": "Penyebab", "ticket": "Referensi tiket (opsional)",
         "unclassified": "Belum diperiksa", "agent_bug": "Kesalahan aplikasi Cendoryx", "not_agent_bug": "Bukan kesalahan Cendoryx",
         "save": "Simpan catatan", "edit": "Edit", "cancel": "Batal", "review": "Konfirmasi periode sudah ditinjau"
@@ -3627,6 +3627,7 @@ export const id: Shape<typeof en> = {
       "ask": "Minta admin menambahkan HP pertama."
     }
   },
+  "phonePicker": { "search": "Cari nomor seri atau model", "loading": "Memuat daftar HP…", "none": "Tidak ada HP yang cocok.", "more": "Masih ada HP lain yang cocok. Ketik nomor seri untuk mempersempit." },
   "errors": {
     "network": {
       "offline": "Tidak dapat menghubungi server. Periksa koneksi jaringan Anda lalu coba lagi.",
