@@ -38,6 +38,7 @@ class AndroidCommandExecutor(
     private val store: AgentStore,
     private val apkDownloader: ApkDownloader? = null,
     private val resumeKiosk: (() -> ExecutionResult)? = null,
+    private val resetRunner: (DevicePolicyManager) -> Unit = ::factoryReset,
 ) : CommandExecutor {
 
     override fun execute(action: CommandAction): ExecutionResult = when (action) {
@@ -71,7 +72,10 @@ class AndroidCommandExecutor(
         val dpm = devicePolicy() ?: return ExecutionResult.Failed("device policy service unavailable")
         if (!isDeviceOwner(dpm)) return ExecutionResult.Failed("device owner required")
         return try {
-            factoryReset(dpm)
+            resetRunner(dpm)
+            ExecutionResult.Succeeded
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
             ExecutionResult.Succeeded
         } catch (e: RuntimeException) {
             android.util.Log.e("CendoryxWipe", "the platform rejected the wipe after the ack", e)

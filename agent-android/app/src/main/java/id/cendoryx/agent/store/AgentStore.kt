@@ -72,6 +72,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_PENDING_WIPE_AT)
                 .remove(KEY_PENDING_WIPE_EXPIRES_AT)
                 .remove(KEY_PENDING_WIPE_STATE)
+                .remove(KEY_PENDING_WIPE_REASON)
                 .remove(KEY_CLIENT_CERT)
                 .remove(KEY_CLIENT_CERT_EXPIRES)
                 .remove(KEY_FORCE_RENEW)
@@ -734,13 +735,17 @@ class AgentStore(context: Context) {
      * ACK_CONFIRMED via synchronous commits so an unconfirmed intent never wipes the device
      * on the next pass before the server has recorded the ack.
      */
-    fun savePendingWipe(wipe: WipeIntent): Boolean = prefs.edit()
-        .putString(KEY_PENDING_WIPE_ID, wipe.commandId)
-        .putString(KEY_PENDING_WIPE_DEVICE, wipe.deviceId)
-        .putLong(KEY_PENDING_WIPE_AT, wipe.acceptedAt)
-        .putLong(KEY_PENDING_WIPE_EXPIRES_AT, wipe.expiresAt)
-        .putString(KEY_PENDING_WIPE_STATE, wipe.state.name)
-        .commit()
+    fun savePendingWipe(wipe: WipeIntent): Boolean {
+        val ed = prefs.edit()
+            .putString(KEY_PENDING_WIPE_ID, wipe.commandId)
+            .putString(KEY_PENDING_WIPE_DEVICE, wipe.deviceId)
+            .putLong(KEY_PENDING_WIPE_AT, wipe.acceptedAt)
+            .putLong(KEY_PENDING_WIPE_EXPIRES_AT, wipe.expiresAt)
+            .putString(KEY_PENDING_WIPE_STATE, wipe.state.name)
+        if (wipe.failureReason == null) ed.remove(KEY_PENDING_WIPE_REASON)
+        else ed.putString(KEY_PENDING_WIPE_REASON, wipe.failureReason)
+        return ed.commit()
+    }
 
     fun pendingWipe(): WipeIntent? {
         val id = prefs.getString(KEY_PENDING_WIPE_ID, null)?.takeIf { it.isNotBlank() } ?: return null
@@ -752,6 +757,7 @@ class AgentStore(context: Context) {
             acceptedAt = prefs.getLong(KEY_PENDING_WIPE_AT, 0L),
             expiresAt = prefs.getLong(KEY_PENDING_WIPE_EXPIRES_AT, 0L),
             state = state,
+            failureReason = prefs.getString(KEY_PENDING_WIPE_REASON, null)?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -761,6 +767,7 @@ class AgentStore(context: Context) {
         .remove(KEY_PENDING_WIPE_AT)
         .remove(KEY_PENDING_WIPE_EXPIRES_AT)
         .remove(KEY_PENDING_WIPE_STATE)
+        .remove(KEY_PENDING_WIPE_REASON)
         .commit()
 
     fun wipeIntentStore(): WipeIntentStore = object : WipeIntentStore {
@@ -970,6 +977,7 @@ class AgentStore(context: Context) {
         const val KEY_PENDING_WIPE_AT = "pending_wipe_at"
         const val KEY_PENDING_WIPE_EXPIRES_AT = "pending_wipe_expires_at"
         const val KEY_PENDING_WIPE_STATE = "pending_wipe_state"
+        const val KEY_PENDING_WIPE_REASON = "pending_wipe_reason"
         const val KEY_DEVICE_KEY = "device_key"
         const val KEY_LAST_RUN_OUTCOME = "last_run_outcome"
         const val KEY_LAST_RUN_DETAIL = "last_run_detail"

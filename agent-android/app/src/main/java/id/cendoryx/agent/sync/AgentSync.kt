@@ -170,6 +170,8 @@ object AgentSync {
                     Log.i("CendoryxWipe", "pending wipe intent discarded: enrollment changed or window closed").also { store.clearPendingWipe() }
                 age > SyncEngine.WIPE_INTENT_MAX_DELAY_MS ->
                     Log.w("CendoryxWipe", "pending wipe expired before it could run; the device is no longer reset automatically").also { store.clearPendingWipe() }
+                intent.state == WipeIntentState.REPORT_FAILED ->
+                    Log.w("CendoryxWipe", "pending wipe failure awaiting server report")
                 intent.state != WipeIntentState.ACK_CONFIRMED ->
                     Log.i("CendoryxWipe", "pending wipe awaiting server ack confirmation (state=" + intent.state + ")")
                 executor.wipeBlockedReason() != null -> Unit // keep ACK_CONFIRMED; a later pass may be allowed
@@ -177,8 +179,10 @@ object AgentSync {
                     Log.w("CendoryxWipe", "pending wipe expired before it could run; the device is no longer reset automatically").also { store.clearPendingWipe() }
                 else -> {
                     Log.w("CendoryxWipe", "resuming an accepted wipe that never ran")
-                    if (executor.execute(CommandAction.Wipe) is ExecutionResult.Succeeded) {
-                        store.clearPendingWipe()
+                    when (val wipeResult = executor.execute(CommandAction.Wipe)) {
+                        is ExecutionResult.Succeeded -> store.clearPendingWipe()
+                        is ExecutionResult.Failed ->
+                            store.savePendingWipe(intent.copy(state = WipeIntentState.REPORT_FAILED, failureReason = wipeResult.reason))
                     }
                 }
             }
@@ -317,7 +321,6 @@ object AgentSync {
         var sync = engine.sync(heartbeatFacts(context, store.policyVersionSeen()))
         if (sync.outcome == SyncOutcome.SYNCED) {
             armResetPasswordToken(context, store)
-            collectLocationIfPolicyAsks(context, store, outbox)
         }
         store.saveAckLedger(ledger)
         // Fase C & D: flush outbox, sync inventory, run Stage 3 prerequisite installs before
@@ -351,6 +354,11 @@ object AgentSync {
             store.saveAckLedger(ledger)
         }
         store.saveRun(sync.outcome.name, sync.detail ?: enrollReport?.detail, System.currentTimeMillis())
+        if (sync.outcome == SyncOutcome.SYNCED) {
+            // Collect location asynchronously off AgentSync's lock and the doorbell loop so
+            // slow GPS/provider waits never delay command execution, acks, or the next wake.
+            collectLocationIfPolicyAsks(context, store)
+        }
         val kind = when (sync.outcome) {
             SyncOutcome.SYNCED -> RunKind.OK
             SyncOutcome.NOT_ENROLLED -> RunKind.NO_CREDENTIAL
@@ -800,13 +808,80 @@ object AgentSync {
         }
     }
 
+    private val locationExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "cendoryx-location").apply { isDaemon = true }
+    }
+    private val locationInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val lastLocationAttemptElapsedMs = java.util.concurrent.atomic.AtomicLong(0L)
+    internal const val LOCATION_MIN_INTERVAL_MS = 60_000L
+    internal const val LOCATION_WAKELOCK_TAG = "cendoryx:location-fix"
+    internal const val LOCATION_WAKELOCK_TIMEOUT_MS = 60_000L
+
+    internal fun <T> runWithLocationWakeLock(context: Context, block: () -> T): T {
+        val pm = context.applicationContext.getSystemService(android.os.PowerManager::class.java)
+        val wl = runCatching {
+            pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, LOCATION_WAKELOCK_TAG)?.apply {
+                setReferenceCounted(false)
+                acquire(LOCATION_WAKELOCK_TIMEOUT_MS)
+            }
+        }.getOrNull()
+        return try {
+            block()
+        } finally {
+            runCatching { if (wl?.isHeld == true) wl.release() }
+        }
+    }
+
+    internal fun shouldStartLocationCollection(
+        policyOn: Boolean,
+        inFlight: Boolean,
+        lastAttemptElapsedMs: Long,
+        nowElapsedMs: Long,
+        minIntervalMs: Long = LOCATION_MIN_INTERVAL_MS,
+    ): Boolean {
+        if (!policyOn || inFlight) return false
+        if (lastAttemptElapsedMs > 0L && nowElapsedMs - lastAttemptElapsedMs in 0 until minIntervalMs) return false
+        return true
+    }
+
+    internal fun scheduleLocationCollection(
+        policyOn: Boolean,
+        nowElapsedMs: Long,
+        executor: java.util.concurrent.Executor,
+        inFlight: java.util.concurrent.atomic.AtomicBoolean,
+        lastAttemptElapsedMs: java.util.concurrent.atomic.AtomicLong,
+        minIntervalMs: Long = LOCATION_MIN_INTERVAL_MS,
+        collect: () -> Unit,
+    ): Boolean {
+        if (!shouldStartLocationCollection(policyOn, inFlight.get(), lastAttemptElapsedMs.get(), nowElapsedMs, minIntervalMs)) {
+            return false
+        }
+        if (!inFlight.compareAndSet(false, true)) return false
+        lastAttemptElapsedMs.set(nowElapsedMs)
+        return try {
+            executor.execute {
+                try {
+                    collect()
+                } catch (e: Exception) {
+                    Log.w(TAG, "location collection failed: " + e.javaClass.simpleName)
+                } finally {
+                    inFlight.set(false)
+                }
+            }
+            true
+        } catch (_: RuntimeException) {
+            inFlight.set(false)
+            false
+        }
+    }
+
     /**
      * Location collection (T10): when the applied policy's location rule is on, take ONE
-     * fix per sync pass and queue it through the outbox (same durability as custody
-     * events). No fix within the wait — indoors, radio off — queues nothing: absence of
-     * data is reported honestly, never invented. The server owns the fence evaluation.
+     * fix asynchronously off the sync/doorbell thread and queue it through the outbox.
+     * Single-flight + cooldown prevent overlapping waits and syncNow() loops. No fix within
+     * the wait queues nothing: absence of data is reported honestly, never invented.
      */
-    private fun collectLocationIfPolicyAsks(context: Context, store: AgentStore, outbox: EventOutbox) {
+    private fun collectLocationIfPolicyAsks(context: Context, store: AgentStore) {
         val snapshot = store.policySnapshot() ?: return
         val rules = try {
             val obj = Json.parseObject(snapshot)
@@ -816,14 +891,28 @@ object AgentSync {
             return
         }
         val on = PolicyRules.parse(rules).rules.filterIsInstance<LocationRule>().firstOrNull()?.on ?: false
-        if (!on) return
-        val fix = currentFix(context)
-        if (fix == null) {
-            Log.i(TAG, "location: policy is on but no fix arrived (provider/permission)")
-            return
+        val appContext = context.applicationContext
+        scheduleLocationCollection(
+            policyOn = on,
+            nowElapsedMs = android.os.SystemClock.elapsedRealtime(),
+            executor = locationExecutor,
+            inFlight = locationInFlight,
+            lastAttemptElapsedMs = lastLocationAttemptElapsedMs,
+        ) {
+            runWithLocationWakeLock(appContext) {
+                val fix = currentFix(appContext)
+                if (fix == null) {
+                    Log.i(TAG, "location: policy is on but no fix arrived (provider/permission)")
+                    return@runWithLocationWakeLock
+                }
+                outbox(appContext).append("location", fix, System.currentTimeMillis())
+                Log.i(TAG, "location: queued a fix (" + fix["lat"] + "," + fix["lng"] + ")")
+                // Flush inside the same wake lock so the queued fix is actually sent before sleeping.
+                if (runOnce(appContext).kind == RunKind.RETRY_LATER) {
+                    AgentScheduler.syncNow(appContext)
+                }
+            }
         }
-        outbox.append("location", fix, System.currentTimeMillis())
-        Log.i(TAG, "location: queued a fix (" + fix["lat"] + "," + fix["lng"] + ")")
     }
 
     /** One fix from any enabled provider; null when none arrives inside the wait. */

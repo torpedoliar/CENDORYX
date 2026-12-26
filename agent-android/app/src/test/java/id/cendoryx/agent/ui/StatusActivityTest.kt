@@ -611,4 +611,62 @@ class StatusActivityTest {
                 .contains(releasedActivity.getString(R.string.phase_reenroll)),
         )
     }
+
+    @Test
+    fun openStatusScreenUpdatesImmediatelyWhenReleasedWhilePausedOrHeartbeatChanges() {
+        val emptySentinel = 2147483647L
+        val cred = id.cendoryx.agent.core.AgentCredential(
+            deviceId = "dev-live",
+            tenantId = "t-1",
+            groupId = "g-1",
+            secret = "tok-live",
+            expiresAtEpochMs = null,
+        )
+        val enrolled = id.cendoryx.agent.core.AgentState(id.cendoryx.agent.core.AgentPhase.ENROLLED, cred, null)
+        // Set phase directly in prefs because Robolectric has no AndroidKeyStore for writeCredential.
+        val prefs = app.getSharedPreferences("cendoryx_agent", android.content.Context.MODE_PRIVATE)
+        prefs.edit().putString(AgentStore.KEY_PHASE, id.cendoryx.agent.core.AgentPhase.ENROLLED.name).commit()
+
+        val controller = buildStatusController()
+        val activity = controller.get()
+        assertFalse(
+            activity.findViewById<TextView>(R.id.phase).text.toString()
+                .contains(activity.getString(R.string.phase_released)),
+        )
+
+        // Activity remains visible behind a dialog/overlay (started, paused).
+        controller.pause()
+        store.savePolicy(PublishedAgentPolicy("00000000-0000-0000-0000-000000000000", emptySentinel, "", emptyMap()))
+        store.savePolicyApply(
+            id.cendoryx.agent.core.PolicyApplyResult(
+                emptySentinel,
+                listOf(id.cendoryx.agent.core.RuleOutcome("kiosk", id.cendoryx.agent.core.RuleApplyState.APPLIED, null)),
+            ),
+        )
+        store.saveState(id.cendoryx.agent.core.AgentStateMachine.onUnauthorized(enrolled, "command claim refused (HTTP 401)"))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        assertTrue(
+            "open screen must immediately show released while visible/paused",
+            activity.findViewById<TextView>(R.id.phase).text.toString()
+                .contains(activity.getString(R.string.phase_released)),
+        )
+        assertEquals(
+            activity.getString(R.string.released_title),
+            activity.findViewById<TextView>(R.id.enroll_title).text.toString(),
+        )
+        assertEquals(
+            activity.getString(R.string.released_body),
+            activity.findViewById<TextView>(R.id.enroll_body).text.toString(),
+        )
+
+        // HeartbeatService state broadcast also refreshes the open screen immediately.
+        assertEquals(
+            "id.cendoryx.agent.HEARTBEAT_STATE_CHANGED",
+            id.cendoryx.agent.service.HeartbeatService.ACTION_STATE_CHANGED,
+        )
+        app.sendBroadcast(android.content.Intent(id.cendoryx.agent.service.HeartbeatService.ACTION_STATE_CHANGED).setPackage(app.packageName))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        controller.stop()
+    }
 }

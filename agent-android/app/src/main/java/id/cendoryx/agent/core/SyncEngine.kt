@@ -57,10 +57,12 @@ data class EnrollReport(
 enum class WipeIntentState {
     PENDING_ACK,
     ACK_ATTEMPTED,
-    ACK_CONFIRMED;
+    ACK_CONFIRMED,
+    REPORT_FAILED;
 
     companion object {
         fun fromStored(raw: String?): WipeIntentState = when (raw) {
+            REPORT_FAILED.name -> REPORT_FAILED
             ACK_CONFIRMED.name -> ACK_CONFIRMED
             ACK_ATTEMPTED.name -> ACK_ATTEMPTED
             // Legacy records without a persisted state default conservatively to PENDING_ACK.
@@ -75,6 +77,7 @@ data class WipeIntent(
     val acceptedAt: Long,
     val expiresAt: Long,
     val state: WipeIntentState = WipeIntentState.PENDING_ACK,
+    val failureReason: String? = null,
 )
 
 /** Synchronous persistence seam for [WipeIntent] so recovery stays JVM-testable. */
@@ -369,10 +372,23 @@ class SyncEngine(
             wipeIntentStore.clear()
             return null
         }
+        if (intent.state == WipeIntentState.REPORT_FAILED) {
+            return reportFailedWipe(
+                intent = intent,
+                credential = credential,
+                heartbeat = false,
+                claimed = 0,
+                executed = 0,
+                acked = 0,
+                skipped = 0,
+                appliedPolicy = null,
+            )
+        }
         if (intent.state == WipeIntentState.ACK_CONFIRMED) {
             if (executor.wipeBlockedReason() != null) return null
             return executeConfirmedWipe(
                 intent = intent,
+                credential = credential,
                 heartbeat = false,
                 claimed = 0,
                 executed = 0,
@@ -462,6 +478,7 @@ class SyncEngine(
                 } else {
                     executeConfirmedWipe(
                         intent = attemptedIntent,
+                        credential = credential,
                         heartbeat = heartbeat,
                         claimed = claimed,
                         executed = executed,
@@ -498,6 +515,7 @@ class SyncEngine(
 
     private fun executeConfirmedWipe(
         intent: WipeIntent,
+        credential: AgentCredential,
         heartbeat: Boolean,
         claimed: Int,
         executed: Int,
@@ -519,13 +537,81 @@ class SyncEngine(
         val result = safeExecute(CommandAction.Wipe)
         if (result is ExecutionResult.Succeeded) {
             wipeIntentStore.clear()
+            return SyncReport(
+                SyncOutcome.SYNCED,
+                heartbeat = heartbeat, claimed = claimed, executed = executed + 1,
+                acked = acked, skipped = skipped, appliedPolicy = appliedPolicy,
+                detail = "wipe started",
+            )
         }
-        return SyncReport(
-            SyncOutcome.SYNCED,
-            heartbeat = heartbeat, claimed = claimed, executed = executed + 1,
-            acked = acked, skipped = skipped, appliedPolicy = appliedPolicy,
-            detail = (result as? ExecutionResult.Failed)?.let { "wipe failed after ack: " + it.reason } ?: "wipe started",
+        val failed = result as ExecutionResult.Failed
+        val failedIntent = intent.copy(state = WipeIntentState.REPORT_FAILED, failureReason = failed.reason)
+        wipeIntentStore.save(failedIntent)
+        return reportFailedWipe(
+            intent = failedIntent,
+            credential = credential,
+            heartbeat = heartbeat,
+            claimed = claimed,
+            executed = executed + 1,
+            acked = acked,
+            skipped = skipped,
+            appliedPolicy = appliedPolicy,
         )
+    }
+
+    private fun reportFailedWipe(
+        intent: WipeIntent,
+        credential: AgentCredential,
+        heartbeat: Boolean,
+        claimed: Int,
+        executed: Int,
+        acked: Int,
+        skipped: Int,
+        appliedPolicy: PolicyApplyResult?,
+    ): SyncReport {
+        val reason = intent.failureReason?.takeIf { it.isNotBlank() } ?: "wipe failed"
+        val ack = retrier.run(
+            { api.ack(credential.secret, intent.commandId, AckOutcome.failed(reason)) },
+            ::isRetryable,
+        )
+        return when (ack) {
+            is AgentResponse.Success -> {
+                wipeIntentStore.clear()
+                SyncReport(
+                    SyncOutcome.SYNCED,
+                    heartbeat = heartbeat, claimed = claimed, executed = executed,
+                    acked = acked + 1, skipped = skipped, appliedPolicy = appliedPolicy,
+                    detail = "wipe failed after ack: $reason",
+                )
+            }
+            is AgentResponse.Rejected -> {
+                // Servers that lock succeeded wipe commands answer 409; clear the local intent
+                // anyway so the device neither loops wipeData nor blocks a later re-request.
+                wipeIntentStore.clear()
+                SyncReport(
+                    SyncOutcome.SYNCED,
+                    heartbeat = heartbeat, claimed = claimed, executed = executed,
+                    acked = acked, skipped = skipped, appliedPolicy = appliedPolicy,
+                    detail = "wipe failed after ack: $reason",
+                )
+            }
+            is AgentResponse.Unauthorized -> {
+                wipeIntentStore.clear()
+                session.onUnauthorized("ack refused (HTTP " + ack.status + ")")
+                SyncReport(
+                    SyncOutcome.REENROLL_REQUIRED,
+                    heartbeat = heartbeat, claimed = claimed, executed = executed,
+                    acked = acked, skipped = skipped,
+                    detail = "credential rejected",
+                )
+            }
+            is AgentResponse.Retryable -> SyncReport(
+                SyncOutcome.RETRY_LATER,
+                heartbeat = heartbeat, claimed = claimed, executed = executed,
+                acked = acked, skipped = skipped,
+                detail = ack.reason,
+            )
+        }
     }
 
     private fun expiredWipeReport(
