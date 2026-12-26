@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/smtp"
@@ -110,9 +111,11 @@ func buildEmail(from, to, subject, body string) []byte {
 	var b bytes.Buffer
 	b.WriteString("From: " + headerSafe(from) + "\r\n")
 	b.WriteString("To: " + headerSafe(to) + "\r\n")
-	b.WriteString("Subject: " + headerSafe(subject) + "\r\n")
+	// Names in the subject may not be ASCII; an ASCII subject passes through unchanged.
+	b.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", headerSafe(subject)) + "\r\n")
 	b.WriteString("MIME-Version: 1.0\r\n")
 	b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
+	b.WriteString("Content-Transfer-Encoding: 8bit\r\n")
 	b.WriteString("\r\n")
 	b.WriteString(body)
 	return b.Bytes()

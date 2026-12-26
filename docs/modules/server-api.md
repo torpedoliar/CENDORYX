@@ -40,3 +40,4 @@ Binary utama Cendoryx MDM (`cmd/cendoryx`): konfigurasi bootstrap, dual listener
 - `PUT /v1/instance/settings` menolak `agent_host` loopback baru (400). Di kontainer, `suggested_agent_host` wizard kosong.
 - `GET /v1/instance/updates` tanpa updater: `updater.configured=false`, tanpa `error`; di Docker `updater.mode="docker"` (perbarui dengan `deploy/docker-update.sh`).
 - Audit `device.remote.stop` mencatat admin, baik lewat `POST .../stop` maupun saat socket penonton ditutup.
+- Teks email/Telegram peringatan (bahasa Indonesia saja) disusun di `server/internal/store/alert_message.go` dari jenis peringatan dan data HP, bukan dari `summary`; jenis baru tanpa kalimat sendiri terkirim dengan pesan umum. `device.wipe_failed` menulis "belum pasti" bila `failure_reason` berawalan `not confirmed: `.
