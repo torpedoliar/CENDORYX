@@ -114,11 +114,11 @@ func TestRetireDeviceAndReactivate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retire: %v", err)
 	}
-	if out.CredentialsRevoked != 1 || out.CommandsCancelled != 2 || out.AlertsResolved != 1 || out.ShiftsClosed != 0 {
-		t.Fatalf("retire report = %+v, want 1 credential, 2 commands, 1 alert, 0 shifts", out)
+	if out.CredentialsRevoked != 0 || out.ReleaseState != ReleasePending || out.CommandsCancelled != 2 || out.AlertsResolved != 1 || out.ShiftsClosed != 0 {
+		t.Fatalf("retire report = %+v, want a pending release, 2 commands, 1 alert, 0 shifts", out)
 	}
-	if _, err := pApp.AuthenticateDevice(ctx, first.Credential, now.Add(2*time.Minute)); !errors.Is(err, ErrDeviceUnauthenticated) {
-		t.Fatalf("authenticate after retire = %v, want ErrDeviceUnauthenticated", err)
+	if d, err := pApp.AuthenticateDevice(ctx, first.Credential, now.Add(2*time.Minute)); err != nil || !d.Releasing {
+		t.Fatalf("authenticate after retire = %+v, %v; want releasing", d, err)
 	}
 	if _, _, err := pApp.DispatchCommand(ctx, tenant, dev, CommandLock, CommandInput{}, run+"-lock2", actor, now.Add(2*time.Minute)); !errors.Is(err, ErrDeviceRetired) {
 		t.Fatalf("dispatch to retired = %v, want ErrDeviceRetired", err)
@@ -172,6 +172,9 @@ func TestRetireDeviceAndReactivate(t *testing.T) {
 	}
 	if claims, err := pApp.ClaimCommands(ctx, tenant, dev, 10, afterLease); err != nil || len(claims) != 1 || claims[0].ID != fresh.ID {
 		t.Fatalf("fresh claims = %v, %v", claims, err)
+	}
+	if _, err := pApp.AuthenticateDevice(ctx, first.Credential, now.Add(3*time.Minute)); !errors.Is(err, ErrDeviceUnauthenticated) {
+		t.Fatalf("pre-retirement credential after reactivation = %v, want ErrDeviceUnauthenticated", err)
 	}
 	if _, err := pApp.AuthenticateDevice(ctx, back.Credential, now.Add(3*time.Minute)); err != nil {
 		t.Fatalf("authenticate after reactivation: %v", err)
@@ -366,6 +369,9 @@ func TestRetireOnWipeAndKioskPauseLifecycle(t *testing.T) {
 	d, _ = pApp.GetDevice(ctx, tenant, dev)
 	if d.RetiredAt == nil || d.RetireOnWipe {
 		t.Fatalf("after wipe grace sweep: retired_at=%v retire_on_wipe=%v, want retired_at!=nil & retire_on_wipe=false", d.RetiredAt, d.RetireOnWipe)
+	}
+	if d.ReleaseState != "" {
+		t.Fatalf("a wiped device started a release: %q", d.ReleaseState)
 	}
 	if _, err := pApp.AuthenticateDevice(ctx, cred, ackAt.Add(WipeRetireGracePeriod+time.Second)); !errors.Is(err, ErrDeviceUnauthenticated) {
 		t.Fatalf("credential after wipe grace sweep = %v, want ErrDeviceUnauthenticated", err)

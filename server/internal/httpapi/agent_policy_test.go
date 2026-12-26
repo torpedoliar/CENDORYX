@@ -12,7 +12,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
-// fakeAgentPolicy stands in for the RLS-scoped read, so the endpoint's shape (204, the
+// fakeAgentPolicy stands in for the RLS-scoped read, so the endpoint's shape (empty policy, the
 // device's own tenant/group, 401) can be checked without a database.
 type fakeAgentPolicy struct {
 	policy    store.PublishedPolicy
@@ -43,15 +43,19 @@ func TestAgentPolicyRequiresADeviceCredential(t *testing.T) {
 	}
 }
 
-func TestAgentPolicyAnswers204WhenNothingIsPublished(t *testing.T) {
+// ADR 0067: a group with no published policy (e.g. a device moved into an empty group)
+// answers an empty rule set, so the agent lifts what it had applied. Never 204 again.
+func TestAgentPolicyAnswersAnEmptyPolicyWhenNothingIsPublished(t *testing.T) {
+	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
 	p := &fakeAgentPolicy{err: store.ErrNoPublishedPolicy}
-	h := New(Options{Enrollment: &fakeDevice{}, AgentPolicy: p, Now: time.Now})
+	h := New(Options{Enrollment: &fakeDevice{}, AgentPolicy: p, Now: func() time.Time { return now }})
 	rr := agentDo(h, http.MethodGet, "/v1/agent/policy", "", "cred")
-	if rr.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want 204", rr.Code)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rr.Code)
 	}
-	if rr.Body.Len() != 0 {
-		t.Fatalf("204 carried a body: %s", rr.Body.String())
+	want := `{"policy_id":"00000000-0000-0000-0000-000000000000","version":2147483647,"published_at":"2026-12-26T08:00:00Z","rules":{}}`
+	if got := strings.TrimSpace(rr.Body.String()); got != want {
+		t.Fatalf("body = %s, want %s", got, want)
 	}
 }
 

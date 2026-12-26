@@ -42,6 +42,9 @@ type Filter struct {
 	// MatchIdentifiers lets Query match IMEI/MEID. Only callers allowed to read those
 	// identifiers (devices.manage) set it; otherwise a hit would confirm a hidden value.
 	MatchIdentifiers bool
+	// Releasing lists the retired devices still waiting to lift their restrictions instead
+	// of the fleet.
+	Releasing bool
 }
 
 // Device is the read model exposed to the dashboard. Compliance is derived by the
@@ -99,6 +102,10 @@ type Device struct {
 	// RetiredAt is set once an admin retired the device (migration 0038). Only the
 	// single-device read returns retired devices; the list leaves them out.
 	RetiredAt *time.Time
+	// ReleaseState is "pending" or "done" for a two-stage release and empty otherwise;
+	// ReleaseDeadline is when the pending device's credential expires (ADR 0067).
+	ReleaseState    string
+	ReleaseDeadline *time.Time
 	// KioskPausedUntil is the expiry of an active admin-PIN kiosk exit pause (migration 0060).
 	KioskPausedUntil *time.Time
 	// RetireOnWipe is true while the active device has an active or grace-period wipe command with retire_on_wipe=true.

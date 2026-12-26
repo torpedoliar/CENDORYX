@@ -69,7 +69,7 @@ Urutan saat koneksi pulih (boot, jaringan kembali, setelah sinyal): **Heartbeat 
 
 **Server**: memperbarui `device.last_seen_at` (waktu server) dan snapshot terakhir; **tidak** menyimpan riwayat penuh (ADR 0010 — hanya ringkasan harian). Respons: `state`, `desired_policy_version`, `commands_pending`, `next_heartbeat_seconds`, `renewal_challenge`, `trust_anchors`, `signal_transports`, `agent_update_required`, `device_mode` (mode custody grup perangkat, ADR 0009 — agent hanya menawarkan Check In bernama saat nilainya `shared_login`; tidak ada/hilang berarti tertutup).
 
-**Online/offline** (Gelombang 2, aliran G): perangkat **online** bila ada request terautentikasi apa pun (termasuk long-poll yang sedang ditahan) dalam `2 × interval + 60 s`; selain itu **offline**. Alert offline memakai ambang terpisah per tenant (mis. 1 jam) agar perangkat yang sekadar Doze tidak memicu alert.
+**Online/offline** (ADR 0067): perangkat semua platform **online** bila `last_seen_at` berumur paling lama **20 menit** (satu interval 15 menit plus kelonggaran); selain itu **offline**. `last_seen_at` diperbarui oleh heartbeat dan oleh `POST /v1/agent/signal` (paling sering sekali per menit). Alert offline dan system health memakai ambang per tenant (bawaan 1 jam) dengan lantai 20 menit yang sama.
 
 ## 5. Doorbell (MVP: long-poll)
 
@@ -126,6 +126,8 @@ Transisi hanya maju (queued → sent → acknowledged → succeeded|failed). Lap
 - Versi diinginkan = versi terbit terbaru group perangkat (ADR 0014). **Tidak ada penurunan versi oleh agent**: agent hanya menerapkan `version > applied`, kecuali server secara eksplisit memindahkan perangkat ke group lain (versi group baru boleh lebih kecil; agent mendeteksi via `group_id` berubah).
 - **Enforcement (ADR 0041):** agent menerapkan tiap rule yang didukung skema secara idempoten, mencatat hasil per item (applied/unsupported/failed) tahan-crash, lalu mengirim `applied_policy_version` + `policy_apply_state` + `policy_rule_status` lewat heartbeat. `policy_version_seen` tetap berarti versi yang baru diterima, bukan bukti penerapan. Rule di luar skema dilaporkan `unsupported`, tidak dieksekusi setengah jalan.
 - Policy terakhir **tetap berlaku offline** dan setelah reboot (disimpan terenkripsi lokal).
+- **Tanpa kebijakan (ADR 0067):** bila grup perangkat tidak punya versi terbit, `GET /v1/agent/policy` menjawab `200 {"policy_id":"00000000-0000-0000-0000-000000000000","version":2147483647,"published_at":"<RFC3339>","rules":{}}` (bukan 204): `rules` kosong mencabut semua pembatasan yang pernah diterapkan. `2147483647` adalah penanda (agent lama menolak versi 0); agent melaporkannya apa adanya dan server menyimpannya sebagai `0`. Kesalahan baca, grup tidak sah, atau grup yang tidak terlihat oleh tenant dijawab 5xx, tidak pernah kebijakan kosong.
+- **Pelepasan dua tahap (ADR 0067):** `DELETE /v1/devices/{id}` pada HP Android dengan kredensial hidup tidak mencabut kredensial. Selama pelepasan, kredensial itu hanya boleh ke `GET /v1/agent/policy` (selalu kebijakan kosong), `POST /v1/agent/heartbeat` (tanpa `agent_update`), `POST /v1/agent/signal`, dan `GET /v1/agent/commands` (selalu kosong); endpoint perangkat lain menjawab **409** (401/403/404/410 akan mematikan agent sebelum aturan dicabut). Pelepasan selesai hanya oleh heartbeat yang dalam laporan itu juga berisi `applied_policy_version: 2147483647` dan `policy_apply_state: "applied"`; kredensial dicabut dalam transaksi yang sama. `partial` tetap menunggu.
 
 ## 8. Outbox event
 

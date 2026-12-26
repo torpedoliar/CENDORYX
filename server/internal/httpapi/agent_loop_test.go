@@ -24,6 +24,7 @@ type fakeDevice struct {
 	err         error
 	nonceErr    error
 	deviceNonce string
+	releasing   bool
 	issuedCert  *store.DeviceCertificate
 }
 
@@ -33,13 +34,13 @@ func (f *fakeDevice) AuthenticateDevice(context.Context, string, time.Time) (sto
 	if f.err != nil {
 		return store.EnrolledDevice{}, f.err
 	}
-	return store.EnrolledDevice{DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1", DeviceMode: "shared_login"}, nil
+	return store.EnrolledDevice{Releasing: f.releasing, DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1", DeviceMode: "shared_login"}, nil
 }
 func (f *fakeDevice) AuthenticateDeviceByCert(context.Context, []byte, time.Time) (store.EnrolledDevice, error) {
 	if f.err != nil {
 		return store.EnrolledDevice{}, f.err
 	}
-	return store.EnrolledDevice{DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1", DeviceMode: "shared_login"}, nil
+	return store.EnrolledDevice{Releasing: f.releasing, DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1", DeviceMode: "shared_login"}, nil
 }
 func (f *fakeDevice) BeginDeviceNonce(context.Context, string, string, time.Time) (string, time.Time, error) {
 	return f.deviceNonce, time.Now().Add(10 * time.Minute), nil
@@ -662,5 +663,20 @@ func TestHeartbeatAcceptsWaitingRuleStateAndDeviceSDKABIs(t *testing.T) {
 	rrPause := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", `{"kiosk_pause_remaining_ms":900000}`, "cred")
 	if rrPause.Code != http.StatusOK || ag.hb.KioskPauseRemainingMs == nil || *ag.hb.KioskPauseRemainingMs != 900000 {
 		t.Fatalf("kiosk_pause_remaining_ms = %v (status=%d)", ag.hb.KioskPauseRemainingMs, rrPause.Code)
+	}
+}
+
+// ADR 0067: the empty policy's wire version is stored as 0, "no policy".
+func TestHeartbeatStoresTheEmptyPolicyMarkerAsZero(t *testing.T) {
+	a := &fakeAgent{}
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: a, Now: time.Now})
+	rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", `{"policy_version_seen":2147483647,"applied_policy_version":2147483647,"policy_apply_state":"applied"}`, "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rr.Code, rr.Body.String())
+	}
+	for name, v := range map[string]*uint64{"seen": a.hb.PolicyVersionSeen, "applied": a.hb.AppliedPolicyVersion} {
+		if v == nil || *v != 0 {
+			t.Fatalf("%s policy version stored as %v, want 0", name, v)
+		}
 	}
 }

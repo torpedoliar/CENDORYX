@@ -36,20 +36,19 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 		if err != nil {
 			return err
 		}
-		windowsThreshold := max(threshold, windowsOfflineFloor)
+		threshold = max(threshold, onlineWindow)
 		// A device whose last heartbeat is older than the threshold is offline. A device
 		// that has never sent a heartbeat is not offline — it was never online.
 		rows, err := tx.Query(ctx, `SELECT d.id::text, COALESCE(NULLIF(d.serial_number, ''), d.id::text),
 			       d.last_seen_at,
-			       floor(extract(epoch FROM ($2 - d.last_seen_at)) / 60)::int,
-			       d.platform
+			       floor(extract(epoch FROM ($2 - d.last_seen_at)) / 60)::int
 			  FROM device d
 			 WHERE d.retired_at IS NULL AND d.last_seen_at IS NOT NULL
-			   AND d.last_seen_at < CASE WHEN d.platform = 'windows' THEN $3::timestamptz ELSE $1::timestamptz END
+			   AND d.last_seen_at < $1
 			   AND NOT EXISTS (SELECT 1 FROM alert a
 			                    WHERE a.device_id = d.id AND a.type = 'device.offline'
 			                      AND a.status IN ('open', 'acknowledged'))`,
-			now.Add(-threshold), now, now.Add(-windowsThreshold))
+			now.Add(-threshold), now)
 		if err != nil {
 			return fmt.Errorf("query offline devices: %w", err)
 		}
@@ -57,12 +56,11 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 			id, name string
 			lastSeen time.Time
 			minutes  int
-			platform string
 		}
 		var offline []offlineRow
 		for rows.Next() {
 			var r offlineRow
-			if err := rows.Scan(&r.id, &r.name, &r.lastSeen, &r.minutes, &r.platform); err != nil {
+			if err := rows.Scan(&r.id, &r.name, &r.lastSeen, &r.minutes); err != nil {
 				rows.Close()
 				return fmt.Errorf("scan offline device: %w", err)
 			}
@@ -70,12 +68,8 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 		}
 		rows.Close()
 		for _, r := range offline {
-			after := threshold
-			if r.platform == "windows" {
-				after = windowsThreshold
-			}
 			summary := fmt.Sprintf("%s offline since %s (%dm without a heartbeat, threshold %dm)",
-				r.name, r.lastSeen.UTC().Format("2006-01-02 15:04"), r.minutes, int(after.Minutes()))
+				r.name, r.lastSeen.UTC().Format("2006-01-02 15:04"), r.minutes, int(threshold.Minutes()))
 			if err := p.raiseConditionAlert(ctx, tx, tenantID, r.id, "device.offline", "warning", summary, now); err != nil {
 				return err
 			}
@@ -159,10 +153,10 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 			       acknowledged_at = COALESCE(a.acknowledged_at, $1)
 			  FROM device d
 			 WHERE a.device_id = d.id AND a.status = 'open'
-			   AND ((a.type = 'device.offline' AND d.last_seen_at >= CASE WHEN d.platform = 'windows' THEN $5::timestamptz ELSE $2::timestamptz END)
+			   AND ((a.type = 'device.offline' AND d.last_seen_at >= $2)
 			     OR (a.type = 'device.battery_low' AND (d.battery_percent IS NULL OR d.battery_percent > $3 OR d.charging IS TRUE))
 			     OR (a.type = 'device.storage_low' AND (d.storage_free_bytes IS NULL OR d.storage_free_bytes >= $4)))`,
-			now, now.Add(-threshold), LowBatteryPercent, LowStorageFreeBytes, now.Add(-windowsThreshold)); err != nil {
+			now, now.Add(-threshold), LowBatteryPercent, LowStorageFreeBytes); err != nil {
 			return fmt.Errorf("resolve cleared condition alerts: %w", err)
 		}
 		return nil

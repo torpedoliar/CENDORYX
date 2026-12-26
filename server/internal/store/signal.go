@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -88,6 +89,7 @@ func (p *PG) SignalReasons(ctx context.Context, tenantID, deviceID string, cur C
 	if err != nil {
 		return nil, Cursor{}, err
 	}
+	p.touchLastSeen(ctx, tenantID, deviceID, time.Now().UTC())
 	var reasons []string
 	if snap.SignalSeq > cur.SignalSeq {
 		reasons = append(reasons, ReasonNewCommands)
@@ -101,6 +103,19 @@ func (p *PG) SignalReasons(ctx context.Context, tenantID, deviceID string, cur C
 	return reasons, Cursor{SignalSeq: snap.SignalSeq, PolicyVersion: snap.PolicyVersion, GroupID: snap.GroupID}, nil
 }
 
+// touchLastSeen lets the doorbell keep a device online between heartbeats, writing at most
+// once a minute. Best effort: a failed write must not cost the device its doorbell.
+func (p *PG) touchLastSeen(ctx context.Context, tenantID, deviceID string, now time.Time) {
+	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "UPDATE device SET last_seen_at = $2 WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < $3)",
+			ids.Normalize(deviceID), now, now.Add(-time.Minute))
+		return err
+	})
+	if err != nil {
+		slog.Warn("could not record the doorbell as a sign of life", "error", err)
+	}
+}
+
 // SignalSnapshot reads the three values the cursor summarises in one tenant-scoped query.
 // A device without a published policy reports version 0, which is also what an agent that
 // has never seen a policy holds in its cursor.
@@ -112,10 +127,11 @@ func (p *PG) SignalSnapshot(ctx context.Context, tenantID, deviceID string) (Sig
 	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT
 		       COALESCE((SELECT max(c.signal_seq) FROM command c WHERE c.device_id = $1), 0),
+		       CASE WHEN EXISTS (SELECT 1 FROM device WHERE id = $1 AND retired_at IS NOT NULL) THEN 0 ELSE
 		       COALESCE((SELECT max(v.version_number) FROM policy_version v
 		                 JOIN policy p ON p.id = v.policy_id
 		                WHERE v.state = 'published'
-		                  AND p.group_id = (SELECT group_id FROM device WHERE id = $1)), 0),
+		                  AND p.group_id = (SELECT group_id FROM device WHERE id = $1)), 0) END,
 		       (SELECT group_id::text FROM device WHERE id = $1)`, ids.Normalize(deviceID)).
 			Scan(&out.SignalSeq, &out.PolicyVersion, &out.GroupID)
 	})

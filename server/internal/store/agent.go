@@ -41,8 +41,11 @@ type Heartbeat struct {
 	// seen version, and the per-rule outcomes. AppliedPolicyVersion only ever arrives
 	// after every rule reached a terminal state, per ADR 0038.
 	AppliedPolicyVersion *uint64
-	PolicyApplyState     *string
-	PolicyApplyDetail    *string // a JSON object, stored verbatim into jsonb
+	// ReleaseConfirmed says a device under release reported the empty policy applied
+	// (ADR 0067); it revokes the credential in the same transaction.
+	ReleaseConfirmed  bool
+	PolicyApplyState  *string
+	PolicyApplyDetail *string // a JSON object, stored verbatim into jsonb
 	// Identity and network inventory (Task 19), validated by the API. Nil = not reported.
 	IMEI, MEID, WifiMAC, WifiSSID, IPAddress, Carrier *string
 	SignalDBM                                         *int
@@ -181,6 +184,9 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrDeviceNotFound
+		}
+		if hb.ReleaseConfirmed {
+			return confirmReleaseTx(ctx, tx, ids.Normalize(tenantID), ids.Normalize(deviceID), now)
 		}
 		return nil
 	})

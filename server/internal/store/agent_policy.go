@@ -13,8 +13,13 @@ import (
 )
 
 // ErrNoPublishedPolicy means the device's group has no policy, or its policy has never been
-// published. It is not a failure: the agent endpoint answers 204 (ADR 0036).
+// published. It is not a failure: the agent endpoint answers an empty policy (ADR 0067), so
+// it must only be returned when the group was really read and really has none.
 var ErrNoPublishedPolicy = errors.New("the group has no published policy")
+
+// NoPolicyVersion marks "no policy" on the agent wire: an empty policy is served under this
+// version because released agents refuse version 0 (ADR 0067). It is stored as 0.
+const NoPolicyVersion = 2147483647
 
 // KioskPrerequisiteHydrated is the server-trusted metadata hydrated from tenant apk_release
 // rows for GET /v1/agent/policy.
@@ -52,8 +57,9 @@ type AgentPolicyStore interface {
 // the group, read under the device's own tenant. tenantID and groupID come from the
 // authenticated device row (requireDevice), never from the request body or query string.
 func (p *PG) PublishedPolicyForGroup(ctx context.Context, tenantID, groupID string) (PublishedPolicy, error) {
+	// An unreadable group must never pass for an empty one: that would lift every restriction.
 	if !ids.IsUUID(groupID) {
-		return PublishedPolicy{}, ErrNoPublishedPolicy
+		return PublishedPolicy{}, fmt.Errorf("read published policy: invalid group id %q", groupID)
 	}
 	var out PublishedPolicy
 	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -64,7 +70,17 @@ func (p *PG) PublishedPolicyForGroup(ctx context.Context, tenantID, groupID stri
 			 ORDER BY v.version_number DESC
 			 LIMIT 1`, ids.Normalize(groupID)).
 			Scan(&out.PolicyID, &out.Version, &out.PublishedAt, &out.Rules); err != nil {
-			return err
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			var visible bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM device_group WHERE id = $1)", ids.Normalize(groupID)).Scan(&visible); err != nil {
+				return err
+			}
+			if !visible {
+				return errors.New("the group is not visible under this tenant")
+			}
+			return ErrNoPublishedPolicy
 		}
 		var root struct {
 			Kiosk policyrules.KioskConfig `json:"kiosk"`
@@ -116,7 +132,7 @@ func (p *PG) PublishedPolicyForGroup(ctx context.Context, tenantID, groupID stri
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, pgxErrNoRows) {
+		if errors.Is(err, ErrNoPublishedPolicy) {
 			return PublishedPolicy{}, ErrNoPublishedPolicy
 		}
 		return PublishedPolicy{}, fmt.Errorf("read published policy: %w", err)
