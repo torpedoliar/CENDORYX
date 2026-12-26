@@ -425,6 +425,51 @@ class KioskLauncherActivityTest {
         assertEquals(null, shadowOf(activity).nextStartedActivity)
     }
 
+    @Test fun singleAppKioskSchedulesRecoverySyncAfterRelaunchingCrashingApp() {
+        val controller = Robolectric.buildActivity(KioskLauncherActivity::class.java)
+        val activity = controller.get()
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(activity)
+        val dpm = activity.getSystemService(DevicePolicyManager::class.java)
+        val admin = CendoryxAdminReceiver.component(activity)
+        shadowOf(dpm).setDeviceOwner(admin)
+        val pm = shadowOf(activity.packageManager)
+        val info = ApplicationInfo().apply { packageName = "id.u40s.recover"; nonLocalizedLabel = "Recover App"; enabled = true }
+        pm.installPackage(PackageInfo().apply { packageName = info.packageName; applicationInfo = info })
+        val main = ComponentName(info.packageName, "${info.packageName}.Main")
+        pm.addOrUpdateActivity(ActivityInfo().apply {
+            packageName = info.packageName; name = main.className; applicationInfo = info; enabled = true; exported = true
+        })
+        pm.addIntentFilterForActivity(main, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+
+        val store = AgentStore(activity)
+        store.savePolicy(
+            PublishedAgentPolicy(
+                "kiosk-rec",
+                1,
+                "",
+                mapOf(
+                    "kiosk" to mapOf(
+                        "items" to listOf(mapOf("type" to "package", "package" to info.packageName)),
+                        "layout" to mapOf("mode" to "single", "header_title" to "Recover Kiosk"),
+                    ),
+                ),
+            ),
+        )
+        store.saveSingleAppGuardState(
+            id.cendoryx.agent.core.KioskSingleAppGuard.State(
+                packageName = info.packageName,
+                crashing = true,
+            ),
+        )
+
+        controller.setup()
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5))
+        assertEquals(info.packageName, shadowOf(activity).nextStartedActivity?.`package` ?: shadowOf(activity).nextStartedActivity?.component?.packageName)
+        val jobs = androidx.work.WorkManager.getInstance(activity)
+            .getWorkInfosForUniqueWork(id.cendoryx.agent.work.AgentScheduler.ONE_SHOT_WORK).get()
+        assertTrue("expected one-shot recovery sync scheduled after relaunch", jobs.any { it.state == androidx.work.WorkInfo.State.ENQUEUED })
+    }
+
     private fun descendants(view: View): Sequence<View> = sequence {
         yield(view)
         if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descendants(view.getChildAt(i)))

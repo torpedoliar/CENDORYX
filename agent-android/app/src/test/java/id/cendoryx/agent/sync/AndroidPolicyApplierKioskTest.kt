@@ -831,6 +831,43 @@ class AndroidPolicyApplierKioskTest {
         assertTrue("expected positive remaining ms, got $remaining", remaining in 1L..60_000L)
     }
 
+    @Test fun kioskSetsAndClearsDisallowSystemErrorDialogsWithoutClobberingExistingRule() {
+        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
+        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
+        val rule = KioskRule(emptyList(), items = listOf(KioskItem.Category("camera")), hasItems = true)
+        val key = android.os.UserManager.DISALLOW_SYSTEM_ERROR_DIALOGS
+        val um = app.getSystemService(android.os.UserManager::class.java)
+
+        // Case A: kiosk owns the restriction -> added on apply, cleared on pause/revoke/empty policy.
+        assertFalse(um.hasUserRestriction(key))
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(rule)).first { it.rule == "kiosk" }.state)
+        assertTrue("kiosk must set DISALLOW_SYSTEM_ERROR_DIALOGS", um.hasUserRestriction(key))
+
+        applier.releaseKioskForPause()
+        assertFalse("pause must clear kiosk-owned DISALLOW_SYSTEM_ERROR_DIALOGS", um.hasUserRestriction(key))
+
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(rule)).first { it.rule == "kiosk" }.state)
+        assertTrue(um.hasUserRestriction(key))
+
+        applier.applyAll(listOf(KioskRule(emptyList())))
+        assertFalse("revoking kiosk (NONE) must clear kiosk-owned DISALLOW_SYSTEM_ERROR_DIALOGS", um.hasUserRestriction(key))
+
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(rule)).first { it.rule == "kiosk" }.state)
+        assertTrue(um.hasUserRestriction(key))
+
+        applier.applyAll(emptyList())
+        assertFalse("empty policy must clear kiosk-owned DISALLOW_SYSTEM_ERROR_DIALOGS", um.hasUserRestriction(key))
+
+        // Case B: another rule/admin already set the restriction -> kiosk must NOT clear it on pause/revoke/empty.
+        dpm.addUserRestriction(admin, key)
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(rule)).first { it.rule == "kiosk" }.state)
+        assertTrue(um.hasUserRestriction(key))
+        applier.releaseKioskForPause()
+        assertTrue("pause must preserve pre-existing DISALLOW_SYSTEM_ERROR_DIALOGS", um.hasUserRestriction(key))
+        applier.applyAll(emptyList())
+        assertTrue("empty policy must preserve pre-existing DISALLOW_SYSTEM_ERROR_DIALOGS", um.hasUserRestriction(key))
+    }
+
     private fun resolvedHome(): ComponentName? =
         app.packageManager.resolveActivity(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),

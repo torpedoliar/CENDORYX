@@ -641,6 +641,13 @@ class AgentStore(context: Context) {
         prefs.edit().remove(KEY_KIOSK_SINGLE_APP_GUARD).commit()
     }
 
+    @Synchronized fun kioskOwnsErrorDialogRestriction(): Boolean =
+        prefs.getBoolean(KEY_KIOSK_OWNS_ERROR_DIALOGS, false)
+
+    @Synchronized fun setKioskOwnsErrorDialogRestriction(owned: Boolean) {
+        prefs.edit().putBoolean(KEY_KIOSK_OWNS_ERROR_DIALOGS, owned).commit()
+    }
+
     fun exitPinThrottle(): id.cendoryx.agent.core.ExitPinThrottle = id.cendoryx.agent.core.ExitPinThrottle(
         prefs.getInt(KEY_EXIT_PIN_FAILURES, 0), prefs.getLong(KEY_EXIT_PIN_LOCKED_UNTIL, 0L),
     )
@@ -905,6 +912,7 @@ class AgentStore(context: Context) {
         const val MAX_KIOSK_PAUSE_MS = 15 * 60 * 1000L
         const val KEY_LAST_SAFE_KIOSK = "last_safe_kiosk_plan"
         const val KEY_KIOSK_SINGLE_APP_GUARD = "kiosk_single_app_guard"
+        const val KEY_KIOSK_OWNS_ERROR_DIALOGS = "kiosk_owns_error_dialogs"
         const val KEY_PASSWORD_PROMPT_AT = "password_prompt_last_at_ms"
         const val KEY_KIOSK_PREREQ_STATE = "kiosk_prereq_state"
         const val KEY_EXIT_PIN_FAILURES = "exit_pin_failures"

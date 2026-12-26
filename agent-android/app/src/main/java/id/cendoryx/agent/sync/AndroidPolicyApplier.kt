@@ -481,23 +481,56 @@ class AndroidPolicyApplier(
         lockTaskPackages: List<String>,
         forceLauncherLaunch: Boolean = false,
     ) {
+        val addedErrorDialogBlock = ensureKioskErrorDialogRestriction(dpm)
         if (mode != KioskMode.LAUNCHER) clearLauncherHome(dpm)
-        dpm.setLockTaskPackages(admin, lockTaskPackages.toTypedArray())
-        if (mode == KioskMode.LAUNCHER) {
-            try {
+        try {
+            dpm.setLockTaskPackages(admin, lockTaskPackages.toTypedArray())
+            if (mode == KioskMode.LAUNCHER) {
                 setLauncherHome(dpm, forceLauncherLaunch)
-            } catch (e: RuntimeException) {
-                // Roll back lockTaskPackages and launcher HOME (unless fallback was LAUNCHER) so DPM never drifts from lastSafeKiosk.
-                val fallback = store.lastSafeKiosk()
+            }
+        } catch (e: RuntimeException) {
+            // Roll back lockTaskPackages, launcher HOME (unless fallback was LAUNCHER), and newly added error-dialog block so DPM never drifts from lastSafeKiosk.
+            val fallback = store.lastSafeKiosk()
+            if (mode == KioskMode.LAUNCHER) {
                 if (fallback == null || fallback.mode != KioskMode.LAUNCHER) {
                     runCatching { clearLauncherHome(dpm) }
                 }
                 runCatching {
                     dpm.setLockTaskPackages(admin, fallback?.lockTaskPackages?.toTypedArray() ?: emptyArray())
                 }
-                throw e
             }
+            if (addedErrorDialogBlock && fallback == null) {
+                runCatching { clearKioskErrorDialogRestriction(dpm) }
+            }
+            throw e
         }
+    }
+
+    private fun ensureKioskErrorDialogRestriction(dpm: DevicePolicyManager): Boolean {
+        // API 28+ only: API 26-27 has no public non-privileged DO API to suppress crash dialogs
+        // or detect another app's crash while the dialog sits in front of the launcher.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        if (store.kioskOwnsErrorDialogRestriction()) {
+            dpm.addUserRestriction(admin, UserManager.DISALLOW_SYSTEM_ERROR_DIALOGS)
+            return false
+        }
+        val alreadySet = runCatching {
+            dpm.getUserRestrictions(admin).getBoolean(UserManager.DISALLOW_SYSTEM_ERROR_DIALOGS, false)
+        }.getOrDefault(false) || runCatching {
+            context.getSystemService(UserManager::class.java)
+                ?.hasUserRestriction(UserManager.DISALLOW_SYSTEM_ERROR_DIALOGS) == true
+        }.getOrDefault(false)
+        if (alreadySet) return false
+        dpm.addUserRestriction(admin, UserManager.DISALLOW_SYSTEM_ERROR_DIALOGS)
+        store.setKioskOwnsErrorDialogRestriction(true)
+        return true
+    }
+
+    private fun clearKioskErrorDialogRestriction(dpm: DevicePolicyManager) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        if (!store.kioskOwnsErrorDialogRestriction()) return
+        dpm.clearUserRestriction(admin, UserManager.DISALLOW_SYSTEM_ERROR_DIALOGS)
+        store.setKioskOwnsErrorDialogRestriction(false)
     }
 
     private fun clearKiosk(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyKiosk) {
@@ -719,6 +752,7 @@ class AndroidPolicyApplier(
     private fun clearKioskState(dpm: DevicePolicyManager) {
         dpm.setLockTaskPackages(admin, arrayOf())
         clearLauncherHome(dpm)
+        clearKioskErrorDialogRestriction(dpm)
     }
 
     private val launcher = ComponentName(context, KioskLauncherActivity::class.java)
