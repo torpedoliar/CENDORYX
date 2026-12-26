@@ -370,7 +370,7 @@ jobs:
       - name: Start the API (auth enabled, dashboard origin allowed)
         run: |
           set -euo pipefail
-          CENDORYX_AUTH_ENABLED=1 CENDORYX_LISTEN_ADDR=localhost:18778             CENDORYX_ALLOWED_ORIGINS=http://localhost:5173             CENDORYX_DATABASE_URL="$CENDORYX_DATABASE_URL"             nohup go run ./cmd/cendoryx > /tmp/api.log 2>&1 &
+          CENDORYX_AUTH_ENABLED=1 CENDORYX_LISTEN_ADDR=localhost:18778             CENDORYX_ALLOWED_ORIGINS=http://localhost:5173             CENDORYX_DATABASE_URL="$CENDORYX_DATABASE_URL" CENDORYX_APK_DIR="$RUNNER_TEMP/apk"             nohup go run ./cmd/cendoryx > /tmp/api.log 2>&1 &
           for i in $(seq 1 60); do
             curl -sf http://localhost:18778/healthz && break
             sleep 1

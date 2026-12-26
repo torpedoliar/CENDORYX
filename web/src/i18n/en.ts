@@ -1096,6 +1096,7 @@ export const en = {
       "policy": "Apply {{arg}}",
       "clear_app_data": "Clear app data",
       "remote_session": "Remote view",
+      "push_file": "Send a file",
       "resume_kiosk": "Resume kiosk",
       "wipe": "Factory reset & wipe",
       "move": "Move group"
@@ -2435,13 +2436,10 @@ export const en = {
       "newKey": "Start a new attempt",
       "keyNote": "Every attempt gets a fresh Idempotency-Key. A retry reuses it, so the server cannot queue the same command twice.",
       "wipePreflight": "The device is not checked for reachability: the command waits for its next pull.",
-      "pushFileTitle": "Send a file",
       "pushFileChoose": "Choose file",
       "pushFileHint": "Up to 100 MB. The phone saves it in its Download folder.",
-      "pushFileNoFile": "No file chosen.",
       "pushFileTooBig": "This file is larger than 100 MB. Choose a smaller file.",
       "pushFileEmpty": "This file is empty. Choose another file.",
-      "pushFileLocked": "Sending files needs a Professional or Enterprise license.",
       "pushFileUploading": "Uploading…"
     },
     "outcome": {

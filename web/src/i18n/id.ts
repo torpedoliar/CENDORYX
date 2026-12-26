@@ -1099,6 +1099,7 @@ export const id: Shape<typeof en> = {
       "policy": "Terapkan {{arg}}",
       "clear_app_data": "Hapus data aplikasi",
       "remote_session": "Lihat layar langsung",
+      "push_file": "Kirim file",
       "resume_kiosk": "Lanjutkan kiosk",
       "wipe": "Reset pabrik & hapus",
       "move": "Pindah grup"
@@ -2438,13 +2439,10 @@ export const id: Shape<typeof en> = {
       "newKey": "Mulai percobaan baru",
       "keyNote": "Setiap percobaan memakai Idempotency-Key baru. Percobaan ulang memakai kunci yang sama, jadi server tidak bisa mengantrekan perintah yang sama dua kali.",
       "wipePreflight": "Keterjangkauan perangkat tidak diperiksa: perintah menunggu tarikan berikutnya.",
-      "pushFileTitle": "Kirim file",
       "pushFileChoose": "Pilih file",
       "pushFileHint": "Maksimal 100 MB. HP menyimpannya di folder Download.",
-      "pushFileNoFile": "Belum ada file dipilih.",
-      "pushFileTooBig": "Berkas ini lebih dari 100 MB. Pilih berkas yang lebih kecil.",
-      "pushFileEmpty": "Berkas ini kosong. Pilih berkas lain.",
-      "pushFileLocked": "Mengirim file perlu lisensi Profesional atau Enterprise.",
+      "pushFileTooBig": "File ini lebih dari 100 MB. Pilih file yang lebih kecil.",
+      "pushFileEmpty": "File ini kosong. Pilih file lain.",
       "pushFileUploading": "Mengunggah…"
     },
     "outcome": {

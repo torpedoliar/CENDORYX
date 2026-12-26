@@ -667,6 +667,22 @@ export async function dispatchDeviceCommand(
   return { command: (await res.json()) as ApiCommand, replayed: res.status === 200 }
 }
 
+/** The server's push_file cap (files.go MaxPushFileBytes). */
+export const MAX_PUSH_FILE_BYTES = 100 * 1024 * 1024
+
+/** POST /v1/files: stores one file; the answer is copied into the push_file command. No 6 s deadline: uploads are slow. */
+export async function uploadPushFile(
+  base: string,
+  file: File,
+  opts: ApiRequestOptions = {},
+): Promise<{ sha256: string; size_bytes: number; url: string }> {
+  const form = new FormData()
+  form.set("file", file)
+  const res = await fetch(base + "/v1/files", { method: "POST", credentials: opts.credentials ?? "omit", body: form })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as { sha256: string; size_bytes: number; url: string }
+}
+
 /** POST /v1/commands/{id}/cancel: only a queued, unexpired command; 409 otherwise. */
 export async function cancelDeviceCommand(base: string, commandId: string, opts: ApiRequestOptions = {}): Promise<ApiCommand> {
   const res = await fetch(base + "/v1/commands/" + encodeURIComponent(commandId) + "/cancel", {
