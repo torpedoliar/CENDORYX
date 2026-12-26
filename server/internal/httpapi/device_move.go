@@ -56,7 +56,8 @@ func registerDeviceMoveRoute(mux *http.ServeMux, opts Options) {
 			if opts.Signals != nil {
 				opts.Signals.Wake(s.TenantID, ids.Normalize(deviceID))
 			}
-			writeJSON(w, http.StatusOK, toDeviceDTO(d, viewFor(s.Role), opts.Now()))
+			published, _ := publishedPolicyFor(ctx, opts.AgentPolicy, s.TenantID, d.GroupID)
+			writeJSON(w, http.StatusOK, toDeviceDTO(d, published, viewFor(s.Role), opts.Now()))
 		case errors.Is(err, store.ErrDeviceNotFound):
 			deviceNotFound(w)
 		case errors.Is(err, store.ErrGroupNotFound):

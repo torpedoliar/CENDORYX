@@ -23,12 +23,19 @@ const (
 	// agent supports Stage 3 verified pre-kiosk prerequisite APK installation.
 	KioskCapabilityPrereqInstallV1 = "kiosk_prereq_install_v1"
 
+	// KioskCapabilitySingleV1 is the heartbeat capability token proving the Android agent
+	// holds a one-app kiosk itself. Agents without it (0.4.0 and older) only fill the
+	// allowlist for a non-agent app and wait for that app to pin itself, which never
+	// happens: they accept the policy and report it applied while nothing is held.
+	KioskCapabilitySingleV1 = "kiosk_single_v1"
+
 	// PublishBlockedNoCapableTargetDevices marks preflight reports for category / PR2-only
 	// kiosk policies when the target group has zero active Android devices.
 	PublishBlockedNoCapableTargetDevices = "no_capable_target_devices"
 
 	// PublishBlockedAgentUpgradeRequired marks preflight reports when one or more target
-	// devices have not reported KioskCapabilityCategoriesV1 (or KioskCapabilityPrereqInstallV1).
+	// devices have not reported the capability the kiosk shape needs: KioskCapabilityCategoriesV1,
+	// KioskCapabilityPrereqInstallV1, or KioskCapabilitySingleV1.
 	PublishBlockedAgentUpgradeRequired = "agent_upgrade_required"
 
 	// PublishBlockedItemsAllowlistMismatch marks preflight reports for package-only
@@ -247,6 +254,53 @@ func hasCapability(caps []string, target string) bool {
 		}
 	}
 	return false
+}
+
+// kioskNeedsSingleAppCapability reports whether the published kiosk pins exactly one app
+// that is not the agent itself, the shape only a kiosk_single_v1 agent holds. The shape rule
+// lives in policyrules so the read path uses the same definition (see effectivePolicyApply).
+func kioskNeedsSingleAppCapability(rawKiosk []byte) bool {
+	return policyrules.NeedsSingleAppKiosk(json.RawMessage(`{"kiosk":` + string(rawKiosk) + `}`))
+}
+
+// kioskAlreadyPublishedTx reports whether the group's latest published version holds the
+// same kiosk content as rawKiosk. Publishing it again changes nothing on the devices, so it
+// must not be refused over the kiosk_single_v1 capability: the hold is already live.
+func kioskAlreadyPublishedTx(ctx context.Context, tx pgx.Tx, policyID string, rawKiosk []byte) (bool, error) {
+	var published []byte
+	err := tx.QueryRow(ctx, `SELECT v.rules FROM policy p
+		  JOIN policy_version v ON v.tenant_id = p.tenant_id AND v.policy_id = p.id
+		 WHERE p.id = $1 AND v.state = 'published'
+		 ORDER BY v.version_number DESC LIMIT 1`, policyID).Scan(&published)
+	if errors.Is(err, pgxErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read published kiosk: %w", err)
+	}
+	var prev map[string]json.RawMessage
+	if err := json.Unmarshal(published, &prev); err != nil {
+		return false, fmt.Errorf("read published kiosk: %w", err)
+	}
+	return sameKioskContent(rawKiosk, prev["kiosk"]), nil
+}
+
+// sameKioskContent compares the kiosk fields the agents act on, ignoring styling such as
+// layout: a re-styled kiosk holds the same app and needs no new capability.
+func sameKioskContent(a, b json.RawMessage) bool {
+	type content struct {
+		Allowlist      []string                         `json:"allowlist"`
+		Items          []policyrules.KioskItem          `json:"items"`
+		ModelOverrides []policyrules.KioskModelOverride `json:"model_overrides"`
+		Prerequisites  []policyrules.KioskPrerequisite  `json:"prerequisites"`
+	}
+	var ca, cb content
+	if json.Unmarshal(a, &ca) != nil || json.Unmarshal(b, &cb) != nil {
+		return false
+	}
+	ja, _ := json.Marshal(ca)
+	jb, _ := json.Marshal(cb)
+	return string(ja) == string(jb)
 }
 
 func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rules []byte, now time.Time) (KioskPreflightReport, error) {
@@ -479,7 +533,21 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 		return report, nil
 	}
 
+	needsSingleCap := kioskNeedsSingleAppCapability(rawKiosk)
+	// When the same kiosk is already live in this group, republishing it changes nothing on
+	// the devices, so a missing capability must not block: the devices that lack it are still
+	// listed in UnmetDevices (as a warning the dashboard shows) but do not set the blocking
+	// reason and count as satisfied, so ready stays true and the publish goes through.
+	singleCapWarningOnly := false
+	if needsSingleCap {
+		alreadyPublished, err := kioskAlreadyPublishedTx(ctx, tx, policyID, rawKiosk)
+		if err != nil {
+			return KioskPreflightReport{}, err
+		}
+		singleCapWarningOnly = alreadyPublished
+	}
 	anyMissingCatCap := false
+	warningOnlyCount := 0
 	for _, devID := range deviceOrder {
 		dev := devices[devID]
 		connState := "offline"
@@ -492,9 +560,22 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 			reportedAtStr = &s
 		}
 
-		if (requiresPR2 && !hasCapability(dev.agentCapabilities, KioskCapabilityCategoriesV1)) ||
-			(hasPrerequisites && !hasCapability(dev.agentCapabilities, KioskCapabilityPrereqInstallV1)) {
-			anyMissingCatCap = true
+		missingBlockingCap := (requiresPR2 && !hasCapability(dev.agentCapabilities, KioskCapabilityCategoriesV1)) ||
+			(hasPrerequisites && !hasCapability(dev.agentCapabilities, KioskCapabilityPrereqInstallV1))
+		missingSingleCap := needsSingleCap && !hasCapability(dev.agentCapabilities, KioskCapabilitySingleV1)
+		if missingBlockingCap || missingSingleCap {
+			// A missing single-app capability only blocks a changed kiosk. On a republish of
+			// content already live it is a warning: listed, but counted as satisfied so the
+			// devices that lack it do not hold the publish back.
+			if !(missingSingleCap && !missingBlockingCap && singleCapWarningOnly) {
+				anyMissingCatCap = true
+			} else {
+				warningOnlyCount++
+				report.SatisfiedCount++
+				if connState == "offline" {
+					report.OfflineCachedCount++
+				}
+			}
 			report.UnmetDevices = append(report.UnmetDevices, KioskPreflightUnmetDevice{
 				DeviceID:            dev.id,
 				DeviceName:          dev.name,
@@ -586,14 +667,17 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 		// on pre-PR2 devices or diverge from allowlist.
 		report.Ready = false
 		report.PublishBlockedReason = PublishBlockedItemsAllowlistMismatch
-	} else if requiresPR2 && anyMissingCatCap {
+	} else if anyMissingCatCap {
+		// Only PR2 shapes and the single-app gate set this; both need a newer agent.
 		report.Ready = false
 		report.PublishBlockedReason = PublishBlockedAgentUpgradeRequired
 	} else if unapprovedReleaseReason != "" {
 		report.Ready = false
 		report.PublishBlockedReason = unapprovedReleaseReason
 	} else {
-		report.Ready = len(report.UnmetDevices) == 0
+		// Warning-only unmet devices (a republish over devices that lack kiosk_single_v1)
+		// are listed but do not block, so they do not count against ready.
+		report.Ready = len(report.UnmetDevices)-warningOnlyCount == 0
 	}
 	return report, nil
 }

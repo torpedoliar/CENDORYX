@@ -540,7 +540,7 @@ func TestKioskPreflightAndPublishStage2(t *testing.T) {
 
 	// 2. Populate devices: legacy pre-PR2, online capable, offline <24h capable, offline >=24h, no inventory.
 	boolTrue, boolFalse := true, false
-	pr2Caps := []string{KioskCapabilityCategoriesV1}
+	pr2Caps := []string{KioskCapabilityCategoriesV1, KioskCapabilitySingleV1}
 	devOnline := insertDev(f.tag+"-ON", "Samsung", "SM-G736B", now.Add(-1*time.Minute), pr2Caps, "0.3.0", 9)
 	devOfflineFresh := insertDev(f.tag+"-OFF23", "Zebra Technologies", "TC52", now.Add(-2*time.Hour), pr2Caps, "0.3.0", 9)
 	devOfflineStale := insertDev(f.tag+"-OFF24", "Samsung", "SM-A52", now.Add(-2*time.Hour), pr2Caps, "0.3.0", 9)
@@ -977,11 +977,11 @@ func TestKioskPrerequisitePreflightPublishHydrateAndRevoke(t *testing.T) {
 	sdk33 := 33
 	lowStorage := int64(20 << 20)
 	highStorage := int64(500 << 20)
-	devBadSDK := insertDev(f.tag+"-sdk", []string{KioskCapabilityCategoriesV1, KioskCapabilityPrereqInstallV1}, &sdk26, []string{"arm64-v8a"}, &highStorage)
-	devBadABI := insertDev(f.tag+"-abi", []string{KioskCapabilityCategoriesV1, KioskCapabilityPrereqInstallV1}, &sdk33, []string{"armeabi-v7a"}, &highStorage)
-	devLowDisk := insertDev(f.tag+"-disk", []string{KioskCapabilityCategoriesV1, KioskCapabilityPrereqInstallV1}, &sdk33, []string{"arm64-v8a"}, &lowStorage)
+	devBadSDK := insertDev(f.tag+"-sdk", []string{KioskCapabilityCategoriesV1, KioskCapabilityPrereqInstallV1, KioskCapabilitySingleV1}, &sdk26, []string{"arm64-v8a"}, &highStorage)
+	devBadABI := insertDev(f.tag+"-abi", []string{KioskCapabilityCategoriesV1, KioskCapabilityPrereqInstallV1, KioskCapabilitySingleV1}, &sdk33, []string{"armeabi-v7a"}, &highStorage)
+	devLowDisk := insertDev(f.tag+"-disk", []string{KioskCapabilityCategoriesV1, KioskCapabilityPrereqInstallV1, KioskCapabilitySingleV1}, &sdk33, []string{"arm64-v8a"}, &lowStorage)
 	devOldCap := insertDev(f.tag+"-cap", []string{KioskCapabilityCategoriesV1}, &sdk33, []string{"arm64-v8a"}, &highStorage)
-	devReady := insertDev(f.tag+"-ok", []string{KioskCapabilityCategoriesV1, KioskCapabilityPrereqInstallV1}, &sdk33, []string{"arm64-v8a"}, &highStorage)
+	devReady := insertDev(f.tag+"-ok", []string{KioskCapabilityCategoriesV1, KioskCapabilityPrereqInstallV1, KioskCapabilitySingleV1}, &sdk33, []string{"arm64-v8a"}, &highStorage)
 	createdDevs = append(createdDevs, devBadSDK, devBadABI, devLowDisk, devOldCap, devReady)
 
 	rep, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, nil, now)

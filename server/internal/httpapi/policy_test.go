@@ -299,7 +299,11 @@ func TestPolicyDraftValidationAndConflict(t *testing.T) {
 			PublishBlockedReason: store.PublishBlockedAgentUpgradeRequired,
 			TargetDeviceCount:    1,
 			SatisfiedCount:       0,
-			UnmetDevices:         []store.KioskPreflightUnmetDevice{},
+			UnmetDevices: []store.KioskPreflightUnmetDevice{{
+				DeviceID:   "00000000-0000-0000-0000-0000000000d2",
+				DeviceName: "TC52-OLD",
+				Reason:     "agent_unsupported",
+			}},
 		},
 	}
 	if rr := do(h, c, "POST", "/v1/policies/"+testPolicyID+"/publish", `{"revision":3}`); rr.Code != http.StatusUnprocessableEntity {
@@ -308,6 +312,10 @@ func TestPolicyDraftValidationAndConflict(t *testing.T) {
 		var body kioskPreflightErrorResponse
 		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || body.Status != "kiosk_preflight_failed" || body.Preflight.PublishBlockedReason != store.PublishBlockedAgentUpgradeRequired {
 			t.Fatalf("422 body = %s (%v)", rr.Body.String(), err)
+		}
+		// The 422 names the blocking device so the operator can find and upgrade it.
+		if len(body.Preflight.UnmetDevices) != 1 || body.Preflight.UnmetDevices[0].DeviceID != "00000000-0000-0000-0000-0000000000d2" || body.Preflight.UnmetDevices[0].DeviceName != "TC52-OLD" {
+			t.Fatalf("422 body must carry the blocking device id and name: %s", rr.Body.String())
 		}
 	}
 	if rr := do(h, c, "POST", "/v1/policies/"+testPolicyID+"/publish", `{}`); rr.Code != http.StatusBadRequest {
@@ -473,8 +481,11 @@ func TestKioskPreflightEndpoint(t *testing.T) {
 
 	if rr := do(h, c, "POST", path, `{"rules":{"kiosk":{"items":[{"type":"category","category":"camera"}]}}}`); rr.Code != http.StatusOK {
 		t.Fatalf("preflight = %d %s", rr.Code, rr.Body.String())
-	} else if !strings.Contains(rr.Body.String(), `"publish_blocked_reason":"agent_upgrade_required"`) || !strings.Contains(rr.Body.String(), `"agent_version":"0.2.0-pr1"`) {
-		t.Fatalf("missing guardrail/agent_version fields: %s", rr.Body.String())
+	} else if !strings.Contains(rr.Body.String(), `"publish_blocked_reason":"agent_upgrade_required"`) ||
+		!strings.Contains(rr.Body.String(), `"agent_version":"0.2.0-pr1"`) ||
+		!strings.Contains(rr.Body.String(), `"device_id":"00000000-0000-0000-0000-0000000000d1"`) ||
+		!strings.Contains(rr.Body.String(), `"device_name":"TC52-001"`) {
+		t.Fatalf("missing guardrail/agent_version/device fields: %s", rr.Body.String())
 	}
 	if !strings.Contains(pol.gotPreflightIn, `"camera"`) {
 		t.Fatalf("rules not forwarded: %q", pol.gotPreflightIn)

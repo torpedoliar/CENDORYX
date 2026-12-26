@@ -111,6 +111,55 @@ type KioskConfig struct {
 // suspended or targeted as a kiosk prerequisite.
 func IsProtectedPackage(pkg string) bool { return protectedPackages[pkg] }
 
+// AgentPackage is the Cendoryx Android agent's package: the only app whose self-pin kiosk
+// needs no extra agent capability.
+const AgentPackage = "id.cendoryx.agent"
+
+// NeedsSingleAppKiosk reports whether rules pins exactly one app that is not the agent
+// itself. Only an agent reporting kiosk_single_v1 holds that shape on its own; one without
+// the capability fills the allowlist, waits for the app to pin itself (it never does) and
+// reports the rule applied while the device stays unlocked. A category resolves per device
+// and the agent alone pins itself, so neither needs the capability. This is the single
+// definition used by the publish preflight and by the device read path.
+func NeedsSingleAppKiosk(rules []byte) bool {
+	var root struct {
+		Kiosk json.RawMessage `json:"kiosk"`
+	}
+	if err := json.Unmarshal(rules, &root); err != nil || len(root.Kiosk) == 0 {
+		return false
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(root.Kiosk, &obj); err != nil {
+		return false
+	}
+	var items []KioskItem
+	_ = json.Unmarshal(obj["items"], &items)
+	var allowlist []string
+	if raw, ok := obj["allowlist"]; ok {
+		_ = json.Unmarshal(raw, &allowlist)
+	}
+	hasCategory, selfPin := false, false
+	apps := make(map[string]bool, len(items)+len(allowlist))
+	for _, it := range items {
+		switch {
+		case it.Type == "category":
+			hasCategory = true
+		case it.Package == AgentPackage:
+			selfPin = true
+		case it.Package != "":
+			apps[it.Package] = true
+		}
+	}
+	for _, pkg := range allowlist {
+		if pkg == AgentPackage {
+			selfPin = true
+		} else {
+			apps[pkg] = true
+		}
+	}
+	return !hasCategory && !selfPin && len(apps) == 1
+}
+
 // HasKioskPrerequisites reports whether rules carries a non-empty kiosk.prerequisites array.
 func HasKioskPrerequisites(rules []byte) bool {
 	var root struct {
