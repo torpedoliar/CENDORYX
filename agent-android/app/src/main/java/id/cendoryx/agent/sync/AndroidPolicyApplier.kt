@@ -442,7 +442,7 @@ class AndroidPolicyApplier(
         }
         // Admin PIN exit (ADR 0055): stay released for the whole pause, including the sync the
         // exit event triggers; the first sync after the pause re-claims HOME and lock task.
-        if (plan.decision.mode == KioskMode.LAUNCHER && store.isKioskPaused()) {
+        if (store.isKioskPaused()) {
             store.saveLastSafeKiosk(LastSafeKioskPlan.from(plan, rule))
             return clearKiosk(dpm)
         }
@@ -521,8 +521,15 @@ class AndroidPolicyApplier(
                 ?.hasUserRestriction(UserManager.DISALLOW_SYSTEM_ERROR_DIALOGS) == true
         }.getOrDefault(false)
         if (alreadySet) return false
-        dpm.addUserRestriction(admin, UserManager.DISALLOW_SYSTEM_ERROR_DIALOGS)
+        // Persist ownership to disk (commit) BEFORE adding the restriction so a process death
+        // between the two cannot leave an orphaned restriction behind.
         store.setKioskOwnsErrorDialogRestriction(true)
+        try {
+            dpm.addUserRestriction(admin, UserManager.DISALLOW_SYSTEM_ERROR_DIALOGS)
+        } catch (e: RuntimeException) {
+            store.setKioskOwnsErrorDialogRestriction(false)
+            throw e
+        }
         return true
     }
 

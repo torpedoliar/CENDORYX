@@ -868,6 +868,39 @@ class AndroidPolicyApplierKioskTest {
         assertTrue("empty policy must preserve pre-existing DISALLOW_SYSTEM_ERROR_DIALOGS", um.hasUserRestriction(key))
     }
 
+    @Test fun errorDialogOwnershipFlagCommitsBeforeAddAndClearsAfterRemoveIncludingSelfPinPause() {
+        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
+        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
+        val um = app.getSystemService(android.os.UserManager::class.java)
+        val key = android.os.UserManager.DISALLOW_SYSTEM_ERROR_DIALOGS
+        val prefs = app.getSharedPreferences("cendoryx_agent", android.content.Context.MODE_PRIVATE)
+        val events = mutableListOf<Pair<Boolean, Boolean>>() // (newFlag, restrictionActiveAtCommitTime)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, changed ->
+            if (changed == AgentStore.KEY_KIOSK_OWNS_ERROR_DIALOGS) {
+                events.add(sp.getBoolean(changed, false) to um.hasUserRestriction(key))
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            val launcherRule = KioskRule(emptyList(), items = listOf(KioskItem.Category("camera")), hasItems = true)
+            assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(launcherRule)).first { it.rule == "kiosk" }.state)
+            applier.releaseKioskForPause()
+
+            // Flag=true MUST commit while restriction is still false; flag=false MUST commit after restriction is already false.
+            assertEquals(listOf(true to false, false to false), events)
+        } finally {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+
+        // SELF_PIN must also release DISALLOW_SYSTEM_ERROR_DIALOGS during a PIN pause sync.
+        val selfPinRule = KioskRule(listOf(app.packageName))
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(selfPinRule)).first { it.rule == "kiosk" }.state)
+        assertTrue(um.hasUserRestriction(key))
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000L)
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(selfPinRule)).first { it.rule == "kiosk" }.state)
+        assertFalse("SELF_PIN pause must clear DISALLOW_SYSTEM_ERROR_DIALOGS", um.hasUserRestriction(key))
+    }
+
     private fun resolvedHome(): ComponentName? =
         app.packageManager.resolveActivity(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
