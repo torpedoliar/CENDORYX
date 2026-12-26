@@ -29,6 +29,10 @@ Meskipun *rollback* otomatis berhasil, tetap periksa `/readyz`, versi aplikasi, 
 
 ## 2. Rollback manual
 
+**Sebelum mundur:** bila ada HP di bagian **Sedang dilepas**, selesaikan dulu (nyalakan dan sambungkan HP sampai bagian itu kosong). Server lama menolak HP tersebut, sehingga pembatasannya tidak tercabut.
+
+<!-- MENUNGGU-UJI-AKHIR: rollback saat ada HP sedang dilepas -->
+
 Gunakan langkah ini hanya jika *rollback* otomatis gagal atau Anda sengaja ingin mengembalikan program ke versi sebelumnya.
 
 ### Windows
@@ -164,7 +168,7 @@ Jika kunci otoritas ikut perlu dipulihkan, siapkan Paket Pemulihan Terenkripsi (
 
 ## 7. Kembali dari 0.4.0 ke 0.3.0
 
-Versi 0.4.0 tidak menambah migrasi database dan tidak mengubah format lisensi dibanding 0.3.0. Urutannya tetap sama: **catat nama persis cadangan yang dibuat sebelum pembaruan**, pasang program 0.3.0 tanpa `PURGE`/`--purge` (atau aktifkan lagi *image* 0.3.0 tanpa `down -v`), baru jalankan `restore`. Data yang masuk sesudah cadangan itu dibuat akan hilang.
+Versi 0.4.0 menambah satu migrasi database MDM (`0069`, dua kolom) dan tidak mengubah format lisensi dibanding 0.3.0. Urutannya tetap sama: **catat nama persis cadangan yang dibuat sebelum pembaruan**, pasang program 0.3.0 tanpa `PURGE`/`--purge` (atau aktifkan lagi *image* 0.3.0 tanpa `down -v`), baru jalankan `restore`. Data yang masuk sesudah cadangan itu dibuat akan hilang.
 
 - **License Server Windows:** *uninstall* 0.4.0 dulu tanpa `PURGE=1` (MSI License Server menolak *downgrade* langsung), pasang MSI 0.3.0, lalu `restore`.
 - **MDM Windows:** pasang MSI 0.3.0 langsung tanpa `PURGE=1`, lalu `restore`.
@@ -172,6 +176,8 @@ Versi 0.4.0 tidak menambah migrasi database dan tidak mengubah format lisensi di
 - **MDM Linux:** jangan diturunkan dengan installer 0.3.0 atau 0.2.9; installer itu tidak bisa memasang server dengan benar. Hubungi vendor.
 
 Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Mundur ke 0.3.0 sudah dicoba pada server uji: Docker dan License Server Linux (kontainer Ubuntu 24.04) dengan rakitan pertama 0.4.0, serta kedua produk di VM Windows 11 dengan rakitan 0.4.0 sebelum paket akhir. Di mesin fisik belum diuji.
+
+<!-- MENUNGGU-UJI-AKHIR: catatan uji merujuk rakitan sebelum perbaikan simulasi -->
 
 ## 8. Batas rollback ke 0.2.9 (lisensi bertumpuk)
 

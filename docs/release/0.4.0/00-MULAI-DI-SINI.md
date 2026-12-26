@@ -4,13 +4,16 @@ Panduan ini disusun untuk administrator IT yang baru pertama kali memasang atau 
 
 Paket 0.4.0 hadir sebagai satu paket standar tanpa pemisahan berkas produksi dan uji coba. Di dalamnya terdapat installer Linux online dan offline (`amd64` dan `arm64`), installer Windows (MSI, yaitu berkas pemasangan seperti program Windows biasa), installer agen Windows, APK agen Android (berkas pemasangan untuk ponsel Android), arsip image Docker khusus `amd64` (wadah aplikasi siap pakai untuk server Linux ber-Docker), serta paket peta Indonesia `2026.12.16-z15` (`id-basemap-indonesia`) yang sama dengan rilis sebelumnya dan tetap valid dengan kunci peta `m1`.
 
-**Batas pengujian:** paket akhir 0.4.0 sudah dicoba di Docker (pasang baru kedua produk, update MDM dari 0.3.0), di kontainer Ubuntu 24.04 tanpa jaringan (pasang baru kedua produk), dan di VM Windows 11 (pasang baru, update dari dashboard, restore, dan perbaikan MSI). Butir lain diuji pada rakitan sebelumnya. Aktivasi lisensi diuji dengan program MDM uji, bukan program rilis. Belum diuji: HP fisik dan QR pabrik, APK rilis di perangkat, Windows Server, server Linux fisik, lisensi dari License Server vendor pada paket rilis, serta pengiriman email dan Telegram. Rincian dan batasan yang diketahui ada di `40-Update/Temuan-Update-0.4.0.md`. Tetap jalankan langkah verifikasi di tiap panduan.
+**Batas pengujian:** catatan uji di panduan yang menyebut "paket akhir" merujuk rakitan sebelum perbaikan simulasi (`versionCode` 25); paket ini belum diuji ulang. Rakitan itu sudah dicoba di Docker (pasang baru kedua produk, update MDM dari 0.3.0), di kontainer Ubuntu 24.04 tanpa jaringan (pasang baru kedua produk), dan di VM Windows 11 (pasang baru, update dari dashboard, restore, dan perbaikan MSI). Butir lain diuji pada rakitan sebelumnya. Aktivasi lisensi diuji dengan program MDM uji, bukan program rilis. Belum diuji: HP fisik dan QR pabrik, APK rilis di perangkat, Windows Server, server Linux fisik, lisensi dari License Server vendor pada paket rilis, serta pengiriman email dan Telegram. Rincian dan batasan yang diketahui ada di `40-Update/Temuan-Update-0.4.0.md`. Tetap jalankan langkah verifikasi di tiap panduan.
+
+<!-- MENUNGGU-UJI-AKHIR: batas pengujian paket akhir versionCode 28 -->
 
 ## Panduan berdasarkan tugas
 
 | Jika Anda ingin | Buka dokumen |
 |---|---|
 | Mengikuti jalur terpendek, dari License Server kosong sampai HP pertama terdaftar | `01-MULAI-CEPAT.md` |
+| Melepas HP, kiosk, hapus isi HP, dan perilaku HP lainnya | `00-Panduan/95-Mengelola-HP-Sehari-hari.md` |
 | Mencari menu yang dulu ada di tempat lain | `00-Panduan/Menu-Lama-ke-Baru.md` |
 | Membuat backup dari layar dan memulihkannya | `00-Panduan/92-Backup-dan-Restore.md` |
 | Menghapus aplikasi dari grup, atau menerima tugas dari License Server | `00-Panduan/93-Aplikasi-Grup-dan-Tugas-Pusat.md` |
@@ -65,7 +68,7 @@ Ukuran dan hash SHA-256 tiap installer tercantum di `01-INSTALLER/RINGKASAN-ARTE
 
 | Komponen | Versi pada rilis 0.4.0 |
 |---|---|
-| APK agen Android | `versionCode` 25, `versionName` 0.4.0 |
+| APK agen Android | `versionCode` 28, `versionName` 0.4.0 |
 | Installer agen Windows | MSI 0.4.0.0 |
 | Paket peta Indonesia | Terpisah dari MSI dan tarball; `id-basemap-indonesia` versi `2026.12.16-z15` |
 
@@ -73,6 +76,7 @@ Nilai akhir ukuran berkas, hash SHA-256, dan metadata manifest berada di `01-INS
 
 ## Perubahan utama dari 0.3.0 ke 0.4.0
 
+- **Perilaku HP berubah** (lepas HP, pindah grup, Offline, kiosk, hapus isi HP, skrip USB). **Baca `00-Panduan/95-Mengelola-HP-Sehari-hari.md` sebelum memperbarui server.**
 - **Menu baru di kedua produk.** License Server punya empat menu (**Beranda**, **Pelanggan**, **Lisensi**, **Pengaturan**) dan tombol **Beri lisensi** di bagian atas. Dashboard MDM punya lima menu (**Beranda**, **Perangkat**, **Grup & Aplikasi**, **Laporan**, **Pengaturan**). Tabel letak lama dan baru ada di `00-Panduan/Menu-Lama-ke-Baru.md`.
 - **Kode Koneksi.** Satu kode dari License Server ditempel di MDM; tidak perlu lagi menyalin alamat dan kode registrasi satu per satu. MDM yang belum 0.4.0 tidak mengenal kode ini, jadi pakai isian manual di **Lanjutan**.
 - **Beri lisensi** menampilkan perbandingan sebelum dan sesudah sebelum lisensi dibuat.
@@ -83,6 +87,6 @@ Nilai akhir ukuran berkas, hash SHA-256, dan metadata manifest berada di `01-INS
 - **MDM Linux** harus dipasang atau diperbarui dengan 0.4.0; installer 0.2.9 dan 0.3.0 bermasalah.
 - **Agen Windows** kini paket 64-bit dan tidak perlu diganti namanya. **Pembaruan MDM Windows** berhenti bila backup sebelum pembaruan gagal.
 
-Tidak ada migrasi database baru sejak 0.3.0 dan format lisensi tidak berubah. Kunci otoritas `k1` (`53e39545...`) tetap sama, jadi selama License Server tidak dihapus bersih atau di-*purge*, lisensi yang sudah terpasang tetap berlaku setelah pembaruan. Perbarui License Server lebih dulu, baru MDM.
+Ada satu migrasi database MDM baru sejak 0.3.0 (`0069`, dijalankan otomatis) dan format lisensi tidak berubah. Kunci otoritas `k1` (`53e39545...`) tetap sama, jadi selama License Server tidak dihapus bersih atau di-*purge*, lisensi yang sudah terpasang tetap berlaku setelah pembaruan. Perbarui License Server lebih dulu, baru MDM.
 
 Bila Anda naik langsung dari 0.2.9, lisensi v2 dikonversi ke v3 (lisensi bertumpuk) saat MDM baru pertama kali terhubung ke License Server baru, dan sisa masa tenggang v2 hangus. Baca `40-Update/Migrasi-Lisensi-0.4.0.md` sebelum memperbarui instalasi yang lisensinya mendekati atau sudah melewati tanggal berakhir.

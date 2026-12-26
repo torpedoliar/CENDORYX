@@ -19,7 +19,7 @@ Operator License Server dapat mengusulkan tugas untuk server Anda (di halaman se
 |---|---|
 | **Perbarui status** | Berjalan sendiri; hanya membaca keadaan server. |
 | **Sinkronkan lisensi** | Tekan **Setujui & jalankan**, atau **Tolak** lalu isi alasannya. Server berlisensi paket tidak memerlukan tugas ini karena paket terkirim otomatis. |
-| **Backup server ini** dan **Perbarui versi server** | Belum bisa disetujui dari layar MDM. Buat backup lewat **Pengaturan**, **Server**, **Backup**, dan perbarui server mengikuti `../40-Update/00-README.md`. |
+| **Backup server ini** dan **Perbarui versi server** | Tertulis **Tidak bisa dijalankan di versi ini**; tugasnya kedaluwarsa sendiri. Buat backup lewat **Pengaturan**, **Server**, **Backup**, dan perbarui server mengikuti `../40-Update/00-README.md`. |
 
 Bila status tugas **Gagal**, layar menampilkan sebabnya dalam satu kalimat beserta langkah berikutnya.
 

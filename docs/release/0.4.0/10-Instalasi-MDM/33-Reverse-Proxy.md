@@ -48,6 +48,10 @@ Bagian ini ditujukan bagi tim jaringan yang mengelola DNS dan *reverse proxy*. G
 
 Catatan khusus **Docker**: port web dashboard yang benar adalah `8902` (nginx bawaan yang juga meneruskan `/v1`), bukan `8080`, kecuali Anda memang sengaja mengakses API secara langsung.
 
+Bila proxy di depan port `8443` memutus koneksi yang diam, setel batas waktunya minimal **300 detik**. Bila lebih pendek, perintah ke HP bisa terlambat.
+
+<!-- MENUNGGU-UJI-AKHIR: batas waktu proxy -->
+
 ### 1. DNS
 
 Buat dua *A-record* yang mengarah ke **IP *reverse proxy***, bukan IP server Cendoryx:

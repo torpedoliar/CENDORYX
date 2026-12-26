@@ -35,7 +35,9 @@ MDM juga menolak lisensi yang tanggal terbitnya lebih lama daripada yang sudah t
 
 ### A. Lisensi dibatalkan
 
-Di License Server, membatalkan lisensi dilakukan dengan tombol **Batalkan** pada paket (klik server, pilih tab **Lisensi**). Anda diminta alasan, kata sandi, dan kode 6 angka. **Pembatalan tidak bisa diurungkan.**
+Di License Server, membatalkan lisensi dilakukan dengan tombol **Batalkan** pada paket (klik server, pilih tab **Lisensi**). Anda diminta alasan, kata sandi, dan kode 6 angka. **Pembatalan tidak bisa diurungkan.** Sebelum Anda membatalkan atau menurunkan paket, jendela konfirmasi menyebut akibatnya: edisi, jumlah HP, dan fitur yang akan terkunci. Baca dulu.
+
+<!-- MENUNGGU-UJI-AKHIR: dialog batal dan turun paket -->
 
 Akibatnya di MDM:
 
@@ -46,6 +48,10 @@ HP yang sudah terdaftar tetap terhubung, tetapi HP baru tidak bisa ditambah. Unt
 
 1. Di License Server, tekan **Beri lisensi** pada server itu, pilih jenis **Baru**, lalu selesaikan.
 2. Di MDM, tekan **Periksa sekarang**, atau tunggu paling lama 15 menit (bila dicabut) atau 24 jam (bila tidak).
+
+Bila paket Anda habis pada tanggal berbeda-beda, tanggal yang tampil adalah milik paket yang habis **paling dulu**. License Server dan MDM menyebutnya, jadi perpanjangan paket lain tidak berarti gagal.
+
+<!-- MENUNGGU-UJI-AKHIR: tanggal berakhir gabungan -->
 
 ### B. MDM dipasang ulang atau dipindah ke komputer lain
 
@@ -118,6 +124,10 @@ Dipakai bila kunci identitas MDM hilang atau dibuat ulang, atau server dipindah 
 4. **Klik pertama:** tekan **Periksa isian**. Tampil **Periksa sebelum membuat file**. Bandingkan bagian **Setelah file dibuat** dengan yang Anda maksud.
 5. **Klik kedua:** isi **Kata sandi Anda** dan kode 6 angka, centang persetujuan bila jatah atau edisi turun, lalu tekan **Beri lisensi (buat file)**. Tekan **Unduh lisensi**.
 6. Di MDM, buka jendela mode offline tadi, tekan **Unggah berkas lisensi bertanda tangan digital**, lalu pilih berkas itu. Bila MDM sebelumnya tersambung ke License Server, muncul pertanyaan **Alihkan ke mode lisensi offline?**; tekan **Konfirmasi**. Setelah itu MDM tidak lagi memeriksa sendiri. Ini juga berlaku bila isi berkas sama dengan lisensi yang sudah terpasang.
+
+**MDM bermode offline yang kini punya jaringan:** di halaman **Lisensi**, tekan **Hubungkan ke License Server**, lalu tempel **Kode Koneksi**.
+
+<!-- MENUNGGU-UJI-AKHIR: Kode Koneksi dari mode offline -->
 
 **Tanpa Kode Koneksi:** MDM yang bisa menjangkau License Server juga bisa memakai **kode aktivasi** (**Beri lisensi**, **Cara lain**, **Buat kode aktivasi**; di MDM **Punya kode aktivasi? Aktifkan dengan kode**). Kode ini ditolak oleh MDM yang sudah berlisensi v3.
 

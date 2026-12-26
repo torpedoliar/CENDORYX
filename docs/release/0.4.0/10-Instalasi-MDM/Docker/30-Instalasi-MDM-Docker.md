@@ -4,6 +4,8 @@ Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.4
 
 Status uji: pemasangan tanpa jaringan di Docker-in-Docker sudah diuji pada rilis 0.3.0 dengan `containerd image store` (berhasil) dan tanpa fitur itu (gagal pada `compose up --pull never`). Arsip image paket akhir 0.4.0 juga sudah dicoba dipasang baru di Docker dengan `containerd image store` dan berhasil.
 
+<!-- MENUNGGU-UJI-AKHIR: catatan uji merujuk rakitan sebelum perbaikan simulasi -->
+
 ## 1. Prasyarat
 
 - Server Linux dengan Docker Engine dan plugin `docker compose` v2 yang memakai **containerd image store** (wajib agar *digest* `repo@sha256:...` dari `docker load` tetap terbaca tanpa *registry*; bawaan Docker 29+). Jalankan perintah cek satu baris berikut sebelum memulai:

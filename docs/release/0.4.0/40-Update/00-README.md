@@ -3,7 +3,9 @@
 - **Apakah saya perlu dokumen ini?** Ya, jika Anda sudah menjalankan Cendoryx **0.3.0** atau **0.2.9** dan akan naik ke **0.4.0**. Untuk pemasangan baru, mulai dari `00-MULAI-DI-SINI.md`.
 - **Cadangan wajib:** Simpan **Paket Pemulihan Terenkripsi** License Server di luar server beserta frasa sandinya, lalu cadangkan License Server dan MDM. Salin cadangan ke luar server.
 - **Berapa layanan yang berhenti:** Tergantung cara pasang; tiap panduan menyebut layanan yang berhenti sementara.
-- **Titik di mana masih bisa mundur:** Dari 0.3.0 tidak ada perubahan database atau format lisensi. Dari 0.2.9, begitu MDM 0.4.0 memeriksa ke License Server 0.4.0, lisensi berubah ke format v3 dan kembali ke 0.2.9 memerlukan pemulihan cadangan di kedua sisi.
+- **Titik di mana masih bisa mundur:** Dari 0.3.0 format lisensi tidak berubah; database MDM hanya bertambah dua kolom. Dari 0.2.9, begitu MDM 0.4.0 memeriksa ke License Server 0.4.0, lisensi berubah ke format v3 dan kembali ke 0.2.9 memerlukan pemulihan cadangan di kedua sisi.
+
+> **PENTING sebelum update MDM:** HP di grup **tanpa kebijakan** bebas dari aturan lama begitu server diperbarui. Periksa grup dulu: `../00-Panduan/95-Mengelola-HP-Sehari-hari.md`.
 
 > **Versi asal 0.2.9?** Baca dulu [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md). Sisa masa tenggang 14 hari pada lisensi lama langsung hangus saat konversi.
 
@@ -31,9 +33,10 @@ Jika Anda tidak yakin cara pemasangan server saat ini, cek dengan salah satu per
 - **Kode Koneksi:** satu kode dari License Server yang ditempel di MDM.
 - **Tambah HP** kini empat langkah: Cek syarat, Pilih perangkat, Sambungkan, Selesai.
 - **Lisensi tanpa internet** setelah License Server dipulihkan diperbaiki (format v3, diperiksa dulu sebelum dibuat).
-- **Agen Android** `versionCode` 25 (`0.4.0`): status perintah perbarui aplikasi dan restart tidak lagi tertahan. **Agen Windows** `0.4.0`: installernya kini paket 64-bit.
+- **Agen Android** `versionCode` 28 (`0.4.0`): kiosk satu aplikasi benar-benar mengunci, perintah cepat, dan status perintah perbarui aplikasi serta restart tidak lagi tertahan. **Agen Windows** `0.4.0`: installernya kini paket 64-bit.
 - **Perbaikan server:** backup dari layar, pemulihan ke server Docker baru ([Backup dan restore](../00-Panduan/92-Backup-dan-Restore.md)), installer MDM Linux, dan pembaruan MDM Windows yang kini berhenti bila backup gagal.
-- **Database:** tidak ada migrasi baru sejak 0.3.0. Dari 0.2.9, pembaruan tetap menjalankan perubahan database milik 0.3.0.
+- **Database:** satu migrasi MDM baru (`0069`). Dari 0.2.9, pembaruan juga menjalankan perubahan database milik 0.3.0.
+- **Perilaku HP** (lepas HP, pindah grup, Offline, kiosk, hapus isi HP, skrip USB): lihat panduan `95` di atas.
 - **Peta Indonesia** tetap `2026.12.16-z15` dan tidak perlu dipasang ulang.
 
 ## Urutan yang selalu berlaku
@@ -43,6 +46,7 @@ Jika Anda tidak yakin cara pemasangan server saat ini, cek dengan salah satu per
 3. **Buat cadangan dulu** dan simpan di luar server.
 4. **Jangan menghapus bersih** database, volume Docker (`down -v`), atau folder data server produksi.
 5. **Satu pembaruan pada satu waktu.**
+6. **Server dulu, lalu aplikasi HP, baru terbitkan kiosk satu aplikasi.**
 
 ## Bila hanya satu sisi yang diperbarui
 
@@ -77,6 +81,8 @@ Kode keluar `0` berarti lulus, termasuk ruang kosong minimal **2,4 GB** untuk me
 | `01-INSTALLER/MDM-Server/Docker/` | Arsip image Docker MDM `amd64` (`api`, `web`, `migrate`, `updater`), `postgres-16-linux-amd64.tar.gz`, berkas compose dan contoh `.env`, serta skrip operasi |
 | `01-INSTALLER/License-Server/` | Installer License Server untuk Windows, Linux, dan Docker |
 | `01-INSTALLER/Agent/Windows/` | `cendoryx-agent-0.4.0-x64.msi` |
-| `01-INSTALLER/Agent/Android/` | `cendoryx-agent-0.4.0.apk` (`versionCode` 25) |
+| `01-INSTALLER/Agent/Android/` | `cendoryx-agent-0.4.0.apk` (`versionCode` 28) |
 
 Pembaruan ke 0.4.0 sudah dicoba di Docker, kontainer Ubuntu 24.04, dan VM Windows 11, belum di server fisik; lihat `Temuan-Update-0.4.0.md`.
+
+<!-- MENUNGGU-UJI-AKHIR: update dengan paket akhir -->

@@ -1,10 +1,14 @@
 # Temuan update 0.3.0 dan 0.2.9 ke 0.4.0 (apa yang diuji, apa yang belum)
 
-Catatan teknis, diperbarui 2026-12-26. Nilai SHA-256 dan ukuran berkas ada di `01-INSTALLER/SHA256SUMS.txt` dan `RINGKASAN-ARTEFAK.md`.
+Catatan teknis, diperbarui 2026-12-26.
+
+**Paket ini** (APK `versionCode` 28) berisi perbaikan hasil simulasi pengguna. Perbaikan itu dicoba di emulator Android 15 dan lingkungan uji, **belum pada paket akhir**. Di bawah ini, "paket akhir" berarti rakitan `09d4357` sebelum perbaikan. Belum diuji: HP fisik, scan QR pabrik, reset pabrik sungguhan, baterai, dan Android selain versi yang diuji.
+
+<!-- MENUNGGU-UJI-AKHIR: isi tabel uji untuk paket akhir versionCode 28 --> Nilai SHA-256 dan ukuran berkas ada di `01-INSTALLER/SHA256SUMS.txt` dan `RINGKASAN-ARTEFAK.md`.
 
 **Cara membaca catatan ini.** Paket 0.4.0 dirakit beberapa kali. Tiap baris menyebut rakitan yang diuji:
 
-- **Paket akhir:** commit `09d4357`, APK `versionCode` 25. Ini paket yang Anda pegang.
+- **Paket akhir:** commit `09d4357`, APK `versionCode` 25. Rakitan sebelum perbaikan simulasi.
 - **Rakitan uji:** commit `e7f1611`, APK `versionCode` 24.
 - **Sebelumnya:** rakitan perbaikan sebelum `e7f1611`.
 - **Pertama:** commit `f3d785c`, 2026-12-24.
@@ -96,7 +100,7 @@ Sudah diuji ulang (rakitan dan lingkungan ada di tabel di atas):
 
 ## Database dan format
 
-Tidak ada migrasi baru sejak 0.3.0 (terakhir License Server `0015`, MDM `0067` dan `0068`). Hak akses database (`app-role.sql`, `license-server-role.sql`) bertambah. Format lisensi tetap v2 dan v3.
+Tidak ada migrasi baru sejak 0.3.0 (terakhir License Server `0015`, MDM `0067` dan `0068`), kecuali MDM `0069` (dua kolom untuk lepas HP dua tahap). Hak akses database (`app-role.sql`, `license-server-role.sql`) bertambah. Format lisensi tetap v2 dan v3.
 
 ## Perubahan perilaku yang menyentuh update
 

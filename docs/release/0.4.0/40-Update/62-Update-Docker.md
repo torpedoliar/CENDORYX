@@ -1,5 +1,7 @@
 # Update Docker Compose ke Cendoryx 0.4.0 (dari 0.3.0 atau 0.2.9)
 
+> **PENTING:** HP di grup **tanpa kebijakan** bebas dari aturan lama begitu server MDM diperbarui. Periksa grup sebelum update (`../00-Panduan/95-Mengelola-HP-Sehari-hari.md`).
+
 - **Apakah saya perlu dokumen ini?** Ya, jika License Server (`compose.license-server.yml`) dan/atau MDM (`compose.prod.yml`) Anda berjalan di Docker Compose versi **0.3.0** atau **0.2.9**. Untuk instalasi baru, gunakan `../10-Instalasi-MDM/Docker/30-Instalasi-MDM-Docker.md` dan `../20-License-Server/Docker/42-Instalasi-License-Server-Docker.md`.
 - **Cadangan wajib:** (1) Simpan **Paket Pemulihan Terenkripsi** License Server di luar server, (2) jalankan `backup-license-server.sh` dan `backup.sh`, (3) salin berkas cadangan beserta `.env` dan `.env.license-server` ke luar server.
 - **Berapa layanan yang berhenti:** Pada License Server, layanan `central` berhenti sebentar (`postgres` tetap jalan). Pada MDM, `api` dan `web` berhenti sebentar (`postgres` tetap jalan).
@@ -8,6 +10,8 @@
 > **Perbarui License Server dulu, baru MDM.** Dari 0.2.9, baca [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md) dulu: sisa masa tenggang lisensi lama hangus saat konversi.
 
 Catatan status uji: di Docker, update MDM dari 0.3.0 berhasil dengan paket akhir 0.4.0. Update License Server dari 0.3.0 dan langkah mundur kedua produk berhasil pada rakitan pertama. Pada server produksi, dan dari 0.2.9, **belum diuji**.
+
+<!-- MENUNGGU-UJI-AKHIR: catatan uji merujuk rakitan sebelum perbaikan simulasi -->
 
 ## 1. Prasyarat
 
@@ -113,7 +117,7 @@ bash docker-update-license-server.sh \
 
 *(Jika Anda memakai *registry* lokal atau pribadi, ganti nilai `$LS_IMG`/`$LS_MIG` dengan referensi `@sha256:...` dari *registry* dan hapus `--skip-pull`.)*
 
-Skrip menjalankan langkah database otomatis tanpa menyentuh kunci otoritas `k1`. Dari 0.3.0 tidak ada perubahan database.
+Skrip menjalankan langkah database otomatis tanpa menyentuh kunci otoritas `k1`. Dari 0.3.0 hanya migrasi MDM `0069` (dua kolom).
 
 Verifikasi License Server 0.4.0:
 
@@ -153,7 +157,7 @@ bash docker-update.sh \
   --skip-pull
 ```
 
-`docker-update.sh` otomatis mengambil snapshot image lama, membuat dump database dan snapshot volume, memperbarui `.env`, menjalankan langkah database (perubahan hanya dari 0.2.9), menyalakan `api` dan `web`, lalu memeriksa `/readyz` serta `/nginx-health`. Bila ada tahap yang gagal, skrip mengembalikan keadaan lama secara otomatis.
+`docker-update.sh` otomatis mengambil snapshot image lama, membuat dump database dan snapshot volume, memperbarui `.env`, menjalankan langkah database (dari 0.3.0 hanya migrasi MDM `0069`), menyalakan `api` dan `web`, lalu memeriksa `/readyz` serta `/nginx-health`. Bila ada tahap yang gagal, skrip mengembalikan keadaan lama secara otomatis.
 
 Verifikasi MDM 0.4.0:
 

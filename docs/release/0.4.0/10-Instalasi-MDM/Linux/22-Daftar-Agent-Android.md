@@ -4,7 +4,7 @@ Panduan ini untuk petugas IT yang memegang langsung HP atau handheld Android yan
 
 ## 1. Prasyarat
 
-- Berkas `cendoryx-agent-0.4.0.apk` (`versionCode 25`) dari folder `01-INSTALLER/Agent/Android/`.
+- Berkas `cendoryx-agent-0.4.0.apk` (`versionCode 28`) dari folder `01-INSTALLER/Agent/Android/`.
 - HP dapat menjangkau server pada **port perangkat `8443`**, langsung atau lewat *reverse proxy* mode *passthrough* (meneruskan enkripsi apa adanya). Bila Anda tidak mengelola jaringan, minta tim jaringan membuka port itu.
 - Alamat perangkat sudah diisi di **Pengaturan**, **Server**, **Jaringan**, dan bagian **Sertifikat** menampilkan **Pin di QR baru** (penanda sertifikat server yang dipakai HP).
 - Lisensi punya jatah perangkat yang masih kosong, dan minimal satu grup sudah dibuat.
@@ -56,9 +56,13 @@ Halaman memeriksa sendiri. Bila lama, tekan **Periksa status**. Setelah HP benar
 
 ## 4. Membatalkan kode dan mengulang
 
+Skrip USB menulis **SUKSES** hanya bila server menerima HP itu. Komputer teknisi harus bisa menjangkau server agent (port `8443`). Skrip yang diunduh sebelum update perlu diunduh ulang.
+
+<!-- MENUNGGU-UJI-AKHIR: skrip USB -->
+
 - **Kode salah dibuat:** buka **Lanjutan: skrip USB, token, ekspor, dan progres** pada langkah Sambungkan (atau **Lanjutan: token, skrip ADB, & daftar kode** pada langkah pertama), lalu tekan **Cabut**. HP yang sudah terdaftar tidak terpengaruh.
 - **HP gagal di tengah jalan:** reset pabrik lagi, lalu ulangi dengan kode QR baru.
-- **Jangan menghapus aplikasi agen secara manual.** Untuk melepas HP dari pengelolaan, buka halaman HP itu lalu tekan **Lepas perangkat**. Membaca pilihan di jendela itu penting: **Hilang / Dicuri** menghapus semua data HP.
+- **Jangan menghapus aplikasi agen secara manual.** Untuk melepas HP dari pengelolaan, buka halaman HP itu lalu tekan **Lepas perangkat**. Membaca pilihan di jendela itu penting: **Hilang / Dicuri** menghapus semua data HP. HP baru bebas dari pembatasan saat tersambung ke server; jangan pakai pilihan tanpa hapus data untuk HP hilang (`../../00-Panduan/95-Mengelola-HP-Sehari-hari.md`).
 
 ## 5. Jika gagal
 

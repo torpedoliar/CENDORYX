@@ -1,5 +1,7 @@
 # Update dari web (dashboard) ke Cendoryx 0.4.0 (dari 0.3.0 atau 0.2.9)
 
+> **PENTING:** HP di grup **tanpa kebijakan** bebas dari aturan lama begitu server MDM diperbarui. Periksa grup sebelum update (`../00-Panduan/95-Mengelola-HP-Sehari-hari.md`).
+
 - **Apakah saya perlu dokumen ini?** Ya, jika server MDM Anda (**0.3.0** atau **0.2.9**) punya layanan pembaru (*updater*) aktif dan Anda ingin memperbaruinya dari dashboard. Untuk Docker Compose standar (tanpa layanan `updater`), gunakan [62-Update-Docker.md](62-Update-Docker.md).
 - **Cadangan wajib:** (1) Simpan **Paket Pemulihan Terenkripsi** License Server di luar server, (2) License Server sudah dicadangkan dan diperbarui ke **0.4.0**, (3) buat cadangan manual MDM sebelum menekan tombol pembaruan (updater juga membuat cadangan otomatis).
 - **Berapa layanan yang berhenti:** **1 layanan aplikasi MDM** berhenti sebentar (`Cendoryx` di Windows atau `cendoryx` di Linux; di Windows, MSI juga menghentikan sementara `CendoryxPostgreSQL` dan `CendoryxUpdater`).
@@ -12,6 +14,8 @@
 **Letak menu berbeda sebelum dan sesudah pembaruan.** Di dashboard versi lama (yang sedang Anda pakai), buka menu **Pengaturan**, cari kartu **Pengaturan instalasi**, lalu pilih **Pembaruan**. Sesudah 0.4.0 terpasang, letaknya **Pengaturan**, **Server**, lalu **Pengaturan instalasi** dan **Pembaruan**.
 
 Catatan status uji: di VM Windows 11 dengan paket akhir 0.4.0, unggah bundel dari dashboard 0.3.0 berhasil, pembaruan yang sengaja digagalkan tercatat `rolled_back`, dan unggahan ulang sesudah penyebabnya diperbaiki berhasil. Belum diuji: pembaruan online 1 klik, jendela terjadwal, tombol **Rollback**, serta Linux.
+
+<!-- MENUNGGU-UJI-AKHIR: catatan uji merujuk rakitan sebelum perbaikan simulasi -->
 
 ## 1. Prasyarat
 
@@ -109,4 +113,4 @@ Restart-Service CendoryxUpdater
 
 ## 8. Rollback manual
 
-Tombol **Rollback ke v\<versi\>** muncul bila pembaruan terakhir sukses dan versi aktif sama dengan versi tersebut. Tombol ini mengembalikan program, tetapi tidak membatalkan perubahan database (hanya ada bila versi asal Anda 0.2.9). Untuk MDM di Linux, jangan memakai installer 0.2.9 atau 0.3.0; hubungi vendor. Untuk yang lain, cara yang bersih: pasang program lama **dulu** (License Server Windows harus di-*uninstall* dulu, tanpa `PURGE=1`), baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Data yang masuk sesudah cadangan itu akan hilang. Tombol **Rollback** belum diuji. Pemasangan program lama lalu pemulihan cadangan sudah dicoba di server uji (VM Windows 11 dengan rakitan sebelum paket akhir; Docker dan Linux dengan rakitan pertama), belum di mesin fisik. Lihat `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md).
+Tombol **Rollback ke v\<versi\>** muncul bila pembaruan terakhir sukses dan versi aktif sama dengan versi tersebut. Tombol ini mengembalikan program, tetapi tidak membatalkan perubahan database (MDM: dua kolom baru; dari 0.2.9 juga perubahan milik 0.3.0). Untuk MDM di Linux, jangan memakai installer 0.2.9 atau 0.3.0; hubungi vendor. Untuk yang lain, cara yang bersih: pasang program lama **dulu** (License Server Windows harus di-*uninstall* dulu, tanpa `PURGE=1`), baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Data yang masuk sesudah cadangan itu akan hilang. Tombol **Rollback** belum diuji. Pemasangan program lama lalu pemulihan cadangan sudah dicoba di server uji (VM Windows 11 dengan rakitan sebelum paket akhir; Docker dan Linux dengan rakitan pertama), belum di mesin fisik. Lihat `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md).
