@@ -396,9 +396,13 @@ const KNOWN_ALERT_TYPE_KEYS = new Set([
   'license.package_expired',
   'license.v2_grace_forfeited',
   'license.set_conflict',
+  'device.wipe_failed',
 ])
 
 const ALERT_SUMMARY_MATCHERS: Array<[RegExp, (m: RegExpExecArray, t: TFunction) => string]> = [
+  // store/wipe_failed.go (certain) and store/agent.go (only the handset said so).
+  [/^(.+?)\s+did not reset: its data is still on it/, (m, t) => t('alerts.summaries.wipeSurvived', { device: m[1].trim() })],
+  [/^(.+?)\s+reported that the factory reset failed\. Not confirmed/, (m, t) => t('alerts.summaries.wipeUnconfirmed', { device: m[1].trim() })],
   [
     /^(.+?)\s+offline since\s+.+?\((\d+)m without a heartbeat,\s*threshold\s+(\d+)m\)$/i,
     (m, t) => t('alerts.summaries.deviceOffline', { device: m[1].trim(), silent: m[2], threshold: m[3] }),
@@ -478,6 +482,9 @@ export function formatAlertSummary(alert: { type: string; summary: string }, t: 
 export function formatCommandFailureReason(reason: string | undefined, t: TFunction): string {
   const r = reason?.trim()
   if (!r) return ''
+  // Wipe verdicts come first: the handset's own reason may contain any of the words below.
+  if (r.startsWith('not confirmed: ')) return t('commands.failureReasons.wipeUnconfirmed')
+  if (r.includes('the factory reset did not happen')) return t('commands.failureReasons.wipeSurvived')
   if (r.includes('INSTALL_FAILED_UPDATE_INCOMPATIBLE')) return t('device.policyRuleReasons.installUpdateIncompatible')
   if (r.includes('INSTALL_FAILED_OLDER_SDK')) return t('device.policyRuleReasons.installOlderSdk')
   if (r.includes('INSTALL_FAILED_NO_MATCHING_ABIS')) return t('device.policyRuleReasons.installNoMatchingAbis')

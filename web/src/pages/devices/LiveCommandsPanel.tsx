@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, BellRing, Eraser, FileUp, KeyRound, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, ScanBarcode, Send, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
-import { ApiError, MAX_PUSH_FILE_BYTES, cancelDeviceCommand, dispatchDeviceCommand, fetchDeviceCommands, shortId, uploadPushFile, type ApiCommand, type ApiCommandInput, type ApiCommandType } from '../../lib/api'
+import { ApiError, MAX_PUSH_FILE_BYTES, cancelDeviceCommand, dispatchDeviceCommand, fetchDeviceApps, fetchDeviceCommands, shortId, uploadPushFile, type ApiCommand, type ApiCommandInput, type ApiCommandType, type ApiDeviceApp } from '../../lib/api'
+import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { EditionNotice, useLocked } from '../../components/EditionNotice'
 import { formatCommandFailureReason, formatUserError } from '../../lib/errors'
 import { useSession } from '../../app/AuthSession'
@@ -90,6 +91,8 @@ export function LiveCommandsPanel({
   const [text, setText] = useState('')
   const [password, setPassword] = useState('')
   const [pkg, setPkg] = useState('')
+  const [apps, setApps] = useState<ApiDeviceApp[] | { error: unknown } | null>(null)
+  const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   const [zebraConfirm, setZebraConfirm] = useState(false)
   const [file, setFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
@@ -118,6 +121,21 @@ export function LiveCommandsPanel({
 
   useEffect(() => { void load() }, [load, refreshKey])
 
+  // The app to wipe is picked from what this phone reported, fetched only when asked for.
+  const clearing = type === 'clear_app_data'
+  useEffect(() => {
+    if (!clearing) return
+    const controller = new AbortController()
+    setApps(null)
+    setPkg('')
+    fetchDeviceApps(base, deviceId, { credentials, signal: controller.signal }).then(
+      (r) => { if (!controller.signal.aborted) setApps((r.apps ?? []).filter((a) => a.package.toLowerCase() !== 'id.cendoryx.agent')) },
+      (error: unknown) => { if (!controller.signal.aborted) setApps({ error }) },
+    )
+    return () => controller.abort()
+  }, [clearing, base, deviceId, credentials])
+  const appList = Array.isArray(apps) ? [...apps].sort((a, b) => (a.label || a.package).localeCompare(b.label || b.package)) : []
+
   const more = async () => {
     if (state.k !== 'ready' || !state.next || state.loadingMore) return
     const current = state
@@ -134,8 +152,7 @@ export function LiveCommandsPanel({
   const messageChars = [...text].length
   const messageValid = type !== 'message' || (messageChars >= 1 && messageChars <= 500 && text.trim() !== '')
   const passwordValid = type !== 'reset_password' || (password.length >= 4 && password.length <= 64 && password.trim() === password)
-  const trimmedPkg = pkg.trim()
-  const pkgValid = type !== 'clear_app_data' || (trimmedPkg.length >= 1 && trimmedPkg.length <= 200 && trimmedPkg.toLowerCase() !== 'id.cendoryx.agent')
+  const pkgValid = type !== 'clear_app_data' || pkg !== ''
   const fileProblem = !file ? '' : file.size === 0 ? 'commands.form.pushFileEmpty' : file.size > MAX_PUSH_FILE_BYTES ? 'commands.form.pushFileTooBig' : ''
   const fileValid = type !== 'push_file' || (!fileLocked && file != null && !fileProblem)
   const canSend = !busy && messageValid && passwordValid && pkgValid && fileValid
@@ -152,7 +169,7 @@ export function LiveCommandsPanel({
     setBusy(true)
     setFailure(null)
     setOutcome(null)
-    const input = type === 'message' ? { type, text } : type === 'reset_password' ? { type, password } : type === 'clear_app_data' ? { type, package: trimmedPkg } : { type }
+    const input = type === 'message' ? { type, text } : type === 'reset_password' ? { type, password } : type === 'clear_app_data' ? { type, package: pkg } : { type }
     try {
       let payload: ApiCommandInput = input
       if (type === 'push_file' && file) {
@@ -203,9 +220,19 @@ export function LiveCommandsPanel({
     }
   }
 
-  const send = () => {
+  const send = async () => {
     if (!canSend) return
-    void execute()
+    // A retry of the same attempt (pendingKey kept) was already confirmed.
+    if (type === 'clear_app_data' && !pendingKey) {
+      const words = { app: appList.find((a) => a.package === pkg)?.label || pkg }
+      const ok = await askConfirm(t('commands.form.clearConfirm', words), {
+        danger: true,
+        title: t('commands.form.clearConfirmTitle', words),
+        confirmLabel: t('device.cmdType.clear_app_data'),
+      })
+      if (!ok) return
+    }
+    await execute()
   }
 
   const failureText = (f: Failure): string => {
@@ -280,6 +307,11 @@ export function LiveCommandsPanel({
               <tbody>
                 {state.commands.map((c) => {
                   const payload = commandDetail(c)
+                  // A wipe is acked before the reset (ADR 0053): neither "succeeded" nor an
+                  // unconfirmed "failed" says what happened to the data.
+                  const wipe = c.type !== 'wipe' ? ''
+                    : c.status === 'succeeded' || c.status === 'acknowledged' ? 'received'
+                      : c.failure_reason?.startsWith('not confirmed: ') ? 'unconfirmed' : ''
                   return (
                     <tr key={c.id} className="border-b border-line align-top last:border-0">
                       <td className="max-w-[320px] px-5 py-2.5">
@@ -288,8 +320,11 @@ export function LiveCommandsPanel({
                         <div className="mt-0.5 font-mono text-[11px] text-ink-3" title={c.id}>{shortId(c.id)}</div>
                       </td>
                       <td className="px-5 py-2.5">
-                        <Badge tone={statusTone(c.status)}>{t('device.cmdStatus.' + c.status, { defaultValue: c.status })}</Badge>
-                        {c.failure_reason && <div className="mt-1 max-w-[220px] text-[11px] text-danger">{formatCommandFailureReason(c.failure_reason, t)}</div>}
+                        <Badge tone={wipe === 'received' ? 'info' : wipe ? 'warn' : statusTone(c.status)}>
+                          {wipe ? t('commands.wipeStatus.' + wipe) : t('device.cmdStatus.' + c.status, { defaultValue: c.status })}
+                        </Badge>
+                        {c.failure_reason && <div className={cx('mt-1 max-w-[220px] text-[11px]', wipe ? 'text-safety-ink' : 'text-danger')}>{formatCommandFailureReason(c.failure_reason, t)}</div>}
+                        {c.status === 'succeeded' && c.payload.retire_on_wipe === true && <div className="mt-1 max-w-[220px] text-[11px] text-ink-2">{t('commands.wipeStatus.receivedNote')}</div>}
                         {c.status === 'queued' && !readOnly && (
                           <div className="mt-1.5">
                             <Button size="sm" disabled={cancelling === c.id} onClick={() => void cancelQueued(c)}>
@@ -376,15 +411,17 @@ export function LiveCommandsPanel({
           {type === 'clear_app_data' && (
             <label className="mt-4 flex flex-col gap-1.5">
               <span className="label-mech">{t('commands.form.packageLabel')}</span>
-              <input
-                value={pkg} disabled={busy} spellCheck={false} autoComplete="off"
-                placeholder="com.symbol.datawedge"
+              <select
+                value={pkg} disabled={busy || appList.length === 0} aria-label={t('commands.form.packageLabel')}
                 onChange={(e) => { setPkg(e.target.value); resetAttempt() }}
-                className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[13px] outline-none focus:border-ink"
-              />
-              <span className={cx('text-[11px]', trimmedPkg.toLowerCase() === 'id.cendoryx.agent' ? 'text-danger' : 'text-ink-3')}>
-                {t('commands.form.packageHint')}
-              </span>
+                className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-2 text-[13px] text-ink outline-none focus:border-ink"
+              >
+                <option value="">{t(apps === null ? 'commands.form.packagesLoading' : 'commands.form.packagePick')}</option>
+                {appList.map((a) => <option key={a.package} value={a.package}>{a.label ? `${a.label} (${a.package})` : a.package}</option>)}
+              </select>
+              {apps && !Array.isArray(apps)
+                ? <span role="alert" className="text-[13px] text-danger">{formatUserError(apps.error, t, 'inventoryPolicy.readError')}</span>
+                : <span className="text-[11px] text-ink-3">{t(apps && appList.length === 0 ? 'commands.form.packagesEmpty' : 'commands.form.packageHint')}</span>}
             </label>
           )}
 
@@ -406,7 +443,7 @@ export function LiveCommandsPanel({
 
           <Button
             variant="primary" className="mt-4 w-full"
-            disabled={!canSend} onClick={send}
+            disabled={!canSend} onClick={() => void send()}
           >
             {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
             {uploading ? t('commands.form.pushFileUploading') : busy ? t('commands.form.sending') : t('commands.form.send')}
@@ -476,6 +513,7 @@ export function LiveCommandsPanel({
 
         </div>
       </Card>}
+      {confirmDialog}
     </div>
   )
 }

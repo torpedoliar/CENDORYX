@@ -75,7 +75,7 @@ async function stub(route) {
   }
   if (p === '/v1/sites') return json({ sites: [{ id: 's1', name: 'Pusat', time_zone: 'Asia/Jakarta' }], next_page_token: '' });
   if (p === '/v1/devices') return json({ devices: [device(DEV_A, 'android'), device(DEV_X, 'android'), device(DEV_W, 'windows')], next_page_token: '' });
-  if (p === `/v1/devices/${DEV_A}`) return json(device(DEV_A, 'android'));
+  if (p === `/v1/devices/${DEV_A}`) return json({ ...device(DEV_A, 'android'), retire_on_wipe: !!state.history?.some((c) => c.status === 'succeeded') });
   if (p === `/v1/devices/${DEV_W}`) return json(device(DEV_W, 'windows'));
   if (p === `/v1/devices/${DEV_X}`) return json(device(DEV_X, ''));
   if (/\/v1\/devices\/[^/]+\/commands$/.test(p)) {
@@ -83,9 +83,14 @@ async function stub(route) {
       state.commands.push(req.postDataJSON());
       return json({ id: 'c1', type: 'uninstall_app', status: 'queued', payload: {}, created_at: NOW }, 201);
     }
+    if (state.history) return json({ commands: state.history, next_page_token: '' });
     return json({ commands: [{ id: 'c0', type: 'lock', status: 'queued', payload: {}, created_at: NOW, created_by: 'owner' }], next_page_token: '' });
   }
   if (p === '/v1/apps') return json({ releases: [release] });
+  if (p === `/v1/devices/${DEV_A}/apps`) {
+    return json({ count: 2, apps: [{ package: 'id.cendoryx.agent', system: false }, { package: 'id.gudang.scan', label: 'Scan Gudang', system: false }] });
+  }
+  if (p === `/v1/devices/${DEV_X}/apps`) return json({ count: 0, apps: [] });
   if (p === '/v1/alerts') {
     const status = url.searchParams.get('status');
     return json({ alerts: status ? ALERTS.filter((a) => a.status === status) : ALERTS, next_page_token: '' });
@@ -167,6 +172,67 @@ function startStaticServer() {
       await page.getByText('Windows PCs skipped: 1').waitFor();
       assert.equal(state.commands.length, 2);
     });
+
+    await check('2-11 5-18 the phone to install on is picked from a list, not typed', async () => {
+      await goto('/apps');
+      const phone = page.getByRole('combobox', { name: 'Target phone' });
+      await phone.waitFor();
+      const offered = await phone.locator('option').allInnerTexts();
+      assert.equal(offered.filter((o) => o.startsWith('HP Gudang')).length, 2, offered.join('|'));
+      assert.ok(!offered.some((o) => o.startsWith('PC Gudang')), 'a PC is offered for an APK');
+      assert.equal(await page.getByPlaceholder('00000000-0000-0000-0000-000000000000').count(), 0);
+      await page.getByRole('button', { name: 'Install app' }).click();
+      await page.getByRole('alert').filter({ hasText: 'Pick the target phone' }).waitFor();
+      await phone.selectOption(DEV_A);
+      const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().includes(`/v1/devices/${DEV_A}/commands`));
+      await page.getByRole('button', { name: 'Install app' }).click();
+      await sent;
+      assert.equal(state.commands.length, 1);
+    });
+
+    await check('2-12 clear app data: app picked from the phone, then confirmed', async () => {
+      await goto(`/devices/${DEV_A}`);
+      await page.getByRole('button', { name: 'Clear app data' }).click();
+      const app = page.getByRole('combobox', { name: 'Application' });
+      await app.locator('option', { hasText: 'Scan Gudang' }).waitFor({ state: 'attached' });
+      assert.equal(await app.locator('option', { hasText: 'id.cendoryx.agent' }).count(), 0, 'agent offered');
+      await app.selectOption('id.gudang.scan');
+      await page.getByRole('button', { name: 'Queue command' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.waitFor();
+      assert.match(await dialog.innerText(), /Scan Gudang/);
+      await page.getByTestId('confirm-dialog-cancel').click();
+      await dialog.waitFor({ state: 'detached' });
+      assert.equal(state.commands.length, 0, 'sent after cancel');
+      await page.getByRole('button', { name: 'Queue command' }).click();
+      const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('/commands'));
+      await page.getByTestId('confirm-dialog-proceed').click();
+      await sent;
+      assert.deepEqual(state.commands.map((c) => [c.type, c.package]), [['clear_app_data', 'id.gudang.scan']]);
+      await goto(`/devices/${DEV_X}`);
+      await page.getByRole('button', { name: 'Clear app data' }).click();
+      await page.getByText('has not reported its apps yet').waitFor();
+    });
+
+    for (const [name, over, label, sentence] of [
+      ['received', { status: 'succeeded' }, 'Received by the phone', 'if the phone does not contact the server again within 45 minutes, it is released'],
+      ['not confirmed', { status: 'failed', failure_reason: 'not confirmed: boom' }, 'Not confirmed', 'not certain'],
+      ['survived', { status: 'failed', failure_reason: 'the handset contacted the server again: the factory reset did not happen' }, 'Failed', 'still on'],
+    ]) {
+      await check(`K2 wipe ${name}: the history says only what is known`, async () => {
+        state.history = [{ id: 'w1', type: 'wipe', payload: { retire_on_wipe: true }, created_at: NOW, created_by: 'owner', ...over }];
+        try {
+          await goto(`/devices/${DEV_A}`);
+          const row = page.getByRole('row').filter({ hasText: 'Factory reset & wipe' });
+          await row.getByText(label, { exact: true }).waitFor();
+          assert.match(await row.innerText(), new RegExp(sentence, 'i'));
+          assert.doesNotMatch(await row.innerText(), /Succeeded|erased/i);
+          if (name === 'received') assert.match(await page.getByTestId('retire-on-wipe-banner').innerText(), new RegExp(sentence, 'i'));
+        } finally {
+          state.history = null;
+        }
+      });
+    }
 
     await check('#48 alert counts do not follow the status tab', async () => {
       await goto('/alerts');

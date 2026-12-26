@@ -3,7 +3,7 @@ import { Download, Info, UploadCloud } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import {
-  adminApkDownloadUrl, dispatchDeviceCommand, fetchDevices, fetchGroups, listApkReleases, resolveApiBase, setApkReleaseKioskApproval, uploadApk,
+  adminApkDownloadUrl, dispatchDeviceCommand, fetchDevices, fetchGroups, listApkReleases, resolveApiBase, setApkReleaseKioskApproval, shortId, uploadApk,
   type ApiAppRelease, type ApiDevice, type ApiGroup,
 } from '../../lib/api'
 import { DEVICES_COMMAND_ROLES, DEVICES_MANAGE_ROLES, POLICY_WRITE_ROLES } from '../../lib/roles'
@@ -15,10 +15,20 @@ import { EmptyState } from '../../components/EmptyState'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { EditionNotice, useLocked } from '../../components/EditionNotice'
 
-const APK_UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const sizeLabel = (n: number) => (n / 1_000_000).toFixed(1) + ' MB'
 const AGENT_PKG = 'id.cendoryx.agent'
 const PROTECTED_KIOSK_PKGS = new Set(['id.cendoryx.agent', 'android', 'com.android.systemui'])
+
+async function allDevices(base: string, opts: { groupId?: string; signal?: AbortSignal }): Promise<ApiDevice[]> {
+  const all: ApiDevice[] = []
+  for (let token = '', guard = 0; guard < 50; guard++) {
+    const page = await fetchDevices(base, { ...opts, pageSize: 100, pageToken: token || undefined, credentials: 'include' })
+    all.push(...page.devices)
+    if (!page.next_page_token) break
+    token = page.next_page_token
+  }
+  return all
+}
 
 /**
  * The live APK catalog (Fase 2). Any signed-in API user may read and download APKs;
@@ -54,10 +64,10 @@ export function LiveAppsPanel() {
     try {
       const [relResp, devResp] = await Promise.all([
         listApkReleases(base, { signal, credentials: 'include' }),
-        fetchDevices(base, { pageSize: 100, signal, credentials: 'include' }).catch(() => ({ devices: [] as ApiDevice[], next_page_token: '' })),
+        allDevices(base, { signal }).catch(() => [] as ApiDevice[]),
       ])
       setReleases(relResp.releases)
-      setDevices(devResp.devices)
+      setDevices(devResp)
       setFailure('')
     } catch (e) {
       if (!signal?.aborted) setFailure(formatUserError(e, t, 'releases.live.error'))
@@ -75,6 +85,8 @@ export function LiveAppsPanel() {
   if (!base || !signedIn) return null
 
   const activeDevices = devices
+  // shortcut: a plain select with type-ahead; add a search box if fleets make it too long.
+  const phones = devices.filter((d) => d.platform !== 'windows').sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
 
   const submitUpload = async () => {
     if (busy || !file) return
@@ -103,12 +115,11 @@ export function LiveAppsPanel() {
   // App commands are Android only (the server answers 400 for a Windows PC).
   const targets = async (): Promise<{ ids: string[]; skipped: number } | null> => {
     if (targetKind === 'device') {
-      const device = deviceId.trim()
-      if (!APK_UUID_RE.test(device)) {
+      if (!deviceId) {
         setFailure(t('releases.live.invalidDevice'))
         return null
       }
-      return { ids: [device], skipped: 0 }
+      return { ids: [deviceId], skipped: 0 }
     }
     if (!groupId) {
       setFailure(t('releases.live.pickGroup'))
@@ -116,14 +127,9 @@ export function LiveAppsPanel() {
     }
     const ids: string[] = []
     let skipped = 0
-    for (let token = '', guard = 0; guard < 50; guard++) {
-      const page = await fetchDevices(base, { groupId, pageSize: 100, pageToken: token || undefined, credentials: 'include' })
-      for (const d of page.devices) {
-        if (d.platform === 'windows') skipped++
-        else ids.push(d.id)
-      }
-      if (!page.next_page_token) break
-      token = page.next_page_token
+    for (const d of await allDevices(base, { groupId })) {
+      if (d.platform === 'windows') skipped++
+      else ids.push(d.id)
     }
     if (ids.length === 0) {
       setFailure(t(skipped ? 'releases.live.onlyWindows' : 'releases.live.groupEmpty'))
@@ -297,8 +303,11 @@ export function LiveAppsPanel() {
             {targetKind === 'device' ? (
               <label className="block">
                 {t('releases.live.targetDevice')}
-                <input value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" spellCheck={false}
-                  className="mt-1 h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
+                <select value={deviceId} onChange={(e) => setDeviceId(e.target.value)} aria-label={t('releases.live.targetDevice')}
+                  className="mt-1 h-9 w-full rounded-ctl border border-line-strong bg-surface px-2 text-[13px] text-ink outline-none focus:border-ink">
+                  <option value="">{t('releases.live.pickDevice')}</option>
+                  {phones.map((d) => <option key={d.id} value={d.id}>{[d.name, d.serial_number || d.model || shortId(d.id)].filter(Boolean).join(' · ')}</option>)}
+                </select>
               </label>
             ) : (
               <label className="block">

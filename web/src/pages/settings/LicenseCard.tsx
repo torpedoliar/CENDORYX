@@ -153,7 +153,7 @@ export function LicenseCard() {
       } else if (error instanceof ApiError && error.code === 'untrusted_authority') {
         onError(t('settings.license.registerUntrustedAuthority'))
       } else {
-        onError(formatUserError(error, t, 'settings.license.applyFailed'))
+        onError(formatUserError(error, t, view === 'active' ? 'settings.license.applyKept' : 'settings.license.applyFailed'))
       }
       return false
     } finally { setBusy(false) }

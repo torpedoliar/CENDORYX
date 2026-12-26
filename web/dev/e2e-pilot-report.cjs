@@ -59,8 +59,8 @@ const check = (label, actual, expected) => {
 
     const checklist = page.getByTestId('pilot-gate-checklist');
     check('phase gate shows 4 stages',
-      (await checklist.getByText('Phase 0', { exact: false }).count()) >= 1 &&
-      (await checklist.getByText('Phase 3', { exact: false }).count()) >= 1,
+      (await checklist.getByText('Stage 1', { exact: false }).count()) >= 1 &&
+      (await checklist.getByText('Stage 4', { exact: false }).count()) >= 1,
       true);
 
     const cb = checklist.locator('input[type="checkbox"]');

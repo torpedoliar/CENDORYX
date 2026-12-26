@@ -5,9 +5,10 @@ import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import {
   issueEnrollmentToken, revokeEnrollmentToken,
-  type ApiAdmin, type ApiEnrollmentConfig, type ApiGroup, type ApiIssuedEnrollmentToken,
+  type ApiAdmin, type ApiEnrollmentConfig, type ApiGroup, type ApiIssuedEnrollmentToken, type ApiLicense,
 } from '../../lib/api'
 import { fmtDateTime } from '../../lib/format'
+import { seatsFull } from '../../lib/licenseReadiness'
 import { formatUserError } from '../../lib/errors'
 import { useToast } from '../../app/toast'
 import { evaluateWindowsReadiness } from '../../lib/windowsEnrollment'
@@ -33,6 +34,7 @@ export function WindowsEnrollmentTab({
   groups,
   enrollConfig,
   admin,
+  license,
   groupName,
   issued,
   onIssuedChange,
@@ -45,6 +47,7 @@ export function WindowsEnrollmentTab({
   groups: Load<ApiGroup[]>
   enrollConfig: Load<ApiEnrollmentConfig>
   admin: ApiAdmin | null | undefined
+  license: ApiLicense | null
   groupName: (id: string) => string
   issued: ApiIssuedEnrollmentToken | null
   onIssuedChange: Dispatch<SetStateAction<ApiIssuedEnrollmentToken | null>>
@@ -73,7 +76,7 @@ export function WindowsEnrollmentTab({
     [enrollConfig],
   )
 
-  const canSubmit = canIssue && enrollConfig.k === 'ready' && readiness.ready && groups.k === 'ready' && Boolean(groupId) && !issuing
+  const canSubmit = canIssue && !seatsFull(license) && enrollConfig.k === 'ready' && readiness.ready && groups.k === 'ready' && Boolean(groupId) && !issuing
 
   const issue = async () => {
     if (!canSubmit) return
@@ -204,6 +207,11 @@ export function WindowsEnrollmentTab({
             {issuing ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
             {issuing ? t('enrollLive.windows.issuing') : t('enrollLive.windows.issue')}
           </Button>
+          {seatsFull(license) && (
+            <p className="text-[13px] text-safety-ink">
+              {t('enrollWizard.checks.seats.missingFull', { used: license?.devices_used ?? 0, total: license?.seats ?? 0 })}
+            </p>
+          )}
           {issueError && (
             <p role="alert" className="rounded-ctl border border-danger/30 bg-danger-soft px-3 py-2 text-[12px] text-danger">
               {t('enrollLive.windows.issueError', { message: issueError })}

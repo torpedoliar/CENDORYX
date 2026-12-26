@@ -343,7 +343,8 @@ func (l *Lifecycle) applyLocked(ctx context.Context, action, server, code string
 		if err := l.rejectOlder(ctx, f, s); err != nil {
 			return err
 		}
-		return l.save(ctx, Connection{URL: server}, &f, audit, now)
+		at := now.UTC()
+		return l.save(ctx, Connection{URL: server, LastCheckIn: &at, LastAttemptAt: &at, LastResult: ResultOK}, &f, audit, now)
 	case "import":
 		fmtVer, v2LP, v3Set, err := l.VerifyAny(raw, now)
 		if err != nil {

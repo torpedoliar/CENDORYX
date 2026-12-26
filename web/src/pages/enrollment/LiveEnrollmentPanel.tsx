@@ -383,6 +383,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
               groups={groups}
               enrollConfig={enrollConfig}
               admin={admin}
+              license={license}
               groupName={groupName}
               issued={windowsIssued}
               onIssuedChange={setWindowsIssued}
@@ -482,10 +483,15 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                 <p className="text-[13px] text-ink-3">{t('enrollLive.wifi.note')}</p>
               </div>
             </details>
-            <Button variant="primary" className="w-full" disabled={!groupId || issuing || groups.k !== 'ready'} onClick={() => void issue()}>
+            <Button variant="primary" className="w-full" disabled={seatsFull(license) || !groupId || issuing || groups.k !== 'ready'} onClick={() => void issue()}>
               {issuing ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
               {issuing ? t('enrollLive.issuing') : t('enrollLive.issue')}
             </Button>
+            {seatsFull(license) && (
+              <p className="text-[13px] text-safety-ink">
+                {t('enrollWizard.checks.seats.missingFull', { used: license?.devices_used ?? 0, total: license?.seats ?? 0 })}
+              </p>
+            )}
             {issueError && (
               <p role="alert" className="rounded-ctl border border-danger/30 bg-danger-soft px-3 py-2 text-[12px] text-danger">
                 {t('enrollLive.issueError', { message: issueError })}

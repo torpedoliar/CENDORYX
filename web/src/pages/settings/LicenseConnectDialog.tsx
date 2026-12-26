@@ -146,7 +146,7 @@ export function LicenseConnectDialog({
             {step === 1 && urlProblem}
             {step === 2 && (
               <FormRow label={t('settings.license.registerCode')} hint={t('settings.license.ui.connect.registerCodeHint')}>
-                <input className={inputCls + ' font-mono'} type="password" required autoComplete="off" maxLength={64} autoFocus
+                <input className={inputCls + ' font-mono'} type="text" required autoComplete="off" spellCheck={false} maxLength={64} autoFocus
                   value={code} onChange={(e) => setCode(e.currentTarget.value)} />
               </FormRow>
             )}
@@ -184,7 +184,7 @@ export function LicenseConnectDialog({
             </FormRow>
             {urlProblem}
             <FormRow label={t('settings.license.code')} hint={mode === 'switch' ? t('settings.license.ui.connect.switchCodeHint') : t('settings.license.ui.connect.activateCodeHint')}>
-              <input className={inputCls + ' font-mono'} type="password" required={mode === 'activate'} autoComplete="off" maxLength={256}
+              <input className={inputCls + ' font-mono'} type="text" required={mode === 'activate'} autoComplete="off" spellCheck={false} maxLength={256}
                 value={code} onChange={(e) => setCode(e.currentTarget.value)} />
             </FormRow>
           </div>

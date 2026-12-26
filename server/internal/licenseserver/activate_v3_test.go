@@ -51,4 +51,9 @@ func TestActivationCodeCannotReplaceAnInstalledV3License(t *testing.T) {
 	if err := fresh.Apply(ctx, "activate", srv.URL, ac.Code, nil, store.SettingsAudit{}, e.h.now); err != nil {
 		t.Fatalf("the refused attempt spent the code: %v", err)
 	}
+	// The activation was an authenticated answer from the License Server: the card must not
+	// say "never connected" until the next background check-in.
+	if st, err := fresh.Status(ctx); err != nil || st.LastCheckIn == nil || st.LastAttemptAt == nil || st.LastResult != ResultOK {
+		t.Fatalf("status after activation = %+v (%v), want a recorded check-in", st, err)
+	}
 }
