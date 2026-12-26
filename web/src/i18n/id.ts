@@ -166,6 +166,12 @@ export const id: Shape<typeof en> = {
         "autoNoteIntervalMinutes": "Pemeriksaan otomatis berjalan tiap {{count}} menit. Pengaturan koneksi (URL, kode, sidik jari) tidak ditampilkan lagi di sini — hanya dipakai saat menghubungkan.",
         "autoNoteIntervalHours": "Pemeriksaan otomatis berjalan tiap {{count}} jam. Pengaturan koneksi (URL, kode, sidik jari) tidak ditampilkan lagi di sini — hanya dipakai saat menghubungkan.",
         "graceNote": "License Server belum terjangkau akhir-akhir ini; lisensi masih berlaku.",
+        "expiry": {
+          "note": "Tanggal ini milik paket yang habis paling dulu: {{ending}}. Paket lain tetap berlaku: {{later}}.",
+          "devices": "{{count}} HP",
+          "until": "{{name}} sampai {{date}}",
+          "forever": "{{name}} tanpa batas waktu"
+        },
         "packages": {
           "title": "Paket terpasang",
           "subtitle": "Paket dihitung tepat sampai tanggal berakhir tanpa masa tenggang.",
@@ -3060,7 +3066,8 @@ export const id: Shape<typeof en> = {
     "rejected": "Tugas ditolak dan dilaporkan ke Central.",
     "polled": "Antrean dimuat ulang.",
     "empty": "Belum ada tugas dari konsol pusat.",
-    "notExecutable": "Belum dapat dieksekusi pada rilis ini",
+    "notExecutable": "Tidak ada yang perlu Anda lakukan; tugas ini kedaluwarsa sendiri.",
+    "unsupported": "Tidak bisa dijalankan di versi ini",
     "loadError": "Gagal memuat antrean tugas konsol pusat.",
     "actionError": "Permintaan tugas gagal.",
     "statusLabel": {

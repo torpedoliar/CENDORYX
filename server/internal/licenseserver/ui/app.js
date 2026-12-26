@@ -225,6 +225,46 @@
   const STATE_LABELS = { valid: 'Aktif', grace: 'Masa tenggang', expired: 'Habis', revoked: 'Dicabut', unlicensed: 'Belum berlisensi' };
 
   const PKG_LABELS = { base: 'Utama', seats: 'Tambahan jatah', edition: 'Tambahan edisi', trial: 'Uji coba' };
+  const FEATURE_LABELS = {
+    kiosk_multi: 'kiosk banyak aplikasi', app_catalog: 'katalog aplikasi', web_filter: 'kontrol situs web',
+    shift_mode: 'Shift Mode dan laporan serah terima', oem_config: 'pengaturan pabrikan (OEMConfig)', location: 'lokasi GPS',
+    file_push: 'kirim berkas', export: 'unduh laporan CSV', windows_agent: 'pendaftaran PC Windows baru',
+    remote_view: 'lihat layar', geofence: 'geofence'
+  };
+
+  function lockedText(plan) {
+    const lost = (plan.downgrade && plan.downgrade.removed_features) || [];
+    if (!lost.length) return '';
+    return 'Terkunci sesudahnya: ' + lost.map((f) => FEATURE_LABELS[f] || f).join(', ') + '. Pengaturan yang sudah terpasang tetap jalan, tetapi tidak bisa ditambah.';
+  }
+
+  // What the customer is left with after a cancel, from the server's own plan.
+  function cancelEffect(plan) {
+    const a = plan.after;
+    if (a.state !== 'valid') {
+      return ['Sesudah dibatalkan tidak ada lisensi yang berlaku: MDM hanya bisa dibaca dan HP baru tidak bisa ditambah. HP yang sudah terdaftar tetap jalan.'];
+    }
+    const b = plan.before;
+    const lines = [`Sesudah dibatalkan: edisi ${cap(a.edition)} (sekarang ${cap(b.edition)}), jatah ${a.seats_total} HP (sekarang ${b.seats_total}).`];
+    if (a.devices_used > a.seats_total) lines.push(`${a.devices_used} HP sudah terdaftar, lebih dari jatah: MDM hanya bisa dibaca sampai jatah ditambah atau HP dilepas.`);
+    lines.push(lockedText(plan) || 'Tidak ada fitur yang tambah terkunci.');
+    return lines;
+  }
+
+  // The combined end date is the first package to end; say so when others run longer,
+  // so a renewal of one package does not look like it failed.
+  function expiryNote(packages) {
+    const counted = (packages || []).filter((p) => p.counted);
+    const dated = counted.filter((p) => p.expires_at).sort((a, b) => new Date(a.expires_at) - new Date(b.expires_at));
+    if (!dated.length) return '';
+    const first = fmtDay(dated[0].expires_at);
+    const later = counted.filter((p) => !p.expires_at || fmtDay(p.expires_at) !== first);
+    if (!later.length) return '';
+    const name = (p) => `${PKG_LABELS[p.kind] || p.kind} (${p.kind === 'edition' ? cap(p.edition) : p.seats + ' jatah'})`;
+    const ending = counted.filter((p) => !later.includes(p)).map(name).join(', ');
+    const rest = later.map((p) => `${name(p)} ${p.expires_at ? 'sampai ' + fmtDay(p.expires_at) : 'tanpa batas waktu'}`).join(', ');
+    return `Tanggal ${first} adalah akhir paket yang habis paling dulu: ${ending}. Paket lain tetap berlaku: ${rest}.`;
+  }
 
   function fmtDate(iso) {
     if (!iso) return '—';
@@ -684,6 +724,8 @@
         row.textContent = label + ': ' + (value || '—');
         lic.appendChild(row);
       }
+      const note = expiryNote(pkgView && pkgView.packages);
+      if (note) lic.appendChild(el('div', 'notice mt-sm', note));
       if (canIssue()) {
         const actRow = el('div', 'row-actions mt-sm');
         const addBtn = el('button', 'btn small primary', 'Beri lisensi');
@@ -987,10 +1029,19 @@
     }
   }
 
+  // The MDM asks for this address together with the code.
+  function showActivationServerUrl() {
+    $('code-server-url').textContent = state.publicUrl || 'Alamat publik belum diisi. Minta Pemilik mengisinya di Pengaturan.';
+    $('copy-code-server-url').classList.toggle('hidden', !state.publicUrl);
+  }
+
   function syncTaskActionFields() {
     const action = $('inst-task-action').value;
     $('inst-task-sync-params').classList.toggle('hidden', action !== 'sync_license');
     $('inst-tasks-propose-warning').classList.toggle('hidden', action !== 'sync_license');
+    $('inst-task-approval').textContent = action === 'sync_license'
+      ? 'Sinkronkan lisensi baru dijalankan sesudah admin pelanggan menyetujuinya di MDM.'
+      : 'Segarkan status hanya membaca: MDM menjalankannya sendiri, tanpa persetujuan.';
   }
 
   function renderCodes() {
@@ -2450,6 +2501,7 @@
       // after.expires_at is the first package to end, so the total only holds until then.
       line(`Hasil akhir: ${plan.after.seats_total} jatah, edisi ${cap(plan.after.edition)}. Jumlah ini berlaku ${until(plan.after)}.`, true);
       for (const w of plan.warnings) line(w.message);
+      if (lockedText(plan)) line(lockedText(plan));
       if (plan.requires.includes('acknowledge_downgrade')) line('Jatah atau edisi turun: centang persetujuan di bawah sebelum membuat file.');
     }
     line('Bila tidak sesuai, ubah isian lalu periksa lagi.');
@@ -2858,6 +2910,8 @@
     state.voidOpener = document.activeElement;
     modal.classList.remove('hidden');
     $('void-reason').focus();
+    const effect = el('div', 'mt-xs', 'Menghitung akibatnya…');
+    warnEl.appendChild(effect);
     try {
       const pr = await api('POST', '/v1/installations/' + encodeURIComponent(inst.id) + '/license-plan', {
         action: 'void',
@@ -2865,12 +2919,16 @@
       });
       if (state.voidTarget && state.voidTarget.pkg && state.voidTarget.pkg.package_id === pkg.package_id) {
         state.voidTarget.plan = pr.data;
+        clearEl(effect);
+        for (const t of cancelEffect(pr.data)) effect.appendChild(el('div', 'mt-xs', t));
         if (pr.data && Array.isArray(pr.data.requires) && pr.data.requires.includes('confirm_conversion')) {
           state.voidTarget.confirmConversion = true;
           $('void-confirm-label').textContent += ' Konversi ke v3 juga menghanguskan sisa masa tenggang v2.';
         }
       }
-    } catch { /* fallback handled on submit */ }
+    } catch {
+      effect.textContent = 'Akibatnya belum bisa dihitung. Tutup dialog ini lalu coba lagi.';
+    }
   }
 
   function openVoidDialog(lic, inst) {
@@ -2888,7 +2946,7 @@
     clearEl(warnEl);
     if (isLatest) {
       warnEl.appendChild(el('strong', '', 'Pembatalan tidak bisa diurungkan.'));
-      warnEl.appendChild(document.createTextNode(' MDM server ini akan menampilkan “Dicabut” saat terhubung berikutnya dan pembatasan fitur berlaku. Untuk memulihkan, Anda harus memberikan lisensi baru.'));
+      warnEl.appendChild(document.createTextNode(' MDM server ini akan menampilkan “Dicabut” saat terhubung berikutnya: hanya bisa dibaca dan HP baru tidak bisa ditambah. HP yang sudah terdaftar tetap jalan. Untuk memulihkan, Anda harus memberikan lisensi baru.'));
       $('void-confirm-label').textContent = 'Saya mengerti lisensi ini akan dibatalkan dan server tidak berlisensi sampai lisensi baru diberikan.';
       $('void-foot-hint').textContent = 'Setelah dibatalkan, tombol “Beri lisensi baru” muncul di halaman ini.';
     } else {
@@ -3645,6 +3703,9 @@
       for (const warn of (plan.warnings || [])) {
         body.appendChild(el('div', 'notice warn mt-sm', warn.message));
       }
+      if (lockedText(plan)) body.appendChild(el('div', 'notice warn mt-sm', lockedText(plan)));
+      const endNote = expiryNote(plan.packages_after);
+      if (endNote) body.appendChild(el('div', 'notice mt-sm', endNote));
 
       const reqs = Array.isArray(plan.requires) ? plan.requires : [];
       if (reqs.length) {
@@ -3786,6 +3847,8 @@
       box.appendChild(el('h2', 'center', 'Set lisensi ' + seqLabel + ' sudah dibuat'));
       const eff = planAfter ? `${cap(planAfter.edition)} · ${planAfter.seats_total} total jatah · ${planAfter.expires_at ? 'berakhir ' + fmtDay(planAfter.expires_at) : planAfter.maintenance_until ? 'pemeliharaan ' + fmtDay(planAfter.maintenance_until) : planAfter.state}` : 'Set v3 diperbarui';
       box.appendChild(el('p', 'muted center', `${instLabel(inst && inst.name, w.instId)} · ${eff}`));
+      const endNote = expiryNote(res && res.plan && res.plan.packages_after);
+      if (endNote) box.appendChild(el('p', 'notice', endNote));
     }
     const row = el('div', 'center');
     row.appendChild(pill('Belum diambil MDM', 'warn'));
@@ -3982,6 +4045,7 @@
   $('customer-add-close').addEventListener('click', () => $('customer-add-card').classList.add('hidden'));
   $('customer-search').addEventListener('input', renderCustomers);
   $('retry-console').addEventListener('click', () => loadAll().catch(() => {}));
+  $('copy-code-server-url').addEventListener('click', () => copyText(state.publicUrl, 'Alamat License Server disalin.'));
   $('copy-activation-code').addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText($('generated-code').textContent);
@@ -4105,6 +4169,7 @@
       });
       if (requestGeneration !== generation) return;
       $('generated-code').textContent = res.data.code;
+      showActivationServerUrl();
       $('code-result').classList.remove('hidden');
       showAlert('Kode aktivasi dibuat.', false);
       await loadAll().catch(() => {});

@@ -147,7 +147,8 @@ export function CentralTasksPanel({ base }: { base: string }) {
                   return (
                     <tr key={task.id}>
                       <td>{actionName(task)}</td>
-                      <td><Badge tone={STATUS_TONE[task.status] ?? 'neutral'}>{t('instance.centralTasks.statusLabel.' + task.status, { defaultValue: task.status })}</Badge></td>
+                      {/* Nothing waits on the admin when this build cannot run the task. */}
+                      <td><Badge tone={pending && !executable ? 'neutral' : STATUS_TONE[task.status] ?? 'neutral'}>{pending && !executable ? t('instance.centralTasks.unsupported') : t('instance.centralTasks.statusLabel.' + task.status, { defaultValue: task.status })}</Badge></td>
                       <td>{fmtDateTime(Date.parse(task.proposed_at))}</td>
                       <td>{fmtDateTime(Date.parse(task.expires_at))}</td>
                       <td className="flex flex-wrap gap-2">

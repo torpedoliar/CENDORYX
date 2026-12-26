@@ -143,7 +143,8 @@ type LicensePlan struct {
 	setReason           string
 }
 
-var trackedPlanFeatures = []string{"shift_mode", "app_catalog", "file_push", "remote_view", "geofence"}
+// trackedPlanFeatures are the features that differ per edition (license.HasFeature).
+var trackedPlanFeatures = []string{"kiosk_multi", "app_catalog", "web_filter", "shift_mode", "oem_config", "location", "file_push", "export", "windows_agent", "remote_view", "geofence"}
 
 // PlanChange is the single pure planner shared by POST /license-plan and execution routes
 // (ADR 0066 §5.1-5.2). It performs zero I/O and returns exact deterministic entitlement effects.
@@ -521,11 +522,6 @@ func PlanChange(in PlanInput, req PlanRequest) (LicensePlan, error) {
 		if seatDown || edDown {
 			plan.Downgrade.Seats = seatDown
 			plan.Downgrade.Edition = edDown
-			for _, feat := range trackedPlanFeatures {
-				if license.HasFeature(plan.Before.Edition, feat) && !license.HasFeature(plan.After.Edition, feat) {
-					plan.Downgrade.RemovedFeatures = append(plan.Downgrade.RemovedFeatures, feat)
-				}
-			}
 			if plan.After.State == "valid" && in.DevicesUsed > plan.After.SeatsTotal {
 				plan.Downgrade.BecomesReadOnlyWithoutAction = true
 				plan.Warnings = append(plan.Warnings, PlanWarning{
@@ -534,6 +530,13 @@ func PlanChange(in PlanInput, req PlanRequest) (LicensePlan, error) {
 				})
 			}
 			plan.Requires = append(plan.Requires, "acknowledge_downgrade")
+		}
+	}
+	// Every action reports what gets locked, a cancel included: the operator reads it
+	// before confirming.
+	for _, feat := range trackedPlanFeatures {
+		if license.HasFeature(plan.Before.Edition, feat) && !license.HasFeature(plan.After.Edition, feat) {
+			plan.Downgrade.RemovedFeatures = append(plan.Downgrade.RemovedFeatures, feat)
 		}
 	}
 	if plan.After.State == "valid" && plan.After.OverCapacity && !plan.Downgrade.BecomesReadOnlyWithoutAction && formatAfter == 3 {

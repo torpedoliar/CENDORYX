@@ -23,6 +23,7 @@ import {
   type ParsedConnectionCode,
 } from '../../lib/connectionCode'
 import { formatUserError } from '../../lib/errors'
+import { expirySplit } from '../../lib/licenseExpiry'
 import { checkInIntervalParts, daysUntil, isLegacyV2Grace, licenseView, type LicenseView } from '../../lib/licenseView'
 import { useSession } from '../../app/AuthSession'
 import { ENROLLMENT_ISSUE_ROLES } from '../../lib/roles'
@@ -57,6 +58,8 @@ export function LicenseCard() {
   const [connectOpen, setConnectOpen] = useState(false)
   const [connectMode, setConnectMode] = useState<ConnectMode>('register')
   const [offlineOpen, setOfflineOpen] = useState(false)
+  // An offline-licensed install pastes a Connection Code here too.
+  const [pasteOpen, setPasteOpen] = useState(false)
   const [installId, setInstallId] = useState('')
   const [copied, setCopied] = useState(false)
   const [checking, setChecking] = useState(false)
@@ -302,6 +305,9 @@ export function LicenseCard() {
   const used = license?.devices_used ?? 0
   const pct = seats > 0 ? Math.round((used / seats) * 100) : 0
   const days = daysUntil(license?.expires_at)
+  const split = hasLicense ? expirySplit(license?.packages) : null
+  const packageName = (p: NonNullable<ApiLicense['packages']>[number]) =>
+    `${t(`settings.license.ui.packages.kinds.${p.kind}`, { defaultValue: p.kind })} (${p.kind === 'edition' ? p.edition : t('settings.license.ui.expiry.devices', { count: p.seats })})`
   const lastAt = license?.last_check_in_at ?? license?.last_check_in
   const resultTone = RESULT_TONE[license?.last_result ?? ''] ?? 'neutral'
   const resultText = license?.last_result ? t('settings.license.ui.result.' + license.last_result, { defaultValue: license.last_result }) : ''
@@ -345,7 +351,7 @@ export function LicenseCard() {
           </div>
           {view !== 'none' && view !== 'error' && <Badge tone={pillTone} data-testid="license-pill">{t(`settings.license.ui.pill.${pillKey}`)}</Badge>}
           {view === 'error' && <Badge tone="neutral" data-testid="license-pill">{t('settings.license.ui.pill.error')}</Badge>}
-          {view === 'none' && canManage && (
+          {(view === 'none' || (pasteOpen && !connected)) && canManage && (
             <div className="grid basis-full justify-items-center gap-3 text-left" data-testid="connection-code-card">
               {!parsedConn ? (
                 <form
@@ -478,6 +484,16 @@ export function LicenseCard() {
               {hasLicense && days !== null && (
                 <p className="mt-2.5 text-[12px] text-ink-3">
                   {view === 'revoked' ? t('settings.license.ui.notValid') : days >= 0 ? t('settings.license.ui.daysLeft', { count: days }) : t('settings.license.ui.expiredAgo', { count: -days })}
+                </p>
+              )}
+              {split && view === 'active' && (
+                <p className="mt-2 text-[12px] text-ink-2" data-testid="license-expiry-note">
+                  {t('settings.license.ui.expiry.note', {
+                    ending: split.ending.map(packageName).join(', '),
+                    later: split.later.map((p) => p.expires_at
+                      ? t('settings.license.ui.expiry.until', { name: packageName(p), date: fmtDate(p.expires_at) })
+                      : t('settings.license.ui.expiry.forever', { name: packageName(p) })).join(', '),
+                  })}
                 </p>
               )}
             </div>
@@ -649,7 +665,7 @@ export function LicenseCard() {
                     {checking ? t('settings.license.ui.checking') : view === 'pending' ? t('settings.license.ui.checkAgainBtn') : t('settings.license.ui.checkNowBtn')}
                   </Button>
                 ) : (
-                  <button type="button" className={link} onClick={() => openConnect('register')}>{t('settings.license.ui.connectBtn')}</button>
+                  <button type="button" className={link} onClick={() => setPasteOpen(true)}>{t('settings.license.ui.connectBtn')}</button>
                 )}
               </div>
             </div>

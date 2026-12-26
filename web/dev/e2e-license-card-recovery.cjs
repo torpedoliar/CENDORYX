@@ -87,6 +87,7 @@ async function mount(browser, dashboard, lang, state) {
     if (p === '/v1/auth/me') {
       return route.fulfill({ json: { admin: { id: '00000000-0000-0000-0000-0000000000a1', tenant_id: '00000000-0000-0000-0000-000000000011', role: 'owner', email: 'budi@nusantara.example', display_name: 'Budi Santoso', instance_admin: true }, expires_at: '2026-12-30T00:00:00Z' } });
     }
+    if (p === '/v1/instance/central-tasks' && state.tasks) return route.fulfill({ json: { tasks: state.tasks } });
     if (p === '/v1/license') return route.fulfill({ status: state.status ?? 200, json: state.body });
     if (p === '/v1/instance/health') return route.fulfill({ json: { identity: { instance_id: INSTALL_ID } } });
     if (p === '/v1/instance/license/check-now') { state.posts.push('check-now'); return state.checkNow(route); }
@@ -344,6 +345,33 @@ async function mount(browser, dashboard, lang, state) {
       assert.equal(await error.count(), 0, 'typing a new code clears the error');
       assert.deepEqual(pageErrors, []);
       console.log('ok: refused connection code shows under the input and keeps it ready');
+      await context.close();
+    }
+
+    // An offline-licensed install can still paste the Connection Code the seller sends.
+    {
+      const state = { body: cases.find((c) => c.name === 'offline-aktif').body };
+      const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-hero-title').waitFor();
+      assert.equal(await page.getByTestId('connection-code-card').count(), 0);
+      await page.getByRole('button', { name: 'Hubungkan ke License Server' }).click();
+      await page.getByTestId('connection-code-input').waitFor();
+      assert.deepEqual(pageErrors, []);
+      console.log('ok: an offline license offers the Connection Code box');
+      await context.close();
+    }
+
+    // A task this build cannot run does not ask the admin for an approval.
+    {
+      const state = { body: cases[0].body, tasks: [{ id: 't1', action_type: 'backup_local', status: 'pending_customer_approval', proposed_at: ago(5), expires_at: iso(1) }] };
+      const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/settings?tab=server`);
+      const panel = page.getByTestId('central-tasks-panel');
+      await panel.getByText('Tidak bisa dijalankan di versi ini').waitFor();
+      assert.equal(await panel.getByText('Menunggu persetujuan Anda').count(), 0);
+      assert.equal(await panel.getByRole('button', { name: 'Setujui & jalankan' }).count(), 0);
+      assert.deepEqual(pageErrors, []);
+      console.log('ok: a task that cannot run does not wait on the admin');
       await context.close();
     }
 
