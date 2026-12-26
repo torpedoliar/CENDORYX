@@ -1,7 +1,7 @@
 # Modul: server-store
 
 ## Fungsi
-Lapisan akses database PostgreSQL 16 (`pgx/v5`) untuk instance MDM: pool koneksi, transaksi scoped per tenant dengan Row Level Security (`app.tenant_id`), role runtime least-privilege (`cendoryx_app`), fan-out doorbell long-poll via `LISTEN/NOTIFY` (`SignalHub`), serta 66 migrasi SQL append-only (`server/migrations/0001_...` s.d. `0068_...`, melompati `0065`–`0066`).
+Lapisan akses database PostgreSQL 16 (`pgx/v5`) untuk instance MDM: pool koneksi, transaksi scoped per tenant dengan Row Level Security (`app.tenant_id`), role runtime least-privilege (`cendoryx_app`), fan-out doorbell long-poll via `LISTEN/NOTIFY` (`SignalHub`), serta 67 migrasi SQL append-only (`server/migrations/0001_...` s.d. `0069_...`, melompati `0065`–`0066`).
 
 ## File inti
 - `server/internal/store/pg.go` — `PG`, `Open()`, `Close()`, `Ping()`, paginasi token offset (`maxPageOffset = 1_000_000`).
@@ -9,7 +9,7 @@ Lapisan akses database PostgreSQL 16 (`pgx/v5`) untuk instance MDM: pool koneksi
 - `server/internal/store/agent.go` — `withTenantWrite()` (transaksi read-write scoped tenant) dan `RecordHeartbeat()`.
 - `server/internal/store/signal.go`, `server/internal/store/signalhub.go` — channel `agent_signal` (`pg_notify` + `LISTEN` goroutine tunggal).
 - `server/internal/store/` (domain utama): `admin.go`, `auth.go`, `alert.go`, `audit.go`, `command.go`, `policy.go`, `agent_policy.go`, `enrollment.go`, `enroll.go`, `device_cert.go`, `nonce.go`, `operator.go`, `custody.go`, `app_release.go`, `events.go`, `expiry.go`, `notification.go`, `license.go`, `licenseset.go`, `settings.go`, `instance_settings.go`, `setup.go`, `org.go`, `partner.go`, `managedconfig.go`, `kiosk_profiles.go`, `remote.go`, `remote_tasks.go`, `update_run.go`, `backup_health.go`, `pilot_report.go`, `pilot_resets.go`.
-- `server/migrations/` — 66 migrasi SQL (`0001_cendoryx_fase0.sql` .. `0068_license_reminders.sql`, melompati `0065`–`0066`).
+- `server/migrations/` — 67 migrasi SQL (`0001_cendoryx_fase0.sql` .. `0069_device_release.sql`, melompati `0065`–`0066`).
 - `server/dev/app-role.sql` — definisi & grant kolom-spesifik untuk role runtime `cendoryx_app`.
 - `server/dev/init-test-db.sh`, `server/dev/init-test-db.ps1` — inisialisasi database uji terisolasi `cendoryx_test`.
 - `server/internal/testpg/central.go` — helper PostgreSQL uji untuk central.

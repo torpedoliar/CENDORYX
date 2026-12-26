@@ -137,6 +137,13 @@ GRANT EXECUTE ON FUNCTION public.cendoryx_complete_setup(bytea, text, text, text
 GRANT UPDATE (retired_at, enrolled_at, group_id, enrolled_via_token_id) ON public.device TO cendoryx_app;
 -- P5 (migration 0060): kiosk pause window.
 GRANT UPDATE (kiosk_paused_until) ON public.device TO cendoryx_app;
+-- Two-stage release (migration 0069). Guarded: tests apply this file to older schemas.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.device'::regclass AND attname = 'released_at') THEN
+        GRANT UPDATE (release_requested_at, released_at) ON public.device TO cendoryx_app;
+    END IF;
+END $$;
 -- Device renewal nonces (migration 0016, ADR 0032 §2/§3): issued with tenant context,
 -- consumed under the same narrow hash-GUC discipline as the enrollment nonce.
 GRANT SELECT, INSERT, UPDATE ON public.device_nonce TO cendoryx_app;
