@@ -398,7 +398,7 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     // Stage 2: agent_upgrade_required surfaces device agent_version + blocks publish.
     state.preflightMode = 'agent_upgrade';
     await review.getByRole('button', { name: 'Re-check' }).click();
-    await review.getByText(/required kiosk capabilities/).waitFor({ timeout: 10000 });
+    await review.getByText(/app on some phones is out of date/).waitFor({ timeout: 10000 });
     await review.getByText('v0.2.0-pr1 (8)').waitFor();
     await review.getByText('XCover-002').waitFor();
     assert.equal(await review.getByRole('button', { name: 'Confirm publish' }).isDisabled(), true, 'agent_unsupported must disable Confirm publish');
@@ -429,7 +429,8 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'Multi-app' }).click();
     await page.getByRole('button', { name: 'Remove from kiosk' }).first().click();
     await zebraCamSelect.waitFor({ state: 'detached' }).catch(() => {});
-    await page.getByRole('button', { name: /^Chrome\b/ }).click();
+    await page.getByPlaceholder('com.example.scanner').fill('com.android.chrome');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
 
     // Change columns -> 3, tile -> Large, wallpaper -> Blueprint, header_title -> "Quality Control"
     await page.getByRole('radiogroup', { name: 'Columns' }).getByRole('radio', { name: '3' }).click();

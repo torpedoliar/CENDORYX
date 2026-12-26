@@ -20,7 +20,7 @@ import type { ManagedConfigRule } from '../../lib/api'
 import { useSearch, Link } from '@tanstack/react-router'
 import { fetchDevice, fetchDeviceApps, fetchGroupPolicies, fetchDevices, fetchGroups, type ApiDevice } from '../../lib/api'
 import { appRuleDiff, applyInventoryAppAction, parseInventoryIntent, publishedRules } from './inventoryAppChange'
-import { formatPreflightBlocked, formatRuleApplyReason, formatUserError } from '../../lib/errors'
+import { formatPreflightFailure, formatRuleApplyReason, formatUserError } from '../../lib/errors'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 
 export function PoliciesPage() {
@@ -450,15 +450,7 @@ function LivePoliciesPanel() {
       }
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setFailure(t("pol.live.conflict"))
-      else if (e instanceof ApiError && e.status === 422 && e.preflight) {
-        const unmet = e.preflight.unmet_devices.map((d) => {
-          const ver = d.agent_version ? ` v${d.agent_version}` : ''
-          const reasonText = t(`kiosk.preflightReason.${d.reason}`, { defaultValue: formatPreflightBlocked(d.reason, t).text })
-          return `${d.device_name}${ver} (${reasonText})`
-        }).join(', ')
-        const blocked = formatPreflightBlocked(e.preflight.publish_blocked_reason, t).text
-        setFailure(unmet ? `${blocked}: ${unmet}` : blocked)
-      }
+      else if (e instanceof ApiError && e.status === 422 && e.preflight) setFailure(formatPreflightFailure(e.preflight, t))
       else setFailure(formatUserError(e, t, "pol.live.error"))
     } finally {
       setBusy(false)

@@ -95,6 +95,9 @@ function startStaticServer(dir) {
       current_shift: { employee_id: 'E-101', name: 'Rizky', started_at: '2026-12-04T01:00:00Z' },
       kiosk_paused_until: pauseDeadline,
       retire_on_wipe: false,
+      // The wire marker for "no policy": the screen must say "No policy", never v2147483647 or v0.
+      policy_version_seen: 2147483647,
+      applied_policy_version: 0,
       last_seen_at: new Date().toISOString(),
     },
     [dev2Id]: {
@@ -114,6 +117,13 @@ function startStaticServer(dir) {
     },
   };
   devices[dev3Id] = { ...devices[dev2Id], id: dev3Id, name: 'PC-P5-003', serial_number: 'PC-P5-003', platform: 'windows' };
+  // dev4: released in two stages (ADR 0067), the phone has not lifted its restrictions yet.
+  const dev4Id = '00000000-0000-4000-8000-000000000704';
+  const dev4Deadline = new Date(Date.now() + 20 * 24 * 3600_000).toISOString();
+  devices[dev4Id] = {
+    ...devices[dev2Id], id: dev4Id, name: 'SN-P5-004', serial_number: 'SN-P5-004',
+    retired_at: new Date().toISOString(), release_state: 'pending', release_deadline: dev4Deadline,
+  };
   const commandsByDevice = { [dev1Id]: [], [dev2Id]: [], [dev3Id]: [] };
   const dispatched = [];
   const retiredIds = [];
@@ -189,12 +199,11 @@ function startStaticServer(dir) {
         });
       }
       if (p === '/v1/devices' && m === 'GET') {
-        return route.fulfill({
-          json: {
-            devices: Object.values(devices).filter((d) => !d.retired_at),
-            next_page_token: '',
-          },
-        });
+        // ?releasing=true lists only the phones still waiting to lift their restrictions.
+        const list = u.searchParams.get('releasing') === 'true'
+          ? Object.values(devices).filter((d) => d.retired_at && d.release_state === 'pending')
+          : Object.values(devices).filter((d) => !d.retired_at);
+        return route.fulfill({ json: { devices: list, next_page_token: '' } });
       }
       if (p === '/v1/certificates' && m === 'GET') {
         return route.fulfill({ json: {} });
@@ -212,9 +221,11 @@ function startStaticServer(dir) {
         retiredIds.push(id);
         devices[id].retired_at = new Date().toISOString();
         devices[id].retire_on_wipe = false;
+        devices[id].release_state = devices[id].platform === 'android' ? 'pending' : 'done';
+        if (devices[id].release_state === 'pending') devices[id].release_deadline = new Date(Date.now() + 20 * 24 * 3600_000).toISOString();
         delete devices[id].kiosk_paused_until;
         return route.fulfill({
-          json: { device_id: id, retired_at: devices[id].retired_at, credentials_revoked: 1, shifts_closed: 0, commands_cancelled: 1, alerts_resolved: 0 },
+          json: { device_id: id, retired_at: devices[id].retired_at, credentials_revoked: 1, shifts_closed: 0, commands_cancelled: 1, alerts_resolved: 0, release_state: 'pending' },
         });
       }
       const moveMatch = /^\/v1\/devices\/([^/]+)\/group$/.exec(p);
@@ -269,12 +280,19 @@ function startStaticServer(dir) {
     await page.getByText('Kiosk paused', { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15000 });
     await page.getByRole('button', { name: 'Resume kiosk' }).waitFor({ timeout: 15000 });
     console.log('ok: LiveDevicesPanel renders kiosk paused badge and quick Resume kiosk button');
+    // The phone released in two stages is listed under "Being released", not among active phones.
+    await page.getByTestId('releasing-devices').waitFor({ timeout: 15000 });
+    assert.match(await page.getByTestId('releasing-devices').innerText(), /being released[\s\S]*SN-P5-004/i);
+    console.log('ok: devices list separates phones still being released');
 
     // 2. Device detail shows Kiosk paused banner + Resume kiosk button, dispatches resume_kiosk, and disables while queued.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/devices/${dev1Id}`, { waitUntil: 'domcontentloaded' });
     const banner = page.getByTestId('kiosk-paused-banner');
     await banner.waitFor({ timeout: 15000 });
     assert.match(await banner.innerText(), /Kiosk paused/i);
+    // The marker and 0 both read "No policy": the raw version number never reaches the screen.
+    assert.equal(await page.getByText('No policy', { exact: true }).count(), 2);
+    assert.equal(await page.getByText('2147483647', { exact: false }).count(), 0);
     // LiveCommandsPanel must not offer wipe in routine commands.
     assert.equal(await page.getByRole('button', { name: 'Factory reset & wipe' }).count(), 0);
     await page.getByRole('button', { name: 'Resume kiosk' }).click();
@@ -336,6 +354,9 @@ function startStaticServer(dir) {
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/devices/${dev2Id}`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'Release device' }).first().click();
     await page.getByRole('radio', { name: /Returned \/ Release/i }).click();
+    // An Android phone says its old restrictions stay until it connects again.
+    const phoneNote = page.getByTestId('modal-retire-phone-note');
+    assert.match(await phoneNote.innerText(), /restrictions|lost/i);
     const retireSubmit = page.getByRole('button', { name: 'Release from fleet' });
     assert.equal(await retireSubmit.isDisabled(), true);
     await page.getByRole('dialog').locator('input').fill('SN-P5-002');
@@ -343,7 +364,11 @@ function startStaticServer(dir) {
     await retireSubmit.click();
     await page.getByTestId('retired-reprovision-hint').waitFor({ timeout: 15000 });
     assert.deepEqual(retiredIds, [dev1Id, dev2Id]);
-    console.log('ok: ReleaseDeviceModal Retire with serial confirmation retires device');
+    // A phone released in two stages shows "Waiting for the phone…" instead of Online.
+    await page.getByTestId('release-state').waitFor({ timeout: 15000 });
+    assert.match(await page.getByTestId('release-state').innerText(), /Waiting for the phone/i);
+    await page.getByTestId('release-pending-note').waitFor({ timeout: 15000 });
+    console.log('ok: ReleaseDeviceModal Retire with serial confirmation retires device; pending release is shown');
 
     // 6. A Windows PC is offered neither wipe nor the Android re-enrollment steps.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/devices/${dev3Id}`, { waitUntil: 'domcontentloaded' });

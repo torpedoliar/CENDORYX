@@ -47,6 +47,8 @@ export function LiveDevicesPanel({ base }: { base: string }) {
   // page 1 because page tokens are offsets into one specific result set.
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
+  // Devices retired but still waiting for their phone to lift its restrictions (ADR 0067).
+  const [releasing, setReleasing] = useState<ApiDevice[]>([])
   useEffect(() => {
     const timer = setTimeout(() => {
       setQuery(search.trim())
@@ -81,6 +83,13 @@ export function LiveDevicesPanel({ base }: { base: string }) {
   }, [base, mode, pageIndex, query, t])
 
   useEffect(() => { void load(tokens[pageIndex] ?? '') }, [load, tokens, pageIndex])
+  useEffect(() => {
+    const c = new AbortController()
+    fetchDevices(base, { releasing: true, pageSize: 50, credentials: mode === 'api' ? 'include' : 'omit', signal: c.signal })
+      .then((page) => { if (!c.signal.aborted) setReleasing(page.devices) })
+      .catch(() => { /* older servers answer 400 for releasing=true; the section stays hidden */ })
+    return () => c.abort()
+  }, [base, mode])
 
   const next = () => {
     if (state.k !== 'ready' || !state.page.next_page_token) return
@@ -252,6 +261,24 @@ export function LiveDevicesPanel({ base }: { base: string }) {
           <span className="font-mono">{t('live.showing', { n: fmtNum(state.page.devices.length) })}</span>
           {state.page.next_page_token && <span className="ml-auto">{t('live.more')}</span>}
         </div>
+      )}
+      {releasing.length > 0 && (
+        <section data-testid="releasing-devices" className="border-t border-line bg-sunken/40 px-5 py-3">
+          <div className="flex items-center gap-2">
+            <MechLabel>{t('live.releasing.title')}</MechLabel>
+            <Badge tone="warn">{releasing.length}</Badge>
+          </div>
+          <p className="mt-1 text-[12px] text-ink-3">{t('live.releasing.hint')}</p>
+          <ul className="mt-2 divide-y divide-line">
+            {releasing.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center gap-2 py-2 text-[13px]">
+                <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="font-mono hover:underline">{d.name}</Link>
+                <span className="text-[12px] text-ink-3">{siteName(d.site_id)} · {groupName(d.group_id)}</span>
+                <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="ml-auto text-[12px] text-ink-2 hover:underline">{t('live.releasing.open')}</Link>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </Card>
   )

@@ -93,7 +93,10 @@ export function ReleaseDeviceModal({
     setErrorMsg(null)
     try {
       const out = await retireDevice(base, device.id, { credentials })
-      toast({ tone: 'ok', title: t('device.retireDone', { commands: out.commands_cancelled, shifts: out.shifts_closed }) })
+      toast({
+        tone: 'ok',
+        title: out.release_state === 'pending' ? t('device.retirePending') : t('device.retireDone', { commands: out.commands_cancelled, shifts: out.shifts_closed }),
+      })
       onRetired()
       onClose()
     } catch (e) {
@@ -189,6 +192,15 @@ export function ReleaseDeviceModal({
           {option === 'retire' && canRetire && (
             <div className="space-y-3 rounded-ctl border border-line bg-sunken p-3.5">
               <p className="text-[12px] text-ink-2">{t('device.liveRetireBody', { context })}</p>
+              {device.platform === 'android' && (
+                <p
+                  role="note"
+                  className="rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[12px] text-safety-ink"
+                  data-testid="modal-retire-phone-note"
+                >
+                  {t('device.liveRetirePhoneNote')}
+                </p>
+              )}
               <p
                 className="rounded-ctl border border-line bg-surface px-3 py-2 text-[12px] text-ink-2"
                 data-testid="modal-retire-reprovision-guidance"

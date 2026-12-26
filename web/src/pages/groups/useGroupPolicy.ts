@@ -4,7 +4,7 @@ import {
   ApiError, fetchGroupPolicies, fetchPolicyDetail, publishPolicy, savePolicyDraft,
   type ApiPolicyDetail,
 } from '../../lib/api'
-import { formatPreflightBlocked, formatUserError } from '../../lib/errors'
+import { formatPreflightFailure, formatUserError } from '../../lib/errors'
 import { useToast } from '../../app/toast'
 
 export function publishedPolicyRules(detail: ApiPolicyDetail | null): Record<string, unknown> {
@@ -236,7 +236,7 @@ export function useGroupPolicy(base: string | null, groupId: string, enabled = t
       }
       if (e instanceof ApiError && e.status === 422 && e.preflight) {
         if (opts.rethrowPreflight) throw e
-        setError(formatPreflightBlocked(e.preflight.publish_blocked_reason, t).text)
+        setError(formatPreflightFailure(e.preflight, t))
         return null
       }
       setError(formatUserError(e, t, 'pol.live.error'))
@@ -269,7 +269,7 @@ export function useGroupPolicy(base: string | null, groupId: string, enabled = t
       }
       if (e instanceof ApiError && e.status === 422 && e.preflight) {
         if (opts.rethrowPreflight) throw e
-        setError(formatPreflightBlocked(e.preflight.publish_blocked_reason, t).text)
+        setError(formatPreflightFailure(e.preflight, t))
         return null
       }
       setError(formatUserError(e, t, 'pol.live.error'))

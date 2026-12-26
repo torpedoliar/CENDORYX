@@ -28,7 +28,7 @@ const READY = {
 };
 const NO_APK = { ...READY, ready_for_adb_script: false, ready_for_blank_qr: false, agent_apk_url: '', agent_apk_version: '', agent_apk_sha256: '', issues: [apkIssue] };
 
-const state = { config: READY, devicesUsed: 1, progressDevices: [], progressDelay: 0, licenseDelay: 0, licenseFails: false, unlicensed: false, revoked: [] };
+const state = { config: READY, devicesUsed: 1, progressDevices: [], progressDelay: 0, licenseDelay: 0, licenseFails: false, unlicensed: false, revoked: [], scriptDevices: {} };
 
 function startStaticServer() {
   return new Promise((resolve) => {
@@ -71,6 +71,13 @@ async function stub(route) {
     const devices = state.progressDevices;
     await sleep(state.progressDelay);
     return route.fulfill({ json: { token: tokenRow(TOKEN), active_device_count: devices.length, devices, next_page_token: '' } });
+  }
+  // A token minted by the USB script carries the devices it enrolled; the QR token does not.
+  const scriptProgress = p.match(/^\/v1\/enrollment-tokens\/([^/]+)\/progress$/);
+  if (scriptProgress) {
+    const devices = state.scriptDevices[scriptProgress[1]] ?? [];
+    await sleep(state.progressDelay);
+    return route.fulfill({ json: { token: tokenRow(scriptProgress[1]), active_device_count: devices.length, devices, next_page_token: '' } });
   }
   const revoke = p.match(/^\/v1\/enrollment-tokens\/([^/]+)\/revoke$/);
   if (revoke) {
@@ -232,6 +239,23 @@ async function stub(route) {
     await page.getByTestId('enroll-step-4').getByText(/2\b.*10|10\b.*2/).waitFor({ timeout: 5000 });
     console.log('ok: step 4 shows the fresh seat count');
     state.licenseDelay = 0;
+
+    // 6. A phone enrolled through the USB script (its own token, not the QR token) is found.
+    //    Two script tokens hold a device each: step 4 names one and reports the count.
+    state.progressDevices = [];
+    state.devicesUsed = 3;
+    state.scriptDevices = { 'batch-1': [{ id: 'd3', serial_number: 'SN-USB-1' }], 'batch-2': [{ id: 'd4', serial_number: 'SN-USB-2' }] };
+    await toStep3('android');
+    await page.getByTestId('enroll-step3-advanced').locator('summary').first().click();
+    await page.getByRole('button', { name: /Download/ }).click();
+    await page.getByTestId('adb-script-instructions').waitFor();
+    await page.getByTestId('enroll-check-status').click();
+    await page.getByTestId('enroll-step-4').waitFor({ timeout: 8000 });
+    const doneText = await page.getByTestId('enroll-step-4').innerText();
+    assert.match(doneText, /SN-USB-1|SN-USB-2/);
+    assert.match(await page.getByTestId('enroll-done-count').innerText(), /2 devices/);
+    console.log('ok: a script-enrolled phone finishes the wizard and the batch count is shown');
+    state.scriptDevices = {};
 
     // A bad License Server address says why the button is disabled.
     state.unlicensed = true;

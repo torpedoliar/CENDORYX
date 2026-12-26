@@ -220,6 +220,7 @@ function startMockServer(st) {
             return send(409, { error: { code: 'conflict', message: 'revision conflict' } })
           }
           if (st.injectPublishPreflight422) {
+            const override = typeof st.injectPublishPreflight422 === 'object' ? st.injectPublishPreflight422 : {}
             st.injectPublishPreflight422 = false
             return send(422, {
               status: 'kiosk_preflight_failed',
@@ -231,6 +232,7 @@ function startMockServer(st) {
                 offline_cached_count: 0,
                 publish_blocked_reason: 'no_capable_target_devices',
                 unmet_devices: [],
+                ...override,
               },
             })
           }
@@ -398,6 +400,16 @@ async function main() {
     assert.equal(await rawAllowInput.inputValue(), 'com.company.wms', 'Discard resets rawAllowText to saved allowlist')
     assert.equal(await page.getByRole('button', { name: 'Buang', exact: true }).isDisabled(), true, 'Discard disabled after reset')
 
+    // A one-app kiosk without an exit PIN warns in the review panel; typing a PIN removes it.
+    // This group's one app already reads as single mode; a title edit makes the review available.
+    await page.getByLabel('Header title').or(page.getByLabel('Judul header')).fill('PIN check')
+    await page.getByRole('button', { name: /Tinjau & terbitkan/ }).click()
+    await page.getByTestId('kiosk-no-exit-pin-warn').waitFor()
+    await page.locator('input[type="password"]').fill('4321')
+    await page.getByTestId('kiosk-no-exit-pin-warn').waitFor({ state: 'detached' })
+    await page.getByRole('region', { name: /Tinjau dampak perubahan kiosk/i }).getByRole('button', { name: 'Batal' }).click()
+    await page.getByRole('button', { name: 'Buang', exact: true }).click()
+
     // Medium 1: modify kiosk title, trigger Review -> Confirm publish -> Publish modal, server rejects 422 after draft save bumps revision.
     st.injectPublishPreflight422 = true
     const headerTitleInput = page.getByLabel('Header title').or(page.getByLabel('Judul header'))
@@ -446,6 +458,18 @@ async function main() {
     await domainBox.fill('facebook.com\ntiktok.com')
     await page.getByRole('button', { name: 'Simpan draf' }).click()
     await page.waitForTimeout(200)
+    // A kiosk 422 on another tab's publish still names the phone and says to update its app.
+    st.injectPublishPreflight422 = {
+      publish_blocked_reason: 'agent_upgrade_required',
+      unmet_devices: [{ device_id: 'dev-1', device_name: 'Scanner-01', agent_version: '0.4.0', connection_state: 'online', reason: 'agent_unsupported', unmet_items: [] }],
+    }
+    await page.getByRole('button', { name: 'Terbitkan' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Terbitkan kebijakan' }).click()
+    const upgradeAlert = page.getByRole('alert').filter({ hasText: /Scanner-01 v0\.4\.0/ })
+    await upgradeAlert.waitFor()
+    assert.match(await upgradeAlert.innerText(), /Perbarui aplikasi Cendoryx/)
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+
     await page.getByRole('button', { name: 'Terbitkan' }).click()
     const webConfirmModal = page.getByRole('dialog', { name: /Terbitkan perubahan kebijakan/i })
     await webConfirmModal.waitFor()

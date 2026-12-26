@@ -79,6 +79,12 @@ export type ApiDevice = {
   control_available?: boolean
   /** RFC3339 deadline while admin-PIN kiosk exit pause is active (migration 0060). */
   kiosk_paused_until?: string
+  /** Set once an admin released the device (ADR 0067); only the detail read returns it. */
+  retired_at?: string
+  /** Two-stage release (ADR 0067): set on the detail read, "done" right after release. */
+  release_state?: "pending" | "done" | string
+  /** RFC3339: when a pending handset's credential runs out; only while release_state is "pending". */
+  release_deadline?: string
   /** True while awaiting wipe ack before automatic retirement (migration 0060). */
   retire_on_wipe?: boolean
   current_shift?: ApiCurrentShift
@@ -265,6 +271,8 @@ export async function fetchDevices(
     groupId?: string
     /** Substring of serial number, model or device id. */
     query?: string
+    /** Only devices still waiting to lift their restrictions (GET /v1/devices?releasing=true). */
+    releasing?: boolean
     signal?: AbortSignal
     /** "include" only where the server allows credentials for this origin (ADR 0022). */
     credentials?: RequestCredentials
@@ -276,6 +284,7 @@ export async function fetchDevices(
   if (opts.pageToken) q.set("page_token", opts.pageToken)
   if (opts.siteId) q.set("site_id", opts.siteId)
   if (opts.groupId) q.set("group_id", opts.groupId)
+  if (opts.releasing) q.set("releasing", "true")
   const res = await fetch(base + "/v1/devices" + (q.toString() ? "?" + q.toString() : ""), {
     signal: opts.signal,
     credentials: opts.credentials ?? "omit",
@@ -909,6 +918,8 @@ export type ApiRetiredDevice = {
   shifts_closed: number
   commands_cancelled: number
   alerts_resolved: number
+  /** ADR 0067: "pending" while the phone still has to lift its restrictions, "done" otherwise. */
+  release_state: "pending" | "done" | string
 }
 
 /** DELETE /v1/devices/{id}: retire (owner/admin). The row and its history stay. */

@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import { ApiError } from './api'
+import { ApiError, type ApiKioskPreflight } from './api'
 
 const KNOWN_ERROR_CODES = new Set([
   'invalid_request',
@@ -273,6 +273,20 @@ export function formatPreflightBlocked(code: string | undefined, t: TFunction): 
 }
 
 /**
+ * One sentence for a publish refused by kiosk preflight (422), naming the phones that
+ * block it. For screens without the review panel's device list.
+ */
+export function formatPreflightFailure(preflight: ApiKioskPreflight, t: TFunction): string {
+  const blocked = formatPreflightBlocked(preflight.publish_blocked_reason, t).text
+  const unmet = preflight.unmet_devices.map((d) => {
+    const ver = d.agent_version ? ` v${d.agent_version}` : ''
+    const reason = t(`kiosk.preflightReason.${d.reason}`, { defaultValue: formatPreflightBlocked(d.reason, t).text })
+    return `${d.device_name}${ver} (${reason})`
+  }).join(', ')
+  return unmet ? `${blocked} ${t('kiosk.preflightPhones', { list: unmet })}` : blocked
+}
+
+/**
  * Translates an Android `policy_rule_status[].reason` string into user-facing prose.
  * Keep the raw `reason` in a `title` tooltip if technical inspection is needed.
  */
@@ -318,6 +332,9 @@ export function formatRuleApplyReason(reason: string | undefined, t: TFunction):
   if (reason === 'device policy service unavailable') return t('device.policyRuleReasons.dpmUnavailable')
   if (reason === 'device owner required') return t('device.policyRuleReasons.deviceOwnerRequired')
   if (reason === 'multi-app kiosk policy is not active') return t('device.policyRuleReasons.kioskNotActive')
+  if (reason === 'kiosk_not_locked') return t('device.policyRuleReasons.kioskNotLocked')
+  if (reason === 'kiosk_app_crashing') return t('device.policyRuleReasons.kioskAppCrashing')
+  if (reason === 'password_not_set') return t('device.policyRuleReasons.passwordNotSet')
   if (reason === 'rejected: platform refused the status bar lock') return t('device.policyRuleReasons.statusBarRefused')
   if (reason.startsWith('refused to block ') || reason.startsWith('platform refused ')) {
     return t('device.policyRuleReasons.appsRefused')
