@@ -270,7 +270,7 @@ func TestOnlineToOfflineRequiresConfirmAndAudits(t *testing.T) {
 		t.Fatalf("expected 75-seat license, got %+v (%v)", rec, err)
 	}
 
-	page, err := pApp.ListAuditEvents(ctx, tenantID, 20, "")
+	page, err := pApp.ListAuditEvents(ctx, tenantID, store.AuditFilter{}, 20, "")
 	if err != nil {
 		t.Fatalf("ListAuditEvents: %v", err)
 	}

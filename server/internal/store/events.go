@@ -232,7 +232,7 @@ func (p *PG) processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceI
 			// ADR 0009: an employee the server does not know cannot be stored (operator_id
 			// is NOT NULL), so the event is rejected AND the admin is told about it.
 			if aerr := p.raiseCustodyAlert(ctx, tx, tn, dn, "operator.unknown", "warning",
-				"Shift login refused: unknown or inactive operator "+sanitizeAlertEmployeeID(employeeID), now.UTC()); aerr != nil {
+				unknownOperatorSummary+sanitizeAlertEmployeeID(employeeID), now.UTC()); aerr != nil {
 				return "", "", fmt.Errorf("raise unknown-operator alert: %w", aerr)
 			}
 			return EventRejected, "unknown_operator", nil

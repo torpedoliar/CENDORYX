@@ -251,3 +251,12 @@ func TestMultiRoutesByChannelAndRefusesUnknown(t *testing.T) {
 		t.Fatal("an unknown channel must fail the row, not vanish")
 	}
 }
+
+// A handset or organisation name may hold anything: the subject stays one encoded header.
+func TestBuildEmailSubjectIsOneEncodedHeader(t *testing.T) {
+	msg := string(buildEmail("a@example.test", "b@example.test", "HP Gudang é\r\nBcc: x@evil.test", "isi"))
+	head, _, _ := strings.Cut(msg, "\r\n\r\n")
+	if strings.Contains(head, "\r\nBcc") || !strings.Contains(head, "Subject: =?utf-8?q?HP_Gudang_=C3=A9") {
+		t.Fatalf("headers:\n%s", head)
+	}
+}

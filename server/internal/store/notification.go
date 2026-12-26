@@ -80,8 +80,10 @@ func (p *PG) enqueueAlertNotifications(ctx context.Context, tx pgx.Tx, tenantID,
 	if err != nil {
 		return err
 	}
-	subject := "[Cendoryx] " + severity + ": " + alertType
-	body := summary + "\n\nalert " + alertID + " raised at " + now.UTC().Format(time.RFC3339)
+	subject, body, err := alertMessage(ctx, tx, ids.Normalize(alertID), alertType, severity, summary, now)
+	if err != nil {
+		return err
+	}
 	insert := func(channel, destination string) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO alert_notification
 				(id, tenant_id, alert_id, channel, destination, subject, body)
