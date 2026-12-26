@@ -557,6 +557,11 @@ export const en = {
       "snoozed": "Snoozed locally"
     },
     "type": {
+      "license.package_voided": "License package cancelled",
+      "license.package_expiring": "License package ending soon",
+      "license.package_expired": "License package ended",
+      "license.v2_grace_forfeited": "Old license ended with no grace period",
+      "license.set_conflict": "New license refused",
       "offline": "Device offline",
       "low_battery": "Low battery",
       "storage_low": "Storage almost full",
@@ -575,6 +580,11 @@ export const en = {
       "unknown": "System alert"
     },
     "summaries": {
+      "licensePackageVoided": "The license package for {{seats}} devices was cancelled. You may be able to use fewer devices or features. Contact your Cendoryx supplier.",
+      "licensePackageExpiring": "The license package for {{seats}} devices ends on {{date}} ({{days}} days left). Renew before then so you do not lose devices or features.",
+      "licensePackageExpired": "The license package for {{seats}} devices ended on {{date}}. Renew it to use it again.",
+      "licenseGraceForfeited": "The old license has ended and there is no extra time. The dashboard is read-only until the license is renewed. Contact your Cendoryx supplier.",
+      "licenseSetConflict": "The new license file does not match the one already installed, so it was not used. The current license stays in force. Contact your Cendoryx supplier.",
       "deviceOffline": "{{device}} offline ({{silent}}m without a heartbeat, threshold {{threshold}}m)",
       "deviceBatteryLow": "{{device}} battery at {{pct}}% and not charging",
       "deviceStorageLow": "{{device}} storage low ({{free}} MiB free)",
@@ -1026,7 +1036,7 @@ export const en = {
       "appsRefused": "Android platform refused to block one or more requested packages.",
       "rejected": "Android platform rejected applying this rule.",
       "kioskNotLocked": "The phone is not locked to the app yet.",
-      "kioskAppCrashing": "The kiosk app keeps closing, so the phone is unlocked for 60 seconds.",
+      "kioskAppCrashing": "The kiosk app keeps closing. The phone stays locked on the kiosk screen and the app is tried again every 60 seconds.",
       "passwordNotSet": "No screen lock PIN or password is set on the phone yet.",
       "generic": "Rule could not be applied on the device."
     },
@@ -1178,6 +1188,7 @@ export const en = {
     "retiredReprovisionHint": "To re-enroll this device: either factory-reset it and scan a new provisioning QR for the same site, or run the ADB script with -Reprovision (Windows PowerShell) or --reprovision (macOS/Linux Bash).",
     "retiredReprovisionHint_windows": "To enroll this PC again (after it is released): on the PC, in PowerShell as Administrator, delete C:\\ProgramData\\Cendoryx\\agent-state.json, then run the enroll command with a new token from the Windows tab under Add phone.",
     "kioskPausedBadge": "Kiosk paused",
+    "kioskRulePaused": "Paused",
     "kioskPausedBanner": "Kiosk paused (~{{minutes}} min left, until {{time}})",
     "resumeKioskBtn": "Resume kiosk",
     "resumingKioskBtn": "Resuming kiosk…",

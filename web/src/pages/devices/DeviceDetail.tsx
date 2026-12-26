@@ -298,7 +298,9 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           <span>{t('device.agent')}: <span className="font-mono">{d.agent_version ?? '—'}</span></span>
           <span>{t('device.policySeen')}: <span className="font-mono">{policyVersionLabel(d.policy_version_seen) ?? t('device.noPolicy')}</span></span>
           <span>{t('device.policyApplied')}: <span className="font-mono">{policyVersionLabel(d.applied_policy_version) ?? t('device.noPolicy')}</span>
-            {d.policy_apply_state && <Badge tone={d.policy_apply_state === 'applied' ? 'ok' : d.policy_apply_state === 'partial' ? 'warn' : 'neutral'}>{t('device.policyApplyState.' + d.policy_apply_state, { defaultValue: d.policy_apply_state })}</Badge>}
+            {kioskPaused && d.policy_apply_state === 'applied'
+              ? <Badge tone="warn">{t('device.kioskPausedBadge')}</Badge>
+              : d.policy_apply_state && <Badge tone={d.policy_apply_state === 'applied' ? 'ok' : d.policy_apply_state === 'partial' ? 'warn' : 'neutral'}>{t('device.policyApplyState.' + d.policy_apply_state, { defaultValue: d.policy_apply_state })}</Badge>}
           </span>
           <span>{t('device.lastSeen')}: <span className="font-mono">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : '—'}</span></span>
           {d.current_shift ? (
@@ -333,10 +335,12 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         {d && d.policy_rule_status && d.policy_rule_status.some((r) => r.state !== 'applied' || r.rule === 'kiosk') &&
           <ul className="mt-3 space-y-1.5" aria-label={t('device.policyRuleIssues')}>
             {d.policy_rule_status.filter((r) => r.state !== 'applied' || r.rule === 'kiosk').map((r, i) => {
-              const badgeTone = r.state === 'applied' ? 'ok' : r.state === 'waiting' ? 'warn' : 'danger'
-              const ledTone = r.state === 'applied' ? 'online' : r.state === 'waiting' ? 'warning' : 'danger'
-              const textCls = r.state === 'applied' ? 'text-ok' : r.state === 'waiting' ? 'text-safety-ink' : 'text-danger'
-              const label = r.rule === 'kiosk' && r.state === 'waiting'
+              // A PIN pause releases the phone while the agent still reports the rule applied.
+              const paused = kioskPaused && r.rule === 'kiosk' && r.state === 'applied'
+              const badgeTone = paused || r.state === 'waiting' ? 'warn' : r.state === 'applied' ? 'ok' : 'danger'
+              const ledTone = paused || r.state === 'waiting' ? 'warning' : r.state === 'applied' ? 'online' : 'danger'
+              const textCls = paused || r.state === 'waiting' ? 'text-safety-ink' : r.state === 'applied' ? 'text-ok' : 'text-danger'
+              const label = paused ? t('device.kioskRulePaused') : r.rule === 'kiosk' && r.state === 'waiting'
                 ? t('device.kioskRuleWaiting')
                 : t('device.policyRuleState.' + r.state, { defaultValue: r.state })
               return (

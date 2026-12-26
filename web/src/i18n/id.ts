@@ -560,6 +560,11 @@ export const id: Shape<typeof en> = {
       "snoozed": "Ditunda secara lokal"
     },
     "type": {
+      "license.package_voided": "Paket lisensi dicabut",
+      "license.package_expiring": "Paket lisensi segera berakhir",
+      "license.package_expired": "Paket lisensi sudah berakhir",
+      "license.v2_grace_forfeited": "Lisensi lama berakhir tanpa masa tenggang",
+      "license.set_conflict": "Lisensi baru ditolak",
       "offline": "Perangkat offline",
       "low_battery": "Baterai lemah",
       "storage_low": "Penyimpanan hampir penuh",
@@ -578,6 +583,11 @@ export const id: Shape<typeof en> = {
       "unknown": "Peringatan sistem"
     },
     "summaries": {
+      "licensePackageVoided": "Paket lisensi untuk {{seats}} perangkat dicabut. Jumlah perangkat atau fitur yang bisa dipakai dapat berkurang. Hubungi pemasok Cendoryx.",
+      "licensePackageExpiring": "Paket lisensi untuk {{seats}} perangkat berakhir {{date}} (sisa {{days}} hari). Perpanjang sebelum tanggal itu agar jumlah perangkat atau fitur tidak berkurang.",
+      "licensePackageExpired": "Paket lisensi untuk {{seats}} perangkat berakhir {{date}}. Perpanjang untuk memakainya lagi.",
+      "licenseGraceForfeited": "Lisensi lama sudah berakhir dan tidak ada masa tambahan. Dashboard hanya bisa dibaca sampai lisensi diperpanjang. Hubungi pemasok Cendoryx.",
+      "licenseSetConflict": "Berkas lisensi yang baru tidak cocok dengan yang sudah terpasang, jadi tidak dipakai. Lisensi lama tetap berlaku. Hubungi pemasok Cendoryx.",
       "deviceOffline": "{{device}} offline ({{silent}} mnt tanpa heartbeat, ambang {{threshold}} mnt)",
       "deviceBatteryLow": "Baterai {{device}} di {{pct}}% dan tidak mengisi daya",
       "deviceStorageLow": "Penyimpanan {{device}} menipis ({{free}} MiB tersedia)",
@@ -1029,7 +1039,7 @@ export const id: Shape<typeof en> = {
       "appsRefused": "Sistem Android menolak pemblokiran satu atau beberapa paket aplikasi.",
       "rejected": "Sistem Android menolak penerapan aturan ini.",
       "kioskNotLocked": "HP belum terkunci ke aplikasi.",
-      "kioskAppCrashing": "Aplikasi kiosk terus tertutup sendiri, jadi HP dibuka kuncinya selama 60 detik.",
+      "kioskAppCrashing": "Aplikasi kiosk terus tertutup sendiri. HP tetap terkunci di layar kiosk dan aplikasi dicoba lagi tiap 60 detik.",
       "passwordNotSet": "HP belum memasang PIN atau sandi kunci layar.",
       "generic": "Aturan tidak dapat diterapkan pada perangkat."
     },
@@ -1181,6 +1191,7 @@ export const id: Shape<typeof en> = {
     "retiredReprovisionHint": "Untuk mendaftarkan ulang perangkat ini: reset pabrik lalu pindai QR penyiapan perangkat baru dari lokasi yang sama, atau jalankan skrip ADB dengan flag -Reprovision (Windows PowerShell) atau --reprovision (macOS/Linux Bash).",
     "retiredReprovisionHint_windows": "Untuk mendaftarkan ulang PC ini (setelah dilepas): di PC, buka PowerShell sebagai Administrator, hapus C:\\ProgramData\\Cendoryx\\agent-state.json, lalu jalankan perintah enroll dengan kode baru dari tab Windows di menu Tambah HP.",
     "kioskPausedBadge": "Kiosk dijeda",
+    "kioskRulePaused": "Dijeda",
     "kioskPausedBanner": "Kiosk dijeda (sisa ~{{minutes}} menit, hingga {{time}})",
     "resumeKioskBtn": "Lanjutkan kiosk",
     "resumingKioskBtn": "Melanjutkan kiosk…",

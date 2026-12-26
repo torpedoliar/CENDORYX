@@ -143,7 +143,8 @@ export function GroupDevicesTab({
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge tone={tone}>{t('groupHub.devices.policyApplied', { v: d.applied_policy_version })}</Badge>
-            {d.policy_apply_state && (
+            {/* A paused kiosk is not "all applied"; the row's paused badge says what is going on. */}
+            {d.policy_apply_state && !(d.policy_apply_state === 'applied' && d.kiosk_paused_until != null && Date.parse(d.kiosk_paused_until) > Date.now()) && (
               <span className="text-[13px] text-ink-2">
                 {t(`device.policyApplyState.${d.policy_apply_state}`, { defaultValue: d.policy_apply_state })}
               </span>

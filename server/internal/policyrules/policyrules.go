@@ -160,6 +160,20 @@ func NeedsSingleAppKiosk(rules []byte) bool {
 	return !hasCategory && !selfPin && len(apps) == 1
 }
 
+// HasKiosk reports whether rules holds the device to any kiosk app or category.
+func HasKiosk(rules []byte) bool {
+	var root struct {
+		Kiosk struct {
+			Allowlist []string    `json:"allowlist"`
+			Items     []KioskItem `json:"items"`
+		} `json:"kiosk"`
+	}
+	if err := json.Unmarshal(rules, &root); err != nil {
+		return false
+	}
+	return len(root.Kiosk.Allowlist)+len(root.Kiosk.Items) > 0
+}
+
 // HasKioskPrerequisites reports whether rules carries a non-empty kiosk.prerequisites array.
 func HasKioskPrerequisites(rules []byte) bool {
 	var root struct {

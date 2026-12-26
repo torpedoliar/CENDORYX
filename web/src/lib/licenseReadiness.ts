@@ -17,3 +17,9 @@ export function licenseWriteState(license: ApiLicense | null, unread: boolean): 
 export function licenseBlocksEnrollment(license: ApiLicense | null): boolean {
   return Boolean(license?.strict_unlicensed && license.state === 'unlicensed')
 }
+
+/** A license in force with every device seat taken: an enrollment would be refused (403). */
+export function seatsFull(license: ApiLicense | null): boolean {
+  if (!license || (license.state !== 'valid' && license.state !== 'grace')) return false
+  return (license.seats ?? 0) > 0 && (license.devices_used ?? 0) >= (license.seats ?? 0)
+}

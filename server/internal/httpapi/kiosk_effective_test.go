@@ -99,3 +99,30 @@ func TestDeviceReadShowsKioskNotLockedForUnsupportedAgent(t *testing.T) {
 		t.Fatalf("no published policy: state=%q, want applied", state)
 	}
 }
+
+// An agent keeps reporting its PIN pause after the kiosk is removed from the policy. Once the
+// device applied a policy without a kiosk, there is nothing to resume (finding 2-33).
+func TestDeviceReadDropsKioskPauseWhenKioskIsGone(t *testing.T) {
+	kiosk := []byte(`{"kiosk":{"allowlist":["com.sli.qc"],"items":[{"type":"package","package":"com.sli.qc"}]}}`)
+	cases := []struct {
+		name      string
+		applied   uint64
+		published store.PublishedPolicy
+		paused    bool
+	}{
+		{"kiosk still published", 7, store.PublishedPolicy{Version: 7, Rules: kiosk}, true},
+		{"removal not applied yet", 7, store.PublishedPolicy{Version: 8, Rules: []byte(`{}`)}, true},
+		{"kiosk removed and applied", 8, store.PublishedPolicy{Version: 8, Rules: []byte(`{}`)}, false},
+		{"kiosk emptied and applied", 8, store.PublishedPolicy{Version: 8, Rules: []byte(`{"kiosk":{"allowlist":[],"items":[]}}`)}, false},
+		{"group without policy", 0, store.PublishedPolicy{}, false},
+	}
+	until := time.Now().Add(10 * time.Minute)
+	for _, c := range cases {
+		applied := c.applied
+		d := store.Device{ID: detailDeviceID, Platform: "android", AppliedPolicyVersion: &applied, KioskPausedUntil: &until}
+		got := toDeviceDTO(d, c.published, deviceView{}, time.Now()).KioskPausedUntil != nil
+		if got != c.paused {
+			t.Errorf("%s: paused = %v, want %v", c.name, got, c.paused)
+		}
+	}
+}

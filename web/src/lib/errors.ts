@@ -391,6 +391,11 @@ const KNOWN_ALERT_TYPE_KEYS = new Set([
   'device.geofence',
   'backup.failed',
   'license.server_unreachable',
+  'license.package_voided',
+  'license.package_expiring',
+  'license.package_expired',
+  'license.v2_grace_forfeited',
+  'license.set_conflict',
 ])
 
 const ALERT_SUMMARY_MATCHERS: Array<[RegExp, (m: RegExpExecArray, t: TFunction) => string]> = [
@@ -418,6 +423,19 @@ const ALERT_SUMMARY_MATCHERS: Array<[RegExp, (m: RegExpExecArray, t: TFunction) 
     /^Shift login refused:\s*device is not in shared-login mode$/i,
     (_m, t) => t('alerts.summaries.shiftNotSharedMode'),
   ],
+  // License package alerts (licenseserver/reminders.go) keep the seat count and date.
+  [
+    /^Paket lisensi .+?, (\d+) seat, .+?\) dicabut pada /,
+    (m, t) => t('alerts.summaries.licensePackageVoided', { seats: m[1] }),
+  ],
+  [
+    /^Paket lisensi .+?, (\d+) seat, .+?\) akan berakhir .+?\(sisa (\d+) hari, berakhir (\d{4}-\d{2}-\d{2})/,
+    (m, t) => t('alerts.summaries.licensePackageExpiring', { seats: m[1], days: m[2], date: m[3] }),
+  ],
+  [
+    /^Paket lisensi .+?, (\d+) seat, .+?\) berakhir pada (\d{4}-\d{2}-\d{2})/,
+    (m, t) => t('alerts.summaries.licensePackageExpired', { seats: m[1], date: m[2] }),
+  ],
 ]
 
 /**
@@ -431,8 +449,8 @@ export function formatAlertType(type: string, t: TFunction): string {
 }
 
 /**
- * Formats an API alert's summary using i18n patterns/types, falling back to safe localized
- * text without exposing raw server details if the alert type/summary is unknown.
+ * Formats an API alert's summary using i18n patterns/types. A type this build does not know
+ * shows the server's own message: hiding it leaves the admin with no idea what happened.
  */
 export function formatAlertSummary(alert: { type: string; summary: string }, t: TFunction): string {
   const summary = alert.summary?.trim() ?? ''
@@ -446,10 +464,12 @@ export function formatAlertSummary(alert: { type: string; summary: string }, t: 
   if (alert.type === 'backup.failed') {
     return t('alerts.summaries.backupFailed')
   }
+  if (alert.type === 'license.v2_grace_forfeited') return t('alerts.summaries.licenseGraceForfeited')
+  if (alert.type === 'license.set_conflict') return t('alerts.summaries.licenseSetConflict')
   if (KNOWN_ALERT_TYPE_KEYS.has(alert.type)) {
     return t(`alerts.type.${alert.type}`)
   }
-  return t('alerts.summaries.unknown')
+  return summary || t('alerts.summaries.unknown')
 }
 
 /**

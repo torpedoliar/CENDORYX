@@ -521,8 +521,9 @@ function LivePoliciesPanel() {
               {groupDevices.map((dev) => {
                 const kr = dev.policy_rule_status?.find((r) => r.rule === 'kiosk')
                 if (!kr) return null
-                const tone = kr.state === 'applied' ? 'ok' : kr.state === 'waiting' ? 'warn' : 'danger'
-                const label = kr.state === 'waiting'
+                const paused = kr.state === 'applied' && dev.kiosk_paused_until != null && Date.parse(dev.kiosk_paused_until) > Date.now()
+                const tone = paused || kr.state === 'waiting' ? 'warn' : kr.state === 'applied' ? 'ok' : 'danger'
+                const label = paused ? t('device.kioskRulePaused') : kr.state === 'waiting'
                   ? t('device.kioskRuleWaiting')
                   : t('device.policyRuleState.' + kr.state, { defaultValue: kr.state })
                 return (

@@ -29,7 +29,7 @@ import { evaluateWindowsReadiness } from '../../lib/windowsEnrollment'
 import { AGENT_ISSUE_CODES, AGENT_NETWORK_CODES, SERVER_ISSUE_CODES } from '../../lib/enrollmentIssues'
 import { fmtDateTime } from '../../lib/format'
 import { formatUserError } from '../../lib/errors'
-import { licenseBlocksEnrollment, licenseWriteState } from '../../lib/licenseReadiness'
+import { licenseBlocksEnrollment, licenseWriteState, seatsFull } from '../../lib/licenseReadiness'
 import { ENROLLMENT_ISSUE_ROLES, ORG_MANAGE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
@@ -178,7 +178,7 @@ export function EnrollmentWizard({ base }: { base: string }) {
     if (license.writes_blocked) {
       return { status: 'missing', detail: t('enrollWizard.checks.seats.missingState'), fixKey: 'fixManage' }
     }
-    if (total > 0 && used >= total) {
+    if (seatsFull(license)) {
       return { status: 'missing', detail: t('enrollWizard.checks.seats.missingFull', { used, total }), fixKey: 'fixManage' }
     }
     if (total > 0) {

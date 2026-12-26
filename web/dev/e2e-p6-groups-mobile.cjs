@@ -578,6 +578,7 @@ async function main() {
     await page.getByRole('tab', { name: 'Perangkat' }).click()
     await page.getByText('Scanner-01').waitFor()
     await page.getByText('Kiosk dijeda').waitFor()
+    assert.equal(await page.getByText('Semua rule diterapkan').count(), 0, 'A paused kiosk must not read as fully applied')
     await page.getByRole('button', { name: 'Lanjutkan kiosk' }).click()
     await page.waitForTimeout(200)
     assert.ok(st.commandsSent.some((c) => c.deviceId === 'dev-1' && c.type === 'resume_kiosk'), 'resume_kiosk command dispatched')
