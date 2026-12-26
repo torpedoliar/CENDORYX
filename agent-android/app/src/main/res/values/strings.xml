@@ -64,6 +64,12 @@
     <string name="enroll_step_done">✓  %1$s</string>
     <string name="enroll_step_todo">○  %1$s</string>
     <string name="kiosk_not_installed">Not installed yet</string>
+    <string name="kiosk_launching_in">Opening app in %1$d seconds…</string>
+    <string name="kiosk_tap_to_exit_hint">Tap the title 5 times to exit with admin PIN</string>
+    <string name="kiosk_open_now">Open now</string>
+    <string name="kiosk_app_updating">App is updating…</string>
+    <string name="kiosk_app_crashing">App stopped repeatedly — retrying in %1$d seconds</string>
+    <string name="kiosk_launch_paused">Auto-launch paused for admin PIN exit</string>
     <string name="kiosk_exit_title">Admin PIN</string>
     <string name="kiosk_exit_hint">Enter the kiosk exit PIN</string>
     <string name="kiosk_exit_ok">Exit kiosk</string>

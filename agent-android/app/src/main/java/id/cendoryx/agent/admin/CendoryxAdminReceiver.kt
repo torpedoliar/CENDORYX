@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.PersistableBundle
 import android.util.Log
+import id.cendoryx.agent.store.AgentStore
+import id.cendoryx.agent.work.AgentScheduler
 
 class CendoryxAdminReceiver : DeviceAdminReceiver() {
     /**
@@ -21,6 +23,13 @@ class CendoryxAdminReceiver : DeviceAdminReceiver() {
 
     override fun onEnabled(context: Context, intent: Intent) {
         Log.i(TAG, "device admin enabled")
+    }
+
+    override fun onLockTaskModeExiting(context: Context, intent: Intent) {
+        if (!AgentStore(context).isKioskPaused()) {
+            Log.w(TAG, "lock task exiting outside admin pause; scheduling sync")
+            runCatching { AgentScheduler.syncNow(context) }
+        }
     }
 
     companion object {

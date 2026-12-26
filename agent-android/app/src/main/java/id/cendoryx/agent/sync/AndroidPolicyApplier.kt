@@ -23,6 +23,7 @@ import id.cendoryx.agent.core.KioskPlan
 import id.cendoryx.agent.core.KioskPrerequisitePlanner
 import id.cendoryx.agent.core.KioskPrerequisiteRelease
 import id.cendoryx.agent.core.KioskResolver
+import id.cendoryx.agent.core.KioskSingleAppGuard
 import id.cendoryx.agent.core.KioskRule
 import id.cendoryx.agent.core.LastSafeKioskPlan
 import id.cendoryx.agent.core.LocationRule
@@ -436,6 +437,7 @@ class AndroidPolicyApplier(
         }
         if (plan.decision.mode == KioskMode.NONE) {
             store.clearLastSafeKiosk()
+            store.clearSingleAppGuardState()
             return clearKiosk(dpm)
         }
         // Admin PIN exit (ADR 0055): stay released for the whole pause, including the sync the
@@ -443,6 +445,24 @@ class AndroidPolicyApplier(
         if (plan.decision.mode == KioskMode.LAUNCHER && store.isKioskPaused()) {
             store.saveLastSafeKiosk(LastSafeKioskPlan.from(plan, rule))
             return clearKiosk(dpm)
+        }
+
+        val autoPkg = plan.autoLaunchPackage
+        if (autoPkg != null) {
+            val launch = try { context.packageManager.getLaunchIntentForPackage(autoPkg) } catch (_: Exception) { null }
+            if (launch == null) {
+                return rule.outcome(RuleApplyState.FAILED, "target $autoPkg is not launchable")
+            }
+            if (KioskSingleAppGuard.isInBackoff(store.singleAppGuardState(), autoPkg, System.currentTimeMillis())) {
+                val lockOutcome = guard(rule.name) {
+                    applyKioskState(dpm, plan.decision.mode, plan.lockTaskPackages, forceLauncherLaunch = false)
+                }
+                if (lockOutcome.state != RuleApplyState.APPLIED) {
+                    return lockOutcome
+                }
+                store.saveLastSafeKiosk(LastSafeKioskPlan.from(plan, rule))
+                return rule.outcome(RuleApplyState.FAILED, REASON_KIOSK_APP_CRASHING)
+            }
         }
 
         val outcome = guard(rule.name) {
@@ -722,7 +742,7 @@ class AndroidPolicyApplier(
         if (forceLaunch || !alreadyHome || !locked()) {
             context.startActivity(homeIntent.setComponent(launcher).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
-        check(awaitPolicyState(::locked)) { "kiosk did not start lock task" }
+        check(awaitPolicyState(::locked)) { throw KioskNotLockedException() }
     }
 
     private fun clearLauncherHome(dpm: DevicePolicyManager) {
@@ -891,10 +911,14 @@ class AndroidPolicyApplier(
         dpm.setPasswordQuality(admin, DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED)
     }
 
+    private class KioskNotLockedException : IllegalStateException(REASON_KIOSK_NOT_LOCKED)
+
     /** A platform refusal is FAILED with the exception class, never its message. */
     private inline fun guard(rule: String, body: () -> Unit): RuleOutcome = try {
         body()
         RuleOutcome(rule, RuleApplyState.APPLIED, null)
+    } catch (_: KioskNotLockedException) {
+        RuleOutcome(rule, RuleApplyState.FAILED, REASON_KIOSK_NOT_LOCKED)
     } catch (e: SecurityException) {
         RuleOutcome(rule, RuleApplyState.FAILED, "rejected: " + e.javaClass.simpleName)
     } catch (e: IllegalStateException) {
@@ -917,6 +941,8 @@ class AndroidPolicyApplier(
         internal const val REASON_DEVICE_OWNER_REQUIRED = "device owner required"
         internal const val REASON_KIOSK_NOT_ACTIVE = "multi-app kiosk policy is not active"
         internal const val REASON_ANY_KIOSK_NOT_ACTIVE = "kiosk policy is not active"
+        internal const val REASON_KIOSK_NOT_LOCKED = "kiosk_not_locked"
+        internal const val REASON_KIOSK_APP_CRASHING = "kiosk_app_crashing"
 
         private const val PolicyAutoTime = "auto_time"
         private const val PolicyBluetooth = "bluetooth"

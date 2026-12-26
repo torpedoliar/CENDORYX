@@ -324,16 +324,10 @@ class AndroidPolicyApplierTest {
     }
 
     @Test fun manualReturnFailureWithoutPausePreservesLastSafeSelfPinPackagesAndKeepsLauncherDisabled() {
-        val camInfo = ApplicationInfo().apply { packageName = "com.vendor.cam"; flags = ApplicationInfo.FLAG_SYSTEM; enabled = true }
-        pm.installPackage(PackageInfo().apply { packageName = "com.vendor.cam"; applicationInfo = camInfo })
-        val camMain = ComponentName("com.vendor.cam", "com.vendor.cam.Main")
-        pm.addOrUpdateActivity(ActivityInfo().apply { packageName = "com.vendor.cam"; name = camMain.className; applicationInfo = camInfo; enabled = true; exported = true })
-        pm.addIntentFilterForActivity(camMain, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
-
-        val selfPinRule = KioskRule(listOf("com.vendor.cam"))
+        val selfPinRule = KioskRule(listOf(app.packageName))
         assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(selfPinRule)).first { it.rule == "kiosk" }.state)
         assertEquals(KioskMode.SELF_PIN, store.lastSafeKiosk()?.mode)
-        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, app.packageManager.getComponentEnabledSetting(kiosk))
 
         // Transition SELF_PIN -> LAUNCHER without pause fails when lock task cannot engage.
@@ -345,8 +339,8 @@ class AndroidPolicyApplierTest {
 
         val failed = applier.returnToKioskFromStatus()
         assertEquals(RuleApplyState.FAILED, failed.state)
-        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
-        assertFalse(dpm.isLockTaskPermitted(app.packageName))
+        assertEquals(AndroidPolicyApplier.REASON_KIOSK_NOT_LOCKED, failed.reason)
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
         assertFalse(dpm.isLockTaskPermitted("com.android.settings"))
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, app.packageManager.getComponentEnabledSetting(kiosk))
         assertEquals(stock.packageName, app.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName)

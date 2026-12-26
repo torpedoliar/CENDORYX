@@ -242,11 +242,9 @@ class StatusActivity : Activity() {
     }
 
     /**
-     * Kiosk single-app UX (ADR 0045 follow-up): a background worker cannot reliably launch
-     * another app into lock task — Android's background-activity-launch rules silently drop
-     * it — so the platform-standard pattern is used instead: the allowlisted app itself calls
-     * startLockTask() when it is in front. With a single-package allowlist that names THIS
-     * app, the status screen pins itself; any other shape releases the pin it set.
+     * Agent self-pin UX (ADR 0045 / ADR 0049): when the kiosk allowlist names ONLY this agent,
+     * the status screen pins itself. Single-app kiosks targeting another app use
+     * KioskLauncherActivity as the HOME lock-task holder and auto-launch the target app.
      */
     private fun applyKioskSelfPin() {
         val dpm = getSystemService(DevicePolicyManager::class.java) ?: return

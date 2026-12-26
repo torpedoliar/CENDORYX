@@ -157,7 +157,7 @@ class KioskResolverTest {
         assertTrue(blockedOnly.decision.reason!!.contains("blocked"))
     }
 
-    @Test fun singleModeStaysSelfPinEvenWhenCompanionsIncreaseLockTaskPackages() {
+    @Test fun singleModeUsesLauncherHolderWithAgentAndCompanions() {
         val apps = listOf(
             app("com.vendor.camera", system = true, launchable = true, cats = listOf(KioskCategory.CAMERA)),
         )
@@ -175,12 +175,42 @@ class KioskResolverTest {
             agentPackage = agent,
             installedPackages = baseInstalled + "com.vendor.camera",
         )
-        assertEquals(KioskMode.SELF_PIN, plan.decision.mode)
+        assertEquals(KioskMode.LAUNCHER, plan.decision.mode)
         assertFalse(plan.isAgentSelfPin)
         assertEquals(listOf("com.vendor.camera"), plan.tilePackages)
+        assertEquals("com.vendor.camera", plan.autoLaunchPackage)
         assertTrue(plan.companionPackages.size >= 2)
-        assertTrue(plan.lockTaskPackages.size > 1)
-        assertFalse(agent in plan.lockTaskPackages)
+        assertEquals(listOf(agent) + plan.tilePackages + plan.companionPackages, plan.lockTaskPackages)
+
+        val safeJson = LastSafeKioskPlan.from(plan, KioskRule(emptyList(), layout = KioskLayout(mode = "single"), items = listOf(KioskItem.Category(KioskCategory.CAMERA)), hasItems = true)).toJson()
+        assertEquals("com.vendor.camera", LastSafeKioskPlan.fromJson(safeJson)?.autoLaunchPackage)
+    }
+
+    @Test fun legacySingleForeignAllowlistUsesLauncherWithAutoLaunchAndMultiStaysNull() {
+        val single = KioskResolver.resolve(
+            rule = KioskRule(listOf("com.vendor.camera")),
+            blockedPackages = emptySet(),
+            manufacturer = "Zebra",
+            model = "TC22",
+            installedApps = listOf(app("com.vendor.camera")),
+            agentPackage = agent,
+            installedPackages = baseInstalled + "com.vendor.camera",
+        )
+        assertEquals(KioskMode.LAUNCHER, single.decision.mode)
+        assertEquals("com.vendor.camera", single.autoLaunchPackage)
+        assertTrue(agent in single.lockTaskPackages)
+
+        val multi = KioskResolver.resolve(
+            rule = KioskRule(listOf(agent, "com.vendor.camera")),
+            blockedPackages = emptySet(),
+            manufacturer = "Zebra",
+            model = "TC22",
+            installedApps = listOf(app("com.vendor.camera")),
+            agentPackage = agent,
+            installedPackages = baseInstalled + "com.vendor.camera",
+        )
+        assertEquals(KioskMode.LAUNCHER, multi.decision.mode)
+        assertEquals(null, multi.autoLaunchPackage)
     }
 
     @Test fun singleSelfPinAgentPackageWorksWithItemsOrLegacyAllowlist() {

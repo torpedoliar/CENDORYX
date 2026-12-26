@@ -590,6 +590,17 @@ class AgentStore(context: Context) {
         prefs.edit().remove(KEY_LAST_SAFE_KIOSK).commit()
     }
 
+    @Synchronized fun singleAppGuardState(): id.cendoryx.agent.core.KioskSingleAppGuard.State =
+        id.cendoryx.agent.core.KioskSingleAppGuard.State.fromJson(prefs.getString(KEY_KIOSK_SINGLE_APP_GUARD, null))
+
+    @Synchronized fun saveSingleAppGuardState(state: id.cendoryx.agent.core.KioskSingleAppGuard.State) {
+        prefs.edit().putString(KEY_KIOSK_SINGLE_APP_GUARD, state.toJson()).commit()
+    }
+
+    @Synchronized fun clearSingleAppGuardState() {
+        prefs.edit().remove(KEY_KIOSK_SINGLE_APP_GUARD).commit()
+    }
+
     fun exitPinThrottle(): id.cendoryx.agent.core.ExitPinThrottle = id.cendoryx.agent.core.ExitPinThrottle(
         prefs.getInt(KEY_EXIT_PIN_FAILURES, 0), prefs.getLong(KEY_EXIT_PIN_LOCKED_UNTIL, 0L),
     )
@@ -823,6 +834,7 @@ class AgentStore(context: Context) {
         const val KEY_KIOSK_PAUSE_ELAPSED_UNTIL = "kiosk_pause_elapsed_until"
         const val MAX_KIOSK_PAUSE_MS = 15 * 60 * 1000L
         const val KEY_LAST_SAFE_KIOSK = "last_safe_kiosk_plan"
+        const val KEY_KIOSK_SINGLE_APP_GUARD = "kiosk_single_app_guard"
         const val KEY_KIOSK_PREREQ_STATE = "kiosk_prereq_state"
         const val KEY_EXIT_PIN_FAILURES = "exit_pin_failures"
         const val KEY_EXIT_PIN_LOCKED_UNTIL = "exit_pin_locked_until"

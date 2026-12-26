@@ -64,6 +64,12 @@
     <string name="enroll_step_done">✓  %1$s</string>
     <string name="enroll_step_todo">○  %1$s</string>
     <string name="kiosk_not_installed">Belum terpasang</string>
+    <string name="kiosk_launching_in">Membuka aplikasi dalam %1$d detik…</string>
+    <string name="kiosk_tap_to_exit_hint">Ketuk judul 5 kali untuk keluar dengan PIN admin</string>
+    <string name="kiosk_open_now">Buka sekarang</string>
+    <string name="kiosk_app_updating">Aplikasi sedang diperbarui…</string>
+    <string name="kiosk_app_crashing">Aplikasi terus berhenti — mencoba lagi dalam %1$d detik</string>
+    <string name="kiosk_launch_paused">Pembukaan otomatis dijeda untuk keluar dengan PIN admin</string>
     <string name="kiosk_exit_title">PIN admin</string>
     <string name="kiosk_exit_hint">Masukkan PIN keluar kiosk</string>
     <string name="kiosk_exit_ok">Keluar kiosk</string>

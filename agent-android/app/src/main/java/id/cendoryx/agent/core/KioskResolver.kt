@@ -10,6 +10,7 @@ data class ResolvedKioskPlan(
     val companionPackages: List<String> = emptyList(),
     val lockTaskPackages: List<String> = emptyList(),
     val isAgentSelfPin: Boolean = false,
+    val autoLaunchPackage: String? = null,
 )
 
 /**
@@ -24,6 +25,7 @@ data class LastSafeKioskPlan(
     val isAgentSelfPin: Boolean,
     val layout: KioskLayout? = null,
     val exitPin: KioskExitPin? = null,
+    val autoLaunchPackage: String? = null,
 ) {
     fun toJson(): String {
         val obj = linkedMapOf<String, Any?>(
@@ -32,6 +34,7 @@ data class LastSafeKioskPlan(
             "companion_packages" to companionPackages,
             "lock_task_packages" to lockTaskPackages,
             "is_agent_self_pin" to isAgentSelfPin,
+            "auto_launch_package" to autoLaunchPackage,
         )
         layout?.let { lay ->
             obj["layout"] = linkedMapOf<String, Any?>(
@@ -70,6 +73,7 @@ data class LastSafeKioskPlan(
             isAgentSelfPin = plan.isAgentSelfPin,
             layout = rule.layout,
             exitPin = rule.exitPin,
+            autoLaunchPackage = plan.autoLaunchPackage,
         )
 
         fun fromJson(raw: String?): LastSafeKioskPlan? {
@@ -88,7 +92,8 @@ data class LastSafeKioskPlan(
                 val selfPin = obj["is_agent_self_pin"] as? Boolean ?: false
                 val layout = parseLayout(obj["layout"])
                 val exitPin = obj["exit_pin"]?.let { KioskExitPin.parse(it) }
-                LastSafeKioskPlan(mode, tiles, companions, lockTasks, selfPin, layout, exitPin)
+                val autoLaunch = obj["auto_launch_package"] as? String
+                LastSafeKioskPlan(mode, tiles, companions, lockTasks, selfPin, layout, exitPin, autoLaunch)
             } catch (_: Exception) {
                 null
             }
@@ -279,11 +284,12 @@ object KioskResolver {
         )
         return if (singleMode) {
             ResolvedKioskPlan(
-                decision = KioskDecision(KioskMode.SELF_PIN),
+                decision = KioskDecision(KioskMode.LAUNCHER),
                 tilePackages = tiles,
                 companionPackages = companions,
-                lockTaskPackages = tiles + companions,
+                lockTaskPackages = listOf(agentPackage) + tiles + companions,
                 isAgentSelfPin = false,
+                autoLaunchPackage = tiles.first(),
             )
         } else {
             ResolvedKioskPlan(
@@ -321,12 +327,14 @@ object KioskResolver {
         } else {
             distinct + companions
         }
+        val autoLaunch = if (decision.mode == KioskMode.LAUNCHER && distinct.size == 1) tiles.singleOrNull() else null
         return ResolvedKioskPlan(
             decision = decision,
             tilePackages = tiles,
             companionPackages = companions,
             lockTaskPackages = lockTask,
             isAgentSelfPin = selfPinAgent,
+            autoLaunchPackage = autoLaunch,
         )
     }
 }

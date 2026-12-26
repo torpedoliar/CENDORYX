@@ -199,6 +199,138 @@ class KioskLauncherActivityTest {
         assertTrue("First activation with no lastSafeKiosk must finish launcher", firstInstallActivity.isFinishing)
     }
 
+    @Test fun singleAppKioskAutoLaunchesAfterDelayAndHeaderTapCancelsAndReportsCapability() {
+        val controller = Robolectric.buildActivity(KioskLauncherActivity::class.java)
+        val activity = controller.get()
+        val dpm = activity.getSystemService(DevicePolicyManager::class.java)
+        val admin = CendoryxAdminReceiver.component(activity)
+        shadowOf(dpm).setDeviceOwner(admin)
+        val pm = shadowOf(activity.packageManager)
+        val info = ApplicationInfo().apply { packageName = "id.u40s.cekstok"; nonLocalizedLabel = "Cek Stok"; enabled = true }
+        pm.installPackage(PackageInfo().apply { packageName = info.packageName; applicationInfo = info })
+        val main = ComponentName(info.packageName, "${info.packageName}.Main")
+        pm.addOrUpdateActivity(ActivityInfo().apply {
+            packageName = info.packageName; name = main.className; applicationInfo = info; enabled = true; exported = true
+        })
+        pm.addIntentFilterForActivity(main, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+
+        val store = AgentStore(activity)
+        store.savePolicy(
+            PublishedAgentPolicy(
+                "kiosk-single",
+                1,
+                "",
+                mapOf(
+                    "kiosk" to mapOf(
+                        "items" to listOf(mapOf("type" to "package", "package" to info.packageName)),
+                        "layout" to mapOf("mode" to "single", "header_title" to "Single Kiosk"),
+                    ),
+                ),
+            ),
+        )
+        assertTrue("kiosk_single_v1" in id.cendoryx.agent.sync.AgentSync.heartbeatFacts(activity).agentCapabilities)
+
+        // 1. Header tap cancels auto-launch.
+        controller.setup()
+        assertEquals(null, shadowOf(activity).nextStartedActivity)
+        val root = activity.findViewById<ViewGroup>(android.R.id.content)
+        val title = descendants(root).filterIsInstance<TextView>().first { it.text == "Single Kiosk" }
+        title.performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(6))
+        assertEquals(null, shadowOf(activity).nextStartedActivity)
+        val pausedLabels = descendants(root).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+        assertTrue(activity.getString(R.string.kiosk_launch_paused) in pausedLabels)
+
+        // 2. Without header tap, auto-launch fires after 5s.
+        controller.pause().resume()
+        assertEquals(null, shadowOf(activity).nextStartedActivity)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5))
+        assertEquals(info.packageName, shadowOf(activity).nextStartedActivity?.`package` ?: shadowOf(activity).nextStartedActivity?.component?.packageName)
+    }
+
+    @Test fun singleAppKioskCrashLoopShowsCrashingMessageAndStopsAutoLaunch() {
+        val controller = Robolectric.buildActivity(KioskLauncherActivity::class.java)
+        val activity = controller.get()
+        val dpm = activity.getSystemService(DevicePolicyManager::class.java)
+        val admin = CendoryxAdminReceiver.component(activity)
+        shadowOf(dpm).setDeviceOwner(admin)
+        val pm = shadowOf(activity.packageManager)
+        val info = ApplicationInfo().apply { packageName = "id.u40s.crash"; nonLocalizedLabel = "Crash App"; enabled = true }
+        pm.installPackage(PackageInfo().apply { packageName = info.packageName; applicationInfo = info })
+        val main = ComponentName(info.packageName, "${info.packageName}.Main")
+        pm.addOrUpdateActivity(ActivityInfo().apply {
+            packageName = info.packageName; name = main.className; applicationInfo = info; enabled = true; exported = true
+        })
+        pm.addIntentFilterForActivity(main, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+
+        val store = AgentStore(activity)
+        store.savePolicy(
+            PublishedAgentPolicy(
+                "kiosk-crash",
+                1,
+                "",
+                mapOf(
+                    "kiosk" to mapOf(
+                        "items" to listOf(mapOf("type" to "package", "package" to info.packageName)),
+                        "layout" to mapOf("mode" to "single", "header_title" to "Crash Kiosk"),
+                    ),
+                ),
+            ),
+        )
+        store.saveSingleAppGuardState(
+            id.cendoryx.agent.core.KioskSingleAppGuard.State(
+                packageName = info.packageName,
+                lastLaunchAtMs = System.currentTimeMillis() - 500L,
+                rapidReturnCount = 2,
+            ),
+        )
+        controller.setup()
+        assertTrue(id.cendoryx.agent.core.KioskSingleAppGuard.isInBackoff(store.singleAppGuardState(), info.packageName, System.currentTimeMillis()))
+        val labels = descendants(activity.findViewById<ViewGroup>(android.R.id.content))
+            .filterIsInstance<TextView>().map { it.text.toString() }.toList()
+        assertTrue(labels.any { it.contains("60") || it.contains("59") })
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(10))
+        assertEquals(null, shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test fun singleAppKioskMissingLaunchIntentShowsUpdatingMessage() {
+        val controller = Robolectric.buildActivity(KioskLauncherActivity::class.java)
+        val activity = controller.get()
+        val dpm = activity.getSystemService(DevicePolicyManager::class.java)
+        val admin = CendoryxAdminReceiver.component(activity)
+        shadowOf(dpm).setDeviceOwner(admin)
+        val store = AgentStore(activity)
+        store.saveLastSafeKiosk(
+            LastSafeKioskPlan(
+                mode = KioskMode.LAUNCHER,
+                tilePackages = listOf("id.u40s.updating"),
+                companionPackages = emptyList(),
+                lockTaskPackages = listOf(activity.packageName, "id.u40s.updating"),
+                isAgentSelfPin = false,
+                layout = KioskLayout(mode = "single", headerTitle = "Updating Kiosk"),
+                autoLaunchPackage = "id.u40s.updating",
+            ),
+        )
+        store.savePolicy(
+            PublishedAgentPolicy(
+                "kiosk-upd",
+                1,
+                "",
+                mapOf(
+                    "kiosk" to mapOf(
+                        "items" to listOf(mapOf("type" to "package", "package" to "id.u40s.updating")),
+                        "layout" to mapOf("mode" to "single", "header_title" to "Updating Kiosk"),
+                    ),
+                ),
+            ),
+        )
+        controller.setup()
+        val labels = descendants(activity.findViewById<ViewGroup>(android.R.id.content))
+            .filterIsInstance<TextView>().map { it.text.toString() }.toList()
+        assertTrue(activity.getString(R.string.kiosk_app_updating) in labels)
+        assertEquals(null, shadowOf(activity).nextStartedActivity)
+    }
+
     private fun descendants(view: View): Sequence<View> = sequence {
         yield(view)
         if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descendants(view.getChildAt(i)))

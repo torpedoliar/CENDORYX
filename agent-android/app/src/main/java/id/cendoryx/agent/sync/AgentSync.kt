@@ -632,7 +632,7 @@ object AgentSync {
             policyApplyState = apply?.level(),
             policyRuleStatus = apply?.toWire() ?: emptyList(),
             controlAvailable = RemoteControlAccessibilityService.isEnabled(context),
-            agentCapabilities = listOf("kiosk_categories_v1", "kiosk_prereq_install_v1", "kiosk_resume_v1"),
+            agentCapabilities = listOf("kiosk_categories_v1", "kiosk_prereq_install_v1", "kiosk_resume_v1", "kiosk_single_v1"),
             sdkInt = Build.VERSION.SDK_INT,
             supportedAbis = Build.SUPPORTED_ABIS?.toList() ?: emptyList(),
             kioskPauseRemainingMs = store.kioskPauseRemainingMs(),
