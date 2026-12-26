@@ -20,6 +20,11 @@ const KioskNotLocked = "kiosk_not_locked"
 // device recovers on its own after the next sync.
 func EffectivePolicyApply(d Device, published PublishedPolicy, agentHasSingleCapability bool) (policyApplyState *string, ruleStatus []byte) {
 	ruleStatus = d.PolicyApplyDetail
+	// Kiosk is an Android Device Owner hold: a Windows agent never applies it, and a retired
+	// or releasing device is on its way out, so neither is "not locked".
+	if d.Platform != "android" || d.RetiredAt != nil {
+		return d.PolicyApplyState, ruleStatus
+	}
 	if published.Version == 0 || !policyrules.NeedsSingleAppKiosk(published.Rules) || agentHasSingleCapability {
 		return d.PolicyApplyState, ruleStatus
 	}

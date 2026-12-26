@@ -125,7 +125,7 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
        d.manufacturer, d.model,
        EXISTS (SELECT 1 FROM shift_session s WHERE s.device_id = d.id AND s.ended_at IS NULL) AS holder_present,
        d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm, d.control_available,
-       d.kiosk_paused_until, d.agent_capabilities,
+       d.kiosk_paused_until, d.agent_capabilities, d.retired_at,
        (d.retired_at IS NULL AND EXISTS (
            SELECT 1 FROM command c
             WHERE c.device_id = d.id
@@ -168,7 +168,7 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 				&d.AppliedPolicyVersion, &d.PolicyApplyState, &d.PolicyApplyDetail,
 				&d.Manufacturer, &d.Model, &d.HolderPresent,
 				&d.IMEI, &d.MEID, &d.WifiMAC, &d.WifiSSID, &d.IPAddress, &d.Carrier, &d.SignalDBM, &d.ControlAvailable,
-				&d.KioskPausedUntil, &d.AgentCapabilities, &d.RetireOnWipe); err != nil {
+				&d.KioskPausedUntil, &d.AgentCapabilities, &d.RetiredAt, &d.RetireOnWipe); err != nil {
 				return err
 			}
 			d.ComplianceState = "unspecified"
