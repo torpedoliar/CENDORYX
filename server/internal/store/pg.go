@@ -125,7 +125,7 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
        d.manufacturer, d.model,
        EXISTS (SELECT 1 FROM shift_session s WHERE s.device_id = d.id AND s.ended_at IS NULL) AS holder_present,
        d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm, d.control_available,
-       d.kiosk_paused_until,
+       d.kiosk_paused_until, d.agent_capabilities,
        (d.retired_at IS NULL AND EXISTS (
            SELECT 1 FROM command c
             WHERE c.device_id = d.id
@@ -168,7 +168,7 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 				&d.AppliedPolicyVersion, &d.PolicyApplyState, &d.PolicyApplyDetail,
 				&d.Manufacturer, &d.Model, &d.HolderPresent,
 				&d.IMEI, &d.MEID, &d.WifiMAC, &d.WifiSSID, &d.IPAddress, &d.Carrier, &d.SignalDBM, &d.ControlAvailable,
-				&d.KioskPausedUntil, &d.RetireOnWipe); err != nil {
+				&d.KioskPausedUntil, &d.AgentCapabilities, &d.RetireOnWipe); err != nil {
 				return err
 			}
 			d.ComplianceState = "unspecified"
@@ -230,7 +230,7 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 	       CASE WHEN d.release_requested_at IS NULL THEN '' WHEN d.released_at IS NULL THEN 'pending' ELSE 'done' END,
 	       CASE WHEN d.release_requested_at IS NOT NULL AND d.released_at IS NULL THEN c.expires_at END,
 	       d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm, d.control_available,
-	       d.kiosk_paused_until,
+	       d.kiosk_paused_until, d.agent_capabilities,
 	       (d.retired_at IS NULL AND EXISTS (
 	           SELECT 1 FROM command c
 	            WHERE c.device_id = d.id
@@ -250,7 +250,7 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 				&out.CredentialKind, &out.CredentialNotAfter, &out.CredentialKeyLevel, &out.CredentialAttestation,
 				&shiftStarted, &shiftEmployee, &shiftName, &out.RetiredAt, &out.ReleaseState, &out.ReleaseDeadline,
 				&out.IMEI, &out.MEID, &out.WifiMAC, &out.WifiSSID, &out.IPAddress, &out.Carrier, &out.SignalDBM, &out.ControlAvailable,
-				&out.KioskPausedUntil, &out.RetireOnWipe)
+				&out.KioskPausedUntil, &out.AgentCapabilities, &out.RetireOnWipe)
 	})
 	if errors.Is(err, pgxErrNoRows) {
 		return Device{}, ErrDeviceNotFound

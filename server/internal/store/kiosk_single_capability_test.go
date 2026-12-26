@@ -73,6 +73,15 @@ func TestKioskSingleAppCapabilityPreflight(t *testing.T) {
 		}
 		return false
 	}
+	// legacyUnsupported matches the old agent on any single-app kiosk, whatever the package.
+	legacyUnsupported := func(rep KioskPreflightReport) bool {
+		for _, u := range rep.UnmetDevices {
+			if u.DeviceID == legacy && u.Reason == "agent_unsupported" {
+				return true
+			}
+		}
+		return false
+	}
 
 	// 1. The old agent blocks publishing: 422 carries its id and name.
 	rev := saveDraft(singleQc)
@@ -111,10 +120,20 @@ func TestKioskSingleAppCapabilityPreflight(t *testing.T) {
 		t.Fatalf("publish single app after upgrade failed: %v", err)
 	}
 
-	// 5. Republishing the same content (the old agent downgrades again) is not refused: the
-	// published kiosk stays and the devices already hold it.
+	// 5. Republishing the same content (the old agent downgrades again) is not refused, and
+	// the preflight lists the old agent as a warning (unmet_devices) without blocking.
 	mustExec(t, f.mig, `UPDATE device SET agent_capabilities = $2 WHERE id = $1`, legacy, []string{KioskCapabilityCategoriesV1})
 	rev = saveDraft(singleOther)
+	warnRep, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, nil, now)
+	if err != nil {
+		t.Fatalf("republish preflight: %v", err)
+	}
+	if !warnRep.Ready || warnRep.PublishBlockedReason != "" {
+		t.Fatalf("republish preflight = %+v, want ready without a blocking reason", warnRep)
+	}
+	if !legacyUnsupported(warnRep) {
+		t.Fatalf("republish preflight must still list the old agent as a warning: %+v", warnRep.UnmetDevices)
+	}
 	if pub, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, rev, now, f.actor); err != nil || pub.Policy.PublishedVersion == nil {
 		t.Fatalf("republish unchanged single app with old agent failed: %v", err)
 	}

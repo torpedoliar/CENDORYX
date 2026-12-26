@@ -110,6 +110,9 @@ type Device struct {
 	KioskPausedUntil *time.Time
 	// RetireOnWipe is true while the active device has an active or grace-period wipe command with retire_on_wipe=true.
 	RetireOnWipe bool
+	// AgentCapabilities is the newest capability set the agent reported (migration 0057).
+	// The read path uses it to correct a one-app kiosk report the agent cannot really hold.
+	AgentCapabilities []string
 }
 
 // ActiveShift is the operator currently holding a device.

@@ -644,16 +644,58 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, ten
 		out.Mode = DemoModeValue
 		w.Header().Set(DemoModeHeader, DemoModeValue)
 	}
+	publishedFor := policyForDevices(ctx, opts.AgentPolicy, tenantID)
 	for _, d := range page.Devices {
-		out.Devices = append(out.Devices, toDeviceDTO(d, view, opts.Now()))
+		out.Devices = append(out.Devices, toDeviceDTO(d, publishedFor(d), view, opts.Now()))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
+func hasAgentCapability(caps []string, target string) bool {
+	for _, c := range caps {
+		if c == target {
+			return true
+		}
+	}
+	return false
+}
+
+// policyForDevices resolves each distinct group's published policy once per request, so a
+// device list corrects a one-app kiosk report with one policy read per group rather than per
+// device. A lookup failure leaves that group uncorrected (the stored report is shown) instead
+// of failing the read.
+func policyForDevices(ctx context.Context, agent store.AgentPolicyStore, tenantID string) func(store.Device) store.PublishedPolicy {
+	cache := make(map[string]store.PublishedPolicy)
+	return func(d store.Device) store.PublishedPolicy {
+		if p, ok := cache[d.GroupID]; ok {
+			return p
+		}
+		p, _ := publishedPolicyFor(ctx, agent, tenantID, d.GroupID)
+		cache[d.GroupID] = p
+		return p
+	}
+}
+
+// publishedPolicyFor reads one group's current published policy. A missing policy, an
+// unreadable one, or a nil store yields the zero value (Version 0 = none), which the read
+// path treats as "no correction".
+func publishedPolicyFor(ctx context.Context, agent store.AgentPolicyStore, tenantID, groupID string) (store.PublishedPolicy, error) {
+	if agent == nil || groupID == "" {
+		return store.PublishedPolicy{}, nil
+	}
+	p, err := agent.PublishedPolicyForGroup(ctx, tenantID, groupID)
+	if err != nil {
+		return store.PublishedPolicy{}, err
+	}
+	return p, nil
+}
+
 // toDeviceDTO shapes the device read model. includeShift gates the operator identity:
 // only callers whose role holds custody.read may see who is holding the device; every
-// caller always learns whether the device is held at all (ADR 0047).
-func toDeviceDTO(d store.Device, view deviceView, now time.Time) deviceDTO {
+// caller always learns whether the device is held at all (ADR 0047). published is the
+// device's group policy; a one-app kiosk that this device's agent cannot hold is reported
+// as failed/kiosk_not_locked instead of applied.
+func toDeviceDTO(d store.Device, published store.PublishedPolicy, view deviceView, now time.Time) deviceDTO {
 	dto := deviceDTO{
 		ID: d.ID, TenantID: d.TenantID, SiteID: d.SiteID, GroupID: d.GroupID, Name: d.Name,
 		Platform: d.Platform, ConnectionState: d.ConnectionState, ComplianceState: d.ComplianceState,
@@ -661,20 +703,22 @@ func toDeviceDTO(d store.Device, view deviceView, now time.Time) deviceDTO {
 		AgentVersion: d.AgentVersion, PolicyVersionSeen: d.PolicyVersionSeen,
 		Manufacturer: d.Manufacturer, Model: d.Model, OsVersion: d.OsVersion, SdkInt: d.SdkInt,
 		SecurityPatch: d.SecurityPatch, BatteryCycleCount: d.BatteryCycleCount,
-		AppliedPolicyVersion: d.AppliedPolicyVersion, PolicyApplyState: d.PolicyApplyState,
-		WifiMAC: d.WifiMAC, WifiSSID: d.WifiSSID, IPAddress: d.IPAddress, Carrier: d.Carrier, SignalDBM: d.SignalDBM,
+		AppliedPolicyVersion: d.AppliedPolicyVersion,
+		WifiMAC:              d.WifiMAC, WifiSSID: d.WifiSSID, IPAddress: d.IPAddress, Carrier: d.Carrier, SignalDBM: d.SignalDBM,
 	}
+	state, detail := store.EffectivePolicyApply(d, published, hasAgentCapability(d.AgentCapabilities, store.KioskCapabilitySingleV1))
+	dto.PolicyApplyState = state
 	if view.identifiers {
 		dto.IMEI, dto.MEID = d.IMEI, d.MEID
 	}
-	if len(d.PolicyApplyDetail) > 0 {
+	if len(detail) > 0 {
 		// The detail jsonb was built by this server's own heartbeat validation, so it is
 		// already an object of {"rules":[...]}: emit it as-is, minus a wrapping detail.
-		var detail struct {
+		var d struct {
 			Rules json.RawMessage `json:"rules"`
 		}
-		if err := json.Unmarshal(d.PolicyApplyDetail, &detail); err == nil && len(detail.Rules) > 0 {
-			dto.PolicyRuleStatus = detail.Rules
+		if err := json.Unmarshal(detail, &d); err == nil && len(d.Rules) > 0 {
+			dto.PolicyRuleStatus = d.Rules
 		}
 	}
 	if dto.AttentionReasons == nil {

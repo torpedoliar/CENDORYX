@@ -256,42 +256,11 @@ func hasCapability(caps []string, target string) bool {
 	return false
 }
 
-// kioskNeedsSingleAppCapability reports whether the kiosk rule holds exactly one app that is
-// not the agent itself. A category resolves per device and the agent alone pins itself, so
-// neither needs kiosk_single_v1. Any other one-app kiosk does: an agent without the
-// capability only fills the allowlist and waits for that app to pin itself, reports the rule
-// applied and never holds the device.
+// kioskNeedsSingleAppCapability reports whether the published kiosk pins exactly one app
+// that is not the agent itself, the shape only a kiosk_single_v1 agent holds. The shape rule
+// lives in policyrules so the read path uses the same definition (see effectivePolicyApply).
 func kioskNeedsSingleAppCapability(rawKiosk []byte) bool {
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(rawKiosk, &obj); err != nil {
-		return false
-	}
-	var items []policyrules.KioskItem
-	_ = json.Unmarshal(obj["items"], &items)
-	var allowlist []string
-	if raw, ok := obj["allowlist"]; ok {
-		_ = json.Unmarshal(raw, &allowlist)
-	}
-	hasCategory, selfPin := false, false
-	apps := make(map[string]bool, len(items)+len(allowlist))
-	for _, it := range items {
-		switch {
-		case it.Type == "category":
-			hasCategory = true
-		case it.Package == kioskAgentPackage:
-			selfPin = true
-		case it.Package != "":
-			apps[it.Package] = true
-		}
-	}
-	for _, pkg := range allowlist {
-		if pkg == kioskAgentPackage {
-			selfPin = true
-		} else {
-			apps[pkg] = true
-		}
-	}
-	return !hasCategory && !selfPin && len(apps) == 1
+	return policyrules.NeedsSingleAppKiosk(json.RawMessage(`{"kiosk":` + string(rawKiosk) + `}`))
 }
 
 // kioskAlreadyPublishedTx reports whether the group's latest published version holds the
@@ -565,16 +534,20 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 	}
 
 	needsSingleCap := kioskNeedsSingleAppCapability(rawKiosk)
+	// When the same kiosk is already live in this group, republishing it changes nothing on
+	// the devices, so a missing capability must not block: the devices that lack it are still
+	// listed in UnmetDevices (as a warning the dashboard shows) but do not set the blocking
+	// reason and count as satisfied, so ready stays true and the publish goes through.
+	singleCapWarningOnly := false
 	if needsSingleCap {
 		alreadyPublished, err := kioskAlreadyPublishedTx(ctx, tx, policyID, rawKiosk)
 		if err != nil {
 			return KioskPreflightReport{}, err
 		}
-		// The same kiosk is already live in this group, so republishing it must not be
-		// refused over the capability: the devices already hold it.
-		needsSingleCap = !alreadyPublished
+		singleCapWarningOnly = alreadyPublished
 	}
 	anyMissingCatCap := false
+	warningOnlyCount := 0
 	for _, devID := range deviceOrder {
 		dev := devices[devID]
 		connState := "offline"
@@ -587,10 +560,22 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 			reportedAtStr = &s
 		}
 
-		if (requiresPR2 && !hasCapability(dev.agentCapabilities, KioskCapabilityCategoriesV1)) ||
-			(hasPrerequisites && !hasCapability(dev.agentCapabilities, KioskCapabilityPrereqInstallV1)) ||
-			(needsSingleCap && !hasCapability(dev.agentCapabilities, KioskCapabilitySingleV1)) {
-			anyMissingCatCap = true
+		missingBlockingCap := (requiresPR2 && !hasCapability(dev.agentCapabilities, KioskCapabilityCategoriesV1)) ||
+			(hasPrerequisites && !hasCapability(dev.agentCapabilities, KioskCapabilityPrereqInstallV1))
+		missingSingleCap := needsSingleCap && !hasCapability(dev.agentCapabilities, KioskCapabilitySingleV1)
+		if missingBlockingCap || missingSingleCap {
+			// A missing single-app capability only blocks a changed kiosk. On a republish of
+			// content already live it is a warning: listed, but counted as satisfied so the
+			// devices that lack it do not hold the publish back.
+			if !(missingSingleCap && !missingBlockingCap && singleCapWarningOnly) {
+				anyMissingCatCap = true
+			} else {
+				warningOnlyCount++
+				report.SatisfiedCount++
+				if connState == "offline" {
+					report.OfflineCachedCount++
+				}
+			}
 			report.UnmetDevices = append(report.UnmetDevices, KioskPreflightUnmetDevice{
 				DeviceID:            dev.id,
 				DeviceName:          dev.name,
@@ -690,7 +675,9 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 		report.Ready = false
 		report.PublishBlockedReason = unapprovedReleaseReason
 	} else {
-		report.Ready = len(report.UnmetDevices) == 0
+		// Warning-only unmet devices (a republish over devices that lack kiosk_single_v1)
+		// are listed but do not block, so they do not count against ready.
+		report.Ready = len(report.UnmetDevices)-warningOnlyCount == 0
 	}
 	return report, nil
 }
