@@ -256,8 +256,8 @@ object AgentWire {
             val reasons = (obj["reasons"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
             AgentResponse.Success(SignalReply(reasons = reasons, cursor = obj["cursor"] as? String ?: ""))
         }
-        401, 403, 404, 410 -> AgentResponse.Unauthorized(response.status)
-        408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
+        401, 410 -> AgentResponse.Unauthorized(response.status)
+        403, 404, 408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
         else -> AgentResponse.Rejected(response.status, "unexpected status")
     }
 

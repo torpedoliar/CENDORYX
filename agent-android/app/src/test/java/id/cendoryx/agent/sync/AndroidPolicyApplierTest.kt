@@ -324,16 +324,10 @@ class AndroidPolicyApplierTest {
     }
 
     @Test fun manualReturnFailureWithoutPausePreservesLastSafeSelfPinPackagesAndKeepsLauncherDisabled() {
-        val camInfo = ApplicationInfo().apply { packageName = "com.vendor.cam"; flags = ApplicationInfo.FLAG_SYSTEM; enabled = true }
-        pm.installPackage(PackageInfo().apply { packageName = "com.vendor.cam"; applicationInfo = camInfo })
-        val camMain = ComponentName("com.vendor.cam", "com.vendor.cam.Main")
-        pm.addOrUpdateActivity(ActivityInfo().apply { packageName = "com.vendor.cam"; name = camMain.className; applicationInfo = camInfo; enabled = true; exported = true })
-        pm.addIntentFilterForActivity(camMain, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
-
-        val selfPinRule = KioskRule(listOf("com.vendor.cam"))
+        val selfPinRule = KioskRule(listOf(app.packageName))
         assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(selfPinRule)).first { it.rule == "kiosk" }.state)
         assertEquals(KioskMode.SELF_PIN, store.lastSafeKiosk()?.mode)
-        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, app.packageManager.getComponentEnabledSetting(kiosk))
 
         // Transition SELF_PIN -> LAUNCHER without pause fails when lock task cannot engage.
@@ -345,10 +339,74 @@ class AndroidPolicyApplierTest {
 
         val failed = applier.returnToKioskFromStatus()
         assertEquals(RuleApplyState.FAILED, failed.state)
-        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
-        assertFalse(dpm.isLockTaskPermitted(app.packageName))
+        assertEquals(AndroidPolicyApplier.REASON_KIOSK_NOT_LOCKED, failed.reason)
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
         assertFalse(dpm.isLockTaskPermitted("com.android.settings"))
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, app.packageManager.getComponentEnabledSetting(kiosk))
         assertEquals(stock.packageName, app.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName)
+    }
+
+    @Test fun passwordRuleWaitsUntilSufficientPromptsOutsideKioskAndClearsOnCompliance() {
+        shadowOf(dpm).setDeviceOwner(admin)
+        val pm = app.getSystemService(android.os.PowerManager::class.java)
+        shadowOf(pm).setIsInteractive(true)
+        shadowOf(dpm).setActivePasswordSufficient(false)
+        val am = shadowOf(app.getSystemService(ActivityManager::class.java))
+        am.setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_NONE)
+        val rule = id.cendoryx.agent.core.PasswordRule("numeric", 6)
+
+        // 1. Without PIN -> WAITING password_not_set + prompt launched + ongoing notification posted.
+        val waiting = applier.applyAll(listOf(rule)).first { it.rule == "password" }
+        assertEquals(RuleApplyState.WAITING, waiting.state)
+        assertEquals(AndroidPolicyApplier.REASON_PASSWORD_NOT_SET, waiting.reason)
+        assertEquals(DevicePolicyManager.ACTION_SET_NEW_PASSWORD, shadowOf(app).nextStartedActivity?.action)
+        val nm = app.getSystemService(android.app.NotificationManager::class.java)
+        assertTrue(shadowOf(nm).allNotifications.isNotEmpty())
+
+        // 2. Within 15-min cooldown -> still WAITING, does NOT re-open Settings.
+        val waitingAgain = applier.applyAll(listOf(rule)).first { it.rule == "password" }
+        assertEquals(RuleApplyState.WAITING, waitingAgain.state)
+        assertNull(shadowOf(app).nextStartedActivity)
+
+        // 3. After PIN set -> APPLIED in one sync, notification cancelled.
+        shadowOf(dpm).setActivePasswordSufficient(true)
+        val applied = applier.applyAll(listOf(rule)).first { it.rule == "password" }
+        assertEquals(RuleApplyState.APPLIED, applied.state)
+        assertTrue(shadowOf(nm).allNotifications.isEmpty())
+
+        // 4. Requirement raised -> WAITING again; inside kiosk -> does NOT open Settings.
+        shadowOf(dpm).setActivePasswordSufficient(false)
+        am.setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+        val kioskWaiting = applier.applyAll(listOf(id.cendoryx.agent.core.PasswordRule("alphanumeric", 8))).first { it.rule == "password" }
+        assertEquals(RuleApplyState.WAITING, kioskWaiting.state)
+        assertEquals(AndroidPolicyApplier.REASON_PASSWORD_NOT_SET, kioskWaiting.reason)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun passwordRuleWithoutMinLengthStillWaitsUntilPinSufficientAndDoesNotRepostSameNotification() {
+        shadowOf(dpm).setDeviceOwner(admin)
+        val pm = app.getSystemService(android.os.PowerManager::class.java)
+        shadowOf(pm).setIsInteractive(true)
+        shadowOf(dpm).setActivePasswordSufficient(false)
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+        val nm = app.getSystemService(android.app.NotificationManager::class.java)
+        val rule = id.cendoryx.agent.core.PasswordRule("numeric", null)
+
+        val first = applier.applyAll(listOf(rule)).first { it.rule == "password" }
+        assertEquals(RuleApplyState.WAITING, first.state)
+        assertEquals(AndroidPolicyApplier.REASON_PASSWORD_NOT_SET, first.reason)
+        val firstNotif = nm.activeNotifications.first { it.id == 4 }.notification
+        assertTrue(firstNotif.flags and android.app.Notification.FLAG_ONLY_ALERT_ONCE != 0)
+
+        // Second sync with identical requirement & still insufficient: must NOT call notify() again.
+        val second = applier.applyAll(listOf(rule)).first { it.rule == "password" }
+        assertEquals(RuleApplyState.WAITING, second.state)
+        val secondNotif = nm.activeNotifications.first { it.id == 4 }.notification
+        org.junit.Assert.assertSame(firstNotif, secondNotif)
+
+        // Quality "none" still exits early and clears notification.
+        val cleared = applier.applyAll(listOf(id.cendoryx.agent.core.PasswordRule("none", null))).first { it.rule == "password" }
+        assertEquals(RuleApplyState.APPLIED, cleared.state)
+        assertTrue(nm.activeNotifications.isEmpty())
     }
 }

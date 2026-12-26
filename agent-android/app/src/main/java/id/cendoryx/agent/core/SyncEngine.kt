@@ -37,6 +37,7 @@ data class SyncReport(
     val skipped: Int = 0,
     val appliedPolicy: PolicyApplyResult? = null,
     val detail: String? = null,
+    val policyFetchFailed: Boolean = false,
 )
 
 enum class EnrollOutcome { ENROLLED, NO_TOKEN, REFUSED, RETRY_LATER, PERMANENT_FAILURE }
@@ -178,6 +179,8 @@ class SyncEngine(
         // synchronous commit.
         var seenVersion = facts.policyVersionSeen
         var applyResult: PolicyApplyResult? = null
+        var policyFetchFailed = false
+        var policyFetchDetail: String? = null
         when (val policy = retrier.run({ api.fetchPolicy(credential.secret) }, ::isRetryable)) {
             is AgentResponse.Success -> policy.value?.let { fetched ->
                 if (retainPolicy(fetched)) {
@@ -201,8 +204,14 @@ class SyncEngine(
                 session.onUnauthorized("policy fetch refused (HTTP " + policy.status + ")")
                 return SyncReport(SyncOutcome.REENROLL_REQUIRED, detail = "credential rejected")
             }
-            is AgentResponse.Retryable -> Unit // keep heartbeat/commands moving; retain last version
-            is AgentResponse.Rejected -> Unit // future versions may add fields; last policy stays in force
+            is AgentResponse.Retryable -> {
+                policyFetchFailed = true
+                policyFetchDetail = policy.reason
+            }
+            is AgentResponse.Rejected -> {
+                policyFetchFailed = true
+                policyFetchDetail = policy.reason
+            }
         }
         val heartbeatFacts = facts.copy(
             policyVersionSeen = seenVersion,
@@ -348,7 +357,9 @@ class SyncEngine(
         return SyncReport(
             SyncOutcome.SYNCED,
             heartbeat = true, claimed = commands.size, executed = executed,
-            acked = acked, skipped = skipped, appliedPolicy = applyResult, detail = detail,
+            acked = acked, skipped = skipped, appliedPolicy = applyResult,
+            detail = policyFetchDetail ?: detail,
+            policyFetchFailed = policyFetchFailed,
         )
     }
 

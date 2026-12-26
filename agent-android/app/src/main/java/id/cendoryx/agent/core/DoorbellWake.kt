@@ -12,17 +12,27 @@ import java.io.Closeable
  * a proxy cutting long requests (which would shrink and lock the hold for hours).
  */
 object DoorbellWake {
+    class HoldHandle internal constructor(private val closeable: Closeable) {
+        @Volatile var wokenByLocal: Boolean = false
+            internal set
+
+        internal fun close() {
+            runCatching { closeable.close() }
+        }
+    }
+
     private val lock = Any()
-    private var inFlight: Closeable? = null
+    private var inFlight: HoldHandle? = null
     private var woken = false
+    private val lastDetachedWasWoken = ThreadLocal<Boolean>()
 
     /** A local caller wants a pass now (shift event, provisioning, operator tap). */
     fun wake() {
-        val conn = synchronized(lock) {
+        val handle = synchronized(lock) {
             woken = true
-            inFlight
+            inFlight?.also { it.wokenByLocal = true }
         }
-        runCatching { conn?.close() }
+        handle?.close()
     }
 
     /** True once per wake; clears the mark. */
@@ -33,16 +43,40 @@ object DoorbellWake {
     }
 
     /**
-     * Registers the hold's connection. Returns false when a wake is already pending, so the
-     * caller skips the hold instead of starting one that would be closed immediately.
+     * Marks that the calling thread skipped starting a hold because a wake was already pending.
      */
-    fun attach(conn: Closeable): Boolean = synchronized(lock) {
-        if (woken) return false
-        inFlight = conn
-        true
+    fun recordSkippedForWake() {
+        lastDetachedWasWoken.set(true)
     }
 
-    fun detach() {
-        synchronized(lock) { inFlight = null }
+    /** True once if the calling thread's most recent hold was closed or skipped by [wake]. */
+    fun consumeLastHoldWoken(): Boolean {
+        val value = lastDetachedWasWoken.get() == true
+        lastDetachedWasWoken.set(false)
+        return value
+    }
+
+    /**
+     * Registers the hold's connection. Returns null when a wake is already pending, so the
+     * caller skips the hold instead of starting one that would be closed immediately.
+     */
+    fun attach(conn: Closeable): HoldHandle? = synchronized(lock) {
+        lastDetachedWasWoken.set(false)
+        if (woken) return null
+        HoldHandle(conn).also { inFlight = it }
+    }
+
+    fun detach(handle: HoldHandle? = null) {
+        val wasWoken = synchronized(lock) {
+            if (handle == null) {
+                val prev = inFlight
+                inFlight = null
+                prev?.wokenByLocal == true
+            } else {
+                if (inFlight === handle) inFlight = null
+                handle.wokenByLocal
+            }
+        }
+        lastDetachedWasWoken.set(wasWoken)
     }
 }

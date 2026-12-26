@@ -23,6 +23,7 @@ import id.cendoryx.agent.core.KioskPlan
 import id.cendoryx.agent.core.KioskPrerequisitePlanner
 import id.cendoryx.agent.core.KioskPrerequisiteRelease
 import id.cendoryx.agent.core.KioskResolver
+import id.cendoryx.agent.core.KioskSingleAppGuard
 import id.cendoryx.agent.core.KioskRule
 import id.cendoryx.agent.core.LastSafeKioskPlan
 import id.cendoryx.agent.core.LocationRule
@@ -436,6 +437,7 @@ class AndroidPolicyApplier(
         }
         if (plan.decision.mode == KioskMode.NONE) {
             store.clearLastSafeKiosk()
+            store.clearSingleAppGuardState()
             return clearKiosk(dpm)
         }
         // Admin PIN exit (ADR 0055): stay released for the whole pause, including the sync the
@@ -443,6 +445,25 @@ class AndroidPolicyApplier(
         if (plan.decision.mode == KioskMode.LAUNCHER && store.isKioskPaused()) {
             store.saveLastSafeKiosk(LastSafeKioskPlan.from(plan, rule))
             return clearKiosk(dpm)
+        }
+
+        val autoPkg = plan.autoLaunchPackage
+        if (autoPkg != null) {
+            val launch = try { context.packageManager.getLaunchIntentForPackage(autoPkg) } catch (_: Exception) { null }
+            if (launch == null) {
+                return rule.outcome(RuleApplyState.FAILED, "target $autoPkg is not launchable")
+            }
+            val guardState = store.singleAppGuardState()
+            if (KioskSingleAppGuard.isCrashingOrInBackoff(guardState, autoPkg, System.currentTimeMillis())) {
+                val lockOutcome = guard(rule.name) {
+                    applyKioskState(dpm, plan.decision.mode, plan.lockTaskPackages, forceLauncherLaunch = false)
+                }
+                if (lockOutcome.state != RuleApplyState.APPLIED) {
+                    return lockOutcome
+                }
+                store.saveLastSafeKiosk(LastSafeKioskPlan.from(plan, rule))
+                return rule.outcome(RuleApplyState.FAILED, REASON_KIOSK_APP_CRASHING)
+            }
         }
 
         val outcome = guard(rule.name) {
@@ -722,7 +743,7 @@ class AndroidPolicyApplier(
         if (forceLaunch || !alreadyHome || !locked()) {
             context.startActivity(homeIntent.setComponent(launcher).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
-        check(awaitPolicyState(::locked)) { "kiosk did not start lock task" }
+        check(awaitPolicyState(::locked)) { throw KioskNotLockedException() }
     }
 
     private fun clearLauncherHome(dpm: DevicePolicyManager) {
@@ -857,27 +878,104 @@ class AndroidPolicyApplier(
         }
     }
 
-    private fun applyPassword(dpm: DevicePolicyManager, rule: PasswordRule): RuleOutcome = guard(rule.name) {
-        val quality = when (rule.quality) {
-            "none" -> DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED
-            "something" -> DevicePolicyManager.PASSWORD_QUALITY_SOMETHING
-            "numeric" -> DevicePolicyManager.PASSWORD_QUALITY_NUMERIC
-            "alphabetic" -> DevicePolicyManager.PASSWORD_QUALITY_ALPHABETIC
-            "alphanumeric" -> DevicePolicyManager.PASSWORD_QUALITY_ALPHANUMERIC
-            else -> DevicePolicyManager.PASSWORD_QUALITY_COMPLEX
-        }
-        if (rule.quality == "none" || rule.minLength == null) {
-            // Relax the length while the old (possibly higher) quality is still in force:
-            // lowering the quality first would make a later non-zero length illegal. Android
-            // 12+ refuses any length call while the quality is UNSPECIFIED, so skip it then.
-            if (dpm.getPasswordQuality(admin) != DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED) {
-                dpm.setPasswordMinimumLength(admin, 0)
+    private fun applyPassword(dpm: DevicePolicyManager, rule: PasswordRule): RuleOutcome {
+        val applied = guard(rule.name) {
+            val quality = when (rule.quality) {
+                "none" -> DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED
+                "something" -> DevicePolicyManager.PASSWORD_QUALITY_SOMETHING
+                "numeric" -> DevicePolicyManager.PASSWORD_QUALITY_NUMERIC
+                "alphabetic" -> DevicePolicyManager.PASSWORD_QUALITY_ALPHABETIC
+                "alphanumeric" -> DevicePolicyManager.PASSWORD_QUALITY_ALPHANUMERIC
+                else -> DevicePolicyManager.PASSWORD_QUALITY_COMPLEX
             }
-            dpm.setPasswordQuality(admin, quality)
-        } else {
-            // Raising: the quality must be in force before a non-zero length is legal.
-            dpm.setPasswordQuality(admin, quality)
-            dpm.setPasswordMinimumLength(admin, rule.minLength)
+            if (rule.quality == "none" || rule.minLength == null) {
+                // Relax the length while the old (possibly higher) quality is still in force:
+                // lowering the quality first would make a later non-zero length illegal. Android
+                // 12+ refuses any length call while the quality is UNSPECIFIED, so skip it then.
+                if (dpm.getPasswordQuality(admin) != DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED) {
+                    dpm.setPasswordMinimumLength(admin, 0)
+                }
+                dpm.setPasswordQuality(admin, quality)
+            } else {
+                // Raising: the quality must be in force before a non-zero length is legal.
+                dpm.setPasswordQuality(admin, quality)
+                dpm.setPasswordMinimumLength(admin, rule.minLength)
+            }
+        }
+        if (applied.state != RuleApplyState.APPLIED) return applied
+        if (rule.quality == "none") {
+            clearPasswordPrompt()
+            return applied
+        }
+        val sufficient = try { dpm.isActivePasswordSufficient } catch (_: SecurityException) { true }
+        if (sufficient) {
+            clearPasswordPrompt()
+            return applied
+        }
+        postPasswordRequiredNotification()
+        val now = System.currentTimeMillis()
+        val pm = context.getSystemService(android.os.PowerManager::class.java)
+        val interactive = pm?.isInteractive == true
+        if (!isKioskLocked() && interactive && now - store.passwordPromptLastAtMs() >= PASSWORD_PROMPT_COOLDOWN_MS) {
+            store.savePasswordPromptLastAtMs(now)
+            runCatching {
+                context.startActivity(
+                    Intent(DevicePolicyManager.ACTION_SET_NEW_PASSWORD).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        }
+        return RuleOutcome(rule.name, RuleApplyState.WAITING, REASON_PASSWORD_NOT_SET)
+    }
+
+    private fun isKioskLocked(): Boolean {
+        val am = context.getSystemService(ActivityManager::class.java)
+        return am?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED ||
+            (store.lastSafeKiosk()?.mode == KioskMode.LAUNCHER && !store.isKioskPaused())
+    }
+
+    private fun postPasswordRequiredNotification() {
+        runCatching {
+            val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return
+            val title = context.getString(id.cendoryx.agent.R.string.password_notif_title)
+            val text = context.getString(id.cendoryx.agent.R.string.password_notif_text)
+            val existing = nm.activeNotifications.firstOrNull { it.id == PASSWORD_NOTIFICATION_ID }?.notification
+            if (existing != null &&
+                existing.extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() == title &&
+                existing.extras?.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() == text
+            ) {
+                return
+            }
+            if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(PASSWORD_CHANNEL_ID) == null) {
+                nm.createNotificationChannel(
+                    android.app.NotificationChannel(
+                        PASSWORD_CHANNEL_ID,
+                        title,
+                        android.app.NotificationManager.IMPORTANCE_HIGH,
+                    ),
+                )
+            }
+            val pending = android.app.PendingIntent.getActivity(
+                context,
+                PASSWORD_NOTIFICATION_ID,
+                Intent(DevicePolicyManager.ACTION_SET_NEW_PASSWORD).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notif = android.app.Notification.Builder(context, PASSWORD_CHANNEL_ID)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_lock_lock)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(pending)
+                .build()
+            nm.notify(PASSWORD_NOTIFICATION_ID, notif)
+        }
+    }
+
+    private fun clearPasswordPrompt() {
+        store.clearPasswordPromptLastAtMs()
+        runCatching {
+            context.getSystemService(android.app.NotificationManager::class.java)?.cancel(PASSWORD_NOTIFICATION_ID)
         }
     }
 
@@ -889,12 +987,17 @@ class AndroidPolicyApplier(
             dpm.setPasswordMinimumLength(admin, 0)
         }
         dpm.setPasswordQuality(admin, DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED)
+        clearPasswordPrompt()
     }
+
+    private class KioskNotLockedException : IllegalStateException(REASON_KIOSK_NOT_LOCKED)
 
     /** A platform refusal is FAILED with the exception class, never its message. */
     private inline fun guard(rule: String, body: () -> Unit): RuleOutcome = try {
         body()
         RuleOutcome(rule, RuleApplyState.APPLIED, null)
+    } catch (_: KioskNotLockedException) {
+        RuleOutcome(rule, RuleApplyState.FAILED, REASON_KIOSK_NOT_LOCKED)
     } catch (e: SecurityException) {
         RuleOutcome(rule, RuleApplyState.FAILED, "rejected: " + e.javaClass.simpleName)
     } catch (e: IllegalStateException) {
@@ -917,6 +1020,12 @@ class AndroidPolicyApplier(
         internal const val REASON_DEVICE_OWNER_REQUIRED = "device owner required"
         internal const val REASON_KIOSK_NOT_ACTIVE = "multi-app kiosk policy is not active"
         internal const val REASON_ANY_KIOSK_NOT_ACTIVE = "kiosk policy is not active"
+        internal const val REASON_KIOSK_NOT_LOCKED = "kiosk_not_locked"
+        internal const val REASON_KIOSK_APP_CRASHING = "kiosk_app_crashing"
+        internal const val REASON_PASSWORD_NOT_SET = "password_not_set"
+        private const val PASSWORD_PROMPT_COOLDOWN_MS = 15 * 60_000L
+        private const val PASSWORD_NOTIFICATION_ID = 4
+        private const val PASSWORD_CHANNEL_ID = "password_required"
 
         private const val PolicyAutoTime = "auto_time"
         private const val PolicyBluetooth = "bluetooth"

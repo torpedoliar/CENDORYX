@@ -80,6 +80,8 @@ class AgentStore(context: Context) {
                 .remove(KEY_INVENTORY_AT)
                 .remove(KEY_SHIFT_EMPLOYEE)
                 .remove(KEY_SHIFT_EVENT)
+                .remove(KEY_SHIFT_SYNC_STATE)
+                .remove(KEY_SHIFT_REJECT_REASON)
                 .remove(KEY_DEVICE_MODE)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .remove(KEY_KIOSK_PREREQ_STATE)
@@ -166,11 +168,47 @@ class AgentStore(context: Context) {
      * checked in and the caller must treat the login as failed.
      */
     fun saveActiveShift(employeeId: String, loginEventId: String): Boolean =
-        prefs.edit().putString(KEY_SHIFT_EMPLOYEE, employeeId).putString(KEY_SHIFT_EVENT, loginEventId).commit()
+        prefs.edit()
+            .putString(KEY_SHIFT_EMPLOYEE, employeeId)
+            .putString(KEY_SHIFT_EVENT, loginEventId)
+            .putString(KEY_SHIFT_SYNC_STATE, SHIFT_STATE_QUEUED)
+            .remove(KEY_SHIFT_REJECT_REASON)
+            .commit()
 
     /** Durable removal: a queued logout must not leave a half-cleared marker on crash. */
     fun clearActiveShift() {
-        prefs.edit().remove(KEY_SHIFT_EMPLOYEE).remove(KEY_SHIFT_EVENT).commit()
+        prefs.edit()
+            .remove(KEY_SHIFT_EMPLOYEE)
+            .remove(KEY_SHIFT_EVENT)
+            .remove(KEY_SHIFT_SYNC_STATE)
+            .remove(KEY_SHIFT_REJECT_REASON)
+            .commit()
+    }
+
+    /** Server confirmed the active check-in (ACCEPTED or DUPLICATE). */
+    fun saveShiftAccepted(): Boolean = prefs.edit()
+        .putString(KEY_SHIFT_SYNC_STATE, SHIFT_STATE_ACCEPTED)
+        .remove(KEY_SHIFT_REJECT_REASON)
+        .commit()
+
+    /** Server rejected the active check-in: clear the active marker and keep the reason for UI. */
+    fun saveShiftRejected(reason: String?): Boolean = prefs.edit()
+        .remove(KEY_SHIFT_EMPLOYEE)
+        .remove(KEY_SHIFT_EVENT)
+        .remove(KEY_SHIFT_SYNC_STATE)
+        .putString(KEY_SHIFT_REJECT_REASON, reason?.takeIf { it.isNotBlank() } ?: "rejected")
+        .commit()
+
+    fun shiftSyncState(): String = prefs.getString(KEY_SHIFT_SYNC_STATE, SHIFT_STATE_QUEUED) ?: SHIFT_STATE_QUEUED
+
+    fun shiftRejectReason(): String? = prefs.getString(KEY_SHIFT_REJECT_REASON, null)?.takeIf { it.isNotBlank() }
+
+    fun registerChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun unregisterChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
     }
 
     // ---- application inventory (roadmap Fase 1) --------------------------------------
@@ -260,6 +298,8 @@ class AgentStore(context: Context) {
                 .remove(KEY_INVENTORY_AT)
                 .remove(KEY_SHIFT_EMPLOYEE)
                 .remove(KEY_SHIFT_EVENT)
+                .remove(KEY_SHIFT_SYNC_STATE)
+                .remove(KEY_SHIFT_REJECT_REASON)
                 .remove(KEY_DEVICE_MODE)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .remove(KEY_KIOSK_PREREQ_STATE)
@@ -590,6 +630,17 @@ class AgentStore(context: Context) {
         prefs.edit().remove(KEY_LAST_SAFE_KIOSK).commit()
     }
 
+    @Synchronized fun singleAppGuardState(): id.cendoryx.agent.core.KioskSingleAppGuard.State =
+        id.cendoryx.agent.core.KioskSingleAppGuard.State.fromJson(prefs.getString(KEY_KIOSK_SINGLE_APP_GUARD, null))
+
+    @Synchronized fun saveSingleAppGuardState(state: id.cendoryx.agent.core.KioskSingleAppGuard.State) {
+        prefs.edit().putString(KEY_KIOSK_SINGLE_APP_GUARD, state.toJson()).commit()
+    }
+
+    @Synchronized fun clearSingleAppGuardState() {
+        prefs.edit().remove(KEY_KIOSK_SINGLE_APP_GUARD).commit()
+    }
+
     fun exitPinThrottle(): id.cendoryx.agent.core.ExitPinThrottle = id.cendoryx.agent.core.ExitPinThrottle(
         prefs.getInt(KEY_EXIT_PIN_FAILURES, 0), prefs.getLong(KEY_EXIT_PIN_LOCKED_UNTIL, 0L),
     )
@@ -789,6 +840,16 @@ class AgentStore(context: Context) {
             .apply()
     }
 
+    fun passwordPromptLastAtMs(): Long = prefs.getLong(KEY_PASSWORD_PROMPT_AT, 0L)
+
+    fun savePasswordPromptLastAtMs(epochMs: Long) {
+        prefs.edit().putLong(KEY_PASSWORD_PROMPT_AT, epochMs).apply()
+    }
+
+    fun clearPasswordPromptLastAtMs() {
+        prefs.edit().remove(KEY_PASSWORD_PROMPT_AT).apply()
+    }
+
     fun lastRun(): RunInfo? {
         val at = prefs.getLong(KEY_LAST_RUN_AT, 0L)
         if (at <= 0L) return null
@@ -799,8 +860,28 @@ class AgentStore(context: Context) {
         )
     }
 
-    private companion object {
-        const val PREFS = "cendoryx_agent"
+    companion object {
+        const val SHIFT_STATE_QUEUED = "queued"
+        const val SHIFT_STATE_ACCEPTED = "accepted"
+
+        private val STATUS_UI_KEYS = setOf(
+            KEY_LAST_RUN_AT,
+            KEY_LAST_RUN_OUTCOME,
+            KEY_LAST_RUN_DETAIL,
+            KEY_PHASE,
+            KEY_LAST_ERROR,
+            KEY_POLICY_VERSION_SEEN,
+            KEY_POLICY_APPLY,
+            KEY_DEVICE_MODE,
+            KEY_SHIFT_EMPLOYEE,
+            KEY_SHIFT_EVENT,
+            KEY_SHIFT_SYNC_STATE,
+            KEY_SHIFT_REJECT_REASON,
+        )
+
+        fun isStatusKey(key: String?): Boolean = key != null && key in STATUS_UI_KEYS
+
+        private const val PREFS = "cendoryx_agent"
         const val ACK_CAPACITY = 256
         const val HEX = "0123456789abcdef"
 
@@ -823,6 +904,8 @@ class AgentStore(context: Context) {
         const val KEY_KIOSK_PAUSE_ELAPSED_UNTIL = "kiosk_pause_elapsed_until"
         const val MAX_KIOSK_PAUSE_MS = 15 * 60 * 1000L
         const val KEY_LAST_SAFE_KIOSK = "last_safe_kiosk_plan"
+        const val KEY_KIOSK_SINGLE_APP_GUARD = "kiosk_single_app_guard"
+        const val KEY_PASSWORD_PROMPT_AT = "password_prompt_last_at_ms"
         const val KEY_KIOSK_PREREQ_STATE = "kiosk_prereq_state"
         const val KEY_EXIT_PIN_FAILURES = "exit_pin_failures"
         const val KEY_EXIT_PIN_LOCKED_UNTIL = "exit_pin_locked_until"
@@ -832,6 +915,8 @@ class AgentStore(context: Context) {
         const val KEY_DOORBELL_CURSOR = "doorbell_cursor"
         const val KEY_SHIFT_EMPLOYEE = "shift_employee_id"
         const val KEY_SHIFT_EVENT = "shift_login_event_id"
+        const val KEY_SHIFT_SYNC_STATE = "shift_sync_state"
+        const val KEY_SHIFT_REJECT_REASON = "shift_reject_reason"
         const val KEY_DEVICE_MODE = "device_mode"
         const val KEY_INVENTORY_HASH = "inventory_hash"
         const val KEY_INVENTORY_AT = "inventory_reported_at"

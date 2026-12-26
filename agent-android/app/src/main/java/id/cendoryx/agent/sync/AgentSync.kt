@@ -50,9 +50,10 @@ import id.cendoryx.agent.core.SyncReport
 import id.cendoryx.agent.core.UrlConnectionTransport
 import id.cendoryx.agent.core.WipeIntentState
 import id.cendoryx.agent.core.AgentPhase
-import id.cendoryx.agent.core.Doorbell
+import id.cendoryx.agent.core.DoorbellLoop
 import id.cendoryx.agent.core.DoorbellWake
 import id.cendoryx.agent.core.EventOutbox
+import id.cendoryx.agent.service.HeartbeatService
 import id.cendoryx.agent.store.AgentStore
 import id.cendoryx.agent.work.AgentScheduler
 import id.cendoryx.agent.store.KeystoreOutboxCipher
@@ -322,7 +323,7 @@ object AgentSync {
         // Fase C & D: flush outbox, sync inventory, run Stage 3 prerequisite installs before
         // doorbell hold, then converge immediately once prerequisites finish or fail permanently.
         if (sync.outcome == SyncOutcome.SYNCED) {
-            flushOutbox(api, session, outbox)
+            flushOutbox(store, api, session, outbox)
             reportInventory(context, api, session, store)
             val prereqSummary = KioskPrerequisiteInstaller(
                 context = context,
@@ -343,11 +344,10 @@ object AgentSync {
                     )
                     api.heartbeat(secret, confirmFacts)
                 }
-                flushOutbox(api, session, outbox)
+                flushOutbox(store, api, session, outbox)
             } else if (prereqSummary.retryDelayMs != null && prereqSummary.retryDelayMs > 0L) {
                 AgentScheduler.scheduleRetryAfter(context, prereqSummary.retryDelayMs)
             }
-            sync = holdDoorbell(context, store, api, engine, session, ledger, outbox, sync)
             store.saveAckLedger(ledger)
         }
         store.saveRun(sync.outcome.name, sync.detail ?: enrollReport?.detail, System.currentTimeMillis())
@@ -358,17 +358,81 @@ object AgentSync {
             SyncOutcome.RETRY_LATER -> RunKind.RETRY_LATER
             SyncOutcome.PERMANENT_FAILURE -> RunKind.PERMANENT_FAILURE
         }
+        if (session.state.phase == AgentPhase.ENROLLED &&
+            CendoryxAdminReceiver.isDeviceOwner(context) &&
+            !HeartbeatService.isRunning
+        ) {
+            runCatching { HeartbeatService.start(context.applicationContext) }
+                .onFailure { Log.w(TAG, "heartbeat service start failed: " + it.javaClass.simpleName) }
+        }
         Log.i(TAG, "sync pass: " + sync.outcome.name + " (claimed=" + sync.claimed + ", acked=" + sync.acked + ")" +
             (sync.detail?.let { " detail=" + it } ?: ""))
         return RunReport(kind, sync.detail ?: enrollReport?.detail, sync, enrollReport)
     }
 
+    /** Result of a single doorbell long-poll outside [runOnce]'s lock. */
+    internal data class SignalCallResult(
+        val outcome: DoorbellLoop.SignalOutcome,
+        val reasons: List<String> = emptyList(),
+        val cursor: String? = null,
+        val elapsedSeconds: Long = 0L,
+    )
+
+    internal fun isNetworkConnected(context: Context): Boolean {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /**
+     * Performs one doorbell long-poll without holding [runOnce]'s monitor, so local syncs and
+     * commands never wait behind an open hold.
+     */
+    internal fun signalOnce(context: Context, holdSeconds: Int): SignalCallResult {
+        val store = AgentStore(context)
+        val session = AgentSession(store.state()) { store.saveState(it) }
+        if (session.state.phase != AgentPhase.ENROLLED) {
+            return SignalCallResult(DoorbellLoop.SignalOutcome.UNAUTHORIZED)
+        }
+        val credential = session.state.credential?.secret
+            ?: return SignalCallResult(DoorbellLoop.SignalOutcome.UNAUTHORIZED)
+        val serverUrl = store.serverUrl()
+            ?: return SignalCallResult(DoorbellLoop.SignalOutcome.ERROR)
+        val transport = transportFor(store, serverUrl)
+            ?: return SignalCallResult(DoorbellLoop.SignalOutcome.ERROR)
+        val api = HttpAgentApi(transport, serverUrl, BuildConfig.VERSION_NAME)
+        if (!isNetworkConnected(context)) {
+            return SignalCallResult(DoorbellLoop.SignalOutcome.NETWORK_LOST)
+        }
+        DoorbellWake.consumeLastHoldWoken()
+        val started = android.os.SystemClock.elapsedRealtime()
+        val reply = api.signal(credential, store.doorbellCursor(), holdSeconds)
+        val elapsed = ((android.os.SystemClock.elapsedRealtime() - started) / 1000L).coerceAtLeast(0L)
+        return when (reply) {
+            is AgentResponse.Success -> SignalCallResult(
+                outcome = DoorbellLoop.SignalOutcome.SUCCESS,
+                reasons = reply.value.reasons,
+                cursor = reply.value.cursor,
+                elapsedSeconds = elapsed,
+            )
+            is AgentResponse.Unauthorized -> {
+                // Do not clear credentials or mark REENROLL_REQUIRED outside runOnce's lock:
+                // a concurrent renewal or re-enrollment could be wiped permanently. Let the loop
+                // run one locked runOnce pass to decide, then back off.
+                SignalCallResult(DoorbellLoop.SignalOutcome.UNAUTHORIZED)
+            }
+            else -> when {
+                DoorbellWake.consumeLastHoldWoken() -> SignalCallResult(DoorbellLoop.SignalOutcome.WOKEN, elapsedSeconds = elapsed)
+                !isNetworkConnected(context) -> SignalCallResult(DoorbellLoop.SignalOutcome.NETWORK_LOST, elapsedSeconds = elapsed)
+                else -> SignalCallResult(DoorbellLoop.SignalOutcome.ERROR, elapsedSeconds = elapsed)
+            }
+        }
+    }
+
     /** The downloader may outlive a rebuilt api (rekey), so resolve it at call time. */
     private fun apiDownload(api: HttpAgentApi, secret: String, action: CommandAction.InstallApp, dest: java.io.File): AgentResponse<Unit> =
         api.downloadApk(secret, action.url, dest, action.sha256, action.sizeBytes)
-
-    /** One doorbell visit per pass at most: 3 minutes keeps the WorkManager window safe. */
-    private const val DOORBELL_LOOP_MAX_MS = 3 * 60_000L
 
     /**
      * Queues a shift login (ADR 0009): the local event id is kept so the logout can
@@ -425,10 +489,24 @@ object AgentSync {
         EventOutbox(File(context.filesDir, "outbox/events.jsonl"), KeystoreOutboxCipher())
 
     /**
+     * Reconciles per-event dispositions from the upload reply against the active local shift
+     * marker (3-14, 3-15): ACCEPTED/DUPLICATE clears the "(queued)" badge; REJECTED clears the
+     * active shift marker so Check In re-opens and records the reason for display.
+     */
+    internal fun applyShiftDispositions(store: AgentStore, dispositions: List<id.cendoryx.agent.core.EventDisposition>) {
+        val active = store.activeShift() ?: return
+        val match = dispositions.firstOrNull { it.clientEventId == active.second } ?: return
+        when (match.disposition) {
+            "ACCEPTED", "DUPLICATE" -> store.saveShiftAccepted()
+            "REJECTED" -> store.saveShiftRejected(match.reason)
+        }
+    }
+
+    /**
      * Flushes queued events oldest-sequence-first (agent-v1 §8). One pass per call: a batch
      * that comes back RETRY stays queued for the next pass instead of spinning here.
      */
-    private fun flushOutbox(api: HttpAgentApi, session: AgentSession, outbox: EventOutbox) {
+    private fun flushOutbox(store: AgentStore, api: HttpAgentApi, session: AgentSession, outbox: EventOutbox) {
         val credential = session.state.credential?.secret ?: return
         val pending = outbox.snapshot()
         var index = 0
@@ -439,6 +517,7 @@ object AgentSync {
                     val reply = res.value
                     val done = reply.dispositions.filter { it.isRemovable() }.map { it.clientEventId }.toSet()
                     outbox.removeAcked(done)
+                    applyShiftDispositions(store, reply.dispositions)
                     if (reply.dispositions.any { !it.isRemovable() }) {
                         // The only recoverable refusal here is a stale sequence: the device
                         // kept its identity but its counter fell behind, so the server
@@ -489,74 +568,6 @@ object AgentSync {
             is AgentResponse.Unauthorized -> session.onUnauthorized("inventory refused (HTTP " + result.status + ")")
             else -> Unit // transient; the next pass retries
         }
-    }
-
-    /**
-     * Holds the doorbell and syncs on wake (agent-v1 §5). Every successful hold grows the
-     * next one; a connection dropped before its hold ended reverts to the last good value
-     * and locks there for six hours, so a proxy that kills long requests is not hammered.
-     */
-    private fun holdDoorbell(
-        context: Context,
-        store: AgentStore,
-        api: HttpAgentApi,
-        engine: SyncEngine,
-        session: AgentSession,
-        ledger: AckLedger,
-        outbox: EventOutbox,
-        first: SyncReport,
-    ): SyncReport {
-        val credential = session.state.credential?.secret ?: return first
-        var hold = store.doorbellHoldSeconds()
-        var lastGood = store.doorbellLastGoodSeconds()
-        var lockedUntil = store.doorbellLockedUntil()
-        var sync = first
-        val deadline = System.currentTimeMillis() + DOORBELL_LOOP_MAX_MS
-        while (System.currentTimeMillis() < deadline && session.state.phase == AgentPhase.ENROLLED) {
-            // Local work is waiting (a Check In, provisioning): end the pass so the next one
-            // starts now instead of after a full hold (up to Doorbell.MAX_HOLD_SECONDS).
-            if (DoorbellWake.consume()) return sync
-            val started = System.currentTimeMillis()
-            val reply = api.signal(credential, store.doorbellCursor(), hold)
-            when (reply) {
-                is AgentResponse.Success -> {
-                    val tookSeconds = (System.currentTimeMillis() - started) / 1000
-                    val completed = tookSeconds >= hold - 5
-                    store.saveDoorbellCursor(reply.value.cursor)
-                    hold = Doorbell.nextHold(hold, completed, lockedUntil, System.currentTimeMillis(), lastGood)
-                    if (completed) {
-                        lastGood = hold
-                        lockedUntil = 0L
-                    }
-                    store.saveDoorbell(hold, lastGood, lockedUntil)
-                    // The note is advisory: after every hold (woken or timed out) the agent
-                    // runs one sync, which is what makes a lost or duplicate note harmless.
-                    sync = engine.sync(heartbeatFacts(context, store.policyVersionSeen()))
-                    if (sync.outcome != SyncOutcome.SYNCED) return sync
-                    flushOutbox(api, session, outbox)
-                    if (reply.value.reasons.isNotEmpty()) {
-                        // A wake with reasons ended in a fresh sync: report the pass as done
-                        // so queued work (or the next periodic pass) runs without waiting
-                        // behind another hold.
-                        return sync
-                    }
-                }
-                is AgentResponse.Unauthorized -> {
-                    session.onUnauthorized("doorbell refused (HTTP " + reply.status + ")")
-                    return sync
-                }
-                else -> {
-                    // Our own wake closed the connection: not a proxy cutting long requests,
-                    // so the hold length stays as it is.
-                    if (DoorbellWake.consume()) return sync
-                    // Dropped before the hold finished: revert and lock (agent-v1 §5).
-                    lockedUntil = System.currentTimeMillis() + Doorbell.LOCK_HOURS * 3_600_000L
-                    store.saveDoorbell(hold, lastGood, lockedUntil)
-                    return sync
-                }
-            }
-        }
-        return sync
     }
 
     /**
@@ -632,7 +643,7 @@ object AgentSync {
             policyApplyState = apply?.level(),
             policyRuleStatus = apply?.toWire() ?: emptyList(),
             controlAvailable = RemoteControlAccessibilityService.isEnabled(context),
-            agentCapabilities = listOf("kiosk_categories_v1", "kiosk_prereq_install_v1", "kiosk_resume_v1"),
+            agentCapabilities = listOf("kiosk_categories_v1", "kiosk_prereq_install_v1", "kiosk_resume_v1", "kiosk_single_v1"),
             sdkInt = Build.VERSION.SDK_INT,
             supportedAbis = Build.SUPPORTED_ABIS?.toList() ?: emptyList(),
             kioskPauseRemainingMs = store.kioskPauseRemainingMs(),

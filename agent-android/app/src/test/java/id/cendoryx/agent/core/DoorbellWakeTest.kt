@@ -16,9 +16,13 @@ class DoorbellWakeTest {
 
     @Test fun wakeClosesTheInFlightHoldAndIsConsumedOnce() {
         var closed = 0
-        assertTrue(DoorbellWake.attach(Closeable { closed++ }))
+        val handle = DoorbellWake.attach(Closeable { closed++ })
+        assertTrue(handle != null)
         DoorbellWake.wake()
         assertEquals(1, closed)
+        DoorbellWake.detach(handle)
+        assertTrue(DoorbellWake.consumeLastHoldWoken())
+        assertFalse("last-hold wake flag is consumed once", DoorbellWake.consumeLastHoldWoken())
         assertTrue(DoorbellWake.consume())
         assertFalse("a wake is consumed exactly once", DoorbellWake.consume())
     }
@@ -26,17 +30,35 @@ class DoorbellWakeTest {
     @Test fun aPendingWakeRefusesTheNextHold() {
         DoorbellWake.wake()
         var closed = 0
-        assertFalse(DoorbellWake.attach(Closeable { closed++ }))
+        assertTrue(DoorbellWake.attach(Closeable { closed++ }) == null)
         assertEquals(0, closed)
         assertTrue(DoorbellWake.consume())
-        assertTrue("after consuming, holds are allowed again", DoorbellWake.attach(Closeable { closed++ }))
+        val next = DoorbellWake.attach(Closeable { closed++ })
+        assertTrue("after consuming, holds are allowed again", next != null)
+        DoorbellWake.detach(next)
     }
 
-    @Test fun aDetachedHoldIsNotClosedByALaterWake() {
+    @Test fun aDetachedHoldIsNotClosedByALaterWakeAndDoesNotStealIt() {
         var closed = 0
-        assertTrue(DoorbellWake.attach(Closeable { closed++ }))
-        DoorbellWake.detach()
+        val handle = DoorbellWake.attach(Closeable { closed++ })
+        assertTrue(handle != null)
+        DoorbellWake.detach(handle)
         DoorbellWake.wake()
         assertEquals(0, closed)
+        assertFalse("network drop before a later wake must not look woken", DoorbellWake.consumeLastHoldWoken())
+        assertTrue("later wake remains pending", DoorbellWake.consume())
+    }
+
+    @Test fun staleDetachDoesNotClearNewerInFlightHold() {
+        var oldClosed = 0
+        var newClosed = 0
+        val oldHandle = DoorbellWake.attach(Closeable { oldClosed++ })
+        val newHandle = DoorbellWake.attach(Closeable { newClosed++ })
+        DoorbellWake.detach(oldHandle)
+        DoorbellWake.wake()
+        assertEquals(0, oldClosed)
+        assertEquals(1, newClosed)
+        DoorbellWake.detach(newHandle)
+        assertTrue(DoorbellWake.consumeLastHoldWoken())
     }
 }

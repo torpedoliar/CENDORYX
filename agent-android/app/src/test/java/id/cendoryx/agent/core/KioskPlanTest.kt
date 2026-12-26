@@ -26,9 +26,10 @@ class KioskPlanTest {
         assertTrue(p.holds)
     }
 
-    @Test fun aSingleInstalledForeignPackageStillAppliesWithSelfPinning() {
+    @Test fun aSingleInstalledForeignPackageUsesLauncherHolder() {
         val p = plan(listOf("com.a.b"))
-        assertEquals(KioskMode.SELF_PIN, p.mode)
+        assertEquals(KioskMode.LAUNCHER, p.mode)
+        assertTrue(p.holds)
     }
 
     @Test fun aSingleMissingTargetIsFailedNotHalfApplied() {

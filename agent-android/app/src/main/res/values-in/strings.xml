@@ -17,6 +17,7 @@
     <string name="status_token">Token pendaftaran: %1$s</string>
     <string name="status_last_sync">Sinkron terakhir: %1$s</string>
     <string name="status_policy_apply">Kebijakan: %1$s</string>
+    <string name="status_policy_none">tanpa kebijakan</string>
     <string name="status_policy_seen_only">v%1$d diterima — rule belum diterapkan</string>
     <string name="status_policy_applied">v%1$d diterapkan (%2$s): %3$s</string>
     <string name="status_last_error">Kesalahan terakhir: %1$s</string>
@@ -41,6 +42,10 @@
     <string name="start_service">Mulai layanan</string>
     <string name="shift_status">%1$s</string>
     <string name="shift_active">Sudah check in (antre)</string>
+    <string name="shift_active_confirmed">Sudah check in</string>
+    <string name="shift_rejected_unknown_operator">Check in ditolak: Employee ID tidak dikenal atau nonaktif</string>
+    <string name="shift_rejected_not_shared_login">Check in ditolak: perangkat ini tidak memakai shift</string>
+    <string name="shift_rejected_other">Check in ditolak: %1$s</string>
     <string name="shift_none">Belum check in</string>
     <string name="shift_employee_hint">Employee ID</string>
     <string name="check_in">Check In</string>
@@ -52,6 +57,7 @@
     <string name="shift_invalid_employee">Masukkan Employee ID yang valid (1 sampai 64 karakter).</string>
     <string name="shift_start_title">Mulai shift Anda</string>
     <string name="shift_active_title">Shift berjalan</string>
+    <string name="shift_unavailable_title">Check in shift tidak tersedia</string>
     <string name="shift_scan_hint">Scan kartu ID dengan tombol scanner, atau ketik Employee ID Anda.</string>
     <string name="shift_feedback_ok">Check in berhasil — diantre untuk sinkron</string>
     <string name="shift_feedback_ended">Shift selesai — diantre untuk sinkron</string>
@@ -64,6 +70,12 @@
     <string name="enroll_step_done">✓  %1$s</string>
     <string name="enroll_step_todo">○  %1$s</string>
     <string name="kiosk_not_installed">Belum terpasang</string>
+    <string name="kiosk_launching_in">Membuka aplikasi dalam %1$d detik…</string>
+    <string name="kiosk_tap_to_exit_hint">Ketuk judul 5 kali untuk keluar dengan PIN admin</string>
+    <string name="kiosk_open_now">Buka sekarang</string>
+    <string name="kiosk_app_updating">Aplikasi sedang diperbarui…</string>
+    <string name="kiosk_app_crashing">Aplikasi terus berhenti — mencoba lagi dalam %1$d detik</string>
+    <string name="kiosk_launch_paused">Pembukaan otomatis dijeda untuk keluar dengan PIN admin</string>
     <string name="kiosk_exit_title">PIN admin</string>
     <string name="kiosk_exit_hint">Masukkan PIN keluar kiosk</string>
     <string name="kiosk_exit_ok">Keluar kiosk</string>
@@ -88,4 +100,6 @@
     <string name="battery_onboarding_hint">Matikan optimasi baterai agar agen tetap aktif saat layar mati. Pada Xiaomi (MIUI/HyperOS), aktifkan juga Autostart dan pilih "Tanpa pembatasan" di Penghemat baterai.</string>
     <string name="open_battery_settings">Matikan Optimasi Baterai</string>
     <string name="open_xiaomi_autostart">Buka Autostart Xiaomi</string>
+    <string name="password_notif_title">Kunci layar wajib dipasang</string>
+    <string name="password_notif_text">Ketuk untuk memasang PIN atau kata sandi sesuai kebijakan organisasi.</string>
 </resources>

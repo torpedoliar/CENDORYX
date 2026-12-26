@@ -28,6 +28,7 @@ class KioskExitGesture(
     private val activity: Activity,
     private val store: AgentStore,
     private val outbox: id.cendoryx.agent.core.EventOutbox = AgentSync.outbox(activity),
+    private val onTap: (() -> Unit)? = null,
     private val onExit: () -> Unit,
 ) {
     private var taps = 0
@@ -36,6 +37,7 @@ class KioskExitGesture(
 
     fun attach(view: View) {
         view.setOnClickListener {
+            onTap?.invoke()
             val now = System.currentTimeMillis()
             if (now - firstTapMs > WINDOW_MS) { taps = 0; firstTapMs = now }
             taps++

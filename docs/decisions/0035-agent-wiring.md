@@ -85,23 +85,12 @@ buatan sendiri: yang ditulis hanyalah pemanggilan `Cipher` standar.
 Kredensial **tidak pernah** dicetak ke log, tidak masuk `Intent`, tidak ditampilkan penuh di layar
 status, dan tidak pernah dikirim ke URL (selalu header `Authorization: Bearer`).
 
-### 3. Heartbeat: WorkManager periodik 15 menit + satu setelah provisioning + satu setelah boot
+### 3. Heartbeat & doorbell: HeartbeatService pemilik long-poll, WorkManager 15 menit sebagai penjaga (diperbarui A2, 2026-12-26)
 
-- `PeriodicWorkRequestBuilder<AgentSyncWorker>(15, MINUTES)` dengan constraint `NetworkType.CONNECTED`,
-  `ExistingPeriodicWorkPolicy.KEEP`, backoff eksponensial 30 s. 15 menit adalah **minimum** WorkManager;
-  permintaan lebih pendek akan di-clamp platform, jadi tidak ada gunanya.
-- Satu `OneTimeWorkRequest` dijalankan: setelah `Provisioning.accept`, setelah `BOOT_COMPLETED`
-  (`work/BootReceiver`), dan saat operator menekan "Sinkron sekarang"/"Mulai layanan".
-- `HeartbeatService` (foreground, tipe `dataSync`) **bukan** pemilik loop. Perannya sekarang hanya
-  notifikasi "perangkat dikelola" + pemicu penjadwalan. Alasan: FGS dibatasi/dimatikan di latar
-  (Android 12+), dan sejak Android 15 FGS `dataSync` dibatasi 6 jam — bukan penjadwal yang bisa
-  diandalkan untuk 1.000 perangkat.
-- Body: `{"battery_percent", "storage_free_bytes", "agent_version"}`. Fakta yang tidak terbaca dikirim
-  sebagai `null` (server memakai `COALESCE`, ADR 0034 §2); baterai diambil dari
-  `BATTERY_PROPERTY_CAPACITY`, ruang kosong dari `StatFs(filesDir).availableBytes`.
-- `401/403/404/410` → kredensial dihapus, fase `REENROLL_REQUIRED`, **tidak ada retry**. Fase ini
-  tidak pernah memanggil jaringan, sehingga tidak ada loop 401 tiap 15 menit; satu-satunya jalan keluar
-  adalah QR baru (atau admin mem-provision ulang).
+- Menggantikan keputusan lama "`HeartbeatService` bukan pemilik loop". Satu titik mulai: akhir `AgentSync.runOnce` bila `ENROLLED`, Device Owner, dan layanan belum jalan (mencakup QR/USB, boot, update agent, dan pemulihan setelah proses mati). `onStartCommand` tidak lagi memanggil `syncNow` agar tidak berputar.
+- `HeartbeatService` memakai tipe `systemExempted` di Android 14+ untuk Device Owner (menghindari batas 6 jam `dataSync` dan larangan start dari `BOOT_COMPLETED` di Android 15); bukan Device Owner tetap `dataSync` tanpa loop.
+- Loop doorbell berjalan di luar kunci `AgentSync.runOnce`. Ada alasan -> `runOnce` tanpa hold (ulangi selama `claimed = 5`), cursor disimpan **sesudah** sync berhasil. Kosong sesudah hold selesai -> langsung tahan lagi tanpa sync. Early empty 200 / error berjaringan -> revert hold, kunci 6 jam, backoff 2–300 dtk. Jaringan hilang -> tunggu `NetworkCallback` tanpa mengunci 6 jam. `wake` ditandai per koneksi. `401/403/404/410` -> `REENROLL_REQUIRED` dan layanan berhenti.
+- WorkManager `PeriodicWorkRequestBuilder<AgentSyncWorker>(15, MINUTES)` tetap berjalan sebagai penjaga. Di mode Doze tanpa charger, jaringan tetap bisa ditangguhkan sehingga tidak dijanjikan "segera". Perkiraan baterai: hold 270 dtk ≈ 13 bangun/jam (tanpa wakelock tetap).
 
 ### 4. Antrean perintah: tarik 5, jalankan, ack sekali
 

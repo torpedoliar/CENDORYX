@@ -6,8 +6,9 @@ package id.cendoryx.agent.core
  *
  *  - empty allowlist: no kiosk — the applier clears lock task packages and any home override.
  *  - one package that is THIS agent: the status screen pins itself (existing ADR 0045 UX).
- *  - one package that is another app: the allowlist is enforced, but the hold depends on
- *    that app calling startLockTask itself (background launches are dropped by BAL).
+ *  - one package that is another app: the Cendoryx launcher activity becomes the home target,
+ *    locks itself, and auto-launches the target app after a short exit-PIN grace window.
+ *    This holds the device from minSdk 26 even when the app never calls startLockTask itself.
  *  - several packages: multi-app kiosk. The Cendoryx launcher activity becomes the home
  *    target and pins itself, so the user can move between allowlisted apps but never leave.
  *    Without the launcher in the allowlist nothing could hold the user in, which the rule
@@ -46,7 +47,7 @@ object KioskPlan {
                 when {
                     target == agentPackage -> KioskDecision(KioskMode.SELF_PIN)
                     !isInstalled(target) -> KioskDecision(KioskMode.FAILED, "target $target is not installed")
-                    else -> KioskDecision(KioskMode.SELF_PIN) // the target pins itself when in front
+                    else -> KioskDecision(KioskMode.LAUNCHER) // Cendoryx launcher holds lock task and auto-launches target
                 }
             }
             agentPackage !in distinct -> KioskDecision(
