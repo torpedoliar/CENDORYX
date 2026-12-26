@@ -17,6 +17,7 @@
     <string name="status_token">Token pendaftaran: %1$s</string>
     <string name="status_last_sync">Sinkron terakhir: %1$s</string>
     <string name="status_policy_apply">Kebijakan: %1$s</string>
+    <string name="status_policy_none">tanpa kebijakan</string>
     <string name="status_policy_seen_only">v%1$d diterima — rule belum diterapkan</string>
     <string name="status_policy_applied">v%1$d diterapkan (%2$s): %3$s</string>
     <string name="status_last_error">Kesalahan terakhir: %1$s</string>
@@ -41,6 +42,9 @@
     <string name="start_service">Mulai layanan</string>
     <string name="shift_status">%1$s</string>
     <string name="shift_active">Sudah check in (antre)</string>
+    <string name="shift_active_confirmed">Sudah check in</string>
+    <string name="shift_rejected_unknown_operator">Check in ditolak: Employee ID tidak dikenal atau nonaktif</string>
+    <string name="shift_rejected_other">Check in ditolak: %1$s</string>
     <string name="shift_none">Belum check in</string>
     <string name="shift_employee_hint">Employee ID</string>
     <string name="check_in">Check In</string>
@@ -52,6 +56,7 @@
     <string name="shift_invalid_employee">Masukkan Employee ID yang valid (1 sampai 64 karakter).</string>
     <string name="shift_start_title">Mulai shift Anda</string>
     <string name="shift_active_title">Shift berjalan</string>
+    <string name="shift_unavailable_title">Check in shift tidak tersedia</string>
     <string name="shift_scan_hint">Scan kartu ID dengan tombol scanner, atau ketik Employee ID Anda.</string>
     <string name="shift_feedback_ok">Check in berhasil — diantre untuk sinkron</string>
     <string name="shift_feedback_ended">Shift selesai — diantre untuk sinkron</string>

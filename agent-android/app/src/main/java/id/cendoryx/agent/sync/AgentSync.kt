@@ -323,7 +323,7 @@ object AgentSync {
         // Fase C & D: flush outbox, sync inventory, run Stage 3 prerequisite installs before
         // doorbell hold, then converge immediately once prerequisites finish or fail permanently.
         if (sync.outcome == SyncOutcome.SYNCED) {
-            flushOutbox(api, session, outbox)
+            flushOutbox(store, api, session, outbox)
             reportInventory(context, api, session, store)
             val prereqSummary = KioskPrerequisiteInstaller(
                 context = context,
@@ -344,7 +344,7 @@ object AgentSync {
                     )
                     api.heartbeat(secret, confirmFacts)
                 }
-                flushOutbox(api, session, outbox)
+                flushOutbox(store, api, session, outbox)
             } else if (prereqSummary.retryDelayMs != null && prereqSummary.retryDelayMs > 0L) {
                 AgentScheduler.scheduleRetryAfter(context, prereqSummary.retryDelayMs)
             }
@@ -489,10 +489,24 @@ object AgentSync {
         EventOutbox(File(context.filesDir, "outbox/events.jsonl"), KeystoreOutboxCipher())
 
     /**
+     * Reconciles per-event dispositions from the upload reply against the active local shift
+     * marker (3-14, 3-15): ACCEPTED/DUPLICATE clears the "(queued)" badge; REJECTED clears the
+     * active shift marker so Check In re-opens and records the reason for display.
+     */
+    internal fun applyShiftDispositions(store: AgentStore, dispositions: List<id.cendoryx.agent.core.EventDisposition>) {
+        val active = store.activeShift() ?: return
+        val match = dispositions.firstOrNull { it.clientEventId == active.second } ?: return
+        when (match.disposition) {
+            "ACCEPTED", "DUPLICATE" -> store.saveShiftAccepted()
+            "REJECTED" -> store.saveShiftRejected(match.reason)
+        }
+    }
+
+    /**
      * Flushes queued events oldest-sequence-first (agent-v1 §8). One pass per call: a batch
      * that comes back RETRY stays queued for the next pass instead of spinning here.
      */
-    private fun flushOutbox(api: HttpAgentApi, session: AgentSession, outbox: EventOutbox) {
+    private fun flushOutbox(store: AgentStore, api: HttpAgentApi, session: AgentSession, outbox: EventOutbox) {
         val credential = session.state.credential?.secret ?: return
         val pending = outbox.snapshot()
         var index = 0
@@ -503,6 +517,7 @@ object AgentSync {
                     val reply = res.value
                     val done = reply.dispositions.filter { it.isRemovable() }.map { it.clientEventId }.toSet()
                     outbox.removeAcked(done)
+                    applyShiftDispositions(store, reply.dispositions)
                     if (reply.dispositions.any { !it.isRemovable() }) {
                         // The only recoverable refusal here is a stale sequence: the device
                         // kept its identity but its counter fell behind, so the server

@@ -387,4 +387,97 @@ class StatusActivityTest {
         controller.pause().resume()
         assertFalse(shadowOf(activity).isLockTask)
     }
+
+    @Test
+    fun sentinelPolicyVersionRendersAsNoPolicyAndRedrawsOnSyncComplete() {
+        val controller = buildStatusController()
+        val activity = controller.get()
+
+        // Sentinel version (2147483647) with apply result triggers live redraw via SharedPreferences listener.
+        store.savePolicy(PublishedAgentPolicy("00000000-0000-0000-0000-000000000000", 2147483647L, "", emptyMap()))
+        store.saveRun("REENROLL_REQUIRED", "credential rejected", System.currentTimeMillis())
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        val policyView = activity.findViewById<TextView>(R.id.policy_apply)
+        assertEquals(
+            activity.getString(R.string.status_policy_apply, activity.getString(R.string.status_policy_none)),
+            policyView.text.toString(),
+        )
+        val lastSync = activity.findViewById<TextView>(R.id.last_sync).text.toString()
+        assertTrue("expected REENROLL_REQUIRED in last_sync, got: $lastSync", lastSync.contains("REENROLL_REQUIRED"))
+    }
+
+    @Test
+    fun shiftDispositionsConfirmAcceptedClearRejectedAndKeepUnmatched() {
+        store.saveDeviceMode("shared_login")
+        store.saveActiveShift("P999", "evt-reject")
+        val controller = buildStatusController()
+        val activity = controller.get()
+
+        // Queued initially.
+        assertEquals(
+            activity.getString(R.string.shift_active),
+            activity.findViewById<TextView>(R.id.shift_status).text.toString(),
+        )
+
+        // Unmatched disposition leaves active shift untouched.
+        id.cendoryx.agent.sync.AgentSync.applyShiftDispositions(
+            store,
+            listOf(id.cendoryx.agent.core.EventDisposition("other-evt", "REJECTED", "unknown_operator")),
+        )
+        assertEquals("P999" to "evt-reject", store.activeShift())
+
+        // Rejected active shift clears local marker, re-enables Check In, and shows reason live.
+        id.cendoryx.agent.sync.AgentSync.applyShiftDispositions(
+            store,
+            listOf(id.cendoryx.agent.core.EventDisposition("evt-reject", "REJECTED", "unknown_operator")),
+        )
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(null, store.activeShift())
+        assertTrue(activity.findViewById<Button>(R.id.check_in).isEnabled)
+        assertEquals(
+            activity.getString(R.string.shift_rejected_unknown_operator),
+            activity.findViewById<TextView>(R.id.shift_status).text.toString(),
+        )
+
+        // Re-check-in P001 clears rejection and DUPLICATE/ACCEPTED confirms without "(queued)".
+        store.saveActiveShift("P001", "evt-ok")
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            activity.getString(R.string.shift_active),
+            activity.findViewById<TextView>(R.id.shift_status).text.toString(),
+        )
+        id.cendoryx.agent.sync.AgentSync.applyShiftDispositions(
+            store,
+            listOf(id.cendoryx.agent.core.EventDisposition("evt-ok", "ACCEPTED", null)),
+        )
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("P001" to "evt-ok", store.activeShift())
+        assertEquals(
+            activity.getString(R.string.shift_active_confirmed),
+            activity.findViewById<TextView>(R.id.shift_status).text.toString(),
+        )
+    }
+
+    @Test
+    fun shiftTitleShowsUnavailableWhenNotSharedLoginAndNoActiveShift() {
+        store.saveDeviceMode("dedicated")
+        store.clearActiveShift()
+        val controller = buildStatusController()
+        val activity = controller.get()
+
+        assertEquals(
+            activity.getString(R.string.shift_unavailable_title),
+            activity.findViewById<TextView>(R.id.shift_title).text.toString(),
+        )
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.shift_title).visibility)
+
+        // Switching to shared_login updates title live to shift_start_title.
+        store.saveDeviceMode("shared_login")
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            activity.getString(R.string.shift_start_title),
+            activity.findViewById<TextView>(R.id.shift_title).text.toString(),
+        )
+    }
 }

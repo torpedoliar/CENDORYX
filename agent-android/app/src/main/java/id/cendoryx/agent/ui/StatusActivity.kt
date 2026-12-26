@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -137,12 +138,22 @@ class StatusActivity : Activity() {
         applyKioskSelfPin()
         registerScanReceiver()
         registerRemoteReceiver()
+        store.registerChangeListener(prefsListener)
     }
 
     override fun onPause() {
+        store.unregisterChangeListener(prefsListener)
         try { unregisterReceiver(scanReceiver) } catch (_: IllegalArgumentException) { /* not registered */ }
         try { unregisterReceiver(remoteReceiver) } catch (_: IllegalArgumentException) { /* not registered */ }
         super.onPause()
+    }
+
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (AgentStore.isStatusKey(key)) {
+            runOnUiThread {
+                if (!isDestroyed && !isFinishing) render()
+            }
+        }
     }
 
     private val remoteReceiver = object : BroadcastReceiver() {
@@ -353,6 +364,7 @@ class StatusActivity : Activity() {
         val apply = store.policyApplyResult()
         val policyText = when {
             seen == null -> getString(R.string.absent)
+            seen == NO_POLICY_VERSION -> getString(R.string.status_policy_none)
             apply == null || apply.version != seen ->
                 getString(R.string.status_policy_seen_only, seen)
             else -> getString(
@@ -370,7 +382,16 @@ class StatusActivity : Activity() {
         text(R.id.service, R.string.status_service, getString(if (HeartbeatService.isRunning) R.string.running else R.string.stopped))
 
         val activeShift = store.activeShift() != null
-        text(R.id.shift_status, R.string.shift_status, getString(if (activeShift) R.string.shift_active else R.string.shift_none))
+        val shiftRejection = if (!activeShift) store.shiftRejectReason() else null
+        val shiftStatusText = when {
+            activeShift && store.shiftSyncState() == AgentStore.SHIFT_STATE_ACCEPTED ->
+                getString(R.string.shift_active_confirmed)
+            activeShift -> getString(R.string.shift_active)
+            shiftRejection == "unknown_operator" -> getString(R.string.shift_rejected_unknown_operator)
+            shiftRejection != null -> getString(R.string.shift_rejected_other, shiftRejection)
+            else -> getString(R.string.shift_none)
+        }
+        text(R.id.shift_status, R.string.shift_status, shiftStatusText)
         // Named Check In only exists on shared_login groups (ADR 0009): the server would
         // reject the login anywhere else with an alert, and until a heartbeat has named the
         // mode the screen stays closed (fail closed on an unknown mode). End Shift remains
@@ -381,7 +402,13 @@ class StatusActivity : Activity() {
         findViewById<EditText>(R.id.shift_employee).isEnabled = !activeShift
         findViewById<Button>(R.id.check_in).isEnabled = !activeShift
         findViewById<Button>(R.id.end_shift).isEnabled = activeShift
-        findViewById<TextView>(R.id.shift_title).setText(if (activeShift) R.string.shift_active_title else R.string.shift_start_title)
+        findViewById<TextView>(R.id.shift_title).setText(
+            when {
+                activeShift -> R.string.shift_active_title
+                sharedLogin -> R.string.shift_start_title
+                else -> R.string.shift_unavailable_title
+            },
+        )
         findViewById<View>(R.id.shift_scan_hint).visibility = if (sharedLogin && !activeShift) View.VISIBLE else View.GONE
         // Keep the ID field focused so a keyboard-wedge scanner types straight into it.
         if (sharedLogin && !activeShift) findViewById<EditText>(R.id.shift_employee).requestFocus()
@@ -581,5 +608,7 @@ class StatusActivity : Activity() {
     private companion object {
         const val REQUEST_NOTIFICATIONS = 1
         const val FEEDBACK_MS = 3_000L
+        /** Server sentinel version for "no published policy" / releasing device (ADR 0067). */
+        const val NO_POLICY_VERSION = 2147483647L
     }
 }
