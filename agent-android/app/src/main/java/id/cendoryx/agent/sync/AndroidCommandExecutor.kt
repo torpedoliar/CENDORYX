@@ -38,6 +38,9 @@ class AndroidCommandExecutor(
     private val store: AgentStore,
     private val apkDownloader: ApkDownloader? = null,
     private val resumeKiosk: (() -> ExecutionResult)? = null,
+    private val resetRunner: (DevicePolicyManager) -> Unit = ::factoryReset,
+    private val wipeReturnWaitMs: Long = WIPE_RETURN_WAIT_MS,
+    private val sleep: (Long) -> Unit = Thread::sleep,
 ) : CommandExecutor {
 
     override fun execute(action: CommandAction): ExecutionResult = when (action) {
@@ -71,8 +74,13 @@ class AndroidCommandExecutor(
         val dpm = devicePolicy() ?: return ExecutionResult.Failed("device policy service unavailable")
         if (!isDeviceOwner(dpm)) return ExecutionResult.Failed("device owner required")
         return try {
-            factoryReset(dpm)
-            ExecutionResult.Succeeded
+            resetRunner(dpm)
+            if (wipeReturnWaitMs > 0L) sleep(wipeReturnWaitMs)
+            android.util.Log.e("CendoryxWipe", "factory reset returned without resetting the device")
+            ExecutionResult.Failed("wipe did not reset the device")
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            ExecutionResult.Failed("wipe interrupted before reset")
         } catch (e: RuntimeException) {
             android.util.Log.e("CendoryxWipe", "the platform rejected the wipe after the ack", e)
             ExecutionResult.Failed("wipe rejected by the device: " + e.javaClass.simpleName)
@@ -398,5 +406,6 @@ class AndroidCommandExecutor(
         private const val COMMAND_CHANNEL_ID = "agent_commands"
         private const val COMMAND_NOTIFICATION_ID = 2
         private const val CLEAR_DATA_TIMEOUT_SECONDS = 30L
+        private const val WIPE_RETURN_WAIT_MS = 5_000L
     }
 }

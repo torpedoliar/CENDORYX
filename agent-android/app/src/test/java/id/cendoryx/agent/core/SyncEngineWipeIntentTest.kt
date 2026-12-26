@@ -285,13 +285,17 @@ class SyncEngineWipeIntentTest {
         assertEquals(listOf<CommandAction>(CommandAction.Wipe), validExec.actions)
         assertNull(validStore.load())
 
-        // 2. Failed wipe execution keeps ACK_CONFIRMED so next pass within max delay retries.
+        // 2. Failed wipe execution reports failure, clears intent, and does not loop retrying wipe.
         val failedStore = RecordingWipeIntentStore().apply {
             save(WipeIntent("w-11", credential.deviceId, acceptedAt = 5_000L, expiresAt = 100_000L, state = WipeIntentState.ACK_CONFIRMED))
         }
+        val failedApi = WipeApi()
         val failedExec = WipeExecutor().apply { result = ExecutionResult.Failed("dpm busy") }
-        engine(WipeApi(), failedExec, failedStore, nowMs = 10_000L).sync(facts)
-        assertEquals(WipeIntentState.ACK_CONFIRMED, failedStore.load()?.state)
+        val failedReport = engine(failedApi, failedExec, failedStore, nowMs = 10_000L).sync(facts)
+        assertEquals(SyncOutcome.SYNCED, failedReport.outcome)
+        assertNull(failedStore.load())
+        assertEquals(listOf(AckOutcome.failed("dpm busy")), failedApi.acked)
+        assertTrue(failedReport.detail?.contains("dpm busy") == true)
 
         // 3. Blocked wipe keeps ACK_CONFIRMED and skips execute.
         val blockedStore = RecordingWipeIntentStore().apply {
@@ -350,6 +354,7 @@ class SyncEngineWipeIntentTest {
         assertEquals(WipeIntentState.PENDING_ACK, WipeIntentState.fromStored("LEGACY_UNKNOWN"))
         assertEquals(WipeIntentState.ACK_ATTEMPTED, WipeIntentState.fromStored("ACK_ATTEMPTED"))
         assertEquals(WipeIntentState.ACK_CONFIRMED, WipeIntentState.fromStored("ACK_CONFIRMED"))
+        assertEquals(WipeIntentState.REPORT_FAILED, WipeIntentState.fromStored("REPORT_FAILED"))
     }
 
     @Test fun recoveryPastCommandExpiresAtWhileWithinLocalDelayCancelsWipe() {
@@ -527,6 +532,72 @@ class SyncEngineWipeIntentTest {
         assertFalse(SyncEngine.isWipeIntentExpired(intent, 19_999L))
         assertTrue(SyncEngine.isWipeIntentExpired(intent, 20_000L))
         assertTrue(SyncEngine.isWipeIntentExpired(intent, 20_001L))
+    }
+
+    @Test fun failedWipeAfterAckReportsFailedOn200And409AndAllowsRedelivery() {
+        for (response in listOf(
+            AgentResponse.Success(AckReceipt("w-fail", credential.deviceId, "failed")),
+            AgentResponse.Rejected(409, "already succeeded"),
+        )) {
+            val api = WipeApi().apply {
+                claimResponses.add(AgentResponse.Success(listOf(AgentCommand("w-fail", "wipe", emptyMap(), null))))
+                ackResponses.add(AgentResponse.Success(AckReceipt("w-fail", credential.deviceId, "succeeded")))
+                ackResponses.add(response)
+            }
+            val exec = WipeExecutor().apply { result = ExecutionResult.Failed("wipe did not reset the device") }
+            val store = RecordingWipeIntentStore()
+            val ledger = AckLedger()
+            val eng = SyncEngine(
+                api,
+                exec,
+                ledger,
+                AgentSession(AgentState(AgentPhase.ENROLLED, credential), {}),
+                Retrier(BackoffPolicy(baseMs = 10, maxMs = 100, maxAttempts = 1), random = { 1.0 }, sleep = {}),
+                now = { 10_000L },
+                wipeIntentStore = store,
+            )
+
+            val first = eng.sync(facts)
+            assertEquals(SyncOutcome.SYNCED, first.outcome)
+            assertEquals(
+                listOf(AckOutcome.Succeeded, AckOutcome.failed("wipe did not reset the device")),
+                api.acked,
+            )
+            assertNull("failed wipe intent must be cleared so it does not loop", store.load())
+            assertFalse("failed wipe must not be recorded in ledger so redelivery runs", ledger.contains("w-fail"))
+
+            // Admin requests wipe again (same command id re-queued by server): agent pulls & executes it.
+            api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("w-fail", "wipe", emptyMap(), null))))
+            api.ackResponses.add(AgentResponse.Success(AckReceipt("w-fail", credential.deviceId, "succeeded")))
+            exec.result = ExecutionResult.Succeeded
+            val second = eng.sync(facts)
+            assertEquals(SyncOutcome.SYNCED, second.outcome)
+            assertEquals(2, exec.actions.size)
+            assertNull(store.load())
+        }
+    }
+
+    @Test fun failedWipeOfflineRetriesFailureReportOnlyWithoutRepeatingWipe() {
+        val api = WipeApi().apply {
+            claimResponses.add(AgentResponse.Success(listOf(AgentCommand("w-retry", "wipe", emptyMap(), null))))
+            ackResponses.add(AgentResponse.Success(AckReceipt("w-retry", credential.deviceId, "succeeded")))
+            ackResponses.add(AgentResponse.Retryable(503, "offline"))
+            ackResponses.add(AgentResponse.Success(AckReceipt("w-retry", credential.deviceId, "failed")))
+        }
+        val exec = WipeExecutor().apply { result = ExecutionResult.Failed("wipe rejected by the device: SecurityException") }
+        val store = RecordingWipeIntentStore()
+
+        val pass1 = engine(api, exec, store, nowMs = 10_000L).sync(facts)
+        assertEquals(SyncOutcome.RETRY_LATER, pass1.outcome)
+        assertEquals(1, exec.actions.size)
+        assertEquals(WipeIntentState.REPORT_FAILED, store.load()?.state)
+        assertEquals("wipe rejected by the device: SecurityException", store.load()?.failureReason)
+
+        val pass2 = engine(api, exec, store, nowMs = 11_000L).sync(facts)
+        assertEquals(SyncOutcome.SYNCED, pass2.outcome)
+        assertEquals("must not call wipeData again while retrying failure report", 1, exec.actions.size)
+        assertEquals(AckOutcome.failed("wipe rejected by the device: SecurityException"), api.acked.last())
+        assertNull(store.load())
     }
 }
 

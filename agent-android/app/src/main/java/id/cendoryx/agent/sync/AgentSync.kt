@@ -170,6 +170,8 @@ object AgentSync {
                     Log.i("CendoryxWipe", "pending wipe intent discarded: enrollment changed or window closed").also { store.clearPendingWipe() }
                 age > SyncEngine.WIPE_INTENT_MAX_DELAY_MS ->
                     Log.w("CendoryxWipe", "pending wipe expired before it could run; the device is no longer reset automatically").also { store.clearPendingWipe() }
+                intent.state == WipeIntentState.REPORT_FAILED ->
+                    Log.w("CendoryxWipe", "pending wipe failure awaiting server report")
                 intent.state != WipeIntentState.ACK_CONFIRMED ->
                     Log.i("CendoryxWipe", "pending wipe awaiting server ack confirmation (state=" + intent.state + ")")
                 executor.wipeBlockedReason() != null -> Unit // keep ACK_CONFIRMED; a later pass may be allowed
@@ -177,8 +179,10 @@ object AgentSync {
                     Log.w("CendoryxWipe", "pending wipe expired before it could run; the device is no longer reset automatically").also { store.clearPendingWipe() }
                 else -> {
                     Log.w("CendoryxWipe", "resuming an accepted wipe that never ran")
-                    if (executor.execute(CommandAction.Wipe) is ExecutionResult.Succeeded) {
-                        store.clearPendingWipe()
+                    when (val wipeResult = executor.execute(CommandAction.Wipe)) {
+                        is ExecutionResult.Succeeded -> store.clearPendingWipe()
+                        is ExecutionResult.Failed ->
+                            store.savePendingWipe(intent.copy(state = WipeIntentState.REPORT_FAILED, failureReason = wipeResult.reason))
                     }
                 }
             }
