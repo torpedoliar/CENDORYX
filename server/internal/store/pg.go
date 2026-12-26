@@ -135,7 +135,8 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
               AND ((c.status IN ('queued', 'sent') AND c.expires_at > now()) OR c.status = 'succeeded')
        )) AS retire_on_wipe
   FROM device d
- WHERE d.retired_at IS NULL
+ WHERE CASE WHEN $7 THEN d.retired_at IS NOT NULL AND d.release_requested_at IS NOT NULL AND d.released_at IS NULL
+            ELSE d.retired_at IS NULL END
    AND ($1::text = '' OR d.site_id = NULLIF($1, '')::uuid)
    AND ($2::text = '' OR d.group_id = NULLIF($2, '')::uuid)
    AND ($5::text = '' OR d.serial_number ILIKE $5 ESCAPE '\' OR d.model ILIKE $5 ESCAPE '\' OR d.id::text ILIKE $5 ESCAPE '\'
@@ -155,7 +156,7 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 	}
 	out := PageResult{Devices: make([]Device, 0, pageSize)}
 	err = p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, listDevicesSQL, normalizeFilter(f.SiteID), normalizeFilter(f.GroupID), pageSize+1, offset, likePattern(f.Query), f.MatchIdentifiers)
+		rows, err := tx.Query(ctx, listDevicesSQL, normalizeFilter(f.SiteID), normalizeFilter(f.GroupID), pageSize+1, offset, likePattern(f.Query), f.MatchIdentifiers, f.Releasing)
 		if err != nil {
 			return err
 		}
@@ -226,6 +227,8 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 	       d.manufacturer, d.model, d.os_version, d.sdk_int, d.security_patch, d.battery_cycle_count,
 	       c.kind, c.not_after, c.key_security_level, c.attestation,
 	       s.started_at, s.operator_employee_id, s.operator_name, d.retired_at,
+	       CASE WHEN d.release_requested_at IS NULL THEN '' WHEN d.released_at IS NULL THEN 'pending' ELSE 'done' END,
+	       CASE WHEN d.release_requested_at IS NOT NULL AND d.released_at IS NULL THEN c.expires_at END,
 	       d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm, d.control_available,
 	       d.kiosk_paused_until,
 	       (d.retired_at IS NULL AND EXISTS (
@@ -245,7 +248,7 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 				&out.AppliedPolicyVersion, &out.PolicyApplyState, &out.PolicyApplyDetail,
 				&out.Manufacturer, &out.Model, &out.OsVersion, &out.SdkInt, &out.SecurityPatch, &out.BatteryCycleCount,
 				&out.CredentialKind, &out.CredentialNotAfter, &out.CredentialKeyLevel, &out.CredentialAttestation,
-				&shiftStarted, &shiftEmployee, &shiftName, &out.RetiredAt,
+				&shiftStarted, &shiftEmployee, &shiftName, &out.RetiredAt, &out.ReleaseState, &out.ReleaseDeadline,
 				&out.IMEI, &out.MEID, &out.WifiMAC, &out.WifiSSID, &out.IPAddress, &out.Carrier, &out.SignalDBM, &out.ControlAvailable,
 				&out.KioskPausedUntil, &out.RetireOnWipe)
 	})

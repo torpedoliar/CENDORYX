@@ -326,7 +326,7 @@ func (p *PG) SweepRetireOnWipe(ctx context.Context, tenantID string, now time.Ti
 			if !stillDue {
 				return nil
 			}
-			if _, err := retireDeviceTx(ctx, tx, tn, dn, expiryActor, now, "wiped", "wiped"); err != nil {
+			if _, err := retireDeviceTx(ctx, tx, tn, dn, expiryActor, now, "wiped", "wiped", false); err != nil {
 				if errors.Is(err, ErrDeviceRetired) {
 					return nil
 				}

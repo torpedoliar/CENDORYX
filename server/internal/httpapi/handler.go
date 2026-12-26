@@ -313,6 +313,9 @@ type deviceDTO struct {
 	ControlAvailable bool `json:"control_available"`
 	// RetiredAt marks a device taken out of the fleet (migration 0038).
 	RetiredAt *string `json:"retired_at,omitempty"`
+	// ReleaseState and ReleaseDeadline follow a two-stage release (ADR 0067).
+	ReleaseState    string  `json:"release_state,omitempty"`
+	ReleaseDeadline *string `json:"release_deadline,omitempty"`
 	// KioskPausedUntil is the expiry of an active admin-PIN pause (migration 0060).
 	KioskPausedUntil *string `json:"kiosk_paused_until,omitempty"`
 	// RetireOnWipe is true while awaiting wipe ack before auto-retirement (migration 0060).
@@ -611,6 +614,7 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, ten
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: ferr.Error()})
 		return
 	}
+	filter.Releasing = q.Get("releasing") == "true"
 	// q searches serial number, model and device id; bounded so a pasted blob cannot
 	// become an expensive pattern.
 	if search := strings.TrimSpace(q.Get("q")); search != "" {
@@ -698,6 +702,11 @@ func toDeviceDTO(d store.Device, view deviceView, now time.Time) deviceDTO {
 	if d.RetiredAt != nil {
 		s := d.RetiredAt.UTC().Format(time.RFC3339)
 		dto.RetiredAt = &s
+	}
+	dto.ReleaseState = d.ReleaseState
+	if d.ReleaseDeadline != nil {
+		s := d.ReleaseDeadline.UTC().Format(time.RFC3339)
+		dto.ReleaseDeadline = &s
 	}
 	if d.KioskPausedUntil != nil && d.KioskPausedUntil.After(now) {
 		s := d.KioskPausedUntil.UTC().Format(time.RFC3339)

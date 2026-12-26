@@ -63,7 +63,10 @@ type EnrolledDevice struct {
 	GroupID  string
 	// DeviceMode is the group's custody mode (ADR 0009): the agent shows named Check In
 	// only on shared_login, so it learns the mode with every authenticated request.
-	DeviceMode      string
+	DeviceMode string
+	// Releasing marks a retired device still holding its credential to lift its
+	// restrictions (ADR 0067). It may only reach the policy, heartbeat, signal and commands.
+	Releasing       bool
 	Credential      string
 	CredentialUntil time.Time
 	Rotated         bool
@@ -187,8 +190,8 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 		if err != nil {
 			return EnrolledDevice{}, err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE device_credential SET revoked_at = $2 WHERE device_id = $1 AND revoked_at IS NULL", existingID, now); err != nil {
-			return EnrolledDevice{}, fmt.Errorf("revoke previous credential: %w", err)
+		if _, err := revokeCredentialsTx(ctx, tx, existingID, now); err != nil {
+			return EnrolledDevice{}, err
 		}
 		// A re-enrolled handset may have been reinstalled: its outbox sequence counter starts
 		// again at 0 while this device row's watermark survives. Reset the watermark so new
@@ -346,11 +349,15 @@ func (p *PG) reactivateDevice(ctx context.Context, tx pgx.Tx, tok EnrollmentToke
 	if _, err := endEnrollmentCommands(ctx, tx, deviceID, now); err != nil {
 		return EnrolledDevice{}, fmt.Errorf("cancel pending commands: %w", err)
 	}
+	// A release still in progress keeps its credential live; only one may be live.
+	if _, err := revokeCredentialsTx(ctx, tx, deviceID, now); err != nil {
+		return EnrolledDevice{}, err
+	}
 	// The handset forgot everything when it was reset, so the watermark and the last policy
 	// report describe a previous life: start them again.
 	if _, err := tx.Exec(ctx, `UPDATE device SET retired_at = NULL, enrolled_at = $2, last_seen_at = $2,
 		       group_id = $3::uuid, enrolled_via_token_id = $4::uuid, event_seq = -1,
-		       kiosk_paused_until = NULL,
+		       kiosk_paused_until = NULL, release_requested_at = NULL, released_at = NULL,
 		       policy_version_seen = NULL, applied_policy_version = NULL, policy_apply_state = NULL, policy_apply_detail = NULL
 		 WHERE id = $1`, deviceID, now, tok.GroupID, tok.ID); err != nil {
 		return EnrolledDevice{}, fmt.Errorf("reactivate device: %w", err)
@@ -427,11 +434,11 @@ func (p *PG) authenticateByHash(ctx context.Context, hash []byte, kind string, n
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID); err != nil {
 		return EnrolledDevice{}, fmt.Errorf("set tenant context: %w", err)
 	}
-	if err := tx.QueryRow(ctx, `SELECT d.tenant_id::text, d.site_id::text, d.group_id::text, g.device_mode
+	if err := tx.QueryRow(ctx, `SELECT d.tenant_id::text, d.site_id::text, d.group_id::text, g.device_mode, d.retired_at IS NOT NULL
 		  FROM device d
 		  JOIN device_group g ON g.tenant_id = d.tenant_id AND g.id = d.group_id
-		 WHERE d.id = $1 AND d.retired_at IS NULL`, d.DeviceID).
-		Scan(&d.TenantID, &d.SiteID, &d.GroupID, &d.DeviceMode); err != nil {
+		 WHERE d.id = $1 AND (d.retired_at IS NULL OR (d.release_requested_at IS NOT NULL AND d.released_at IS NULL))`, d.DeviceID).
+		Scan(&d.TenantID, &d.SiteID, &d.GroupID, &d.DeviceMode, &d.Releasing); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return EnrolledDevice{}, ErrDeviceUnauthenticated
 		}

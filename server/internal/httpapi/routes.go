@@ -124,10 +124,10 @@ func registerAgentRoutes(mux *http.ServeMux, opts Options) {
 	if opts.Agent == nil {
 		return
 	}
-	mux.Handle("POST /v1/agent/heartbeat", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
+	mux.Handle("POST /v1/agent/heartbeat", requireDeviceOrReleasing(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
 		handleAgentHeartbeat(w, req, opts, dev)
 	}))
-	mux.Handle("GET /v1/agent/commands", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
+	mux.Handle("GET /v1/agent/commands", requireDeviceOrReleasing(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
 		handleClaimCommands(w, req, opts, dev)
 	}))
 	mux.Handle("POST /v1/agent/commands/{id}/ack", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
@@ -135,7 +135,7 @@ func registerAgentRoutes(mux *http.ServeMux, opts Options) {
 	}))
 	// Doorbell long-poll and the outbox upload (ADR 0031, agent-v1 §5/§8): same identity,
 	// same requireDevice, no authority of their own.
-	mux.Handle("POST /v1/agent/signal", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
+	mux.Handle("POST /v1/agent/signal", requireDeviceOrReleasing(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
 		handleAgentSignal(w, req, opts, dev)
 	}))
 	mux.Handle("POST /v1/agent/events", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {

@@ -18,7 +18,7 @@ import (
 // their own credential (device credential / session) and are absent when their store is.
 func registerPolicyExpiryRoutes(mux *http.ServeMux, opts Options) {
 	if opts.AgentPolicy != nil && opts.Enrollment != nil {
-		mux.Handle("GET /v1/agent/policy", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
+		mux.Handle("GET /v1/agent/policy", requireDeviceOrReleasing(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
 			handleAgentPolicy(w, req, opts, dev)
 		}))
 	}
@@ -56,6 +56,10 @@ func emptyAgentPolicy(now time.Time) agentPolicyDTO {
 func handleAgentPolicy(w http.ResponseWriter, r *http.Request, opts Options, dev store.EnrolledDevice) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	if dev.Releasing {
+		writeJSON(w, http.StatusOK, emptyAgentPolicy(opts.Now()))
+		return
+	}
 	pol, err := opts.AgentPolicy.PublishedPolicyForGroup(ctx, dev.TenantID, dev.GroupID)
 	if err != nil {
 		if errors.Is(err, store.ErrNoPublishedPolicy) {

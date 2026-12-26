@@ -27,7 +27,22 @@ import (
 // is the stronger credential and its fingerprint resolves the device (ADR 0043); the
 // bearer remains the fallback during the sunset. Every failure is the same 401 so a
 // caller cannot tell an unknown credential from a revoked one.
+//
+// A device under release is refused here by default (ADR 0067). The answer is 409 because a
+// 401, 403, 404 or 410 would make the agent give up before it lifted its restrictions.
 func requireDevice(opts Options, next func(http.ResponseWriter, *http.Request, store.EnrolledDevice)) http.Handler {
+	return requireDeviceOrReleasing(opts, func(w http.ResponseWriter, r *http.Request, dev store.EnrolledDevice) {
+		if dev.Releasing {
+			writeJSON(w, http.StatusConflict, statusResponse{Status: "releasing", Reason: "the device is being released"})
+			return
+		}
+		next(w, r, dev)
+	})
+}
+
+// requireDeviceOrReleasing is the allowlist: only the policy, heartbeat, signal and command
+// poll may use it.
+func requireDeviceOrReleasing(opts Options, next func(http.ResponseWriter, *http.Request, store.EnrolledDevice)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
@@ -337,6 +352,9 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: detail})
 		return
 	}
+	// Only this report counts: a stored or earlier "applied" never finishes a release.
+	released := dev.Releasing && req.AppliedPolicyVersion != nil && *req.AppliedPolicyVersion == store.NoPolicyVersion &&
+		req.PolicyApplyState == "applied"
 	var statePtr *string
 	if req.PolicyApplyState != "" {
 		statePtr = &req.PolicyApplyState
@@ -355,6 +373,7 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		ControlAvailable: req.ControlAvailable, AgentCapabilities: caps,
 		SDKInt: req.SDKInt, SupportedABIs: abis,
 		KioskPauseRemainingMs: req.KioskPauseRemainingMs,
+		ReleaseConfirmed:      released,
 	}, opts.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrDeviceNotFound) {
@@ -387,7 +406,7 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		AgentUpdate         *agentUpdateDTO `json:"agent_update,omitempty"`
 	}
 	resp := heartbeatResponse{Status: "ok", DeviceMode: dev.DeviceMode}
-	if opts.Apps != nil && opts.AgentPackage != "" && req.AgentVersionCode != nil {
+	if !dev.Releasing && opts.Apps != nil && opts.AgentPackage != "" && req.AgentVersionCode != nil {
 		channel := "stable"
 		rolloutPct := 100
 		if opts.InstanceSettings != nil {
@@ -478,6 +497,10 @@ func handleClaimCommands(w http.ResponseWriter, r *http.Request, opts Options, d
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	if dev.Releasing {
+		writeJSON(w, http.StatusOK, claimCommandsResponse{Commands: []agentCommandDTO{}})
+		return
+	}
 	cmds, err := opts.Agent.ClaimCommands(ctx, dev.TenantID, dev.DeviceID, limit, opts.Now())
 	if err != nil {
 		slog.Error("claim commands failed", "error", err)

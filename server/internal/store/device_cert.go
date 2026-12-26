@@ -102,7 +102,9 @@ func (p *PG) CredentialExpirySummary(ctx context.Context, tenantID string) (Cred
 		       count(*) FILTER (WHERE revoked_at IS NULL AND not_after IS NOT NULL
 		                         AND not_after > now() AND not_after <= now() + make_interval(days => $1)),
 		       count(*) FILTER (WHERE revoked_at IS NULL AND not_after IS NOT NULL AND not_after <= now())
-		  FROM device_credential WHERE kind = 'mtls-cert'`, CredentialSoonDays).Scan(&out.Live, &out.ExpiringSoon, &out.Expired)
+		  FROM device_credential WHERE kind = 'mtls-cert'
+		   -- a device under release keeps a certificate that is deliberately not renewed
+		   AND NOT EXISTS (SELECT 1 FROM device d WHERE d.id = device_credential.device_id AND d.retired_at IS NOT NULL)`, CredentialSoonDays).Scan(&out.Live, &out.ExpiringSoon, &out.Expired)
 	})
 	if err != nil {
 		return CredentialExpiry{}, err

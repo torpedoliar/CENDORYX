@@ -112,10 +112,11 @@ func (p *PG) SignalSnapshot(ctx context.Context, tenantID, deviceID string) (Sig
 	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT
 		       COALESCE((SELECT max(c.signal_seq) FROM command c WHERE c.device_id = $1), 0),
+		       CASE WHEN EXISTS (SELECT 1 FROM device WHERE id = $1 AND retired_at IS NOT NULL) THEN 0 ELSE
 		       COALESCE((SELECT max(v.version_number) FROM policy_version v
 		                 JOIN policy p ON p.id = v.policy_id
 		                WHERE v.state = 'published'
-		                  AND p.group_id = (SELECT group_id FROM device WHERE id = $1)), 0),
+		                  AND p.group_id = (SELECT group_id FROM device WHERE id = $1)), 0) END,
 		       (SELECT group_id::text FROM device WHERE id = $1)`, ids.Normalize(deviceID)).
 			Scan(&out.SignalSeq, &out.PolicyVersion, &out.GroupID)
 	})

@@ -24,6 +24,7 @@ type fakeDevice struct {
 	err         error
 	nonceErr    error
 	deviceNonce string
+	releasing   bool
 	issuedCert  *store.DeviceCertificate
 }
 
@@ -33,13 +34,13 @@ func (f *fakeDevice) AuthenticateDevice(context.Context, string, time.Time) (sto
 	if f.err != nil {
 		return store.EnrolledDevice{}, f.err
 	}
-	return store.EnrolledDevice{DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1", DeviceMode: "shared_login"}, nil
+	return store.EnrolledDevice{Releasing: f.releasing, DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1", DeviceMode: "shared_login"}, nil
 }
 func (f *fakeDevice) AuthenticateDeviceByCert(context.Context, []byte, time.Time) (store.EnrolledDevice, error) {
 	if f.err != nil {
 		return store.EnrolledDevice{}, f.err
 	}
-	return store.EnrolledDevice{DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1", DeviceMode: "shared_login"}, nil
+	return store.EnrolledDevice{Releasing: f.releasing, DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1", DeviceMode: "shared_login"}, nil
 }
 func (f *fakeDevice) BeginDeviceNonce(context.Context, string, string, time.Time) (string, time.Time, error) {
 	return f.deviceNonce, time.Now().Add(10 * time.Minute), nil
