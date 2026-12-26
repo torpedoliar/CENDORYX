@@ -251,6 +251,21 @@
     return lines;
   }
 
+  // The combined end date is the first package to end; say so when others run longer,
+  // so a renewal of one package does not look like it failed.
+  function expiryNote(packages) {
+    const counted = (packages || []).filter((p) => p.counted);
+    const dated = counted.filter((p) => p.expires_at).sort((a, b) => new Date(a.expires_at) - new Date(b.expires_at));
+    if (!dated.length) return '';
+    const first = fmtDay(dated[0].expires_at);
+    const later = counted.filter((p) => !p.expires_at || fmtDay(p.expires_at) !== first);
+    if (!later.length) return '';
+    const name = (p) => `${PKG_LABELS[p.kind] || p.kind} (${p.kind === 'edition' ? cap(p.edition) : p.seats + ' jatah'})`;
+    const ending = counted.filter((p) => !later.includes(p)).map(name).join(', ');
+    const rest = later.map((p) => `${name(p)} ${p.expires_at ? 'sampai ' + fmtDay(p.expires_at) : 'tanpa batas waktu'}`).join(', ');
+    return `Tanggal ${first} adalah akhir paket yang habis paling dulu: ${ending}. Paket lain tetap berlaku: ${rest}.`;
+  }
+
   function fmtDate(iso) {
     if (!iso) return '—';
     return new Date(iso).toLocaleString('id-ID');
@@ -709,6 +724,8 @@
         row.textContent = label + ': ' + (value || '—');
         lic.appendChild(row);
       }
+      const note = expiryNote(pkgView && pkgView.packages);
+      if (note) lic.appendChild(el('div', 'notice mt-sm', note));
       if (canIssue()) {
         const actRow = el('div', 'row-actions mt-sm');
         const addBtn = el('button', 'btn small primary', 'Beri lisensi');
@@ -3678,6 +3695,8 @@
         body.appendChild(el('div', 'notice warn mt-sm', warn.message));
       }
       if (lockedText(plan)) body.appendChild(el('div', 'notice warn mt-sm', lockedText(plan)));
+      const endNote = expiryNote(plan.packages_after);
+      if (endNote) body.appendChild(el('div', 'notice mt-sm', endNote));
 
       const reqs = Array.isArray(plan.requires) ? plan.requires : [];
       if (reqs.length) {
@@ -3819,6 +3838,8 @@
       box.appendChild(el('h2', 'center', 'Set lisensi ' + seqLabel + ' sudah dibuat'));
       const eff = planAfter ? `${cap(planAfter.edition)} · ${planAfter.seats_total} total jatah · ${planAfter.expires_at ? 'berakhir ' + fmtDay(planAfter.expires_at) : planAfter.maintenance_until ? 'pemeliharaan ' + fmtDay(planAfter.maintenance_until) : planAfter.state}` : 'Set v3 diperbarui';
       box.appendChild(el('p', 'muted center', `${instLabel(inst && inst.name, w.instId)} · ${eff}`));
+      const endNote = expiryNote(res && res.plan && res.plan.packages_after);
+      if (endNote) box.appendChild(el('p', 'notice', endNote));
     }
     const row = el('div', 'center');
     row.appendChild(pill('Belum diambil MDM', 'warn'));

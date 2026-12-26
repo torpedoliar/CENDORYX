@@ -163,6 +163,12 @@ export const en = {
         "autoNoteIntervalMinutes": "Automatic checks run every {{count}} minute(s). Connection details are only needed when connecting.",
         "autoNoteIntervalHours": "Automatic checks run every {{count}} hour(s). Connection details are only needed when connecting.",
         "graceNote": "The License Server could not be reached recently; the license is still in effect.",
+        "expiry": {
+          "note": "This date belongs to the package that ends first: {{ending}}. Other packages stay valid: {{later}}.",
+          "devices": "{{count}} devices",
+          "until": "{{name}} until {{date}}",
+          "forever": "{{name}} with no end date"
+        },
         "packages": {
           "title": "Installed packages",
           "subtitle": "Packages count until their expiry instant without a grace period.",
