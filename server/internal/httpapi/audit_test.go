@@ -20,13 +20,14 @@ type fakeAudit struct {
 	gotTenant string
 	gotSize   int
 	gotToken  string
+	gotFilter store.AuditFilter
 	// RecordAdminAudit: recordErr fails the write; recorded collects actions written.
 	recordErr error
 	recorded  []string
 }
 
-func (f *fakeAudit) ListAuditEvents(_ context.Context, tenantID string, pageSize int, pageToken string) (store.AuditPage, error) {
-	f.gotTenant, f.gotSize, f.gotToken = tenantID, pageSize, pageToken
+func (f *fakeAudit) ListAuditEvents(_ context.Context, tenantID string, filter store.AuditFilter, pageSize int, pageToken string) (store.AuditPage, error) {
+	f.gotTenant, f.gotSize, f.gotToken, f.gotFilter = tenantID, pageSize, pageToken, filter
 	return f.page, f.err
 }
 
@@ -165,4 +166,39 @@ func (f *fakeAudit) RecordAdminAudit(_ context.Context, _ string, _ store.AuditA
 	}
 	f.recorded = append(f.recorded, action)
 	return nil
+}
+
+// 3-19: the filters reach the store, bad ones are refused, and names are passed through.
+func TestListAuditEventsFiltersAndNames(t *testing.T) {
+	au := &fakeAudit{page: store.AuditPage{Events: []store.AuditEvent{{
+		ID: "e1", ActorType: "admin", ActorIdentifier: "owner@example.com", ActorName: "Budi", Action: "device.command.dispatch",
+		Targets: []store.AuditTarget{{Type: "device", ID: "d1", Name: "Gudang 3"}, {Type: "group", ID: "g1"}},
+	}, {ID: "e2", Action: "device.command.expire"}}}}
+	h, cookies := auditServer(t, au, "owner")
+	get := func(url string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, url, nil)
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+	const target = "11111111-1111-1111-1111-111111111111"
+	rr := get("/v1/audit-events?actor=owner%40example.com&target=" + target + "&from=2026-12-01T00:00:00%2B07:00&to=2026-12-02T00:00:00%2B07:00")
+	f := au.gotFilter
+	if rr.Code != http.StatusOK || f.Actor != "owner@example.com" || f.Target != target ||
+		!f.From.Equal(time.Date(2026, 11, 30, 17, 0, 0, 0, time.UTC)) || !f.To.Equal(f.From.Add(24*time.Hour)) {
+		t.Fatalf("code %d, filter %+v", rr.Code, f)
+	}
+	for _, want := range []string{`"actor_name":"Budi"`, `"targets":[{"type":"device","id":"d1","name":"Gudang 3"},{"type":"group","id":"g1"}]`, `"targets":[]`} {
+		if !strings.Contains(rr.Body.String(), want) {
+			t.Fatalf("missing %s in %s", want, rr.Body.String())
+		}
+	}
+	for _, bad := range []string{"target=abc", "from=2026-12-01", "to=yesterday", "actor=%00"} {
+		if rr := get("/v1/audit-events?" + bad); rr.Code != http.StatusBadRequest {
+			t.Fatalf("%s = %d, want 400", bad, rr.Code)
+		}
+	}
 }
