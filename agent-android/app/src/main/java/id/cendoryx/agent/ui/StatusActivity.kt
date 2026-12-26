@@ -331,7 +331,7 @@ class StatusActivity : Activity() {
 
         val seen = store.policyVersionSeen()
         val apply = store.policyApplyResult()
-        val released = state.phase == AgentPhase.REENROLL_REQUIRED && apply?.version == NO_POLICY_VERSION
+        val released = state.phase == AgentPhase.REENROLL_REQUIRED && store.isDeviceReleased()
 
         val phaseLabel = when {
             released -> R.string.phase_released
@@ -367,7 +367,7 @@ class StatusActivity : Activity() {
         // means every rule reached a terminal outcome (ADR 0038, ADR 0041).
         val policyText = when {
             seen == null -> getString(R.string.absent)
-            seen == NO_POLICY_VERSION -> getString(R.string.status_policy_none)
+            seen == AgentStore.NO_POLICY_VERSION -> getString(R.string.status_policy_none)
             apply == null || apply.version != seen ->
                 getString(R.string.status_policy_seen_only, seen)
             else -> getString(
@@ -636,7 +636,5 @@ class StatusActivity : Activity() {
     private companion object {
         const val REQUEST_NOTIFICATIONS = 1
         const val FEEDBACK_MS = 3_000L
-        /** Server sentinel version for "no published policy" / releasing device (ADR 0067). */
-        const val NO_POLICY_VERSION = 2147483647L
     }
 }

@@ -507,21 +507,33 @@ class StatusActivityTest {
     }
 
     @Test
-    fun releasedDeviceShowsReleasedMessageWithoutWifiPromptWhileNormalReenrollStaysUnchanged() {
-        // 1. Last applied policy is empty sentinel (2147483647) + REENROLL_REQUIRED -> released screen.
+    fun releasedDeviceSurvivesCredentialWipeOnReal401FlowWhilePartialAndReenrollStayNormal() {
         val emptySentinel = 2147483647L
-        store.saveState(
-            id.cendoryx.agent.core.AgentState(
-                phase = id.cendoryx.agent.core.AgentPhase.REENROLL_REQUIRED,
-                credential = null,
-                lastError = "credential rejected",
+        val cred = id.cendoryx.agent.core.AgentCredential(
+            deviceId = "dev-1",
+            tenantId = "t-1",
+            groupId = "g-1",
+            secret = "tok-1",
+            expiresAtEpochMs = null,
+        )
+        val enrolled = id.cendoryx.agent.core.AgentState(id.cendoryx.agent.core.AgentPhase.ENROLLED, cred, null)
+
+        val prefs = app.getSharedPreferences("cendoryx_agent", android.content.Context.MODE_PRIVATE)
+
+        // 1. Real release flow: enrolled -> apply empty sentinel (level=applied) -> 401 wipes KEY_POLICY_APPLY -> open screen.
+        prefs.edit().putString("phase", id.cendoryx.agent.core.AgentPhase.ENROLLED.name).commit()
+        store.savePolicy(PublishedAgentPolicy("00000000-0000-0000-0000-000000000000", emptySentinel, "", emptyMap()))
+        store.savePolicyApply(
+            id.cendoryx.agent.core.PolicyApplyResult(
+                emptySentinel,
+                listOf(id.cendoryx.agent.core.RuleOutcome("kiosk", id.cendoryx.agent.core.RuleApplyState.APPLIED, null)),
             ),
         )
-        store.savePolicy(PublishedAgentPolicy("00000000-0000-0000-0000-000000000000", emptySentinel, "", emptyMap()))
-        store.savePolicyApply(id.cendoryx.agent.core.PolicyApplyResult(emptySentinel, emptyList()))
+        store.saveState(id.cendoryx.agent.core.AgentStateMachine.onUnauthorized(enrolled, "heartbeat refused (HTTP 401)"))
+        assertEquals(null, store.policyApplyResult())
+
         val releasedController = buildStatusController()
         val releasedActivity = releasedController.get()
-
         assertEquals(View.VISIBLE, releasedActivity.findViewById<View>(R.id.enroll_progress).visibility)
         assertEquals(
             releasedActivity.getString(R.string.released_title),
@@ -536,9 +548,34 @@ class StatusActivityTest {
                 .contains(releasedActivity.getString(R.string.phase_released)),
         )
 
-        // 2. Normal non-empty policy + REENROLL_REQUIRED -> still shows re-enrollment required & setup steps.
-        store.savePolicy(PublishedAgentPolicy("p-5", 5L, "", emptyMap()))
-        store.savePolicyApply(id.cendoryx.agent.core.PolicyApplyResult(5L, emptyList()))
+        // Subsequent 401 while already REENROLL_REQUIRED (KEY_POLICY_APPLY already wiped) keeps released marker.
+        store.saveState(id.cendoryx.agent.core.AgentState(id.cendoryx.agent.core.AgentPhase.REENROLL_REQUIRED, null, "HTTP 401"))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            releasedActivity.getString(R.string.released_title),
+            releasedActivity.findViewById<TextView>(R.id.enroll_title).text.toString(),
+        )
+
+        // 2. Re-enroll clears released flag.
+        prefs.edit().putString("phase", id.cendoryx.agent.core.AgentPhase.ENROLLED.name).commit()
+        store.saveState(id.cendoryx.agent.core.AgentState(id.cendoryx.agent.core.AgentPhase.UNENROLLED, null, null))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            releasedActivity.getString(R.string.enroll_title),
+            releasedActivity.findViewById<TextView>(R.id.enroll_title).text.toString(),
+        )
+        assertEquals(View.VISIBLE, releasedActivity.findViewById<View>(R.id.enroll_step_owner).visibility)
+
+        // 3. Partial empty policy (level=partial) + 401 must NOT show released screen.
+        prefs.edit().putString("phase", id.cendoryx.agent.core.AgentPhase.ENROLLED.name).commit()
+        store.savePolicy(PublishedAgentPolicy("00000000-0000-0000-0000-000000000000", emptySentinel, "", emptyMap()))
+        store.savePolicyApply(
+            id.cendoryx.agent.core.PolicyApplyResult(
+                emptySentinel,
+                listOf(id.cendoryx.agent.core.RuleOutcome("kiosk", id.cendoryx.agent.core.RuleApplyState.FAILED, "err")),
+            ),
+        )
+        store.saveState(id.cendoryx.agent.core.AgentStateMachine.onUnauthorized(enrolled, "heartbeat refused (HTTP 401)"))
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(
             releasedActivity.getString(R.string.enroll_title),
@@ -549,6 +586,26 @@ class StatusActivityTest {
             releasedActivity.findViewById<TextView>(R.id.enroll_body).text.toString(),
         )
         assertEquals(View.VISIBLE, releasedActivity.findViewById<View>(R.id.enroll_step_owner).visibility)
+        assertTrue(
+            releasedActivity.findViewById<TextView>(R.id.phase).text.toString()
+                .contains(releasedActivity.getString(R.string.phase_reenroll)),
+        )
+
+        // 4. Normal non-empty policy (v5) + 401 must NOT show released screen.
+        prefs.edit().putString("phase", id.cendoryx.agent.core.AgentPhase.ENROLLED.name).commit()
+        store.savePolicy(PublishedAgentPolicy("p-5", 5L, "", emptyMap()))
+        store.savePolicyApply(
+            id.cendoryx.agent.core.PolicyApplyResult(
+                5L,
+                listOf(id.cendoryx.agent.core.RuleOutcome("kiosk", id.cendoryx.agent.core.RuleApplyState.APPLIED, null)),
+            ),
+        )
+        store.saveState(id.cendoryx.agent.core.AgentStateMachine.onUnauthorized(enrolled, "heartbeat refused (HTTP 401)"))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            releasedActivity.getString(R.string.enroll_title),
+            releasedActivity.findViewById<TextView>(R.id.enroll_title).text.toString(),
+        )
         assertTrue(
             releasedActivity.findViewById<TextView>(R.id.phase).text.toString()
                 .contains(releasedActivity.getString(R.string.phase_reenroll)),
