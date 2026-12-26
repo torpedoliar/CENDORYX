@@ -385,6 +385,16 @@ class AndroidPolicyApplierKioskTest {
         assertTrue(dpm.isLockTaskPermitted(app.packageName))
         assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
 
+        // After backoff expires while crashing flag is still set -> stays FAILED (no oscillation).
+        store.saveSingleAppGuardState(
+            id.cendoryx.agent.core.KioskSingleAppGuard.State.fromJson(
+                """{"package_name":"com.vendor.cam","last_launch_at_ms":0,"rapid_return_count":0,"crash_backoff_until_ms":0,"crashing":true}""",
+            ),
+        )
+        val stillCrashing = applier.applyAll(listOf(rule)).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.FAILED, stillCrashing.state)
+        assertEquals(AndroidPolicyApplier.REASON_KIOSK_APP_CRASHING, stillCrashing.reason)
+
         // After backoff clears -> APPLIED, pause releases, returnToKioskFromStatus re-locks.
         store.clearSingleAppGuardState()
         store.savePolicy(

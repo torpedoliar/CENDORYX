@@ -45,9 +45,12 @@ import id.cendoryx.agent.work.AgentScheduler
  */
 class KioskLauncherActivity : Activity() {
 
+    private enum class ScheduledKind { NONE, AUTO_LAUNCH, UPDATE_RETRY, BACKOFF_RETRY }
+
     private val store by lazy { AgentStore(this) }
     private val autoLaunchHandler = Handler(Looper.getMainLooper())
     private var pendingAutoLaunch: Runnable? = null
+    private var scheduledKind: ScheduledKind = ScheduledKind.NONE
     private var statusMessageView: TextView? = null
     private var autoLaunchCancelled = false
 
@@ -64,13 +67,23 @@ class KioskLauncherActivity : Activity() {
     private fun cancelScheduledLaunch() {
         pendingAutoLaunch?.let(autoLaunchHandler::removeCallbacks)
         pendingAutoLaunch = null
+        scheduledKind = ScheduledKind.NONE
     }
 
     private fun cancelAutoLaunchForExitGesture() {
-        if (pendingAutoLaunch == null) return
+        if (pendingAutoLaunch == null || scheduledKind != ScheduledKind.AUTO_LAUNCH) return
         autoLaunchCancelled = true
         cancelScheduledLaunch()
         statusMessageView?.setText(R.string.kiosk_launch_paused)
+    }
+
+    private fun isPackageInstalled(pkg: String): Boolean = try {
+        packageManager.getPackageInfo(pkg, 0)
+        true
+    } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+        false
+    } catch (_: Exception) {
+        false
     }
 
     override fun onResume() {
@@ -141,21 +154,24 @@ class KioskLauncherActivity : Activity() {
         if (guardResult.enteredBackoff) {
             runCatching { AgentScheduler.syncNow(applicationContext) }
         }
-        val launch = try { packageManager.getLaunchIntentForPackage(targetPkg) } catch (_: Exception) { null }
+        val isInstalled = isPackageInstalled(targetPkg)
+        val launch = if (isInstalled) {
+            try { packageManager.getLaunchIntentForPackage(targetPkg) } catch (_: Exception) { null }
+        } else null
         val darkWallpaper = layout?.wallpaper == "graphite"
         val bgColor = when (layout?.wallpaper) {
             "graphite" -> getColor(R.color.op_graphite)
             "blueprint" -> getColor(R.color.op_blueprint_bg)
             else -> getColor(R.color.op_paper)
         }
-        val appName = if (launch == null) targetPkg else try {
+        val appName = if (!isInstalled) targetPkg else try {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(targetPkg, 0)).toString()
         } catch (_: Exception) { targetPkg }
 
         val icon = ImageView(this).apply {
             val sz = dp(72)
             layoutParams = LinearLayout.LayoutParams(sz, sz).apply { bottomMargin = dp(12) }
-            if (launch != null) {
+            if (isInstalled) {
                 try { setImageDrawable(packageManager.getApplicationIcon(targetPkg)) } catch (_: Exception) {}
             } else {
                 setImageResource(android.R.drawable.ic_menu_report_image)
@@ -171,6 +187,7 @@ class KioskLauncherActivity : Activity() {
         val statusText = when {
             guardResult.remainingBackoffMs > 0L ->
                 getString(R.string.kiosk_app_crashing, (guardResult.remainingBackoffMs / 1000L).coerceAtLeast(1L))
+            !isInstalled -> getString(R.string.kiosk_not_installed)
             launch == null -> getString(R.string.kiosk_app_updating)
             else -> getString(R.string.kiosk_launching_in, (KioskSingleAppGuard.AUTO_LAUNCH_DELAY_MS / 1000L).toInt())
         }
@@ -197,7 +214,7 @@ class KioskLauncherActivity : Activity() {
             addView(icon)
             addView(nameView)
             addView(msgView)
-            if (launch != null) {
+            if (launch != null && guardResult.remainingBackoffMs == 0L) {
                 addView(Button(this@KioskLauncherActivity).apply {
                     setText(R.string.kiosk_open_now)
                     setOnClickListener {
@@ -230,13 +247,20 @@ class KioskLauncherActivity : Activity() {
             launch == null -> KioskSingleAppGuard.UPDATE_RETRY_MS
             else -> KioskSingleAppGuard.AUTO_LAUNCH_DELAY_MS
         }
+        scheduledKind = when {
+            guardResult.remainingBackoffMs > 0L -> ScheduledKind.BACKOFF_RETRY
+            launch == null -> ScheduledKind.UPDATE_RETRY
+            else -> ScheduledKind.AUTO_LAUNCH
+        }
         pendingAutoLaunch = retryRunnable
         autoLaunchHandler.postDelayed(retryRunnable, delayMs)
     }
 
     private fun launchSingleApp(targetPkg: String, launch: Intent) {
         val nowMs = System.currentTimeMillis()
-        store.saveSingleAppGuardState(KioskSingleAppGuard.onLaunch(store.singleAppGuardState(), targetPkg, nowMs))
+        val current = store.singleAppGuardState()
+        if (KioskSingleAppGuard.isInBackoff(current, targetPkg, nowMs)) return
+        store.saveSingleAppGuardState(KioskSingleAppGuard.onLaunch(current, targetPkg, nowMs))
         try {
             startActivity(launch)
         } catch (_: Exception) {
@@ -245,10 +269,11 @@ class KioskLauncherActivity : Activity() {
             if (failed.enteredBackoff) {
                 runCatching { AgentScheduler.syncNow(applicationContext) }
             }
-            statusMessageView?.text = if (failed.remainingBackoffMs > 0L) {
-                getString(R.string.kiosk_app_crashing, (failed.remainingBackoffMs / 1000L).coerceAtLeast(1L))
-            } else {
-                getString(R.string.kiosk_app_updating)
+            statusMessageView?.text = when {
+                failed.remainingBackoffMs > 0L ->
+                    getString(R.string.kiosk_app_crashing, (failed.remainingBackoffMs / 1000L).coerceAtLeast(1L))
+                !isPackageInstalled(targetPkg) -> getString(R.string.kiosk_not_installed)
+                else -> getString(R.string.kiosk_app_updating)
             }
         }
     }

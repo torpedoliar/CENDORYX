@@ -248,6 +248,81 @@ class KioskLauncherActivityTest {
         assertEquals(info.packageName, shadowOf(activity).nextStartedActivity?.`package` ?: shadowOf(activity).nextStartedActivity?.component?.packageName)
     }
 
+    @Test fun singleAppKioskShowsNotInstalledWhenDeletedAndHeaderTapKeepsUpdateRetry() {
+        val controller = Robolectric.buildActivity(KioskLauncherActivity::class.java)
+        val activity = controller.get()
+        val dpm = activity.getSystemService(DevicePolicyManager::class.java)
+        val admin = CendoryxAdminReceiver.component(activity)
+        shadowOf(dpm).setDeviceOwner(admin)
+        val store = AgentStore(activity)
+        store.saveLastSafeKiosk(
+            LastSafeKioskPlan(
+                mode = KioskMode.LAUNCHER,
+                tilePackages = listOf("id.u40s.deleted"),
+                companionPackages = emptyList(),
+                lockTaskPackages = listOf(activity.packageName, "id.u40s.deleted"),
+                isAgentSelfPin = false,
+                layout = KioskLayout(mode = "single", headerTitle = "Deleted Kiosk"),
+                autoLaunchPackage = "id.u40s.deleted",
+            ),
+        )
+        store.savePolicy(
+            PublishedAgentPolicy(
+                "kiosk-del",
+                1,
+                "",
+                mapOf(
+                    "kiosk" to mapOf(
+                        "items" to listOf(mapOf("type" to "package", "package" to "id.u40s.deleted")),
+                        "layout" to mapOf("mode" to "single", "header_title" to "Deleted Kiosk"),
+                    ),
+                ),
+            ),
+        )
+        controller.setup()
+        val labels = descendants(activity.findViewById<ViewGroup>(android.R.id.content))
+            .filterIsInstance<TextView>().map { it.text.toString() }.toList()
+        assertTrue(activity.getString(R.string.kiosk_not_installed) in labels)
+        assertFalse(activity.getString(R.string.kiosk_app_updating) in labels)
+
+        // Header tap while retrying must NOT show launch-paused message.
+        val title = descendants(activity.findViewById<ViewGroup>(android.R.id.content))
+            .filterIsInstance<TextView>().first { it.text == "Deleted Kiosk" }
+        title.performClick()
+        val afterTapLabels = descendants(activity.findViewById<ViewGroup>(android.R.id.content))
+            .filterIsInstance<TextView>().map { it.text.toString() }.toList()
+        assertFalse(activity.getString(R.string.kiosk_launch_paused) in afterTapLabels)
+    }
+
+    @Test fun bootReceiverOpensKioskLauncherLocallyWithoutNetwork() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val dpm = app.getSystemService(DevicePolicyManager::class.java)
+        val admin = CendoryxAdminReceiver.component(app)
+        shadowOf(dpm).setDeviceOwner(admin)
+        val store = AgentStore(app)
+        app.getSharedPreferences("cendoryx_agent", android.content.Context.MODE_PRIVATE)
+            .edit().putString("server_url", "https://mdm.example.test").commit()
+        store.saveLastSafeKiosk(
+            LastSafeKioskPlan(
+                mode = KioskMode.LAUNCHER,
+                tilePackages = listOf("id.u40s.cekstok"),
+                companionPackages = emptyList(),
+                lockTaskPackages = listOf(app.packageName, "id.u40s.cekstok"),
+                isAgentSelfPin = false,
+                layout = KioskLayout(mode = "single", headerTitle = "Single Kiosk"),
+                autoLaunchPackage = "id.u40s.cekstok",
+            ),
+        )
+        val config = androidx.work.Configuration.Builder().build()
+        runCatching { androidx.work.WorkManager.initialize(app, config) }
+        val receiver = id.cendoryx.agent.work.BootReceiver()
+        receiver.onReceive(app, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+        assertEquals(
+            KioskLauncherActivity::class.java.name,
+            shadowOf(app).nextStartedActivity?.component?.className,
+        )
+    }
+
     @Test fun singleAppKioskCrashLoopShowsCrashingMessageAndStopsAutoLaunch() {
         val controller = Robolectric.buildActivity(KioskLauncherActivity::class.java)
         val activity = controller.get()
@@ -289,6 +364,7 @@ class KioskLauncherActivityTest {
         val labels = descendants(activity.findViewById<ViewGroup>(android.R.id.content))
             .filterIsInstance<TextView>().map { it.text.toString() }.toList()
         assertTrue(labels.any { it.contains("60") || it.contains("59") })
+        assertFalse("Open now button must be hidden during crash backoff", activity.getString(R.string.kiosk_open_now) in labels)
         shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(10))
         assertEquals(null, shadowOf(activity).nextStartedActivity)
     }
@@ -299,6 +375,9 @@ class KioskLauncherActivityTest {
         val dpm = activity.getSystemService(DevicePolicyManager::class.java)
         val admin = CendoryxAdminReceiver.component(activity)
         shadowOf(dpm).setDeviceOwner(admin)
+        val pm = shadowOf(activity.packageManager)
+        val updInfo = ApplicationInfo().apply { packageName = "id.u40s.updating"; nonLocalizedLabel = "Updating App"; enabled = true }
+        pm.installPackage(PackageInfo().apply { packageName = updInfo.packageName; applicationInfo = updInfo })
         val store = AgentStore(activity)
         store.saveLastSafeKiosk(
             LastSafeKioskPlan(

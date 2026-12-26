@@ -453,7 +453,8 @@ class AndroidPolicyApplier(
             if (launch == null) {
                 return rule.outcome(RuleApplyState.FAILED, "target $autoPkg is not launchable")
             }
-            if (KioskSingleAppGuard.isInBackoff(store.singleAppGuardState(), autoPkg, System.currentTimeMillis())) {
+            val guardState = store.singleAppGuardState()
+            if (KioskSingleAppGuard.isCrashingOrInBackoff(guardState, autoPkg, System.currentTimeMillis())) {
                 val lockOutcome = guard(rule.name) {
                     applyKioskState(dpm, plan.decision.mode, plan.lockTaskPackages, forceLauncherLaunch = false)
                 }

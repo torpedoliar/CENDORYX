@@ -41,6 +41,35 @@ class KioskSingleAppGuardTest {
         assertFalse(KioskSingleAppGuard.isInBackoff(after.state, pkg, nowMs = 16_500L + KioskSingleAppGuard.CRASH_BACKOFF_MS))
     }
 
+    @Test fun crashingFlagStaysSetAcrossBackoffExpiryUntilAppSurvivesTenSeconds() {
+        var state = KioskSingleAppGuard.State()
+        // 3 rapid crashes -> backoff + crashing
+        for (i in 0..2) {
+            state = KioskSingleAppGuard.onLaunch(state, pkg, nowMs = 1_000L + i * 5_000L)
+            state = KioskSingleAppGuard.onResume(state, pkg, nowMs = 1_500L + i * 5_000L).state
+        }
+        assertTrue(KioskSingleAppGuard.isInBackoff(state, pkg, nowMs = 12_000L))
+        // Backoff expired at 71_500, retry runs, but crashes again at 72_000 -> must stay crashing.
+        val afterExpiry = KioskSingleAppGuard.onResume(state, pkg, nowMs = 71_500L)
+        assertEquals(0L, afterExpiry.remainingBackoffMs)
+        val retryLaunch = KioskSingleAppGuard.onLaunch(afterExpiry.state, pkg, nowMs = 76_500L)
+        val json = retryLaunch.toJson()
+        assertTrue(json.contains("\"crashing\":true"))
+        val retryCrash = KioskSingleAppGuard.onResume(retryLaunch, pkg, nowMs = 77_000L)
+        assertTrue(retryCrash.state.toJson().contains("\"crashing\":true"))
+        // Clock jumped backwards 10 hours -> remaining backoff clamped to <= 60s.
+        assertEquals(
+            KioskSingleAppGuard.CRASH_BACKOFF_MS,
+            KioskSingleAppGuard.remainingBackoffMs(state, pkg, nowMs = 0L),
+        )
+        // onLaunch while in backoff must NOT clear backoff.
+        val blockedLaunch = KioskSingleAppGuard.onLaunch(state, pkg, nowMs = 20_000L)
+        assertTrue(KioskSingleAppGuard.isInBackoff(blockedLaunch, pkg, nowMs = 20_000L))
+        // Once app survives >10s -> crashing clears.
+        val healthy = KioskSingleAppGuard.onResume(retryLaunch, pkg, nowMs = 87_000L)
+        assertFalse(healthy.state.toJson().contains("\"crashing\":true"))
+    }
+
     @Test fun normalRunLongerThanWindowResetsCrashStreak() {
         var state = KioskSingleAppGuard.onLaunch(KioskSingleAppGuard.State(), pkg, nowMs = 1_000L)
         state = KioskSingleAppGuard.onResume(state, pkg, nowMs = 1_500L).state

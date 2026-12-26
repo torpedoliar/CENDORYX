@@ -21,6 +21,7 @@ object KioskSingleAppGuard {
         val lastLaunchAtMs: Long = 0L,
         val rapidReturnCount: Int = 0,
         val crashBackoffUntilMs: Long = 0L,
+        val crashing: Boolean = false,
     ) {
         fun toJson(): String = Json.encode(
             linkedMapOf<String, Any?>(
@@ -28,6 +29,7 @@ object KioskSingleAppGuard {
                 "last_launch_at_ms" to lastLaunchAtMs,
                 "rapid_return_count" to rapidReturnCount,
                 "crash_backoff_until_ms" to crashBackoffUntilMs,
+                "crashing" to crashing,
             ),
         )
 
@@ -41,6 +43,7 @@ object KioskSingleAppGuard {
                         lastLaunchAtMs = (obj["last_launch_at_ms"] as? Long) ?: (obj["last_launch_at_ms"] as? Int)?.toLong() ?: 0L,
                         rapidReturnCount = (obj["rapid_return_count"] as? Long)?.toInt() ?: (obj["rapid_return_count"] as? Int) ?: 0,
                         crashBackoffUntilMs = (obj["crash_backoff_until_ms"] as? Long) ?: (obj["crash_backoff_until_ms"] as? Int)?.toLong() ?: 0L,
+                        crashing = obj["crashing"] as? Boolean ?: false,
                     )
                 } catch (_: Exception) {
                     State()
@@ -57,22 +60,37 @@ object KioskSingleAppGuard {
 
     fun remainingBackoffMs(state: State, packageName: String, nowMs: Long): Long =
         if (state.packageName == packageName && state.crashBackoffUntilMs > nowMs) {
-            state.crashBackoffUntilMs - nowMs
+            (state.crashBackoffUntilMs - nowMs).coerceAtMost(CRASH_BACKOFF_MS)
         } else 0L
 
     fun isInBackoff(state: State, packageName: String, nowMs: Long): Boolean =
         remainingBackoffMs(state, packageName, nowMs) > 0L
 
+    /**
+     * True while the app should still be reported as `kiosk_app_crashing`: either inside the
+     * 60s backoff window OR flagged `crashing` until it survives more than [CRASH_WINDOW_MS].
+     */
+    fun isCrashingOrInBackoff(state: State, packageName: String, nowMs: Long): Boolean {
+        if (state.packageName != packageName) return false
+        if (isInBackoff(state, packageName, nowMs)) return true
+        if (!state.crashing) return false
+        // If a retry launch has stayed in the foreground past CRASH_WINDOW_MS without returning,
+        // treat the app as recovered so policy status stops reporting a stale failure.
+        return !(state.lastLaunchAtMs > 0L && nowMs - state.lastLaunchAtMs > CRASH_WINDOW_MS)
+    }
+
     fun onResume(current: State, packageName: String, nowMs: Long): ResumeResult {
         if (current.packageName != packageName) {
             return ResumeResult(State(packageName = packageName), remainingBackoffMs = 0L, enteredBackoff = false)
         }
-        if (current.crashBackoffUntilMs > nowMs) {
-            return ResumeResult(current, remainingBackoffMs = current.crashBackoffUntilMs - nowMs, enteredBackoff = false)
+        val remaining = remainingBackoffMs(current, packageName, nowMs)
+        if (remaining > 0L) {
+            return ResumeResult(current, remainingBackoffMs = remaining, enteredBackoff = false)
         }
         if (current.crashBackoffUntilMs > 0L) {
-            // Backoff window elapsed; start fresh.
-            return ResumeResult(State(packageName = packageName), remainingBackoffMs = 0L, enteredBackoff = false)
+            // Backoff window elapsed: allow a retry, but keep `crashing = true` until the app survives >10s.
+            val retryState = State(packageName = packageName, crashing = true)
+            return ResumeResult(retryState, remainingBackoffMs = 0L, enteredBackoff = false)
         }
         if (current.lastLaunchAtMs <= 0L) {
             return ResumeResult(current, remainingBackoffMs = 0L, enteredBackoff = false)
@@ -80,12 +98,13 @@ object KioskSingleAppGuard {
         val elapsed = nowMs - current.lastLaunchAtMs
         return if (elapsed in 0L..CRASH_WINDOW_MS) {
             val nextCount = current.rapidReturnCount + 1
-            if (nextCount >= CRASH_THRESHOLD) {
+            if (nextCount >= CRASH_THRESHOLD || current.crashing) {
                 val next = State(
                     packageName = packageName,
                     lastLaunchAtMs = 0L,
                     rapidReturnCount = 0,
                     crashBackoffUntilMs = nowMs + CRASH_BACKOFF_MS,
+                    crashing = true,
                 )
                 ResumeResult(next, remainingBackoffMs = CRASH_BACKOFF_MS, enteredBackoff = true)
             } else {
@@ -98,6 +117,7 @@ object KioskSingleAppGuard {
     }
 
     fun onLaunch(current: State, packageName: String, nowMs: Long): State {
+        if (isInBackoff(current, packageName, nowMs)) return current
         val base = if (current.packageName == packageName) current else State(packageName = packageName)
         return base.copy(packageName = packageName, lastLaunchAtMs = nowMs, crashBackoffUntilMs = 0L)
     }
