@@ -62,11 +62,13 @@ class HeartbeatService : Service() {
         AgentScheduler.schedulePeriodic(this)
         if (!isDo) {
             isRunning = false
+            notifyStateChanged()
             Log.i(TAG, "heartbeat service started non-DO (dataSync, no doorbell loop)")
             return START_NOT_STICKY
         }
         stopping = false
         isRunning = true
+        notifyStateChanged()
         if (loopRunning.compareAndSet(false, true)) {
             val thread = Thread({ runDoorbellLoop() }, "cendoryx-doorbell")
             loopThread = thread
@@ -167,6 +169,7 @@ class HeartbeatService : Service() {
             unregisterNetworkCallback()
             loopRunning.set(false)
             isRunning = false
+            notifyStateChanged()
         }
     }
 
@@ -252,6 +255,7 @@ class HeartbeatService : Service() {
     override fun onDestroy() {
         stopping = true
         isRunning = false
+        notifyStateChanged()
         unregisterNetworkCallback()
         synchronized(networkWaitLock) { networkWaitLock.notifyAll() }
         DoorbellWake.wake()
@@ -267,7 +271,12 @@ class HeartbeatService : Service() {
         }
     }
 
+    private fun notifyStateChanged() {
+        sendBroadcast(Intent(ACTION_STATE_CHANGED).setPackage(packageName))
+    }
+
     companion object {
+        const val ACTION_STATE_CHANGED = "id.cendoryx.agent.HEARTBEAT_STATE_CHANGED"
         private const val TAG = "CendoryxHeartbeat"
         private const val CHANNEL_ID = "agent_status"
         private const val NOTIFICATION_ID = 1

@@ -94,7 +94,7 @@ func TestAlertNotificationLifecycle(t *testing.T) {
 		if n.Attempts != 1 {
 			t.Fatalf("claim must bump attempts: %+v", n)
 		}
-		if !strings.Contains(n.Subject, "operator.unknown") || !strings.Contains(n.Body, "NOBODY-1") {
+		if !strings.Contains(n.Subject, "Login operator ditolak") || !strings.Contains(n.Body, "NOBODY-1") {
 			t.Fatalf("notification content = %q / %q", n.Subject, n.Body)
 		}
 	}

@@ -275,6 +275,7 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 
 // handleEnrollmentResult answers "accepted", "refused" (with the same category a refused
 // enrollment carries) or "pending" for the token's holder. An unknown token is "pending".
+// "possible" on a pending answer is a refusal that may belong to another handset.
 func handleEnrollmentResult(w http.ResponseWriter, r *http.Request, opts Options, results store.EnrollmentResulter) {
 	if !enrollAllowed(w, r, opts, "result") {
 		return
@@ -297,12 +298,13 @@ func handleEnrollmentResult(w http.ResponseWriter, r *http.Request, opts Options
 	out := struct {
 		Result   string `json:"result"`
 		Category string `json:"category,omitempty"`
-	}{Result: "pending"}
+		Possible string `json:"possible,omitempty"`
+	}{Result: "pending", Possible: res.Possible}
 	switch {
 	case res.Accepted:
-		out.Result = "accepted"
+		out.Result, out.Possible = "accepted", ""
 	case res.Refused != "":
-		out.Result, out.Category = "refused", res.Refused
+		out.Result, out.Category, out.Possible = "refused", res.Refused, ""
 	}
 	writeJSON(w, http.StatusOK, out)
 }

@@ -29,6 +29,7 @@ func TestEnrollmentResultEndpoint(t *testing.T) {
 		{store.EnrollmentResult{Accepted: true}, `{"result":"accepted"}`},
 		{store.EnrollmentResult{Refused: "device"}, `{"result":"refused","category":"device"}`},
 		{store.EnrollmentResult{}, `{"result":"pending"}`},
+		{store.EnrollmentResult{Possible: "license"}, `{"result":"pending","possible":"license"}`},
 	} {
 		f := &fakeResults{fakeDevice: &fakeDevice{}, res: c.res}
 		h := New(Options{Enrollment: f, Now: time.Now})

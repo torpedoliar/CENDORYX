@@ -12,10 +12,13 @@ import (
 
 // EnrollmentResult is what became of one handset's attempt with one enrollment token. It
 // says no more than the enroll response already tells the token holder: accepted, or the
-// refusal category (token, device, license). Both false/empty means nothing is known yet.
+// refusal category (token, device, license). All empty means nothing is known yet.
+// Possible is a refusal on this token that named no serial: it may be another handset's, so
+// it is only a likely cause, never the verdict.
 type EnrollmentResult struct {
 	Accepted bool
 	Refused  string
+	Possible string
 }
 
 // EnrollmentResulter is the optional store extension behind POST /v1/agent/enroll/result,
@@ -62,15 +65,22 @@ func (p *PG) EnrollmentResult(ctx context.Context, rawToken, serialNumber string
 	if out.Accepted {
 		return out, nil
 	}
-	err = tx.QueryRow(ctx, `SELECT category FROM enrollment_rejection
+	var category string
+	var named bool
+	err = tx.QueryRow(ctx, `SELECT category, serial_hint = $2 FROM enrollment_rejection
 		 WHERE token_id = $1::uuid AND (serial_hint = $2 OR serial_hint = '' OR serial_hint LIKE 'key:%')
 		   AND last_seen_at >= $3
-		 ORDER BY last_seen_at DESC LIMIT 1`, tokenID, SanitizeSerialHint(serialNumber, ""), now.Add(-RejectionCooldown)).Scan(&out.Refused)
+		 ORDER BY serial_hint = $2 DESC, last_seen_at DESC LIMIT 1`, tokenID, SanitizeSerialHint(serialNumber, ""), now.Add(-RejectionCooldown)).Scan(&category, &named)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
 	}
 	if err != nil {
 		return out, fmt.Errorf("read refusal: %w", err)
+	}
+	if named {
+		out.Refused = category
+	} else {
+		out.Possible = category
 	}
 	return out, nil
 }

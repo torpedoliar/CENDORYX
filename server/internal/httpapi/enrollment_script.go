@@ -775,23 +775,25 @@ function Download-ApkStrict([string]$Url, [string]$OutPath, [string]$CaPem) {
 }
 
 # Only the server can say the device is really registered. Returns 'accepted',
-# 'license', 'device', 'token', or 'none' (no answer within the wait).
+# 'license', 'device', 'token', or after the wait 'none' / 'none:<category>' (likely cause).
 function Get-EnrollmentResult([string]$Token, [string]$DeviceSerial) {
     $wait = 90
-    if ($env:CENDORYX_ENROLL_WAIT_SECONDS -match '^\d+$') { $wait = [int]$env:CENDORYX_ENROLL_WAIT_SECONDS }
+    if ($env:CENDORYX_ENROLL_WAIT_SECONDS -match '^\d+$') { $wait = [int][Math]::Min([double]$env:CENDORYX_ENROLL_WAIT_SECONDS, 600) }
     $tls = Initialize-PinnedTls -CaPem $ServerCaPem
     $body = @{ serial_number = $DeviceSerial } | ConvertTo-Json -Compress
     $url = $ServerUrl.TrimEnd('/') + '/v1/agent/enroll/result'
     $deadline = [DateTime]::UtcNow.AddSeconds($wait)
+    $likely = 'none'
     while ($true) {
         try {
             $res = [CendoryxPinnedTls]::PostJson($url, $Token, $body, $tls.Certs, $tls.Shas) | ConvertFrom-Json
             if ($res.result -eq 'accepted') { return 'accepted' }
             if ($res.result -eq 'refused') { return [string]$res.category }
+            if ($res.PSObject.Properties['possible']) { $likely = 'none:' + $res.possible }
         } catch {
             Write-Verbose $_.Exception.Message
         }
-        if ([DateTime]::UtcNow -ge $deadline) { return 'none' }
+        if ([DateTime]::UtcNow -ge $deadline) { return $likely }
         Start-Sleep -Seconds 2
     }
 }
@@ -1078,6 +1080,7 @@ try {
                 Status = 'FAILED'
                 Reason = ("Agen menolak konfigurasi USB ({0}). Pastikan perangkat belum terdaftar. / Agent rejected USB provisioning ({0})." -f $Matches[1])
             })
+            $tok = ''
             continue
         }
         if ($broadcastExit -ne 0) {
@@ -1087,6 +1090,7 @@ try {
                 Status = 'FAILED'
                 Reason = "Pengiriman broadcast USB_PROVISION gagal. / USB_PROVISION broadcast failed."
             })
+            $tok = ''
             continue
         }
 
@@ -1119,6 +1123,7 @@ try {
                 Status = 'FAILED'
                 Reason = "Agen menolak konfigurasi USB (logcat CendoryxUsbProvision: refused/invalid; kemungkinan perangkat sudah enrolled). / Agent refused USB provisioning (check if already enrolled)."
             })
+            $tok = ''
             continue
         }
 
@@ -1135,6 +1140,11 @@ try {
                 'device' { "Server menolak: perangkat ini masih terdaftar (atau terdaftar di lokasi lain). Di menu Perangkat lepas perangkat ini, unduh skrip baru untuk grup di lokasi yang sama, jalankan dengan -Reprovision. / Server refused: this device is still registered (or belongs to another site). Release it under Devices, download a new script for a group of the same site, run it with -Reprovision." }
                 'token' { "Server menolak: token habis, kedaluwarsa, atau dicabut. Perangkat BELUM terdaftar. Unduh skrip baru, jalankan dengan -Reprovision. / Server refused: the token is used up, expired or revoked. Not registered. Download a new script, run it with -Reprovision." }
                 default { "Tidak ada jawaban dari server bahwa perangkat ini terdaftar. Periksa internet perangkat dan komputer ini, lalu lihat menu Perangkat. Bila tidak ada di sana, unduh skrip baru dan jalankan dengan -Reprovision. / The server never confirmed this device. Check the network of the device and this computer, then look under Devices. If it is not there, download a new script and run it with -Reprovision." }
+            }
+            switch ($verdict) {
+                'none:license' { $reason += " Kemungkinan sebab: jatah perangkat penuh atau lisensi tidak aktif. / Possible cause: device seats full or license inactive." }
+                'none:device' { $reason += " Kemungkinan sebab: perangkat masih terdaftar. / Possible cause: the device is still registered." }
+                'none:token' { $reason += " Kemungkinan sebab: token habis, kedaluwarsa, atau dicabut. / Possible cause: token used up, expired or revoked." }
             }
             $results.Add([pscustomobject]@{
                 Serial = $masked
@@ -1431,10 +1441,14 @@ compute_sha256() {
 }
 
 # Only the server can say the device is really registered. Prints accepted, license,
-# device, token, or none (no answer within the wait). The token never enters argv.
+# device, token, or after the wait none / none:<category> (likely cause). The token never
+# enters argv.
 enrollment_result() {
   local tok="$1" sn="$2" wait="${CENDORYX_ENROLL_WAIT_SECONDS:-90}"
   [[ "$wait" =~ ^[0-9]+$ ]] || wait=90
+  if (( ${#wait} > 3 )) || (( 10#$wait > 600 )); then wait=600; fi
+  wait=$((10#$wait))
+  local likely=none
   sn="${sn//[^A-Za-z0-9._:-]/}"
   local url="${SERVER_URL%/}/v1/agent/enroll/result" deadline=$((SECONDS + wait)) out="" rc=0
   local tls=(--proto '=https' --tlsv1.2)
@@ -1453,8 +1467,11 @@ enrollment_result() {
       *'"category":"license"'*) echo license; return 0 ;;
       *'"category":"device"'*) echo device; return 0 ;;
       *'"category":"token"'*) echo token; return 0 ;;
+      *'"possible":"license"'*) likely=none:license ;;
+      *'"possible":"device"'*) likely=none:device ;;
+      *'"possible":"token"'*) likely=none:token ;;
     esac
-    if (( SECONDS >= deadline )); then echo none; return 0; fi
+    if (( SECONDS >= deadline )); then echo "$likely"; return 0; fi
     sleep 2
   done
 }
@@ -1733,6 +1750,7 @@ main() {
       res_serial+=("$masked")
       res_status+=("FAILED")
       res_reason+=("Agen menolak konfigurasi USB ($err_code). Pastikan perangkat belum terdaftar. / Agent rejected USB provisioning ($err_code).")
+      tok=""
       continue
     fi
     if [[ "$b_rc" -ne 0 ]]; then
@@ -1740,6 +1758,7 @@ main() {
       res_serial+=("$masked")
       res_status+=("FAILED")
       res_reason+=("Pengiriman broadcast USB_PROVISION gagal. / USB_PROVISION broadcast failed.")
+      tok=""
       continue
     fi
 
@@ -1766,6 +1785,7 @@ main() {
       res_serial+=("$masked")
       res_status+=("FAILED")
       res_reason+=("Agen menolak konfigurasi USB (logcat CendoryxUsbProvision: refused/invalid; kemungkinan perangkat sudah enrolled). / Agent refused USB provisioning (check if already enrolled).")
+      tok=""
       continue
     fi
 
@@ -1784,6 +1804,12 @@ main() {
         device) res_reason+=("Server menolak: perangkat ini masih terdaftar (atau terdaftar di lokasi lain). Di menu Perangkat lepas perangkat ini, unduh skrip baru untuk grup di lokasi yang sama, jalankan dengan --reprovision. / Server refused: this device is still registered (or belongs to another site). Release it under Devices, download a new script for a group of the same site, run it with --reprovision.") ;;
         token) res_reason+=("Server menolak: token habis, kedaluwarsa, atau dicabut. Perangkat BELUM terdaftar. Unduh skrip baru, jalankan dengan --reprovision. / Server refused: the token is used up, expired or revoked. Not registered. Download a new script, run it with --reprovision.") ;;
         *) res_reason+=("Tidak ada jawaban dari server bahwa perangkat ini terdaftar. Periksa internet perangkat dan komputer ini, lalu lihat menu Perangkat. Bila tidak ada di sana, unduh skrip baru dan jalankan dengan --reprovision. / The server never confirmed this device. Check the network of the device and this computer, then look under Devices. If it is not there, download a new script and run it with --reprovision.") ;;
+      esac
+      local last=$((${#res_reason[@]} - 1))
+      case "$verdict" in
+        none:license) res_reason[$last]+=" Kemungkinan sebab: jatah perangkat penuh atau lisensi tidak aktif. / Possible cause: device seats full or license inactive." ;;
+        none:device) res_reason[$last]+=" Kemungkinan sebab: perangkat masih terdaftar. / Possible cause: the device is still registered." ;;
+        none:token) res_reason[$last]+=" Kemungkinan sebab: token habis, kedaluwarsa, atau dicabut. / Possible cause: token used up, expired or revoked." ;;
       esac
       continue
     fi
