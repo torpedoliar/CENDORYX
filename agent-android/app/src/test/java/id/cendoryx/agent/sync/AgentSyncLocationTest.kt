@@ -1,9 +1,18 @@
 package id.cendoryx.agent.sync
 
+import android.app.Application
+import android.os.PowerManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowPowerManager
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -11,6 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class AgentSyncLocationTest {
     @Test fun shouldStartRespectsPolicyInFlightAndCooldown() {
         assertFalse(AgentSync.shouldStartLocationCollection(policyOn = false, inFlight = false, lastAttemptElapsedMs = 0L, nowElapsedMs = 10_000L))
@@ -69,5 +80,53 @@ class AgentSyncLocationTest {
             release.countDown()
             executor.shutdownNow()
         }
+    }
+
+    @Test fun runWithLocationWakeLockHoldsPartialWakeLockAndReleasesAfterWork() {
+        val app = RuntimeEnvironment.getApplication()
+        var heldDuringFetch = false
+        var heldDuringStore = false
+        var heldDuringSend = false
+
+        val result = AgentSync.runWithLocationWakeLock(app) {
+            val wl = ShadowPowerManager.getLatestWakeLock()
+            heldDuringFetch = wl != null && wl.isHeld
+            heldDuringStore = wl != null && wl.isHeld
+            heldDuringSend = wl != null && wl.isHeld
+            "sent"
+        }
+
+        val wl = ShadowPowerManager.getLatestWakeLock()
+        assertNotNull("location collection must acquire a wake lock", wl)
+        assertEquals("sent", result)
+        assertTrue(heldDuringFetch)
+        assertTrue(heldDuringStore)
+        assertTrue(heldDuringSend)
+        assertFalse("wake lock must be released after location send finishes", wl.isHeld)
+        val shadow = shadowOf(wl)
+        assertFalse(shadow.isReferenceCounted)
+        assertEquals(AgentSync.LOCATION_WAKELOCK_TAG, shadow.tag)
+        assertEquals(1, shadow.timesHeld)
+        assertTrue(AgentSync.LOCATION_WAKELOCK_TIMEOUT_MS > 0L)
+    }
+
+    @Test fun runWithLocationWakeLockReleasesEvenWhenBlockThrows() {
+        val app = RuntimeEnvironment.getApplication()
+        var caught = false
+        try {
+            AgentSync.runWithLocationWakeLock(app) {
+                val wl = ShadowPowerManager.getLatestWakeLock()
+                assertNotNull(wl)
+                assertTrue(wl.isHeld)
+                throw IllegalStateException("gps boom")
+            }
+        } catch (_: IllegalStateException) {
+            caught = true
+        }
+
+        assertTrue(caught)
+        val wl = ShadowPowerManager.getLatestWakeLock()
+        assertNotNull(wl)
+        assertFalse("wake lock must always be released on failure", wl.isHeld)
     }
 }

@@ -814,6 +814,23 @@ object AgentSync {
     private val locationInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     private val lastLocationAttemptElapsedMs = java.util.concurrent.atomic.AtomicLong(0L)
     internal const val LOCATION_MIN_INTERVAL_MS = 60_000L
+    internal const val LOCATION_WAKELOCK_TAG = "cendoryx:location-fix"
+    internal const val LOCATION_WAKELOCK_TIMEOUT_MS = 60_000L
+
+    internal fun <T> runWithLocationWakeLock(context: Context, block: () -> T): T {
+        val pm = context.applicationContext.getSystemService(android.os.PowerManager::class.java)
+        val wl = runCatching {
+            pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, LOCATION_WAKELOCK_TAG)?.apply {
+                setReferenceCounted(false)
+                acquire(LOCATION_WAKELOCK_TIMEOUT_MS)
+            }
+        }.getOrNull()
+        return try {
+            block()
+        } finally {
+            runCatching { if (wl?.isHeld == true) wl.release() }
+        }
+    }
 
     internal fun shouldStartLocationCollection(
         policyOn: Boolean,
@@ -882,14 +899,19 @@ object AgentSync {
             inFlight = locationInFlight,
             lastAttemptElapsedMs = lastLocationAttemptElapsedMs,
         ) {
-            val fix = currentFix(appContext)
-            if (fix == null) {
-                Log.i(TAG, "location: policy is on but no fix arrived (provider/permission)")
-                return@scheduleLocationCollection
+            runWithLocationWakeLock(appContext) {
+                val fix = currentFix(appContext)
+                if (fix == null) {
+                    Log.i(TAG, "location: policy is on but no fix arrived (provider/permission)")
+                    return@runWithLocationWakeLock
+                }
+                outbox(appContext).append("location", fix, System.currentTimeMillis())
+                Log.i(TAG, "location: queued a fix (" + fix["lat"] + "," + fix["lng"] + ")")
+                // Flush inside the same wake lock so the queued fix is actually sent before sleeping.
+                if (runOnce(appContext).kind == RunKind.RETRY_LATER) {
+                    AgentScheduler.syncNow(appContext)
+                }
             }
-            outbox(appContext).append("location", fix, System.currentTimeMillis())
-            Log.i(TAG, "location: queued a fix (" + fix["lat"] + "," + fix["lng"] + ")")
-            AgentScheduler.syncNow(appContext)
         }
     }
 
