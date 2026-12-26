@@ -1520,6 +1520,17 @@ func TestEnrollmentScriptsVc9ProvisioningVerification(t *testing.T) {
 			wantDeleted:    false,
 		},
 		{
+			name:           "g5_unnamed_refusal_is_only_a_likely_cause",
+			devicesSpec:    "SER-MAYBE-DATAOK-7005:device",
+			wantExitZero:   false,
+			wantStatus:     "[FAILED]",
+			wantSubstrings: []string{"Tidak ada jawaban dari server", "Kemungkinan sebab: jatah perangkat penuh", "0 / 1"},
+			wantNoSub:      []string{"Server menolak", "SUKSES"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    false,
+		},
+		{
 			name:           "g4_server_never_confirms",
 			devicesSpec:    "SER-NOANSWER-DATAOK-7004:device",
 			wantExitZero:   false,
@@ -2011,6 +2022,7 @@ func serveEnrollResult(w http.ResponseWriter, r *http.Request) bool {
 	for marker, verdict := range map[string]string{
 		"SEAT": `{"result":"refused","category":"license"}`, "STILLREG": `{"result":"refused","category":"device"}`,
 		"DEADTOK": `{"result":"refused","category":"token"}`, "NOANSWER": `{"result":"pending"}`,
+		"MAYBE": `{"result":"pending","possible":"license"}`,
 	} {
 		if strings.Contains(req.SerialNumber, marker) {
 			answer = verdict
@@ -2095,5 +2107,30 @@ func checkPowerShellSyntax(t *testing.T, psBin, script string) {
 	cmd.Env = append(os.Environ(), "POWERSHELL_TELEMETRY_OPTOUT=1", "POWERSHELL_UPDATECHECK=Off")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("PowerShell syntax parse failed (%s): %v\n%s", psBin, err, out)
+	}
+}
+
+// Every way out of the per-device loop drops the token, and the wait cannot be stretched
+// without bound.
+func TestEnrollmentScriptsClearTheTokenAndBoundTheWait(t *testing.T) {
+	data := adbScriptData{Tokens: []string{"tok"}, TokenIDs: []string{"id"}, DeviceCount: 1}
+	for name, c := range map[string]struct{ script, from, clear, bound string }{
+		"ps1": {renderPowerShellProvisionScript(data), "Save-UsedTokenId -Tid $tid", "$tok = ''", "600)"},
+		"sh":  {renderBashProvisionScript(data), `mark_token_used "$tid"`, `tok=""`, "wait=600"},
+	} {
+		if !strings.Contains(c.script, c.bound) {
+			t.Errorf("%s: the wait is not capped at 600 s", name)
+		}
+		_, loop, found := strings.Cut(c.script, c.from)
+		loop, _, _ = strings.Cut(loop, "am start -n id.cendoryx.agent")
+		parts := regexp.MustCompile(`(?m)^\s+continue\s*$`).Split(loop, -1)
+		if !found || len(parts) < 5 {
+			t.Fatalf("%s: found %d exits after the token was taken, want 4", name, len(parts)-1)
+		}
+		for i, block := range parts[:len(parts)-1] {
+			if !strings.Contains(block, c.clear) {
+				t.Errorf("%s: exit %d keeps the token", name, i+1)
+			}
+		}
 	}
 }
