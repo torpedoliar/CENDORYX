@@ -83,6 +83,9 @@ function startStaticServer(dir) {
         summary: 'RAW_SECRET_DB_STACK_TRACE_SQLSTATE_42P01',
         raised_at: '2026-12-04T09:00:00Z',
       },
+      // A known type with wording this build cannot translate, and an unknown type with no message.
+      { id: '00000000-0000-0000-0000-000000000802', device_id: devId, type: 'device.battery_low', severity: 'warning', status: 'open', summary: 'RAW_KNOWN_TYPE_INTERNALS', raised_at: '2026-12-04T09:00:00Z' },
+      { id: '00000000-0000-0000-0000-000000000803', device_id: devId, type: 'internal.other', severity: 'warning', status: 'open', summary: ' ', raised_at: '2026-12-04T09:00:00Z' },
     ],
   };
 
@@ -395,7 +398,11 @@ function startStaticServer(dir) {
     await page.getByText('Alert queue').waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('radiogroup', { name: 'Data source' }).count(), 0, 'AlertsPage must hide Sample/Live toggle');
     const alertsText = await page.locator('body').innerText();
-    assert.equal(alertsText.includes('RAW_SECRET_DB_STACK_TRACE'), false, 'AlertsPage must not leak raw summary');
+    assert.equal(alertsText.includes('RAW_KNOWN_TYPE_INTERNALS'), false, 'AlertsPage must not leak raw summary of a known type');
+    // An unknown type shows the server's own message, or the admin cannot tell what happened.
+    assert.equal(alertsText.includes('RAW_SECRET_DB_STACK_TRACE_SQLSTATE_42P01'), true, 'AlertsPage shows the server message of an unknown type');
+    assert.equal(alertsText.includes('internal.other'), false, 'AlertsPage must not leak raw alert type');
+    assert.equal(alertsText.includes('System alert'), true, 'AlertsPage titles an unknown type safely');
     assert.equal(alertsText.includes('internal.unknown_panic'), false, 'AlertsPage must not leak raw alert type');
     assert.equal(alertsText.includes('System alert recorded'), true, 'AlertsPage renders safe fallback summary');
 

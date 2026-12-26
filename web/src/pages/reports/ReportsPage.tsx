@@ -436,7 +436,9 @@ function Recipients({ email, telegram }: { email: string[]; telegram: string[] }
 
 const isoDayOf = (ts: number) => new Date(ts).toISOString().slice(0, 10)
 
-const csvLine = (cells: unknown[]) => cells.map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(',')
+// A spreadsheet runs a cell that starts like a formula; an apostrophe keeps it text. Plain numbers stay numbers.
+const csvText = (v: unknown) => String(v).replace(/^(?![+-]?\d+(\.\d+)?$)(?=[=+\-@\t\r])/, "'")
+const csvLine = (cells: unknown[]) => cells.map((v) => '"' + csvText(v).replace(/"/g, '""') + '"').join(',')
 
 function LiveUsagePanel() {
   const { t } = useTranslation()

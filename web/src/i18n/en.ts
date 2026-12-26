@@ -392,7 +392,6 @@ export const en = {
       "uninstallDispatched": "Uninstall dispatched for {{pkg}}",
       "install_app": "Install app",
       "targetDevice": "Target phone",
-      "pickDevice": "Pick a phone",
       "upload": "Upload APK",
       "versionName": "Version name",
       "versionCode": "Version code",
@@ -652,7 +651,7 @@ export const en = {
       "noData": "—",
       "incidents": {
         "title": "Phone reset records", "error": "Could not load or save reset records.",
-        "id": "Record number", "device": "Device ID", "when": "Occurred at (local time)",
+        "id": "Record number", "device": "Phone", "pickDevice": "Pick the phone first.", "when": "Occurred at (local time)",
         "classification": "Cause", "ticket": "Ticket reference (optional)",
         "unclassified": "Not yet reviewed", "agent_bug": "Cendoryx app fault", "not_agent_bug": "Not a Cendoryx fault",
         "save": "Save record", "edit": "Edit", "cancel": "Cancel", "review": "Confirm this period was reviewed"
@@ -3624,6 +3623,7 @@ export const en = {
       "ask": "Ask an admin to add the first phone."
     }
   },
+  "phonePicker": { "search": "Search serial number or model", "loading": "Loading phones…", "none": "No phone matches.", "more": "More phones match. Type a serial number to narrow the list." },
   "errors": {
     "network": {
       "offline": "Cannot reach the server. Check your network connection and try again.",

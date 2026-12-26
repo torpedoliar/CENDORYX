@@ -3,6 +3,9 @@ const fs = require('node:fs');
 const { chromium } = require('playwright-core');
 const dashboard = process.env.CENDORYX_PILOT_TEST_URL || 'http://127.0.0.1:18931';
 
+const PHONE = '00000000-0000-4000-8000-000000000001';
+const RELEASED = '00000000-0000-4000-8000-0000000000ee';
+
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
@@ -24,7 +27,14 @@ const dashboard = process.env.CENDORYX_PILOT_TEST_URL || 'http://127.0.0.1:18931
         resetStatus = 'pending';
         return route.fulfill({ json: item });
       }
-      if (url.pathname === '/v1/reports/usage') return route.fulfill({ json: { time_zone: 'UTC', days: [{ date: '2026-11-25', sessions: 2, total_seconds: 120, avg_seconds: 60 }] } });
+      if (url.pathname === '/v1/devices') {
+        if (url.searchParams.get('page_size') === '50') deviceRequests++; // the picker's page size
+        return route.fulfill({ json: { next_page_token: '', devices: [
+          { id: PHONE, name: 'HP Gudang 3', serial_number: 'TC52-003', platform: 'android' },
+          { id: '00000000-0000-4000-8000-000000000002', name: 'PC Kantor', platform: 'windows' },
+        ] } });
+      }
+      if (url.pathname === '/v1/reports/usage') return route.fulfill({ json: { time_zone: 'UTC', days: [{ date: usageDay, sessions: -5, total_seconds: 120, avg_seconds: 60 }] } });
       if (url.pathname !== '/v1/reports/pilot') return route.fulfill({ status: 404 });
       const from = url.searchParams.get('from');
       const to = url.searchParams.get('to');
@@ -34,7 +44,7 @@ const dashboard = process.env.CENDORYX_PILOT_TEST_URL || 'http://127.0.0.1:18931
       }
       if (remote === -1) return route.fulfill({ status: 500 });
       return route.fulfill({ json: {
-        from, to, active_devices: 10, online_devices: 10, online_pct: 100,
+        from, to, time_zone: zone, active_devices: 10, online_devices: 10, online_pct: 100,
         command_samples: 10, command_p95_seconds: 1, checkin_samples: 10,
         checkin_avg_seconds: 1, checkin_p95_seconds: 1, manual_resets: 0,
         manual_reset_status: resetStatus, remote_total: remote == null ? 0 : 1000,
@@ -42,6 +52,9 @@ const dashboard = process.env.CENDORYX_PILOT_TEST_URL || 'http://127.0.0.1:18931
       } });
     });
     let holdFrom;
+    let zone;
+    let deviceRequests = 0;
+    let usageDay = '2026-11-25';
     let release;
     let markHeld;
     const held = new Promise((resolve) => { markHeld = resolve; });
@@ -62,12 +75,29 @@ const dashboard = process.env.CENDORYX_PILOT_TEST_URL || 'http://127.0.0.1:18931
     await checklist.locator('input[type=checkbox]').check();
     assert.equal(await page.getByTestId('pilot-gate-status').innerText(), 'Pending data');
     const incidentPanel = page.getByTestId('pilot-reset-incidents');
-    await incidentPanel.locator('[name=device_id]').fill('00000000-0000-4000-8000-000000000001');
     await incidentPanel.locator('[name=occurred_at]').fill('2026-11-25T12:00');
     await incidentPanel.locator('[name=classification]').selectOption('not_agent_bug');
+    // The phone is picked from a list that loads only when opened, not typed as a UUID.
+    assert.equal(deviceRequests, 0, 'phones fetched before the picker was used');
+    await incidentPanel.getByRole('button', { name: 'Save record' }).click();
+    await incidentPanel.getByRole('alert').filter({ hasText: 'Pick the phone' }).waitFor();
+    assert.equal(incidents.length, 0, 'saved without a phone');
+    await incidentPanel.getByRole('searchbox').focus();
+    const phone = incidentPanel.getByRole('listbox', { name: 'Phone' });
+    await phone.locator('option', { hasText: 'HP Gudang 3' }).waitFor({ state: 'attached' });
+    assert.equal(await phone.locator('option', { hasText: 'PC Kantor' }).count(), 0);
+    await phone.selectOption(PHONE);
     await incidentPanel.getByRole('button', { name: 'Save record' }).click();
     await incidentPanel.getByText('Not a Cendoryx fault', { exact: false }).first().waitFor();
     assert.equal(incidents.length, 1);
+    assert.equal(incidents[0].device_id, PHONE);
+    // Editing a record of a phone that is no longer listed keeps that phone.
+    incidents = [{ ...incidents[0], device_id: RELEASED }];
+    await page.reload();
+    await page.getByTestId('pilot-gate-checklist').locator('input[type=checkbox]').check();
+    await incidentPanel.getByRole('button', { name: 'Edit' }).click();
+    await phone.locator('option', { hasText: 'HP Gudang 3' }).waitFor({ state: 'attached' });
+    assert.equal(await phone.inputValue(), RELEASED);
     await page.getByRole('button', { name: 'Confirm this period was reviewed' }).click();
     await page.getByTestId('pilot-gate-status').getByText('Pass', { exact: true }).waitFor();
     const panel = page.getByTestId('pilot-report-panel');
@@ -92,6 +122,8 @@ const dashboard = process.env.CENDORYX_PILOT_TEST_URL || 'http://127.0.0.1:18931
     // 3-18: the customer's page and its CSV files speak the chosen language, without project jargon.
     remote = 90;
     holdFrom = undefined;
+    zone = '=HYPERLINK("x")';
+    usageDay = '@SUM(A1)';
     await page.evaluate(() => localStorage.setItem('cendoryx.lang', 'id'));
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}&case=id#/reports`);
     await panel.getByTestId('pilot-online').waitFor();
@@ -99,15 +131,17 @@ const dashboard = process.env.CENDORYX_PILOT_TEST_URL || 'http://127.0.0.1:18931
     const csvHead = async (button) => {
       const download = page.waitForEvent('download');
       await button.click();
-      return fs.readFileSync(await (await download).path(), 'utf8').split('\n')[0];
+      return fs.readFileSync(await (await download).path(), 'utf8').split('\n');
     };
-    for (const [head, first] of [
-      [await csvHead(panel.getByRole('button', { name: /Ekspor CSV/ })), '"Dari",'],
-      [await csvHead(page.getByRole('button', { name: 'Ekspor CSV', exact: true })), '"Tanggal",'],
-    ]) {
+    const pilot = await csvHead(panel.getByRole('button', { name: /Ekspor CSV/ }));
+    const usage = await csvHead(page.getByRole('button', { name: 'Ekspor CSV', exact: true }));
+    for (const [[head], first] of [[pilot, '"Dari",'], [usage, '"Tanggal",']]) {
       assert.ok(head.startsWith(first), head);
       assert.doesNotMatch(head, /_|date|sessions/);
     }
+    // A cell a spreadsheet would run as a formula is kept as text; plain numbers stay numbers.
+    assert.ok(pilot[1].includes('"\'=HYPERLINK(""x"")"'), pilot[1]);
+    assert.ok(usage[1].startsWith('"\'@SUM(A1)","-5",'), usage[1]);
   } finally {
     await browser.close();
   }

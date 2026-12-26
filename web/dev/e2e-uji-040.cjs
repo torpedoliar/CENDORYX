@@ -21,7 +21,7 @@ const DEV_W = '00000000-0000-4000-8000-0000000000a2';
 const DEV_X = '00000000-0000-4000-8000-0000000000a3';
 const NOW = '2026-01-01T00:00:00Z';
 
-const state = { role: 'owner', commands: [], setup: false, restore: null, dir: null, tasks: [] };
+const state = { role: 'owner', commands: [], setup: false, restore: null, dir: null, tasks: [], deviceQueries: [], paged: false };
 // The backup folder of the install kind under test, as the server reports it.
 const backupDir = () => state.dir ?? ({ windows: 'C:\\ProgramData\\Cendoryx\\data\\backups', linux: '/var/lib/cendoryx/backups' }[state.restore?.install_kind] ?? '/var/lib/cendoryx/data/backups');
 
@@ -74,7 +74,12 @@ async function stub(route) {
     return json({ groups: [{ id: GROUP, site_id: 's1', name: 'Gudang Scanner', device_mode: 'dedicated' }], next_page_token: '' });
   }
   if (p === '/v1/sites') return json({ sites: [{ id: 's1', name: 'Pusat', time_zone: 'Asia/Jakarta' }], next_page_token: '' });
-  if (p === '/v1/devices') return json({ devices: [device(DEV_A, 'android'), device(DEV_X, 'android'), device(DEV_W, 'windows')], next_page_token: '' });
+  if (p === '/v1/devices') {
+    const q = url.searchParams.get('q');
+    state.deviceQueries.push(q);
+    const all = [device(DEV_A, 'android'), device(DEV_X, 'android'), device(DEV_W, 'windows')];
+    return json({ devices: q ? all.filter((d) => d.id.endsWith(q)) : all, next_page_token: state.paged ? '100' : '' });
+  }
   if (p === `/v1/devices/${DEV_A}`) return json({ ...device(DEV_A, 'android'), retire_on_wipe: !!state.history?.some((c) => c.status === 'succeeded') });
   if (p === `/v1/devices/${DEV_W}`) return json(device(DEV_W, 'windows'));
   if (p === `/v1/devices/${DEV_X}`) return json(device(DEV_X, ''));
@@ -173,21 +178,40 @@ function startStaticServer() {
       assert.equal(state.commands.length, 2);
     });
 
-    await check('2-11 5-18 the phone to install on is picked from a list, not typed', async () => {
-      await goto('/apps');
-      const phone = page.getByRole('combobox', { name: 'Target phone' });
-      await phone.waitFor();
-      const offered = await phone.locator('option').allInnerTexts();
-      assert.equal(offered.filter((o) => o.startsWith('HP Gudang')).length, 2, offered.join('|'));
-      assert.ok(!offered.some((o) => o.startsWith('PC Gudang')), 'a PC is offered for an APK');
-      assert.equal(await page.getByPlaceholder('00000000-0000-0000-0000-000000000000').count(), 0);
-      await page.getByRole('button', { name: 'Install app' }).click();
-      await page.getByRole('alert').filter({ hasText: 'Pick the target phone' }).waitFor();
-      await phone.selectOption(DEV_A);
-      const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().includes(`/v1/devices/${DEV_A}/commands`));
-      await page.getByRole('button', { name: 'Install app' }).click();
-      await sent;
-      assert.equal(state.commands.length, 1);
+    await check('2-11 5-18 the phone to install on is picked from a searchable list that loads when opened', async () => {
+      state.paged = true;
+      state.deviceQueries = [];
+      try {
+        await goto('/apps');
+        await page.getByText('id.gudang.scan').first().waitFor();
+        await page.waitForTimeout(500);
+        assert.equal(state.deviceQueries.length, 1, `${state.deviceQueries.length} device requests on page open`);
+        assert.equal(await page.getByPlaceholder('00000000-0000-0000-0000-000000000000').count(), 0);
+        await page.getByRole('button', { name: 'Install app' }).click();
+        await page.getByRole('alert').filter({ hasText: 'Pick the target phone' }).waitFor();
+        const search = page.getByRole('searchbox', { name: 'Search serial number or model' });
+        await search.focus();
+        const phone = page.getByRole('listbox', { name: 'Target phone' });
+        await phone.locator('option').first().waitFor({ state: 'attached' });
+        const offered = await phone.locator('option').allInnerTexts();
+        assert.equal(offered.length, 2, offered.join('|'));
+        assert.ok(!offered.some((o) => o.startsWith('PC Gudang')), 'a PC is offered for an APK');
+        await page.getByText('More phones match').waitFor();
+        await search.fill('a3');
+        await page.waitForFunction(() => document.querySelectorAll('select[size] option').length === 1);
+        assert.equal(state.deviceQueries.at(-1), 'a3', 'the server was not asked to search');
+        await phone.selectOption(DEV_X);
+        await search.fill('a1');
+        await phone.locator(`option[value="${DEV_A}"]`).waitFor({ state: 'attached' });
+        assert.equal(await phone.inputValue(), DEV_X, 'the pick was lost by searching again');
+        await phone.selectOption(DEV_A);
+        const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().includes(`/v1/devices/${DEV_A}/commands`));
+        await page.getByRole('button', { name: 'Install app' }).click();
+        await sent;
+        assert.equal(state.commands.length, 1);
+      } finally {
+        state.paged = false;
+      }
     });
 
     await check('2-12 clear app data: app picked from the phone, then confirmed', async () => {
