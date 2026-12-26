@@ -1029,10 +1029,19 @@
     }
   }
 
+  // The MDM asks for this address together with the code.
+  function showActivationServerUrl() {
+    $('code-server-url').textContent = state.publicUrl || 'Alamat publik belum diisi. Minta Pemilik mengisinya di Pengaturan.';
+    $('copy-code-server-url').classList.toggle('hidden', !state.publicUrl);
+  }
+
   function syncTaskActionFields() {
     const action = $('inst-task-action').value;
     $('inst-task-sync-params').classList.toggle('hidden', action !== 'sync_license');
     $('inst-tasks-propose-warning').classList.toggle('hidden', action !== 'sync_license');
+    $('inst-task-approval').textContent = action === 'sync_license'
+      ? 'Sinkronkan lisensi baru dijalankan sesudah admin pelanggan menyetujuinya di MDM.'
+      : 'Segarkan status hanya membaca: MDM menjalankannya sendiri, tanpa persetujuan.';
   }
 
   function renderCodes() {
@@ -4036,6 +4045,7 @@
   $('customer-add-close').addEventListener('click', () => $('customer-add-card').classList.add('hidden'));
   $('customer-search').addEventListener('input', renderCustomers);
   $('retry-console').addEventListener('click', () => loadAll().catch(() => {}));
+  $('copy-code-server-url').addEventListener('click', () => copyText(state.publicUrl, 'Alamat License Server disalin.'));
   $('copy-activation-code').addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText($('generated-code').textContent);
@@ -4159,6 +4169,7 @@
       });
       if (requestGeneration !== generation) return;
       $('generated-code').textContent = res.data.code;
+      showActivationServerUrl();
       $('code-result').classList.remove('hidden');
       showAlert('Kode aktivasi dibuat.', false);
       await loadAll().catch(() => {});

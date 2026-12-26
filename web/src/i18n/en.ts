@@ -3063,7 +3063,8 @@ export const en = {
     "rejected": "Task rejected and reported to Central.",
     "polled": "Queue refreshed.",
     "empty": "No tasks from the central console.",
-    "notExecutable": "Not executable in this release",
+    "notExecutable": "You do not need to do anything; this task expires on its own.",
+    "unsupported": "Cannot run in this version",
     "loadError": "Could not load the central task queue.",
     "actionError": "The task request failed.",
     "statusLabel": {

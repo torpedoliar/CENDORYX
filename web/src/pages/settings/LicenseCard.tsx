@@ -58,6 +58,8 @@ export function LicenseCard() {
   const [connectOpen, setConnectOpen] = useState(false)
   const [connectMode, setConnectMode] = useState<ConnectMode>('register')
   const [offlineOpen, setOfflineOpen] = useState(false)
+  // An offline-licensed install pastes a Connection Code here too.
+  const [pasteOpen, setPasteOpen] = useState(false)
   const [installId, setInstallId] = useState('')
   const [copied, setCopied] = useState(false)
   const [checking, setChecking] = useState(false)
@@ -349,7 +351,7 @@ export function LicenseCard() {
           </div>
           {view !== 'none' && view !== 'error' && <Badge tone={pillTone} data-testid="license-pill">{t(`settings.license.ui.pill.${pillKey}`)}</Badge>}
           {view === 'error' && <Badge tone="neutral" data-testid="license-pill">{t('settings.license.ui.pill.error')}</Badge>}
-          {view === 'none' && canManage && (
+          {(view === 'none' || (pasteOpen && !connected)) && canManage && (
             <div className="grid basis-full justify-items-center gap-3 text-left" data-testid="connection-code-card">
               {!parsedConn ? (
                 <form
@@ -663,7 +665,7 @@ export function LicenseCard() {
                     {checking ? t('settings.license.ui.checking') : view === 'pending' ? t('settings.license.ui.checkAgainBtn') : t('settings.license.ui.checkNowBtn')}
                   </Button>
                 ) : (
-                  <button type="button" className={link} onClick={() => openConnect('register')}>{t('settings.license.ui.connectBtn')}</button>
+                  <button type="button" className={link} onClick={() => setPasteOpen(true)}>{t('settings.license.ui.connectBtn')}</button>
                 )}
               </div>
             </div>

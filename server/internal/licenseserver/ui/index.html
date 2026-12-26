@@ -604,7 +604,8 @@
               </div>
 
               <div id="inst-panel-tasks" class="inst-panel hidden">
-                <p class="muted">Tugas hanya usulan: admin pelanggan harus menyetujuinya di MDM sebelum dijalankan. Konsol ini tidak menjalankan apa pun dari jarak jauh. Saat ini hanya <strong>segarkan status</strong> (hanya baca) dan <strong>sinkronkan lisensi</strong>.</p>
+                <p class="muted">Tugas hanya usulan yang dijalankan oleh MDM pelanggan. Konsol ini tidak menjalankan apa pun dari jarak jauh. Saat ini hanya <strong>segarkan status</strong> (hanya baca) dan <strong>sinkronkan lisensi</strong>.</p>
+                <p class="muted" id="inst-task-approval">Segarkan status hanya membaca: MDM menjalankannya sendiri, tanpa persetujuan.</p>
 
                 <div id="inst-tasks-propose" class="write-op">
                 <form id="inst-task-form" class="grid-form mt-sm">
@@ -914,8 +915,11 @@
                 <div id="code-result" class="notice hidden">
                   <div><strong>Kode aktivasi (tampil sekali):</strong></div>
                   <code id="generated-code" data-testid="generated-activation-code"></code>
-                  <p class="mt-xs">Di MDM pelanggan, buka Pengaturan › Lisensi, lalu masukkan URL License Server dan kode ini.</p>
+                  <div class="mt-xs"><strong>Alamat License Server:</strong></div>
+                  <code id="code-server-url" data-testid="activation-server-url"></code>
+                  <p class="mt-xs">Di MDM pelanggan, buka Pengaturan › Lisensi, pilih aktivasi dengan kode, lalu isi alamat dan kode di atas.</p>
                   <button id="copy-activation-code" type="button" class="btn small mt-xs">Salin kode</button>
+                  <button id="copy-code-server-url" type="button" class="btn small mt-xs">Salin alamat</button>
                 </div>
               </div>
               <div class="card">

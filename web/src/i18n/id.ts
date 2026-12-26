@@ -3066,7 +3066,8 @@ export const id: Shape<typeof en> = {
     "rejected": "Tugas ditolak dan dilaporkan ke Central.",
     "polled": "Antrean dimuat ulang.",
     "empty": "Belum ada tugas dari konsol pusat.",
-    "notExecutable": "Belum dapat dieksekusi pada rilis ini",
+    "notExecutable": "Tidak ada yang perlu Anda lakukan; tugas ini kedaluwarsa sendiri.",
+    "unsupported": "Tidak bisa dijalankan di versi ini",
     "loadError": "Gagal memuat antrean tugas konsol pusat.",
     "actionError": "Permintaan tugas gagal.",
     "statusLabel": {
