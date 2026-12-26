@@ -241,7 +241,7 @@ func TestRetireOnWipeAndKioskPauseLifecycle(t *testing.T) {
 		rawTok := fmt.Sprintf("tok-%d", time.Now().UnixNano())
 		if _, err := pMig.pool.Exec(ctx, `INSERT INTO enrollment_token (id, tenant_id, group_id, token_hash, created_at, expires_at, max_uses, uses_count, server_address)
 			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, $5, 1, 0, 'https://example.invalid')`,
-			tenant, group, HashEnrollmentToken(rawTok), now.Add(-time.Minute), now.Add(time.Hour)); err != nil {
+			tenant, group, HashEnrollmentToken(rawTok), now.Add(-time.Minute), now.Add(24*time.Hour)); err != nil {
 			t.Fatalf("issue token: %v", err)
 		}
 		return rawTok

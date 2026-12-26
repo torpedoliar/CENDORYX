@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -616,6 +617,9 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 	apkSHA := hex.EncodeToString(apkSum[:])
 
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveEnrollResult(w, r) {
+			return
+		}
 		if r.URL.Path == AgentAPKPath {
 			w.Header().Set("Content-Type", "application/vnd.android.package-archive")
 			_, _ = w.Write(apkBytes)
@@ -643,7 +647,7 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 			TokenIDs:          tokIDs,
 			ExpiresAt:         "2026-12-03T12:00:00Z",
 			DeviceCount:       len(tokens),
-			ServerURL:         "https://10.10.6.9:8443",
+			ServerURL:         ts.URL,
 			Tokens:            append([]string(nil), tokens...),
 			SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
 			AgentAPKURL:       ts.URL + AgentAPKPath,
@@ -812,7 +816,7 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 			TokenIDs:          tokIDs,
 			ExpiresAt:         "2026-12-03T12:00:00Z",
 			DeviceCount:       len(tokens),
-			ServerURL:         "https://10.10.6.9:8443",
+			ServerURL:         ts.URL,
 			Tokens:            tokens,
 			SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
 			AgentAPKURL:       ts.URL + AgentAPKPath,
@@ -1225,6 +1229,9 @@ func staticPrivateCATLSServer(t *testing.T, apkBytes []byte) (*httptest.Server, 
 	}
 
 	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveEnrollResult(w, r) {
+			return
+		}
 		if r.URL.Path == AgentAPKPath {
 			w.Header().Set("Content-Type", "application/vnd.android.package-archive")
 			_, _ = w.Write(apkBytes)
@@ -1264,7 +1271,7 @@ func TestEnrollmentScriptsPrivateCAFullchainAndLeafSimulation(t *testing.T) {
 			TokenIDs:          []string{"00000000-0000-4000-8000-000000000841"},
 			ExpiresAt:         "2026-12-03T12:00:00Z",
 			DeviceCount:       1,
-			ServerURL:         "https://10.10.6.9:19443",
+			ServerURL:         ts.URL,
 			Tokens:            []string{tok},
 			SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
 			AgentAPKURL:       ts.URL + AgentAPKPath,
@@ -1327,7 +1334,7 @@ func TestEnrollmentScriptsAndroidSerialEnvAndOverride(t *testing.T) {
 			TokenIDs:          []string{"00000000-0000-4000-8000-000000000851", "00000000-0000-4000-8000-000000000852"},
 			ExpiresAt:         "2026-12-03T12:00:00Z",
 			DeviceCount:       2,
-			ServerURL:         "https://10.10.6.9:8443",
+			ServerURL:         ts.URL,
 			Tokens:            []string{"tokSerial1", "tokSerial2"},
 			SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
 			AgentAPKURL:       ts.URL + AgentAPKPath,
@@ -1458,34 +1465,70 @@ func TestEnrollmentScriptsVc9ProvisioningVerification(t *testing.T) {
 			wantDeleted:    false,
 		},
 		{
-			name:         "c1_old_logcat_ok_without_data_ok_unverified",
-			devicesSpec:  "SER-OLD_LOGCATOK-3001:device",
-			reprovision:  false,
-			wantExitZero: false,
-			wantStatus:   "[UNVERIFIED]",
-			wantSubstrings: []string{
-				"agen versi lama tidak mengirim konfirmasi; cek layar perangkat dan /devices",
-				"older agent did not send confirmation; check device screen and /devices",
-				"0 / 1",
-			},
-			wantBroadcast: true,
-			wantTokenUsed: true,
-			wantDeleted:   false,
+			name:           "c1_old_agent_without_data_ok_is_ok_when_the_server_has_it",
+			devicesSpec:    "SER-OLD_LOGCATOK-3001:device",
+			reprovision:    false,
+			wantExitZero:   true,
+			wantStatus:     "[OK]",
+			wantSubstrings: []string{"0 / 1", "SUKSES / OK"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    true,
 		},
 		{
-			name:         "c2_new_logcat_ok_without_data_ok_unverified",
-			devicesSpec:  "SER-LOGCATOK-3002:device",
-			reprovision:  false,
-			wantExitZero: false,
-			wantStatus:   "[UNVERIFIED]",
-			wantSubstrings: []string{
-				"agen versi lama tidak mengirim konfirmasi; cek layar perangkat dan /devices",
-				"older agent did not send confirmation; check device screen and /devices",
-				"0 / 1",
-			},
-			wantBroadcast: true,
-			wantTokenUsed: true,
-			wantDeleted:   false,
+			name:           "c2_new_logcat_ok_without_data_ok",
+			devicesSpec:    "SER-LOGCATOK-3002:device",
+			reprovision:    false,
+			wantExitZero:   true,
+			wantStatus:     "[OK]",
+			wantSubstrings: []string{"0 / 1", "SUKSES / OK"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    true,
+		},
+		{
+			name:           "g1_seats_full",
+			devicesSpec:    "SER-SEAT-DATAOK-7001:device",
+			wantExitZero:   false,
+			wantStatus:     "[FAILED]",
+			wantSubstrings: []string{"jatah perangkat penuh", "GAGAL / FAILED", "0 / 1"},
+			wantNoSub:      []string{"SUKSES", "[OK]"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    false,
+		},
+		{
+			name:           "g2_still_registered",
+			devicesSpec:    "SER-STILLREG-DATAOK-7002:device",
+			wantExitZero:   false,
+			wantStatus:     "[FAILED]",
+			wantSubstrings: []string{"masih terdaftar", "GAGAL / FAILED", "0 / 1"},
+			wantNoSub:      []string{"SUKSES", "[OK]"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    false,
+		},
+		{
+			name:           "g3_token_used_up",
+			devicesSpec:    "SER-DEADTOK-DATAOK-7003:device",
+			wantExitZero:   false,
+			wantStatus:     "[FAILED]",
+			wantSubstrings: []string{"token habis", "GAGAL / FAILED", "0 / 1"},
+			wantNoSub:      []string{"SUKSES", "[OK]"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    false,
+		},
+		{
+			name:           "g4_server_never_confirms",
+			devicesSpec:    "SER-NOANSWER-DATAOK-7004:device",
+			wantExitZero:   false,
+			wantStatus:     "[FAILED]",
+			wantSubstrings: []string{"Tidak ada jawaban dari server", "GAGAL / FAILED", "0 / 1"},
+			wantNoSub:      []string{"SUKSES", "[OK]"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    false,
 		},
 		{
 			name:           "d1_data_ok_without_rejection_self_deletes",
@@ -1510,19 +1553,15 @@ func TestEnrollmentScriptsVc9ProvisioningVerification(t *testing.T) {
 			wantDeleted:    true,
 		},
 		{
-			name:         "d3_reprovision_our_do_old_agent_unverified",
-			devicesSpec:  "SER-OURDO-4003:device",
-			reprovision:  true,
-			wantExitZero: false,
-			wantStatus:   "[UNVERIFIED]",
-			wantSubstrings: []string{
-				"agen versi lama tidak mengirim konfirmasi; cek layar perangkat dan /devices",
-				"older agent did not send confirmation; check device screen and /devices",
-				"0 / 1",
-			},
-			wantBroadcast: true,
-			wantTokenUsed: true,
-			wantDeleted:   false,
+			name:           "d3_reprovision_our_do_old_agent",
+			devicesSpec:    "SER-OURDO-4003:device",
+			reprovision:    true,
+			wantExitZero:   true,
+			wantStatus:     "[OK]",
+			wantSubstrings: []string{"0 / 1", "SUKSES / OK"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    true,
 		},
 		{
 			name:           "e1_pid_filter_ignores_different_pid",
@@ -1569,15 +1608,15 @@ func TestEnrollmentScriptsVc9ProvisioningVerification(t *testing.T) {
 			wantDeleted:    false,
 		},
 		{
-			name:           "f3_no_timestamp_ignores_logcat_fail_closed_unverified",
+			name:           "f3_no_timestamp_leaves_the_verdict_to_the_server",
 			devicesSpec:    "SER-NODATE_REFUSED-6003:device",
 			reprovision:    false,
-			wantExitZero:   false,
-			wantStatus:     "[UNVERIFIED]",
-			wantSubstrings: []string{"agen versi lama tidak mengirim konfirmasi; cek layar perangkat dan /devices", "0 / 1"},
+			wantExitZero:   true,
+			wantStatus:     "[OK]",
+			wantSubstrings: []string{"0 / 1", "SUKSES / OK"},
 			wantBroadcast:  true,
 			wantTokenUsed:  true,
-			wantDeleted:    false,
+			wantDeleted:    true,
 		},
 	}
 
@@ -1593,7 +1632,7 @@ func TestEnrollmentScriptsVc9ProvisioningVerification(t *testing.T) {
 			TokenIDs:          []string{"00000000-0000-4000-8000-000000000861"},
 			ExpiresAt:         "2026-12-03T12:00:00Z",
 			DeviceCount:       1,
-			ServerURL:         "https://10.10.6.9:8443",
+			ServerURL:         ts.URL,
 			Tokens:            []string{tok},
 			SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
 			AgentAPKURL:       ts.URL + AgentAPKPath,
@@ -1911,6 +1950,9 @@ func main() {
 				fmt.Println("12-04 01:55:01.000  1234  1234 W CendoryxUsbProvision: usb provisioning refused: deviceOwner=true phase=ENROLLED")
 			}
 			return
+		case rest == "shell getprop ro.serialno":
+			fmt.Println(serial)
+			return
 		case rest == "shell am start -n id.cendoryx.agent/.ui.StatusActivity":
 			fmt.Println("Starting: Intent { cmp=id.cendoryx.agent/.ui.StatusActivity }")
 			return
@@ -1951,6 +1993,31 @@ func appendLog(path, line string) {
 		t.Fatalf("build mock adb: %v\n%s", err, out)
 	}
 	return bin
+}
+
+// serveEnrollResult is the mock of POST /v1/agent/enroll/result: the serial picks the verdict.
+func serveEnrollResult(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path != "/v1/agent/enroll/result" {
+		return false
+	}
+	var req struct {
+		SerialNumber string `json:"serial_number"`
+	}
+	if r.Method != http.MethodPost || bearerToken(r) == "" || json.NewDecoder(r.Body).Decode(&req) != nil || req.SerialNumber == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		return true
+	}
+	answer := `{"result":"accepted"}`
+	for marker, verdict := range map[string]string{
+		"SEAT": `{"result":"refused","category":"license"}`, "STILLREG": `{"result":"refused","category":"device"}`,
+		"DEADTOK": `{"result":"refused","category":"token"}`, "NOANSWER": `{"result":"pending"}`,
+	} {
+		if strings.Contains(req.SerialNumber, marker) {
+			answer = verdict
+		}
+	}
+	_, _ = io.WriteString(w, answer)
+	return true
 }
 
 func findPowerShells() []string {
@@ -2006,6 +2073,7 @@ func runProvisionScript(t *testing.T, runner string, args []string, mockAdb, dev
 		"HOME="+stateDir,
 		"XDG_STATE_HOME="+stateDir,
 		"ANDROID_SERIAL="+androidSerial,
+		"CENDORYX_ENROLL_WAIT_SECONDS=3",
 		"POWERSHELL_TELEMETRY_OPTOUT=1",
 		"POWERSHELL_UPDATECHECK=Off",
 		"DOTNET_CLI_TELEMETRY_OPTOUT=1",

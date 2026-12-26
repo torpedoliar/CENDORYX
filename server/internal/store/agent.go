@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -185,6 +186,9 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 		if tag.RowsAffected() == 0 {
 			return ErrDeviceNotFound
 		}
+		if err := p.failSurvivedWipesTx(ctx, tx, ids.Normalize(tenantID), ids.Normalize(deviceID), now); err != nil {
+			return err
+		}
 		if hb.ReleaseConfirmed {
 			return confirmReleaseTx(ctx, tx, ids.Normalize(tenantID), ids.Normalize(deviceID), now)
 		}
@@ -337,6 +341,24 @@ func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, command
 		if existing.Status == "succeeded" && result == "succeeded" {
 			out = existing
 			return nil
+		}
+		// The one outcome that may be taken back: the agent acks a wipe before it resets, and
+		// reports here when the reset then does not happen.
+		if existing.Type == CommandWipe && existing.Status == "succeeded" && result == "failed" {
+			c, err := scanAgentCommand(tx.QueryRow(ctx, `UPDATE command SET status = 'failed', finished_at = $3,
+				       failure_reason = $4
+				 WHERE id = $1 AND device_id = $2
+				   AND created_at >= (SELECT enrolled_at FROM device WHERE id = $2 AND retired_at IS NULL)
+				 RETURNING `+agentCommandColumns, normCmd, normDev, now, wipeUnconfirmed+cmp.Or(failureReason, "the handset could not run the factory reset")))
+			if errors.Is(err, ErrCommandNotFound) {
+				return ErrCommandConflict
+			}
+			if err != nil {
+				return err
+			}
+			out = c
+			return p.raiseWipeFailedTx(ctx, tx, ids.Normalize(tenantID), normDev,
+				"reported that the factory reset failed. Not confirmed: check the handset, then send the wipe again or release it.", now)
 		}
 		return ErrCommandConflict
 	})

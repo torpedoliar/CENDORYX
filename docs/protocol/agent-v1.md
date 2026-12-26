@@ -49,6 +49,8 @@ Urutan saat koneksi pulih (boot, jaringan kembali, setelah sinyal): **Heartbeat 
 5. **Retry**: bila respons hilang, agent WAJIB mengulang `CompleteEnrollment` dengan **nonce dan CSR yang sama** sampai nonce kedaluwarsa. Server mengembalikan sertifikat yang sama tanpa memakai kuota lagi. Setelah nonce kedaluwarsa, ulang dari langkah 2 dengan kunci baru (token mungkin sudah terpakai 1× — itu diterima sebagai biaya; batas pemakaian token sebaiknya diberi kelonggaran).
 6. Kegagalan permanen (`ENROLLMENT_TOKEN_*`, `ENROLLMENT_LIMIT_REACHED`, `ATTESTATION_REQUIRED`) → agent menampilkan layar "hubungi admin" dengan kode, tidak retry otomatis.
 
+**Hasil pendaftaran (untuk skrip USB)**: `POST /v1/agent/enroll/result` dengan `Authorization: Bearer <token>` dan `{"serial_number":"..."}` menjawab `{"result":"accepted"}`, `{"result":"refused","category":"token|device|license"}`, atau `{"result":"pending"}` (termasuk token tak dikenal). Tidak memberi lebih banyak daripada jawaban enroll yang ditolak. Skrip menulis SUKSES hanya bila `accepted` untuk tiap HP; menunggu paling lama 90 detik (`CENDORYX_ENROLL_WAIT_SECONDS`), selain itu GAGAL dengan exit bukan 0.
+
 ## 4. Heartbeat
 
 **Interval**: default **900 s** (15 menit) dari `AgentSettings.heartbeat_interval_seconds` atau `HeartbeatResponse.next_heartbeat_seconds` (yang terbaru menang), di-*clamp* ke [60, 3600]. Jitter ±10 %. Heartbeat tambahan (maks 1 per 60 s) pada `trigger`: boot, jaringan kembali, charger dicolok, baterai < 15 %, sinyal `HEARTBEAT_REQUESTED`.
@@ -106,6 +108,7 @@ Transisi hanya maju (queued → sent → acknowledged → succeeded|failed). Lap
 **Perintah destruktif / tidak bisa dilaporkan setelah selesai:**
 - `reboot`: tulis status `SUCCEEDED` pending ke DB lokal **sebelum** `DevicePolicyManager.reboot`; dilaporkan setelah boot. Bila reboot gagal dipanggil → `FAILED`.
 - `wipe`: laporkan `RECEIVED` dan tunggu `accepted_command_ids` (maks 10 s), lalu `wipeData`. Server menganggap `acknowledged` `wipe` sebagai "terkirim"; kredensial dicabut (ADR 0032 §5). Hasil final ditandai server sebagai `succeeded` bila perangkat tidak muncul lagi dengan sertifikat itu.
+  - **Implementasi JSON (ADR 0053):** agent meng-ack `succeeded` **sebelum** reset, jadi `succeeded` berarti "perintah diterima HP", bukan "data sudah terhapus". Bila reset ternyata tidak jalan, agent mengirim `POST /v1/agent/commands/{id}/ack` `{"result":"failed","reason":"..."}`, juga sesudah ack `succeeded` untuk perintah yang sama (200; hanya `wipe`, hanya dari HP pemilik perintah; jenis lain tetap 409). Status menjadi `failed` dengan `failure_reason` berawalan `not confirmed: ` (reset masih bisa jalan beberapa detik kemudian). Bila pendaftaran yang sama masih menghubungi lebih dari 1 menit sesudah ack, server memastikan `failed` (tanpa awalan itu), baik sebelumnya `succeeded` maupun belum pasti. Keduanya memunculkan alert kritis `device.wipe_failed` (satu yang terbuka per HP), membatalkan `retire_on_wipe`, dan admin bisa mengirim wipe lagi atau melepas HP. `retire_on_wipe` melepas otomatis HP yang diam 45 menit sesudah ack `succeeded`.
 - `unenroll`: laporkan `SUCCEEDED`, lalu hapus kunci Keystore, hentikan service, `clearDeviceOwnerApp` (atau `wipeData` bila policy group mengharuskan).
 
 **TTL default perintah** (ditetapkan server saat dispatch, bisa diatur admin):

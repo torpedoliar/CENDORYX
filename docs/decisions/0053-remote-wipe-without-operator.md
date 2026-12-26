@@ -29,3 +29,13 @@ di-wipe: tidak ada operator yang menekan tombolnya. Keputusan wipe sudah dijaga 
   di log perangkat, dan kredensial perangkat tetap dicabut lewat fallback 24 jam (ADR 0032).
 - Wipe belum diuji di TC22 pemilik (merusak data); diuji di level JVM. Uji fisik memakai
   `dev/e2e-device-wipe.ps1` dengan `-ConfirmWipe <serial>` dan hanya atas izin eksplisit.
+
+## Tambahan: reset yang gagal (temuan 4-25)
+
+`succeeded` hanya berarti HP menerima perintah. Wipe menjadi `failed` dan alert kritis `device.wipe_failed`
+muncul bila agent melaporkan `failed` sesudah `succeeded` (ditandai belum pasti, karena reset masih bisa jalan),
+atau HP menghubungi server lagi dengan pendaftaran yang sama lebih dari 1 menit sesudah ack (pasti gagal).
+Perangkat tidak dilepas otomatis; admin boleh melepasnya. Masa tunggu pelepasan otomatis menjadi 45 menit supaya
+HP yang gagal reset sempat melapor. Daftar ulang sesudah reset yang berhasil tidak dihitung.
+
+Batas: HP yang diam lebih dari 45 menit (Doze, tanpa jaringan) dilepas tanpa ketahuan.
