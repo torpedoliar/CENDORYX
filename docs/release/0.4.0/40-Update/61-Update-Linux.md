@@ -1,5 +1,7 @@
 # Update Linux ke Cendoryx 0.4.0 (dari 0.3.0 atau 0.2.9)
 
+> **PENTING:** HP di grup **tanpa kebijakan** bebas dari aturan lama begitu server MDM diperbarui. Periksa grup sebelum update (`../00-Panduan/95-Mengelola-HP-Sehari-hari.md`).
+
 - **Apakah saya perlu dokumen ini?** Ya, jika License Server atau MDM Anda (**0.3.0** atau **0.2.9**) dipasang di Linux (Ubuntu 22.04/24.04 atau Debian 12) memakai `install-license-server.sh` dan `install.sh`. Untuk pemasangan baru, gunakan `../10-Instalasi-MDM/Linux/20-Instalasi-MDM-Linux.md` atau `../20-License-Server/Linux/41-Instalasi-License-Server-Linux.md`.
 - **Cadangan wajib:** (1) Paket Pemulihan Terenkripsi License Server yang disimpan di luar server beserta frasa sandinya, (2) cadangan License Server (`install-license-server.sh backup`), dan (3) arsip `/var/lib/cendoryx/backups` serta `/etc/cendoryx` dari MDM. Salin semua ke luar server.
 - **Berapa layanan yang berhenti:** **1 layanan utama per server** berhenti sementara: `cendoryx-license-server`, lalu `cendoryx` (database tetap menyala).
@@ -10,6 +12,8 @@
 > **MDM di Linux: pakai paket 0.4.0.** Installer MDM 0.2.9 dan 0.3.0 tidak bisa memasang atau memperbarui server dengan benar. Bila pemeriksaan MDM di bagian 2 gagal karena percobaan lama, lanjutkan saja dengan paket 0.4.0; lihat juga `../10-Instalasi-MDM/Linux/20-Instalasi-MDM-Linux.md` bagian 8.
 
 Catatan status uji: semua uji Linux dilakukan di kontainer Ubuntu 24.04 `amd64` tanpa jaringan, bukan server fisik. Pada paket akhir 0.4.0 hanya pemasangan baru yang dicoba. Pada rakitan sebelumnya berhasil: update License Server dari 0.3.0, `upgrade` MDM di atas 0.4.0 (termasuk yang sengaja digagalkan lalu kembali otomatis), dan pemulihan MDM dari pemasangan 0.3.0 yang gagal. Belum diuji: `arm64`, arsip `online`, Debian, dan update dari 0.2.9.
+
+<!-- MENUNGGU-UJI-AKHIR: catatan uji merujuk rakitan sebelum perbaikan simulasi -->
 
 ## 1. Prasyarat
 
@@ -121,7 +125,7 @@ cd cendoryx-0.4.0-linux-amd64-online
 sudo bash install.sh upgrade
 ```
 
-Skrip membuat cadangan pra-upgrade `/var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts>.tar.gz` saat pembaruan berjalan, menghentikan `cendoryx`, menyimpan biner lama (`*.old`), memasang program `0.4.0`, mempertahankan `/var/lib/cendoryx/maps`, (dari 0.2.9) menjalankan perubahan database, menyalakan layanan, dan menunggu `/readyz` selama 60 detik.
+Skrip membuat cadangan pra-upgrade `/var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts>.tar.gz` saat pembaruan berjalan, menghentikan `cendoryx`, menyimpan biner lama (`*.old`), memasang program `0.4.0`, mempertahankan `/var/lib/cendoryx/maps`, menjalankan perubahan database, menyalakan layanan, dan menunggu `/readyz` selama 60 detik.
 
 Tepat setelah pembaruan 0.4.0 selesai, catat nama persis cadangan pra-upgrade yang baru dibuat itu (akan dibutuhkan bila kelak harus *rollback*):
 

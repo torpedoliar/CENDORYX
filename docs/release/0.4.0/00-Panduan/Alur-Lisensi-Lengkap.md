@@ -44,7 +44,7 @@ Bila tombolnya bertuliskan **Buat kode registrasi saja (isi manual)**, alamat pu
 1. Di License Server, pada jendela kode, buka **Lanjutan: isi manual di MDM**. Ada **Alamat**, **Kode registrasi**, dan **Sidik jari server lisensi**.
 2. Di MDM, buka **Cara lain**, tekan **Hubungkan ke License Server**, lalu pada tab **Kode registrasi** isi alamat, kode, dan sidik jari, sambil menekan **Lanjut** di tiap langkah. Centang persetujuan, lalu tekan **Hubungkan**. Pada MDM 0.3.0 atau lebih lama, tombol **Hubungkan ke License Server** ada langsung di kartu **Lisensi**.
 
-**Kode aktivasi** adalah jalur lain bagi MDM yang bisa menjangkau License Server. Di License Server, buka **Beri lisensi**, **Cara lain**, **Buat kode aktivasi**, isi jatah, edisi, dan masa berlaku, lalu salin kodenya. Di MDM, buka **Cara lain**, lalu **Punya kode aktivasi? Aktifkan dengan kode**. Kode aktivasi ditolak MDM yang sudah berlisensi format v3, dan lisensi lamanya tidak berubah.
+**Kode aktivasi** adalah jalur lain bagi MDM yang bisa menjangkau License Server. Di License Server, buka **Beri lisensi**, **Cara lain**, **Buat kode aktivasi**, isi jatah, edisi, dan masa berlaku, lalu salin kodenya. **Salin alamat** di layar yang sama menyalin alamat License Server; MDM memerlukan keduanya. Di MDM, buka **Cara lain**, lalu **Punya kode aktivasi? Aktifkan dengan kode**. Kode aktivasi ditolak MDM yang sudah berlisensi format v3, dan lisensi lamanya tidak berubah.
 
 ## 4. Beri lisensi
 

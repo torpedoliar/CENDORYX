@@ -1,5 +1,7 @@
 # Update Windows (MSI) ke Cendoryx 0.4.0 (dari 0.3.0 atau 0.2.9)
 
+> **PENTING:** HP di grup **tanpa kebijakan** bebas dari aturan lama begitu server MDM diperbarui. Periksa grup sebelum update (`../00-Panduan/95-Mengelola-HP-Sehari-hari.md`).
+
 - **Apakah saya perlu dokumen ini?** Ya, jika License Server atau MDM Anda (**0.3.0** atau **0.2.9**) dipasang di Windows memakai berkas `.msi`. Untuk pemasangan baru, gunakan `../10-Instalasi-MDM/Windows/10-Instalasi-MDM-Windows-MSI.md` atau `../20-License-Server/Windows/40-Instalasi-License-Server-Windows.md`.
 - **Cadangan wajib:** (1) Paket Pemulihan Terenkripsi License Server yang disimpan di luar server beserta frasa sandinya, (2) cadangan License Server (`setup-license-server.ps1 -Mode backup`), dan (3) cadangan MDM (`setup.ps1 -Mode backup`). Salin semuanya ke luar server.
 - **Berapa layanan yang berhenti:** **3 layanan per server** berhenti sementara: pada License Server (`CendoryxLicenseServer`, `CendoryxLicenseServerPG`, `CendoryxLicenseUpdater`), pada MDM (`Cendoryx`, `CendoryxPostgreSQL`, `CendoryxUpdater`).
@@ -8,6 +10,8 @@
 > **Versi asal 0.2.9?** Baca dulu [Migrasi-Lisensi-0.4.0.md](Migrasi-Lisensi-0.4.0.md): sisa masa tenggang lisensi lama hangus saat konversi. Versi asal 0.3.0 tidak terdampak.
 
 Catatan status uji: di VM Windows 11, pembaruan kedua produk dari 0.3.0 (langkah 5a dan 5b) dan langkah mundur (bagian 7) berhasil dengan rakitan 0.4.0 sebelum paket akhir. Windows Server belum diuji. Berkas MSI belum ditandatangani Authenticode, sehingga SHA-256 wajib dicocokkan.
+
+<!-- MENUNGGU-UJI-AKHIR: catatan uji merujuk rakitan sebelum perbaikan simulasi -->
 
 ## 1. Prasyarat
 
@@ -162,7 +166,7 @@ Jalankan langkah ini **hanya setelah** License Server 0.4.0 sehat pada langkah 5
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.
 
-Installer secara otomatis membuat cadangan `C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts>.zip` saat pembaruan berjalan, menghentikan tiga layanan MDM, memasang program `0.4.0`, (dari 0.2.9) menjalankan perubahan database, mempertahankan folder peta `C:\ProgramData\Cendoryx\maps\`, dan menyalakan kembali layanan.
+Installer secara otomatis membuat cadangan `C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts>.zip` saat pembaruan berjalan, menghentikan tiga layanan MDM, memasang program `0.4.0`, menjalankan perubahan database, mempertahankan folder peta `C:\ProgramData\Cendoryx\maps\`, dan menyalakan kembali layanan.
 
 Tepat setelah pembaruan 0.4.0 selesai, catat nama persis cadangan pra-upgrade yang baru dibuat itu (akan dibutuhkan bila kelak harus *rollback*):
 
