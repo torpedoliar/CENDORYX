@@ -67,6 +67,14 @@ func TestEnrollmentResult(t *testing.T) {
 	}
 	check("refused", refused, serial, EnrollmentResult{Refused: "license"})
 	check("refusal of another handset", refused, "ZZZZ-9999", EnrollmentResult{})
+	// A refusal that names no serial may be another handset's: a likely cause only.
+	for name, key := range map[string]string{"anonymous": "", "by-key": f.tag + "-key"} {
+		raw := token(name)
+		if err := f.app.RecordTokenRefusalByRawToken(ctx, raw, "device", "device_already_enrolled", "", key, now); err != nil {
+			t.Fatalf("record refusal: %v", err)
+		}
+		check(name, raw, serial, EnrollmentResult{Possible: "device"})
+	}
 	if _, err := f.app.RetireDevice(ctx, probeTenantA, d.DeviceID, f.actor, now); err != nil {
 		t.Fatalf("retire: %v", err)
 	}
