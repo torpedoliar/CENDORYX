@@ -13,9 +13,7 @@
 
 **Letak menu berbeda sebelum dan sesudah pembaruan.** Di dashboard versi lama (yang sedang Anda pakai), buka menu **Pengaturan**, cari kartu **Pengaturan instalasi**, lalu pilih **Pembaruan**. Sesudah 0.4.0 terpasang, letaknya **Pengaturan**, **Server**, lalu **Pengaturan instalasi** dan **Pembaruan**.
 
-Catatan status uji: di VM Windows 11 dengan paket akhir 0.4.0, unggah bundel dari dashboard 0.3.0 berhasil, pembaruan yang sengaja digagalkan tercatat `rolled_back`, dan unggahan ulang sesudah penyebabnya diperbaiki berhasil. Belum diuji: pembaruan online 1 klik, jendela terjadwal, tombol **Rollback**, serta Linux.
-
-<!-- MENUNGGU-TAHAP-F: catatan uji Windows merujuk rakitan sebelum perbaikan simulasi -->
+Catatan status uji: di VM Windows 11 dengan paket akhir 0.4.0, unggah bundel dari dashboard 0.3.0 berhasil. Pada rakitan sebelum paket akhir, pembaruan yang sengaja digagalkan tercatat `rolled_back`, dan unggahan ulang sesudah penyebabnya diperbaiki berhasil. Belum diuji: pembaruan online 1 klik, jendela terjadwal, tombol **Rollback**, serta Linux.
 
 ## 1. Prasyarat
 
@@ -99,7 +97,7 @@ curl -fsS http://127.0.0.1:8080/v1/version
 
 ### MDM 0.3.0 di Windows: update tertulis "sedang berjalan" terus
 
-MDM 0.3.0 kadang tidak tahu bahwa update-nya sudah gagal. Riwayat tetap **sedang berjalan**, atau layar menulis **Perlu pemeriksaan manual**. Di VM uji dengan paket akhir, percobaan yang gagal tercatat `rolled_back`, dan sesudah 0.4.0 terpasang sebab dari installer terbaca di riwayat. Bila sudah lebih dari 15 menit, status belum berubah, dan versinya masih 0.3.0:
+MDM 0.3.0 kadang tidak tahu bahwa update-nya sudah gagal. Riwayat tetap **sedang berjalan**, atau layar menulis **Perlu pemeriksaan manual**. Di VM uji dengan rakitan sebelum paket akhir, percobaan yang gagal tercatat `rolled_back`, dan sesudah 0.4.0 terpasang sebab dari installer terbaca di riwayat. Bila sudah lebih dari 15 menit, status belum berubah, dan versinya masih 0.3.0:
 
 1. Di server, buka PowerShell sebagai Administrator.
 2. Jalankan:

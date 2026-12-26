@@ -4,8 +4,6 @@ Panduan ini **khusus untuk vendor atau operator penerbit lisensi** yang memasang
 
 Pemasangan baru di bawah sudah dicoba di VM Windows 11 dengan paket akhir 0.4.0. Windows Server belum diuji, jadi jalankan langkah verifikasi di bagian 6.
 
-<!-- MENUNGGU-TAHAP-F: catatan uji Windows merujuk rakitan sebelum perbaikan simulasi -->
-
 ## 1. Prasyarat
 
 - Komputer atau server Windows x64 dengan PowerShell 5.1 dan akun **Administrator**.

@@ -2,8 +2,6 @@
 
 Panduan ini ditujukan bagi administrator Windows yang akan memasang server Cendoryx MDM versi 0.4.0 menggunakan berkas `cendoryx-server-0.4.0-x64.msi` dari folder `01-INSTALLER/MDM-Server/Windows/`. Setelah menyelesaikan semua langkah, Anda akan memiliki tiga layanan Cendoryx yang berjalan, port dashboard yang merespons pemeriksaan kesehatan, dan kode setup sekali pakai untuk melanjutkan ke wizard web. Pemasangan baru sudah dicoba di VM Windows 11 dengan paket akhir 0.4.0; Windows Server belum diuji. Periksa hasil setiap langkah verifikasi di bawah ini sebelum mendaftarkan perangkat.
 
-<!-- MENUNGGU-TAHAP-F: catatan uji Windows merujuk rakitan sebelum perbaikan simulasi -->
-
 ## Yang harus disiapkan
 
 Sebelum menjalankan installer, pastikan server memenuhi syarat berikut:

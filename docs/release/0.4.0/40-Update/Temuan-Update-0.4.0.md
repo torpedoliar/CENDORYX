@@ -29,10 +29,13 @@ Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emu
 | Skrip USB `.ps1`: berhasil, jatah penuh, token habis, HP masih terdaftar | emulator Android 15, `api` build uji |
 | License Server: tanggal paket yang habis lebih dulu, akibat pembatalan, Kode Koneksi dan kode aktivasi, Kode Koneksi dari mode offline | image License Server paket, `api` build uji |
 | Email peringatan berbahasa Indonesia, laporan dan CSV, Riwayat aktivitas | penerima email palsu lokal, `api` build uji |
+| License Server, MDM, dan agen Windows: pasang baru, wizard, pendaftaran lewat perintah dari layar; melepas PC | VM Windows 11 |
+| Update dari 0.3.0 lewat MSI (License Server dulu, lalu MDM, migrasi `0069`), data utuh | VM Windows 11 |
+| Update MDM dari 0.3.0 lewat dashboard (unggah bundel) | VM Windows 11 |
+| Mundur MDM ke 0.3.0, restore arsip layar MDM | VM Windows 11 |
+| Perbaikan (*repair*) MSI MDM dan License Server tanpa restart | VM Windows 11 |
 
 ## Diuji dan berhasil pada rakitan `09d4357`
-
-<!-- MENUNGGU-TAHAP-F: baris VM Windows -->
 
 | Hal | Lingkungan |
 |---|---|
@@ -44,7 +47,7 @@ Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emu
 | Restore arsip layar MDM, lalu perbaikan (*repair*) MSI tetap berhasil | VM Windows 11 |
 | Restore arsip layar License Server (`92-Backup-dan-Restore.md` bagian 6), arsip yang berisi nama berbahaya ditolak | VM Windows 11 |
 | Jalan keluar `msiexec /fav` dengan MSI di disk lokal | VM Windows 11 |
-| Kode aktivasi, ganti edisi, batalkan paket, impor berkas yang sama beralih ke offline | Docker, License Server paket akhir, program MDM **uji** |
+| Kode aktivasi, ganti edisi, batalkan paket, impor berkas yang sama beralih ke offline | Docker, License Server rakitan `09d4357`, program MDM **uji** |
 | Edisi Essential: fitur Professional terkunci di layar dan server, terbuka lagi di Professional | Docker, program MDM **uji** |
 | Helpdesk tidak bisa hapus isi HP (satuan); peran tanpa izin tidak melihat **Tambah HP** | Docker, program MDM **uji** |
 | Tugas yang disetujui saat License Server mati jalan tepat satu kali sesudah hidup lagi | Docker, program MDM **uji** |
@@ -86,7 +89,8 @@ Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emu
 |---|---|
 | HP Android fisik dan QR pada HP reset pabrik | perlu perangkat dan alamat HTTPS publik |
 | Reset pabrik sungguhan, pemakaian baterai, Android selain 15 | |
-| Pada paket akhir: restore, mundur, update License Server, update dari dashboard, dan semua uji Windows (MSI, VM) | |
+| Pada paket akhir: restore dan mundur di Docker dan Linux; restore dan mundur License Server; update License Server di Docker dan Linux | |
+| Pada paket akhir: update agen Windows, dan update dashboard yang sengaja digagalkan | |
 | Pada paket akhir: dialog turun paket, lepas otomatis 45 menit, batas Offline 20 menit, PIN keluar kiosk, Telegram | |
 | Windows Server, PC Windows fisik | uji Windows memakai VM Windows 11 |
 | Server Linux fisik, `arm64`, arsip `online`, Debian | |
@@ -101,6 +105,7 @@ Semua uji dilakukan di lingkungan uji: kontainer, Docker, mesin virtual, dan emu
 - Skrip USB menulis **GAGAL** bila komputer teknisi tidak bisa menjangkau server agent, walaupun HP mungkin sudah terdaftar.
 - HP yang ditolak karena jatah penuh bisa mendaftar sendiri sesudah jatah ditambah.
 - Lokasi dikirim mengikuti sinkron berkala, sekitar 15 menit.
+- Kosmetik: halaman PC Windows berlabel **Android** (misalnya "Android: Windows 10.0.26200"), dan Riwayat aktivitas menyebut PC sebagai **HP**.
 - Lisensi yang dibatalkan tertulis **sudah berakhir** di layar MDM.
 - Sebab gagal tugas **Sinkronkan lisensi** tidak tampil di License Server; lihat di layar MDM.
 - Menyetujui tugas saat License Server mati menampilkan **gagal**, padahal persetujuan tercatat dan tugas jalan sendiri.

@@ -59,7 +59,7 @@ Sesudah memperbarui License Server, buka **Pengaturan**, **Server & pemberitahua
 
 ## Kembali ke versi lama
 
-Pasang program versi lama **dulu**, baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Catat nama persis berkasnya; jangan memilih yang "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang. License Server Windows harus di-*uninstall* dulu (tanpa `PURGE=1`) karena installernya menolak diturunkan. MDM Linux tidak diturunkan dengan installer lama; hubungi vendor. Langkah mundur sudah dicoba di server uji: Docker dan License Server Linux (kontainer Ubuntu 24.04) dengan rakitan pertama 0.4.0, serta kedua produk di VM Windows 11 dengan rakitan sebelum paket akhir. Rincian: `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
+Pasang program versi lama **dulu**, baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Catat nama persis berkasnya; jangan memilih yang "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang. License Server Windows harus di-*uninstall* dulu (tanpa `PURGE=1`) karena installernya menolak diturunkan. MDM Linux tidak diturunkan dengan installer lama; hubungi vendor. Langkah mundur sudah dicoba di server uji: Docker dan License Server Linux (kontainer Ubuntu 24.04) dengan rakitan pertama 0.4.0, serta kedua produk di VM Windows 11 dengan rakitan sebelum paket akhir; mundur MDM di VM Windows 11 juga berhasil pada paket akhir. Rincian: `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
 
 ## Pemeriksaan prasyarat (Windows)
 
@@ -83,4 +83,4 @@ Kode keluar `0` berarti lulus, termasuk ruang kosong minimal **2,4 GB** untuk me
 | `01-INSTALLER/Agent/Windows/` | `cendoryx-agent-0.4.0-x64.msi` |
 | `01-INSTALLER/Agent/Android/` | `cendoryx-agent-0.4.0.apk` (`versionCode` 28) |
 
-Pada paket akhir, update MDM dari 0.3.0 berhasil di Docker dan di kontainer Ubuntu 24.04 tanpa jaringan. Update License Server dan update di VM Windows 11 baru diuji pada rakitan sebelumnya; server fisik belum diuji; lihat `Temuan-Update-0.4.0.md`.
+Pada paket akhir, update MDM dari 0.3.0 berhasil di Docker dan di kontainer Ubuntu 24.04 tanpa jaringan. Di VM Windows 11, update kedua produk lewat MSI dan update MDM dari dashboard juga berhasil. Update License Server di Docker dan Linux baru diuji pada rakitan sebelumnya; server fisik belum diuji; lihat `Temuan-Update-0.4.0.md`.
