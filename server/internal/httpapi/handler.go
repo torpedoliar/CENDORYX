@@ -27,6 +27,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/mappack"
 	"github.com/cendoryx/cendoryx/server/internal/notify"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
+	"github.com/cendoryx/cendoryx/server/internal/policyrules"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/remote"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
@@ -752,7 +753,10 @@ func toDeviceDTO(d store.Device, published store.PublishedPolicy, view deviceVie
 		s := d.ReleaseDeadline.UTC().Format(time.RFC3339)
 		dto.ReleaseDeadline = &s
 	}
-	if d.KioskPausedUntil != nil && d.KioskPausedUntil.After(now) {
+	// The agent keeps reporting its pause after the kiosk left the policy; once the device
+	// applied a policy without one there is nothing to resume.
+	kioskGone := d.AppliedPolicyVersion != nil && *d.AppliedPolicyVersion == uint64(published.Version) && !policyrules.HasKiosk(published.Rules)
+	if d.KioskPausedUntil != nil && d.KioskPausedUntil.After(now) && !kioskGone {
 		s := d.KioskPausedUntil.UTC().Format(time.RFC3339)
 		dto.KioskPausedUntil = &s
 	}

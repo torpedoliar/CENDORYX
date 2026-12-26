@@ -94,6 +94,8 @@ function startStaticServer(dir) {
       holder_present: true,
       current_shift: { employee_id: 'E-101', name: 'Rizky', started_at: '2026-12-04T01:00:00Z' },
       kiosk_paused_until: pauseDeadline,
+      policy_apply_state: 'applied',
+      policy_rule_status: [{ rule: 'kiosk', state: 'applied' }],
       retire_on_wipe: false,
       // The wire marker for "no policy": the screen must say "No policy", never v2147483647 or v0.
       policy_version_seen: 2147483647,
@@ -293,6 +295,11 @@ function startStaticServer(dir) {
     // The marker and 0 both read "No policy": the raw version number never reaches the screen.
     assert.equal(await page.getByText('No policy', { exact: true }).count(), 2);
     assert.equal(await page.getByText('2147483647', { exact: false }).count(), 0);
+    // While the PIN pause runs, the kiosk reads paused: neither "Applied" nor "All rules applied".
+    const ruleList = page.getByRole('list', { name: 'Policy rules that did not apply' });
+    assert.match(await ruleList.innerText(), /kiosk\s+Paused/i);
+    assert.doesNotMatch(await ruleList.innerText(), /Applied/);
+    assert.equal(await page.getByText('All rules applied', { exact: true }).count(), 0);
     // LiveCommandsPanel must not offer wipe in routine commands.
     assert.equal(await page.getByRole('button', { name: 'Factory reset & wipe' }).count(), 0);
     await page.getByRole('button', { name: 'Resume kiosk' }).click();

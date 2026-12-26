@@ -20,7 +20,7 @@ import {
 import { fmtDateTime } from '../../lib/format'
 import { canProvisionBlankDevice, provisioningPayload } from '../../lib/enrollmentQr'
 import { ENROLLMENT_ISSUE_ROLES } from '../../lib/roles'
-import { licenseBlocksEnrollment, licenseWriteState } from '../../lib/licenseReadiness'
+import { licenseBlocksEnrollment, licenseWriteState, seatsFull } from '../../lib/licenseReadiness'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
 import { formatUserError } from '../../lib/errors'
@@ -711,7 +711,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
               variant="primary"
               className="w-full"
               data-testid="adb-script-download"
-              disabled={!scriptGroupId || !validScriptDeviceCount || downloadingScript || groups.k !== 'ready' || enrollConfig.k !== 'ready' || !enrollConfig.data.ready_for_adb_script}
+              disabled={seatsFull(license) || !scriptGroupId || !validScriptDeviceCount || downloadingScript || groups.k !== 'ready' || enrollConfig.k !== 'ready' || !enrollConfig.data.ready_for_adb_script}
               onClick={() => void downloadAdbScript()}
             >
               {downloadingScript ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
@@ -719,6 +719,11 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
             </Button>
             {enrollConfig.k === 'ready' && !enrollConfig.data.ready_for_adb_script && (
               <p className="text-[12px] text-safety-ink">{t('enrollLive.adbScript.blockedHint')}</p>
+            )}
+            {seatsFull(license) && (
+              <p data-testid="adb-script-seats-full" className="text-[13px] text-safety-ink">
+                {t('enrollWizard.checks.seats.missingFull', { used: license?.devices_used ?? 0, total: license?.seats ?? 0 })}
+              </p>
             )}
             {scriptError && (
               <p role="alert" className="rounded-ctl border border-danger/30 bg-danger-soft px-3 py-2 text-[12px] text-danger">

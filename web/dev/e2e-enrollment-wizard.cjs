@@ -257,6 +257,16 @@ async function stub(route) {
     console.log('ok: a script-enrolled phone finishes the wizard and the batch count is shown');
     state.scriptDevices = {};
 
+    // 7. A full quota refuses the script under "Advanced" too, with the wizard's own reason.
+    state.devicesUsed = 10;
+    await goto('/enrollment');
+    await page.getByTestId('enroll-advanced-from-start').locator('summary').first().click();
+    await page.getByTestId('adb-script-download').waitFor();
+    await page.getByTestId('adb-script-seats-full').getByText('10 of 10', { exact: false }).waitFor();
+    assert.equal(await page.getByTestId('adb-script-download').isDisabled(), true);
+    console.log('ok: a full quota blocks the script download under Advanced');
+    state.devicesUsed = 1;
+
     // A bad License Server address says why the button is disabled.
     state.unlicensed = true;
     await goto('/settings?tab=license');
