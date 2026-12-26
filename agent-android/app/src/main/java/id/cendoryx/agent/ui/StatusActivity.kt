@@ -129,6 +129,15 @@ class StatusActivity : Activity() {
         requestNotificationPermissionIfNeeded()
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Register before render() so a release/sync finishing during start/resume (or while
+        // the activity stays visible behind a dialog/overlay) updates the screen immediately.
+        store.registerChangeListener(prefsListener)
+        registerHeartbeatReceiver()
+        render()
+    }
+
     override fun onResume() {
         super.onResume()
         render()
@@ -138,21 +147,41 @@ class StatusActivity : Activity() {
         applyKioskSelfPin()
         registerScanReceiver()
         registerRemoteReceiver()
-        store.registerChangeListener(prefsListener)
     }
 
     override fun onPause() {
-        store.unregisterChangeListener(prefsListener)
         try { unregisterReceiver(scanReceiver) } catch (_: IllegalArgumentException) { /* not registered */ }
         try { unregisterReceiver(remoteReceiver) } catch (_: IllegalArgumentException) { /* not registered */ }
         super.onPause()
     }
 
+    override fun onStop() {
+        store.unregisterChangeListener(prefsListener)
+        try { unregisterReceiver(heartbeatReceiver) } catch (_: IllegalArgumentException) { /* not registered */ }
+        super.onStop()
+    }
+
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (AgentStore.isStatusKey(key)) {
+        if (key == null || AgentStore.isStatusKey(key)) {
             runOnUiThread {
                 if (!isDestroyed && !isFinishing) render()
             }
+        }
+    }
+
+    private val heartbeatReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!isDestroyed && !isFinishing) render()
+        }
+    }
+
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private fun registerHeartbeatReceiver() {
+        val filter = IntentFilter(HeartbeatService.ACTION_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(heartbeatReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(heartbeatReceiver, filter)
         }
     }
 
