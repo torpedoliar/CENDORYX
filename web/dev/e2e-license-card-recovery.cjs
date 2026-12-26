@@ -244,6 +244,8 @@ async function mount(browser, dashboard, lang, state) {
       const dlg = page.getByRole('dialog');
       await dlg.getByLabel('URL Server Lisensi').fill(SERVER);
       await dlg.getByRole('textbox', { name: /^Kode aktivasi/ }).fill('ACT-CODE-789');
+      // A one-time code typed from a message is shown, not masked (4a).
+      assert.equal(await dlg.getByRole('textbox', { name: /^Kode aktivasi/ }).getAttribute('type'), 'text');
       await page.waitForTimeout(250);
       if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm2-activate.png') });
       await dlg.getByRole('button', { name: 'Aktifkan online' }).click();
@@ -274,6 +276,26 @@ async function mount(browser, dashboard, lang, state) {
       assert.deepEqual(state.posts[0], { action: 'switch', url: nextUrl });
       assert.deepEqual(pageErrors, []);
       console.log('ok: change server posts action=switch');
+      await context.close();
+    }
+
+    // A used code on an already licensed MDM: the licence stayed, and the message says so (4e).
+    {
+      const state = { body: cases[0].body };
+      state.update = (route) => route.fulfill({ status: 409, json: { status: 'downgrade_v2_rejected', reason: 'activation codes only issue v2 licenses' } });
+      const { context, page } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-other-ways-connected').locator('summary').click();
+      await page.getByRole('button', { name: 'Ganti server…' }).click();
+      const dlg = page.getByRole('dialog');
+      await dlg.getByRole('textbox', { name: /^Kode aktivasi/ }).fill('CDX-USED-CODE');
+      await dlg.getByRole('button', { name: /Aktifkan online|Ganti Server Lisensi/ }).last().click();
+      const alert = dlg.getByRole('alert').filter({ hasText: 'Kode aktivasi' });
+      await alert.waitFor();
+      const text = await alert.innerText();
+      assert.match(text, /^Lisensi Anda tidak berubah\./);
+      assert.match(text, /sudah dipakai/);
+      assert.doesNotMatch(text, /belum terpasang|\bv[23]\b/);
+      console.log('ok: a used code on a licensed MDM says the license did not change');
       await context.close();
     }
 

@@ -297,10 +297,10 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           <span>{t('device.battery')}: <span className="font-mono">{d.battery_percent == null ? '—' : d.battery_percent + '%'}{d.battery_cycle_count != null ? ` · ${t('device.cycles', { n: d.battery_cycle_count })}` : ''}</span></span>
           <span>{t('device.agent')}: <span className="font-mono">{d.agent_version ?? '—'}</span></span>
           <span>{t('device.policySeen')}: <span className="font-mono">{policyVersionLabel(d.policy_version_seen) ?? t('device.noPolicy')}</span></span>
-          <span>{t('device.policyApplied')}: <span className="font-mono">{policyVersionLabel(d.applied_policy_version) ?? t('device.noPolicy')}</span>
+          <span>{t('device.policyApplied')}: <span className="font-mono">{policyVersionLabel(d.applied_policy_version) ?? (policyVersionLabel(d.policy_version_seen) ? t('device.policyNotApplied') : t('device.noPolicy'))}</span>
             {kioskPaused && d.policy_apply_state === 'applied'
               ? <Badge tone="warn">{t('device.kioskPausedBadge')}</Badge>
-              : d.policy_apply_state && <Badge tone={d.policy_apply_state === 'applied' ? 'ok' : d.policy_apply_state === 'partial' ? 'warn' : 'neutral'}>{t('device.policyApplyState.' + d.policy_apply_state, { defaultValue: d.policy_apply_state })}</Badge>}
+              : d.policy_apply_state && <Badge tone={d.policy_apply_state === 'applied' ? 'ok' : d.policy_apply_state === 'partial' ? 'warn' : d.policy_apply_state === 'failed' ? 'danger' : 'neutral'}>{t('device.policyApplyState.' + d.policy_apply_state, { defaultValue: d.policy_apply_state })}</Badge>}
           </span>
           <span>{t('device.lastSeen')}: <span className="font-mono">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : '—'}</span></span>
           {d.current_shift ? (

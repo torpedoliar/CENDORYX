@@ -119,6 +119,8 @@ function startStaticServer(dir) {
     },
   };
   devices[dev3Id] = { ...devices[dev2Id], id: dev3Id, name: 'PC-P5-003', serial_number: 'PC-P5-003', platform: 'windows' };
+  // A device still waiting on its policy (5-14) whose last report failed (6-2).
+  Object.assign(devices[dev3Id], { policy_version_seen: 11, applied_policy_version: 0, policy_apply_state: 'failed' });
   // dev4: released in two stages (ADR 0067), the phone has not lifted its restrictions yet.
   const dev4Id = '00000000-0000-4000-8000-000000000704';
   const dev4Deadline = new Date(Date.now() + 20 * 24 * 3600_000).toISOString();
@@ -379,6 +381,9 @@ function startStaticServer(dir) {
 
     // 6. A Windows PC is offered neither wipe nor the Android re-enrollment steps.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/devices/${dev3Id}`, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Failed to apply', { exact: true }).waitFor({ timeout: 15000 });
+    await page.getByText('Not applied yet', { exact: true }).waitFor();
+    assert.equal(await page.getByText('No policy', { exact: true }).count(), 0);
     const androidOnly = /factory|ADB|QR|handset/i;
     assert.doesNotMatch(await page.getByTestId('retire-reprovision-guidance').innerText(), androidOnly);
     await page.getByRole('button', { name: 'Release device' }).first().click();

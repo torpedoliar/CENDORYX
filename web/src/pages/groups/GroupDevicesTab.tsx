@@ -7,6 +7,7 @@ import {
   dispatchDeviceCommand, fetchDevice, fetchDevices, shortId,
   type ApiDevice, type ApiDeviceDetail, type ApiDevicesPage,
 } from '../../lib/api'
+import { policyVersionLabel } from '../../lib/releaseState'
 import { formatRuleApplyReason, formatUserError } from '../../lib/errors'
 import { fmtAgo, fmtNum } from '../../lib/format'
 import { useMediaQuery } from '../../lib/useMediaQuery'
@@ -137,8 +138,8 @@ export function GroupDevicesTab({
 
   const renderPolicyBadge = (d: ApiDevice) => {
     const kioskRule = d.policy_rule_status?.find((r) => r.rule === 'kiosk')
-    if (d.applied_policy_version != null) {
-      const tone = d.policy_apply_state === 'applied' ? 'ok' : d.policy_apply_state === 'partial' ? 'warn' : 'neutral'
+    if (d.applied_policy_version) {
+      const tone = d.policy_apply_state === 'applied' ? 'ok' : d.policy_apply_state === 'partial' ? 'warn' : d.policy_apply_state === 'failed' ? 'danger' : 'neutral'
       return (
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -158,7 +159,7 @@ export function GroupDevicesTab({
         </div>
       )
     }
-    if (d.policy_version_seen != null) {
+    if (policyVersionLabel(d.policy_version_seen)) {
       return <Badge tone="warn">{t('groupHub.devices.policyWaiting', { v: d.policy_version_seen })}</Badge>
     }
     return <span className="text-[13px] text-ink-3">{t('groupHub.devices.policyNone')}</span>

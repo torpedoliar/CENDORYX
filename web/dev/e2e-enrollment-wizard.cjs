@@ -264,6 +264,11 @@ async function stub(route) {
     await page.getByTestId('adb-script-download').waitFor();
     await page.getByTestId('adb-script-seats-full').getByText('10 of 10', { exact: false }).waitFor();
     assert.equal(await page.getByTestId('adb-script-download').isDisabled(), true);
+    // No seat left: no token either (6-13).
+    assert.equal(await page.getByTestId('enrollment-issue-card').getByRole('button', { name: 'Issue token' }).isDisabled(), true);
+    await page.getByRole('radio', { name: 'Windows', exact: true }).click();
+    assert.equal(await page.getByTestId('windows-issue-button').isDisabled(), true);
+    await page.getByTestId('windows-issue-card').getByText('10 of 10', { exact: false }).waitFor();
     console.log('ok: a full quota blocks the script download under Advanced');
     state.devicesUsed = 1;
 

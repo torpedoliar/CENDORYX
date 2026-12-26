@@ -740,7 +740,7 @@ export function EnrollmentWizard({ base }: { base: string }) {
                     <Printer className="size-4" />{t('enrollWizard.printQr')}
                   </Button>
                 )}
-                <Button onClick={() => { setIssued(null); setEnrolledDevice(null); setStep(2) }}>{t('enrollWizard.addAnother')}</Button>
+                <Button onClick={() => { setIssued(null); setEnrolledDevice(null); setStep(seatsFull(license) ? 1 : 2) }}>{t('enrollWizard.addAnother')}</Button>
               </div>
 
               <details className="rounded-ctl border border-line px-4 py-3" data-testid="enroll-step3-advanced">
@@ -852,7 +852,7 @@ export function EnrollmentWizard({ base }: { base: string }) {
               <Link to="/groups/$groupId" params={{ groupId: issued?.group_id || groupId }}>
                 <Button>{t('enrollWizard.configureGroup')}</Button>
               </Link>
-              <Button onClick={() => { setIssued(null); setEnrolledDevice(null); setStep(2) }}>{t('enrollWizard.addMore')}</Button>
+              <Button onClick={() => { setIssued(null); setEnrolledDevice(null); setStep(seatsFull(license) ? 1 : 2) }}>{t('enrollWizard.addMore')}</Button>
             </div>
           </div>
         </Card>
