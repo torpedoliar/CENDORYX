@@ -24,6 +24,8 @@ const email = process.env.CENDORYX_ADMIN_EMAIL || 'owner@sinarlogam.example';
 const password = process.env.CENDORYX_ADMIN_PASSWORD || 'dev-password-change-me';
 const tag = 'e2e-' + Date.now().toString(36);
 const extraName = `${tag}.cendoryx.test`;
+// A new device address must not be loopback, so it is a name; the handshakes still dial the local listener.
+const deviceHost = `device-${tag}.cendoryx.test`;
 let failures = 0;
 const check = (label, actual, expected) => {
   const ok = String(actual) === String(expected);
@@ -85,7 +87,7 @@ function handshake(servername) {
 
     // --- Network tab ------------------------------------------------------------------------
     await card().getByRole('radio', { name: 'Network' }).click();
-    await page.getByLabel('Device address (host or host:port)').fill(`127.0.0.1:${stream.port}`);
+    await page.getByLabel('Device address (host or host:port)').fill(`${deviceHost}:${stream.port}`);
     await page.getByLabel('More names for the device certificate').fill(extraName);
     await page.getByLabel('Trusted proxies (IP or CIDR)').fill('127.0.0.1, ::1');
     await card().getByRole('button', { name: 'Save', exact: true }).click();
@@ -94,7 +96,7 @@ function handshake(servername) {
     const net = await call('GET', '/v1/instance/network');
     check('network status for the instance admin', net.status, 200);
     check('managed PKI', net.json.managed_pki, true);
-    check('agent URL for new QR codes', net.json.agent_public_url, `https://127.0.0.1:${stream.port}`);
+    check('agent URL for new QR codes', net.json.agent_public_url, `https://${deviceHost}:${stream.port}`);
     check('the leaf now carries the new name', net.json.leaf_hosts.includes(extraName), true);
     await page.getByTestId('leaf-hosts').filter({ hasText: extraName }).waitFor({ timeout: 10000 });
     check('the page shows the pin', (await page.getByTestId('spki-pin').innerText()).trim(), net.json.server_spki_pins[0]);
@@ -110,7 +112,7 @@ function handshake(servername) {
     const group = (groups.json.groups || [])[0];
     const tok = await call('POST', '/v1/enrollment-tokens', { group_id: group.id, ttl_seconds: 600, max_uses: 1 });
     check('a token was issued', tok.status, 201);
-    check('the token names the device address', tok.json.server_address, `https://127.0.0.1:${stream.port}`);
+    check('the token names the device address', tok.json.server_address, `https://${deviceHost}:${stream.port}`);
     check('the token carries the pin', (tok.json.server_spki_pins || []).join(','), net.json.server_spki_pins[0]);
     if (tok.json && tok.json.id) await call('POST', `/v1/enrollment-tokens/${tok.json.id}/revoke`);
 

@@ -101,8 +101,11 @@ const check = (label, actual, expected) => {
     if (outArchiveFile && archivePath) {
       fs.writeFileSync(outArchiveFile, archivePath, 'utf8');
     }
-    const tableText = await page.getByTestId('backup-history-table').innerText({ timeout: 10000 });
-    check('history table shows succeeded run', tableText.includes('succeeded') && tableText.includes(createdFile), true);
+    const history = page.getByTestId('backup-history-table');
+    // Statuses are translated (217fe3d): match the whole status cell, on the row of this archive.
+    const newRow = history.getByRole('row').filter({ hasText: createdFile });
+    await newRow.first().waitFor({ timeout: 10000 });
+    check('history table shows succeeded run', Boolean(createdFile) && await newRow.locator('td').filter({ hasText: /^Succeeded$/ }).count() === 1, true);
 
     // 3. Trigger backup failure with unreachable destination and verify backup.failed alert
     const badDest = path.join(blockerFile, 'nested');
@@ -110,8 +113,9 @@ const check = (label, actual, expected) => {
     await saveSettings();
     await page.getByTestId('backup-run-now').click();
     await card().getByRole('alert').waitFor({ timeout: 20000 });
-    const failedTable = await page.getByTestId('backup-history-table').innerText({ timeout: 10000 });
-    check('history table records failed run', failedTable.includes('failed'), true);
+    const failedCell = history.locator('td').filter({ hasText: /^Failed$/ });
+    await failedCell.first().waitFor({ timeout: 10000 }).catch(() => {});
+    check('history table records failed run', await failedCell.count() >= 1, true);
 
     const alertsResp = await call('GET', '/v1/alerts?status=open');
     check('alerts API responds 200', alertsResp.status, 200);
