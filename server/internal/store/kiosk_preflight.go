@@ -37,7 +37,6 @@ const (
 	PublishBlockedItemsAllowlistMismatch = "kiosk_items_allowlist_mismatch"
 
 	kioskInventoryFreshnessWindow = 24 * time.Hour
-	kioskOnlineWindow             = 5 * time.Minute
 	kioskAgentPackage             = "id.cendoryx.agent"
 	kioskPrereqMinFreeBytes       = int64(100 << 20)
 	kioskPrereqStorageHeadroom    = int64(50 << 20)
@@ -484,7 +483,7 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 	for _, devID := range deviceOrder {
 		dev := devices[devID]
 		connState := "offline"
-		if dev.lastSeenAt != nil && utcNow.Sub(*dev.lastSeenAt) < kioskOnlineWindow {
+		if dev.lastSeenAt != nil && utcNow.Sub(*dev.lastSeenAt) < onlineWindow {
 			connState = "online"
 		}
 		var reportedAtStr *string

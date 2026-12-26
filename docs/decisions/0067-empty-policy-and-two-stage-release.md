@@ -40,3 +40,10 @@ Admin: `DELETE` menjawab `release_state` `pending|done`; `GET /v1/devices/{id}` 
   tidak diperpanjang selama pelepasan). Lewat itu perlu USB `-Reprovision` atau reset.
 - Rollback server saat ada pelepasan berjalan: HP mendapat 401 dan daftar ulang gagal di indeks
   `device_credential_one_live`. Selesaikan atau cabut kredensialnya dulu.
+
+## Keputusan 3: jendela online 20 menit untuk semua platform
+
+Android melapor tiap 15 menit, jadi jendela 5 menit menampilkan HP sehat sebagai Offline. Satu konstanta
+(`store.onlineWindow`, 20 menit) dipakai status perangkat, preflight kiosk, dan lantai ambang offline tenant.
+`POST /v1/agent/signal` ikut memperbarui `last_seen_at`, paling sering sekali per menit. Konsekuensi: perangkat
+yang benar-benar mati baru tampil Offline sesudah 20 menit.

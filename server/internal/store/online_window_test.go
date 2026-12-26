@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// The Windows agent reports every 15 minutes, so a Windows PC stays online for 20 minutes
-// after a heartbeat in every place that derives the state; Android keeps its own rules.
-func TestWindowsOnlineWindow(t *testing.T) {
+// Agents report every 15 minutes, so a device of any platform stays online for 20 minutes
+// after its last sign of life in every place that derives the state.
+func TestOnlineWindow(t *testing.T) {
 	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
 	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
 	if url == "" || migrator == "" {
@@ -91,12 +91,12 @@ func TestWindowsOnlineWindow(t *testing.T) {
 	}
 	winAlive, winAliveSerial := seed("windows", 10*time.Minute)
 	winDead, winDeadSerial := seed("windows", 25*time.Minute)
-	droid, droidSerial := seed("android", 10*time.Minute)
-	droidAlive, droidAliveSerial := seed("android", 2*time.Minute)
+	droid, droidSerial := seed("android", 6*time.Minute)
+	droidDead, droidDeadSerial := seed("android", 21*time.Minute)
 
 	for _, c := range []struct{ id, serial, want string }{
 		{winAlive, winAliveSerial, "online"}, {winDead, winDeadSerial, "offline"},
-		{droid, droidSerial, "offline"}, {droidAlive, droidAliveSerial, "online"},
+		{droid, droidSerial, "online"}, {droidDead, droidDeadSerial, "offline"},
 	} {
 		detail, err := pApp.GetDevice(ctx, tenant, c.id)
 		if err != nil {
@@ -130,14 +130,13 @@ func TestWindowsOnlineWindow(t *testing.T) {
 	if _, err := pApp.DeriveConditionAlerts(ctx, tenant, now); err != nil {
 		t.Fatalf("derive: %v", err)
 	}
-	if s := offlineAlert(winAlive); s != "" {
-		t.Errorf("healthy Windows PC got an offline alert under a 5-minute setting: %q", s)
+	if a, b := offlineAlert(winAlive), offlineAlert(droid); a != "" || b != "" {
+		t.Errorf("healthy devices got offline alerts under a 5-minute setting: %q %q", a, b)
 	}
-	if s := offlineAlert(winDead); !strings.Contains(s, "threshold 20m") {
-		t.Errorf("dead Windows PC alert = %q, want one with threshold 20m", s)
-	}
-	if s := offlineAlert(droid); !strings.Contains(s, "threshold 5m") {
-		t.Errorf("Android alert = %q, want one with threshold 5m", s)
+	for _, id := range []string{winDead, droidDead} {
+		if s := offlineAlert(id); !strings.Contains(s, "threshold 20m") {
+			t.Errorf("dead device alert = %q, want one with threshold 20m", s)
+		}
 	}
 	// The PC reports again, 10 minutes ago: its alert clears although the setting says 5.
 	if _, err := pMig.pool.Exec(ctx, "UPDATE device SET last_seen_at = $2 WHERE id = $1::uuid", winDead, now.Add(-10*time.Minute)); err != nil {
@@ -147,6 +146,29 @@ func TestWindowsOnlineWindow(t *testing.T) {
 		t.Fatalf("derive again: %v", err)
 	}
 	if s := offlineAlert(winDead); s != "" {
-		t.Errorf("alert did not resolve after a Windows heartbeat: %q", s)
+		t.Errorf("alert did not resolve after a heartbeat: %q", s)
+	}
+
+	// The doorbell is a sign of life too, written at most once a minute.
+	lastSeen := func(id string) time.Time {
+		var at time.Time
+		if err := pMig.pool.QueryRow(ctx, "SELECT last_seen_at FROM device WHERE id = $1::uuid", id).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	signal := func(id string) {
+		if _, _, err := pApp.SignalReasons(ctx, tenant, id, Cursor{}); err != nil {
+			t.Fatalf("signal: %v", err)
+		}
+	}
+	signal(droidDead)
+	first := lastSeen(droidDead)
+	if time.Since(first) > time.Minute {
+		t.Fatalf("signal left last_seen_at at %v", first)
+	}
+	signal(droidDead)
+	if again := lastSeen(droidDead); !again.Equal(first) {
+		t.Errorf("a second signal within a minute rewrote last_seen_at: %v -> %v", first, again)
 	}
 }

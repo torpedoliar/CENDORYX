@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -88,6 +89,7 @@ func (p *PG) SignalReasons(ctx context.Context, tenantID, deviceID string, cur C
 	if err != nil {
 		return nil, Cursor{}, err
 	}
+	p.touchLastSeen(ctx, tenantID, deviceID, time.Now().UTC())
 	var reasons []string
 	if snap.SignalSeq > cur.SignalSeq {
 		reasons = append(reasons, ReasonNewCommands)
@@ -99,6 +101,19 @@ func (p *PG) SignalReasons(ctx context.Context, tenantID, deviceID string, cur C
 		reasons = append(reasons, ReasonStateChanged)
 	}
 	return reasons, Cursor{SignalSeq: snap.SignalSeq, PolicyVersion: snap.PolicyVersion, GroupID: snap.GroupID}, nil
+}
+
+// touchLastSeen lets the doorbell keep a device online between heartbeats, writing at most
+// once a minute. Best effort: a failed write must not cost the device its doorbell.
+func (p *PG) touchLastSeen(ctx context.Context, tenantID, deviceID string, now time.Time) {
+	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "UPDATE device SET last_seen_at = $2 WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < $3)",
+			ids.Normalize(deviceID), now, now.Add(-time.Minute))
+		return err
+	})
+	if err != nil {
+		slog.Warn("could not record the doorbell as a sign of life", "error", err)
+	}
 }
 
 // SignalSnapshot reads the three values the cursor summarises in one tenant-scoped query.

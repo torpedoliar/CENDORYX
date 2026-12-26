@@ -65,14 +65,14 @@ func TestPilotReportMetricsAndTenantIsolation(t *testing.T) {
 	if _, err := pMig.pool.Exec(ctx, "INSERT INTO device_group (id, tenant_id, site_id, name, device_mode) VALUES ($1, $2, $3, 'Group 1', 'shared_login')", groupID, tenantID, siteID); err != nil {
 		t.Fatalf("group: %v", err)
 	}
-	// 2 active devices (1 online within 5m, 1 offline 10m ago) + 1 retired device (excluded from fleet online%).
+	// 2 active devices (1 online within 20m, 1 offline 25m ago) + 1 retired device (excluded from fleet online%).
 	enrolledAt := now.Add(-2 * time.Hour)
 	if _, err := pMig.pool.Exec(ctx, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number, enrolled_at, last_seen_at, retired_at) VALUES
 		($1, $2, $3, $4, 'android', $5, $12, $6, NULL),
 		($7, $2, $3, $4, 'android', $8, $12, $9, NULL),
 		($10, $2, $3, $4, 'android', $11, $12, $6, $6)`,
 		devOnline, tenantID, siteID, groupID, "ON-"+devOnline[:8], now.Add(-1*time.Minute),
-		devOffline, "OFF-"+devOffline[:8], now.Add(-10*time.Minute),
+		devOffline, "OFF-"+devOffline[:8], now.Add(-25*time.Minute),
 		devRetired, "RET-"+devRetired[:8], enrolledAt); err != nil {
 		t.Fatalf("devices: %v", err)
 	}

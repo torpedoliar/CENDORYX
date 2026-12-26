@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// The overview counts are real, tenant-scoped facts: devices by the five-minute online
+// The overview counts are real, tenant-scoped facts: devices by the 20-minute online
 // rule, alerts by status, open custody sessions and catalog entries. No sample data.
 func TestOverviewCounts(t *testing.T) {
 	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
@@ -59,7 +59,7 @@ func TestOverviewCounts(t *testing.T) {
 		return id
 	}
 	recent := now.Add(-time.Minute)
-	stale := now.Add(-10 * time.Minute)
+	stale := now.Add(-25 * time.Minute)
 	deviceID = device(fmt.Sprintf("OVDEV-%d", suffix), &recent) // online
 	device2ID = device(fmt.Sprintf("OVDEV2-%d", suffix), nil)   // never seen: offline
 	staleID := device(fmt.Sprintf("OVDEV3-%d", suffix), &stale) // 10 min: offline by rule
@@ -94,14 +94,14 @@ func TestOverviewCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("overview: %v", err)
 	}
-	// Exact deltas against the baseline: three devices (1-minute online, 10-minute and
+	// Exact deltas against the baseline: three devices (1-minute online, 25-minute and
 	// never-seen offline), one open + one acknowledged alert, one active shift, and no
 	// catalog change. A wrong cutoff or a missing subquery fails here.
 	if got.DevicesTotal != before.DevicesTotal+3 {
 		t.Fatalf("devices total delta = %d, want +3 (before %+v after %+v)", got.DevicesTotal-before.DevicesTotal, before, got)
 	}
 	if got.DevicesOnline != before.DevicesOnline+1 {
-		t.Fatalf("online delta = %d, want +1 (the 10-minute device is offline by rule)", got.DevicesOnline-before.DevicesOnline)
+		t.Fatalf("online delta = %d, want +1 (the 25-minute device is offline by rule)", got.DevicesOnline-before.DevicesOnline)
 	}
 	if got.DevicesOffline != before.DevicesOffline+2 {
 		t.Fatalf("offline delta = %d, want +2", got.DevicesOffline-before.DevicesOffline)
