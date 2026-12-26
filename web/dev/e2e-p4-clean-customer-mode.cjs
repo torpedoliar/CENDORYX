@@ -407,7 +407,7 @@ function startStaticServer(dir) {
     assert.equal(alertsText.includes('System alert recorded'), true, 'AlertsPage renders safe fallback summary');
 
     await go('#/audit');
-    await page.getByText('Append-only', { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByText('Cannot be edited', { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('radiogroup', { name: 'Data source' }).count(), 0, 'AuditLogPage must hide Sample/Live toggle');
     assert.equal(await page.getByRole('button', { name: /Verify|Export/ }).count(), 0, 'AuditLogPage must hide mock Verify/Export buttons');
 

@@ -21,7 +21,7 @@ const DEV_W = '00000000-0000-4000-8000-0000000000a2';
 const DEV_X = '00000000-0000-4000-8000-0000000000a3';
 const NOW = '2026-01-01T00:00:00Z';
 
-const state = { role: 'owner', commands: [], setup: false, restore: null, dir: null, tasks: [], deviceQueries: [], paged: false, agentRelease: false };
+const state = { role: 'owner', commands: [], setup: false, restore: null, dir: null, tasks: [], deviceQueries: [], paged: false, agentRelease: false, auditQueries: [] };
 // The backup folder of the install kind under test, as the server reports it.
 const backupDir = () => state.dir ?? ({ windows: 'C:\\ProgramData\\Cendoryx\\data\\backups', linux: '/var/lib/cendoryx/backups' }[state.restore?.install_kind] ?? '/var/lib/cendoryx/data/backups');
 
@@ -40,6 +40,16 @@ const release = { id: '00000000-0000-4000-8000-0000000000b1', package: 'id.gudan
 const alert = (n, status) => ({ id: `al${n}`, type: 'device.offline', severity: 'warning', status, summary: '', raised_at: NOW });
 const ALERTS = [alert(1, 'open'), alert(2, 'open'), alert(3, 'acknowledged')];
 const policy = { id: 'p1', group_id: GROUP, name: 'Aturan Gudang', revision: 1, has_draft: false, created_at: NOW, updated_at: NOW };
+
+const event = (n, action, extra = {}) => ({ id: `00000000-0000-4000-8000-00000000e00${n}`, actor_type: 'admin', actor_identifier: 'budi@example.test', actor_name: 'Budi', action, details: {}, targets: [], occurred_at: NOW, ...extra });
+const GONE = '1a2b3c4d-0000-4000-8000-000000000099';
+const AUDIT = [
+  event(1, 'device.command.dispatch', { details: { command_type: 'ring' }, targets: [{ type: 'device', id: DEV_A, name: 'TC52-003' }] }),
+  event(2, 'device.move_group', { details: { from_group_id: GONE, to_group_id: GROUP, device_id: DEV_A },
+    targets: [{ type: 'device', id: DEV_A, name: 'TC52-003' }, { type: 'group', id: GONE }, { type: 'group', id: GROUP, name: 'Gudang Scanner' }] }),
+  event(3, 'group.delete', { actor_name: undefined, actor_identifier: 'lama@example.test', details: { group_id: GONE, name: 'Gudang Lama' }, targets: [{ type: 'group', id: GONE }] }),
+  event(4, 'future.thing'),
+];
 
 const forbiddenEdition = { status: 'forbidden', reason: 'the essential edition does not include this feature' };
 
@@ -107,6 +117,11 @@ async function stub(route) {
     return json({ operators: [{ id: 'o1', site_id: 's1', employee_id: 'EMP001', name: 'Budi', active: true }], next_page_token: '' });
   }
   if (p === '/v1/operators/o1') return json({ status: 'conflict', reason: 'the operator has custody history and cannot be deleted' }, 409);
+  if (p === '/v1/audit-events') {
+    state.auditQueries.push(Object.fromEntries(url.searchParams));
+    return json({ events: url.searchParams.get('actor') === 'nobody@example.test' ? [] : AUDIT, next_page_token: '' });
+  }
+  if (p === '/v1/admins') return json({ admins: [{ id: 'a1', email: 'u@example.test', display_name: 'Uji', role: 'owner' }, { id: 'a9', email: 'sari@example.test', display_name: 'Sari', role: 'admin' }] });
   return json({ status: 'not_found' }, 404);
 }
 
@@ -269,6 +284,47 @@ function startStaticServer() {
         }
       });
     }
+
+    await check('3-19 the activity history reads as sentences, the code stays in the details', async () => {
+      await goto('/audit');
+      const rows = page.getByTestId('audit-row');
+      await rows.first().waitFor();
+      const text = await rows.allInnerTexts();
+      assert.match(text[0], /Budi sent the Ring \(find device\) command to phone TC52-003/);
+      assert.match(text[1], /Budi moved phone TC52-003 from group 1a2b3c4d \(deleted\) to group Gudang Scanner/);
+      assert.match(text[2], /lama@example\.test \(account deleted\) deleted group Gudang Lama \(deleted, 1a2b3c4d\)/);
+      assert.match(text[3], /Budi: future\.thing/);
+      assert.doesNotMatch(text.slice(0, 3).join(' '), /device\.|group\.delete|command_type/, 'raw code in a sentence');
+      await rows.first().getByText('Details', { exact: true }).click();
+      assert.match(await rows.first().innerText(), /device\.command\.dispatch[\s\S]*command_type=ring/);
+    });
+
+    await check('3-19 the history filters by person, phone and the viewer\'s own days', async () => {
+      await goto('/audit');
+      await page.getByTestId('audit-row').first().waitFor();
+      const asked = () => page.waitForResponse((r) => r.url().includes('/v1/audit-events'));
+      let request = asked();
+      await page.getByRole('combobox', { name: 'Person' }).selectOption('sari@example.test');
+      await request;
+      assert.equal(state.auditQueries.at(-1).actor, 'sari@example.test');
+      await page.getByRole('searchbox', { name: 'Search serial number or model' }).focus();
+      const phone = page.getByRole('listbox', { name: 'Phone' });
+      await phone.locator(`option[value="${DEV_A}"]`).waitFor({ state: 'attached' });
+      request = asked();
+      await phone.selectOption(DEV_A);
+      await request;
+      assert.equal(state.auditQueries.at(-1).target, DEV_A);
+      await page.getByLabel('From').fill('2026-12-01');
+      await page.getByLabel('To').fill('2026-12-02');
+      await page.waitForTimeout(500);
+      const [from, to] = await page.evaluate(() => [new Date('2026-12-01T00:00:00').toISOString(), new Date('2026-12-03T00:00:00').toISOString()]);
+      assert.equal(state.auditQueries.at(-1).from, from);
+      assert.equal(state.auditQueries.at(-1).to, to);
+      request = asked();
+      await page.getByRole('button', { name: 'Clear filters' }).click();
+      await request;
+      assert.deepEqual(Object.keys(state.auditQueries.at(-1)), ['page_size']);
+    });
 
     await check('#48 alert counts do not follow the status tab', async () => {
       await goto('/alerts');

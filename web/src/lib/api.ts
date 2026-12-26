@@ -526,7 +526,16 @@ export type ApiAuditEvent = {
   action: string
   details: Record<string, unknown>
   occurred_at: string
+  /** Absent once the account or phone is gone. */
+  actor_name?: string
+  targets?: ApiAuditTarget[]
 }
+
+/** What an event acted on; no name means it has been deleted. */
+export type ApiAuditTarget = { type: 'device' | 'group' | 'operator' | 'admin'; id: string; name?: string }
+
+/** `to` is exclusive; times are RFC 3339. */
+export type ApiAuditFilter = { actor?: string; target?: string; from?: string; to?: string }
 
 export type ApiAuditPage = {
   events: ApiAuditEvent[]
@@ -535,11 +544,12 @@ export type ApiAuditPage = {
 
 export async function fetchAuditEvents(
   base: string,
-  opts: { pageToken?: string; signal?: AbortSignal } = {},
+  opts: ApiAuditFilter & { pageToken?: string; signal?: AbortSignal } = {},
 ): Promise<ApiAuditPage> {
   const q = new URLSearchParams()
   q.set("page_size", "100")
   if (opts.pageToken) q.set("page_token", opts.pageToken)
+  for (const key of ["actor", "target", "from", "to"] as const) if (opts[key]) q.set(key, opts[key])
   const res = await fetch(base + "/v1/audit-events?" + q.toString(), {
     signal: opts.signal,
     credentials: "include",
