@@ -270,6 +270,9 @@ class DoorbellTest {
         assertEquals(listOf("new_commands"), reply.reasons)
         assertEquals("c2", reply.cursor)
         assertTrue(AgentWire.interpretSignal(HttpResponse(401, "{}")) is AgentResponse.Unauthorized)
+        assertTrue(AgentWire.interpretSignal(HttpResponse(410, "{}")) is AgentResponse.Unauthorized)
+        assertTrue(AgentWire.interpretSignal(HttpResponse(403, "{}")) is AgentResponse.Retryable)
+        assertTrue(AgentWire.interpretSignal(HttpResponse(404, "{}")) is AgentResponse.Retryable)
         assertTrue(AgentWire.interpretSignal(HttpResponse(503, "{}")) is AgentResponse.Retryable)
     }
 

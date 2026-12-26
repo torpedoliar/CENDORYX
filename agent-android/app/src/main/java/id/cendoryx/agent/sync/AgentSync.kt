@@ -417,7 +417,9 @@ object AgentSync {
                 elapsedSeconds = elapsed,
             )
             is AgentResponse.Unauthorized -> {
-                session.onUnauthorized("doorbell refused (HTTP " + reply.status + ")")
+                // Do not clear credentials or mark REENROLL_REQUIRED outside runOnce's lock:
+                // a concurrent renewal or re-enrollment could be wiped permanently. Let the loop
+                // run one locked runOnce pass to decide, then back off.
                 SignalCallResult(DoorbellLoop.SignalOutcome.UNAUTHORIZED)
             }
             else -> when {

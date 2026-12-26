@@ -65,23 +65,39 @@ class DoorbellLoopTest {
                 failureStreak = 0,
                 nowEpochMs = now,
             ),
+            random = { 1.0 },
         )
         assertTrue(action is DoorbellLoop.NextAction.Backoff)
         val backoff = action as DoorbellLoop.NextAction.Backoff
-        assertEquals(2, backoff.delaySeconds)
+        assertEquals(2_000L, backoff.delayMs)
         assertEquals(1, backoff.nextFailureStreak)
         assertEquals(90, backoff.nextHoldSeconds)
         assertEquals(now + Doorbell.LOCK_HOURS * 3_600_000L, backoff.lockedUntilEpochMs)
     }
 
-    @Test fun unauthorizedStopsService() {
+    @Test fun unauthorizedVerifiesViaLockedRunOnceThenBackoffInsteadOfStoppingDirectly() {
         val action = DoorbellLoop.decide(
             DoorbellLoop.SignalStep(
                 outcome = DoorbellLoop.SignalOutcome.UNAUTHORIZED,
+                failureStreak = 1,
                 nowEpochMs = now,
             ),
+            random = { 1.0 },
         )
-        assertEquals(DoorbellLoop.NextAction.StopService, action)
+        assertTrue(action is DoorbellLoop.NextAction.VerifyAuthThenBackoff)
+        val verify = action as DoorbellLoop.NextAction.VerifyAuthThenBackoff
+        assertEquals(4_000L, verify.delayMs)
+        assertEquals(2, verify.nextFailureStreak)
+    }
+
+    @Test fun backoffUsesEqualJitterFromBackoffPolicy() {
+        assertEquals(1_000L, DoorbellLoop.backoffDelayMs(0, random = { 0.0 }))
+        assertEquals(2_000L, DoorbellLoop.backoffDelayMs(0, random = { 1.0 }))
+        assertEquals(2_000L, DoorbellLoop.backoffDelayMs(1, random = { 0.0 }))
+        assertEquals(4_000L, DoorbellLoop.backoffDelayMs(1, random = { 1.0 }))
+        assertEquals(150_000L, DoorbellLoop.backoffDelayMs(8, random = { 0.0 }))
+        assertEquals(300_000L, DoorbellLoop.backoffDelayMs(8, random = { 1.0 }))
+        assertEquals(300_000L, DoorbellLoop.backoffDelayMs(20, random = { 1.0 }))
     }
 
     @Test fun networkLostWaitsForCallbackWithoutLockingHoldForSixHours() {
@@ -108,17 +124,18 @@ class DoorbellLoopTest {
                 failureStreak = 0,
                 nowEpochMs = now,
             ),
+            random = { 1.0 },
         ) as DoorbellLoop.NextAction.Backoff
-        assertEquals(2, e0.delaySeconds)
+        assertEquals(2_000L, e0.delayMs)
         assertEquals(120, e0.nextHoldSeconds)
         assertEquals(now + Doorbell.LOCK_HOURS * 3_600_000L, e0.lockedUntilEpochMs)
 
-        assertEquals(4, DoorbellLoop.backoffSeconds(1))
-        assertEquals(300, DoorbellLoop.backoffSeconds(8))
-        assertEquals(300, DoorbellLoop.backoffSeconds(20))
+        assertEquals(4_000L, DoorbellLoop.backoffDelayMs(1, random = { 1.0 }))
+        assertEquals(300_000L, DoorbellLoop.backoffDelayMs(8, random = { 1.0 }))
+        assertEquals(300_000L, DoorbellLoop.backoffDelayMs(20, random = { 1.0 }))
     }
 
-    @Test fun wokenDoesNotLockHoldAndWaitsBrieflyToAvoidBusyLoop() {
+    @Test fun wokenUsesJitteredBackoffWithoutLockingHold() {
         val action = DoorbellLoop.decide(
             DoorbellLoop.SignalStep(
                 outcome = DoorbellLoop.SignalOutcome.WOKEN,
@@ -128,10 +145,11 @@ class DoorbellLoopTest {
                 failureStreak = 4,
                 nowEpochMs = now,
             ),
+            random = { 0.0 },
         )
         assertTrue(action is DoorbellLoop.NextAction.Backoff)
         val wait = action as DoorbellLoop.NextAction.Backoff
-        assertEquals(DoorbellLoop.WAKE_RETRY_SECONDS, wait.delaySeconds)
+        assertEquals(1_000L, wait.delayMs)
         assertEquals(270, wait.nextHoldSeconds)
         assertEquals(270, wait.lastGoodSeconds)
         assertEquals(0L, wait.lockedUntilEpochMs)

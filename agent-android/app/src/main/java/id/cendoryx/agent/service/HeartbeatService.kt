@@ -11,6 +11,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import id.cendoryx.agent.R
 import id.cendoryx.agent.admin.CendoryxAdminReceiver
@@ -103,13 +105,18 @@ class HeartbeatService : Service() {
                     ),
                 )
                 when (decision) {
-                    DoorbellLoop.NextAction.StopService -> {
-                        Log.i(TAG, "doorbell loop stopping on unauthorized")
-                        stopSelf()
-                        return
+                    is DoorbellLoop.NextAction.VerifyAuthThenBackoff -> {
+                        val report = runSyncWithWakeLock { AgentSync.runOnce(applicationContext) }
+                        if (report.kind == AgentSync.RunKind.REENROLL_REQUIRED || store.state().phase != AgentPhase.ENROLLED) {
+                            Log.i(TAG, "doorbell loop stopping after runOnce confirmed re-enroll")
+                            stopSelf()
+                            return
+                        }
+                        failureStreak = decision.nextFailureStreak
+                        sleepInterruptibly(decision.delayMs)
                     }
                     DoorbellLoop.NextAction.WaitForNetwork -> {
-                        waitForNetwork()
+                        failureStreak = waitForNetwork(failureStreak)
                     }
                     is DoorbellLoop.NextAction.HoldAgain -> {
                         failureStreak = 0
@@ -120,7 +127,7 @@ class HeartbeatService : Service() {
                         store.saveDoorbell(decision.nextHoldSeconds, decision.lastGoodSeconds, decision.lockedUntilEpochMs)
                         val drain = DoorbellLoop.drainSync(
                             runSyncOnce = {
-                                val report = AgentSync.runOnce(applicationContext)
+                                val report = runSyncWithWakeLock { AgentSync.runOnce(applicationContext) }
                                 (report.kind == AgentSync.RunKind.OK) to (report.sync?.claimed ?: 0)
                             },
                             isUnauthorized = { store.state().phase != AgentPhase.ENROLLED },
@@ -134,15 +141,15 @@ class HeartbeatService : Service() {
                             decision.cursorToSave?.let(store::saveDoorbellCursor)
                             failureStreak = 0
                         } else {
-                            val delay = DoorbellLoop.backoffSeconds(failureStreak)
+                            val delayMs = DoorbellLoop.backoffDelayMs(failureStreak)
                             failureStreak++
-                            sleepInterruptibly(delay * 1000L)
+                            sleepInterruptibly(delayMs)
                         }
                     }
                     is DoorbellLoop.NextAction.Backoff -> {
                         failureStreak = decision.nextFailureStreak
                         store.saveDoorbell(decision.nextHoldSeconds, decision.lastGoodSeconds, decision.lockedUntilEpochMs)
-                        sleepInterruptibly(decision.delaySeconds * 1000L)
+                        sleepInterruptibly(decision.delayMs)
                     }
                 }
             }
@@ -157,11 +164,26 @@ class HeartbeatService : Service() {
         }
     }
 
-    private fun waitForNetwork() {
+    private fun <T> runSyncWithWakeLock(block: () -> T): T {
+        val pm = getSystemService(PowerManager::class.java)
+        val wl = runCatching {
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cendoryx:doorbell-sync")?.apply {
+                setReferenceCounted(false)
+                acquire(SYNC_WAKELOCK_TIMEOUT_MS)
+            }
+        }.getOrNull()
+        return try {
+            block()
+        } finally {
+            runCatching { if (wl?.isHeld == true) wl.release() }
+        }
+    }
+
+    private fun waitForNetwork(failureStreak: Int): Int {
         val cm = getSystemService(ConnectivityManager::class.java)
         if (cm == null) {
-            sleepInterruptibly(DoorbellLoop.BACKOFF_MIN_SECONDS * 1000L)
-            return
+            sleepInterruptibly(DoorbellLoop.backoffDelayMs(failureStreak))
+            return failureStreak + 1
         }
         val latch = CountDownLatch(1)
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -170,21 +192,35 @@ class HeartbeatService : Service() {
                 synchronized(networkWaitLock) { networkWaitLock.notifyAll() }
             }
         }
+        var nextStreak = failureStreak
         try {
             networkCallback = callback
             cm.registerDefaultNetworkCallback(callback)
             // Guard race where connectivity returned between the failed poll and registration.
-            if (AgentSync.isNetworkConnected(applicationContext) || stopping) return
-            synchronized(networkWaitLock) {
-                while (!stopping && latch.count > 0 && !AgentSync.isNetworkConnected(applicationContext)) {
-                    networkWaitLock.wait(30_000L)
+            if (!AgentSync.isNetworkConnected(applicationContext) && !stopping) {
+                synchronized(networkWaitLock) {
+                    while (!stopping && latch.count > 0 && !AgentSync.isNetworkConnected(applicationContext)) {
+                        networkWaitLock.wait(30_000L)
+                    }
                 }
             }
+            if (stopping) return nextStreak
+            if (!AgentSync.isNetworkConnected(applicationContext)) {
+                // onAvailable fired before activeNetwork became valid: jittered backoff prevents tight spins.
+                sleepInterruptibly(DoorbellLoop.backoffDelayMs(nextStreak))
+                nextStreak++
+            } else {
+                // Jittered reconnect delay prevents the fleet from hitting the server at once after an outage.
+                sleepInterruptibly(DoorbellLoop.backoffDelayMs(0))
+                nextStreak = 0
+            }
         } catch (_: Exception) {
-            sleepInterruptibly(DoorbellLoop.BACKOFF_MIN_SECONDS * 1000L)
+            sleepInterruptibly(DoorbellLoop.backoffDelayMs(nextStreak))
+            nextStreak++
         } finally {
             unregisterNetworkCallback()
         }
+        return nextStreak
     }
 
     private fun unregisterNetworkCallback() {
@@ -195,11 +231,12 @@ class HeartbeatService : Service() {
     }
 
     private fun sleepInterruptibly(delayMs: Long) {
-        if (delayMs <= 0L || stopping) return
+        val boundedMs = delayMs.coerceAtMost(DoorbellLoop.BACKOFF_MAX_SECONDS * 1000L)
+        if (boundedMs <= 0L || stopping) return
         synchronized(networkWaitLock) {
-            val end = System.currentTimeMillis() + delayMs
+            val end = SystemClock.elapsedRealtime() + boundedMs
             while (!stopping) {
-                val left = end - System.currentTimeMillis()
+                val left = end - SystemClock.elapsedRealtime()
                 if (left <= 0L) return
                 networkWaitLock.wait(left)
             }
@@ -228,6 +265,7 @@ class HeartbeatService : Service() {
         private const val TAG = "CendoryxHeartbeat"
         private const val CHANNEL_ID = "agent_status"
         private const val NOTIFICATION_ID = 1
+        private const val SYNC_WAKELOCK_TIMEOUT_MS = 2 * 60_000L
         @Volatile var isRunning = false
             private set
 

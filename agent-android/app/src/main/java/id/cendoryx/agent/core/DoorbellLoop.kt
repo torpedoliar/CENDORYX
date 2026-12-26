@@ -8,7 +8,12 @@ object DoorbellLoop {
     const val MAX_DRAIN_PASSES = 20
     const val BACKOFF_MIN_SECONDS = 2
     const val BACKOFF_MAX_SECONDS = 300
-    const val WAKE_RETRY_SECONDS = 2
+
+    private val backoffPolicy = BackoffPolicy(
+        baseMs = BACKOFF_MIN_SECONDS * 1000L,
+        maxMs = BACKOFF_MAX_SECONDS * 1000L,
+        maxAttempts = 1,
+    )
 
     enum class SignalOutcome { SUCCESS, UNAUTHORIZED, WOKEN, NETWORK_LOST, ERROR }
 
@@ -42,26 +47,32 @@ object DoorbellLoop {
         object WaitForNetwork : NextAction()
 
         data class Backoff(
-            val delaySeconds: Int,
+            val delayMs: Long,
             val nextFailureStreak: Int,
             val nextHoldSeconds: Int,
             val lastGoodSeconds: Int,
             val lockedUntilEpochMs: Long,
         ) : NextAction()
 
-        object StopService : NextAction()
+        data class VerifyAuthThenBackoff(
+            val delayMs: Long,
+            val nextFailureStreak: Int,
+        ) : NextAction()
     }
 
     data class SyncDrainResult(val ok: Boolean, val stopService: Boolean, val passes: Int)
 
-    fun backoffSeconds(failureStreak: Int): Int =
-        minOf(BACKOFF_MIN_SECONDS shl failureStreak.coerceIn(0, 8), BACKOFF_MAX_SECONDS)
+    fun backoffDelayMs(failureStreak: Int, random: () -> Double = { Math.random() }): Long =
+        backoffPolicy.delayMs(failureStreak.coerceAtLeast(0), random)
 
-    fun decide(step: SignalStep): NextAction = when (step.outcome) {
-        SignalOutcome.UNAUTHORIZED -> NextAction.StopService
+    fun decide(step: SignalStep, random: () -> Double = { Math.random() }): NextAction = when (step.outcome) {
+        SignalOutcome.UNAUTHORIZED -> NextAction.VerifyAuthThenBackoff(
+            delayMs = backoffDelayMs(step.failureStreak, random),
+            nextFailureStreak = step.failureStreak + 1,
+        )
         SignalOutcome.NETWORK_LOST -> NextAction.WaitForNetwork
         SignalOutcome.WOKEN -> NextAction.Backoff(
-            delaySeconds = WAKE_RETRY_SECONDS,
+            delayMs = backoffDelayMs(0, random),
             nextFailureStreak = step.failureStreak,
             nextHoldSeconds = step.holdSeconds,
             lastGoodSeconds = step.lastGoodSeconds,
@@ -77,7 +88,7 @@ object DoorbellLoop {
             )
             val lockUntil = step.nowEpochMs + Doorbell.LOCK_HOURS * 3_600_000L
             NextAction.Backoff(
-                delaySeconds = backoffSeconds(step.failureStreak),
+                delayMs = backoffDelayMs(step.failureStreak, random),
                 nextFailureStreak = step.failureStreak + 1,
                 nextHoldSeconds = nextHold,
                 lastGoodSeconds = step.lastGoodSeconds,
@@ -112,7 +123,7 @@ object DoorbellLoop {
                 val nextHold = Doorbell.nextHold(step.holdSeconds, false, step.lockedUntilEpochMs, step.nowEpochMs, step.lastGoodSeconds)
                 val lockUntil = step.nowEpochMs + Doorbell.LOCK_HOURS * 3_600_000L
                 NextAction.Backoff(
-                    delaySeconds = backoffSeconds(step.failureStreak),
+                    delayMs = backoffDelayMs(step.failureStreak, random),
                     nextFailureStreak = step.failureStreak + 1,
                     nextHoldSeconds = nextHold,
                     lastGoodSeconds = step.lastGoodSeconds,
