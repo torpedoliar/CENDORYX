@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const { chromium } = require('playwright-core');
 const dashboard = process.env.CENDORYX_PILOT_TEST_URL || 'http://127.0.0.1:18931';
 
@@ -23,6 +24,7 @@ const dashboard = process.env.CENDORYX_PILOT_TEST_URL || 'http://127.0.0.1:18931
         resetStatus = 'pending';
         return route.fulfill({ json: item });
       }
+      if (url.pathname === '/v1/reports/usage') return route.fulfill({ json: { time_zone: 'UTC', days: [{ date: '2026-11-25', sessions: 2, total_seconds: 120, avg_seconds: 60 }] } });
       if (url.pathname !== '/v1/reports/pilot') return route.fulfill({ status: 404 });
       const from = url.searchParams.get('from');
       const to = url.searchParams.get('to');
@@ -63,8 +65,8 @@ const dashboard = process.env.CENDORYX_PILOT_TEST_URL || 'http://127.0.0.1:18931
     await incidentPanel.locator('[name=device_id]').fill('00000000-0000-4000-8000-000000000001');
     await incidentPanel.locator('[name=occurred_at]').fill('2026-11-25T12:00');
     await incidentPanel.locator('[name=classification]').selectOption('not_agent_bug');
-    await incidentPanel.getByRole('button', { name: 'Save incident' }).click();
-    await incidentPanel.getByText('Not an agent bug', { exact: false }).first().waitFor();
+    await incidentPanel.getByRole('button', { name: 'Save record' }).click();
+    await incidentPanel.getByText('Not a Cendoryx fault', { exact: false }).first().waitFor();
     assert.equal(incidents.length, 1);
     await page.getByRole('button', { name: 'Confirm this period was reviewed' }).click();
     await page.getByTestId('pilot-gate-status').getByText('Pass', { exact: true }).waitFor();
@@ -86,6 +88,26 @@ const dashboard = process.env.CENDORYX_PILOT_TEST_URL || 'http://127.0.0.1:18931
     await panel.locator('input[type=date]').first().fill('2026-01-01');
     await panel.getByRole('alert').waitFor();
     assert.equal(await panel.getByRole('button', { name: /export/i }).isDisabled(), true);
+
+    // 3-18: the customer's page and its CSV files speak the chosen language, without project jargon.
+    remote = 90;
+    holdFrom = undefined;
+    await page.evaluate(() => localStorage.setItem('cendoryx.lang', 'id'));
+    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}&case=id#/reports`);
+    await panel.getByTestId('pilot-online').waitFor();
+    assert.doesNotMatch(await page.locator('body').innerText(), /gerbang|\bfase\b|bug agen|bug agent|pilot|4-stage|4\.000|p95/i);
+    const csvHead = async (button) => {
+      const download = page.waitForEvent('download');
+      await button.click();
+      return fs.readFileSync(await (await download).path(), 'utf8').split('\n')[0];
+    };
+    for (const [head, first] of [
+      [await csvHead(panel.getByRole('button', { name: /Ekspor CSV/ })), '"Dari",'],
+      [await csvHead(page.getByRole('button', { name: 'Ekspor CSV', exact: true })), '"Tanggal",'],
+    ]) {
+      assert.ok(head.startsWith(first), head);
+      assert.doesNotMatch(head, /_|date|sessions/);
+    }
   } finally {
     await browser.close();
   }

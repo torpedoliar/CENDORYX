@@ -436,6 +436,8 @@ function Recipients({ email, telegram }: { email: string[]; telegram: string[] }
 
 const isoDayOf = (ts: number) => new Date(ts).toISOString().slice(0, 10)
 
+const csvLine = (cells: unknown[]) => cells.map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(',')
+
 function LiveUsagePanel() {
   const { t } = useTranslation()
   const toast = useToast()
@@ -474,9 +476,9 @@ function LiveUsagePanel() {
   const totalSessions = days?.reduce((a, d) => a + d.sessions, 0) ?? 0
   const exportCsv = () => {
     if (!days) return
-    const head = ['date', 'sessions', 'total_seconds', 'avg_seconds']
-    const lines = days.map((d) => [d.date, d.sessions, d.total_seconds, Math.round(d.avg_seconds * 10) / 10].map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(','))
-    const blob = new Blob([head.join(',') + '\n' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
+    const head = ['date', 'sessions', 'totalSeconds', 'avgSeconds'].map((k) => t('reports.usage.csv.' + k))
+    const lines = days.map((d) => csvLine([d.date, d.sessions, d.total_seconds, Math.round(d.avg_seconds * 10) / 10]))
+    const blob = new Blob([csvLine(head) + '\n' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
     a.download = 'custody-usage-' + from + '_' + to + '.csv'
@@ -518,8 +520,8 @@ function LiveUsagePanel() {
                 <tr key={d.date} className="border-b border-line last:border-0">
                   <td className="px-5 py-2 font-mono text-[12px]">{d.date}</td>
                   <td className="px-5 py-2">{d.sessions}</td>
-                  <td className="px-5 py-2 font-mono text-[12px]">{Math.round(d.total_seconds / 60)} min</td>
-                  <td className="px-5 py-2 font-mono text-[12px]">{Math.round(d.avg_seconds / 60)} min</td>
+                  <td className="px-5 py-2 font-mono text-[12px]">{Math.round(d.total_seconds / 60)} {t('reports.unit.min')}</td>
+                  <td className="px-5 py-2 font-mono text-[12px]">{Math.round(d.avg_seconds / 60)} {t('reports.unit.min')}</td>
                 </tr>
               ))}
             </tbody>
@@ -751,19 +753,19 @@ function LivePilotPanel() {
   const exportCsv = () => {
     if (!data) return
     const head = [
-      'from', 'to', 'time_zone', 'active_devices', 'online_devices', 'online_pct',
-      'command_samples', 'command_p95_seconds', 'checkin_samples', 'checkin_avg_seconds',
-      'checkin_p95_seconds', 'manual_resets', 'manual_reset_status', 'unclassified_resets', 'remote_total', 'remote_connected',
-      'remote_success_pct', 'restore_drill_confirmed',
-    ]
-    const row = [
+      'from', 'to', 'timeZone', 'activeDevices', 'onlineDevices', 'onlinePct',
+      'commandSamples', 'commandSeconds', 'checkinSamples', 'checkinAvgSeconds',
+      'checkinSeconds', 'manualResets', 'manualResetStatus', 'unclassifiedResets', 'remoteTotal', 'remoteConnected',
+      'remotePct', 'restoreConfirmed',
+    ].map((k) => t('reports.pilot.csv.' + k))
+    const row = csvLine([
       data.from, data.to, data.time_zone ?? 'UTC', data.active_devices, data.online_devices,
       data.online_pct ?? '', data.command_samples, data.command_p95_seconds ?? '',
       data.checkin_samples, data.checkin_avg_seconds ?? '', data.checkin_p95_seconds ?? '',
-      data.manual_resets, resetSt, data.unclassified_resets ?? '', data.remote_total, data.remote_connected, data.remote_success_pct ?? '',
-      restoreVerified,
-    ].map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(',')
-    const blob = new Blob([head.join(',') + '\n' + row + '\n'], { type: 'text/csv;charset=utf-8' })
+      data.manual_resets, statusLabel(resetSt), data.unclassified_resets ?? '', data.remote_total, data.remote_connected, data.remote_success_pct ?? '',
+      t(restoreVerified ? 'reports.pilot.csv.yes' : 'reports.pilot.csv.no'),
+    ])
+    const blob = new Blob([csvLine(head) + '\n' + row + '\n'], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
     a.download = 'pilot-report-' + data.from + '_' + data.to + '.csv'
@@ -845,7 +847,7 @@ function LivePilotPanel() {
                 </ul>
               </div>
               <div>
-                <h3 className="mb-2 text-[13px] font-semibold">4-Stage Rollout</h3>
+                <h3 className="mb-2 text-[13px] font-semibold">{t('reports.pilot.gate.stagesTitle')}</h3>
                 <ol className="space-y-1.5 text-[12px] text-ink-2">
                   <li className="rounded border border-line/70 px-3 py-1.5">{t('reports.pilot.gate.stages.lab')}</li>
                   <li className="rounded border border-line/70 px-3 py-1.5">{t('reports.pilot.gate.stages.site1Pilot')}</li>
