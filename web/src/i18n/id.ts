@@ -419,6 +419,7 @@ export const id: Shape<typeof en> = {
       "download": "Unduh APK",
       "adoption": "Melapor",
       "adoptionAgent": "{{n}} / {{total}} agen",
+      "adoptionAgentFirst": "{{n}} / {{total}} agen, dari {{total}} HP pertama saja",
       "adoptionApp": "Pasang via perintah",
       "channelPick": "Jalur rilis",
       "compatibility": "Kompatibilitas",

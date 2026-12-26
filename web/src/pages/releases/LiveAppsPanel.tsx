@@ -36,6 +36,7 @@ export function LiveAppsPanel() {
   const canApproveKiosk = signedIn && admin != null && POLICY_WRITE_ROLES.has(admin.role)
   const [releases, setReleases] = useState<ApiAppRelease[] | null>(null)
   const [devices, setDevices] = useState<ApiDevice[]>([])
+  const [moreDevices, setMoreDevices] = useState(false)
   const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
   const [deviceId, setDeviceId] = useState('')
@@ -58,6 +59,8 @@ export function LiveAppsPanel() {
       ])
       setReleases(relResp.releases)
       setDevices(devResp.devices)
+      // The adoption count below only saw this page; the server has no per-tenant total for it.
+      setMoreDevices(!!devResp.next_page_token)
       setFailure('')
     } catch (e) {
       if (!signal?.aborted) setFailure(formatUserError(e, t, 'releases.live.error'))
@@ -252,7 +255,7 @@ export function LiveAppsPanel() {
                           : <Badge tone="neutral">{t('releases.live.kioskNotApproved')}</Badge>}
                       </td>
                       <td className="py-1.5 pr-4 font-mono text-[12px] text-ink-2">
-                        {onAgent != null ? t('releases.live.adoptionAgent', { n: onAgent, total: activeDevices.length }) : t('releases.live.adoptionApp')}
+                        {onAgent != null ? t(moreDevices ? 'releases.live.adoptionAgentFirst' : 'releases.live.adoptionAgent', { n: onAgent, total: activeDevices.length }) : t('releases.live.adoptionApp')}
                       </td>
                       <td className="py-1.5 pr-4 font-mono text-[12px]">{sizeLabel(r.size_bytes)}</td>
                       <td className="py-1.5 text-right">

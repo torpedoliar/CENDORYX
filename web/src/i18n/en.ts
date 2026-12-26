@@ -416,6 +416,7 @@ export const en = {
       "download": "Download APK",
       "adoption": "Reported",
       "adoptionAgent": "{{n}} / {{total}} agents",
+      "adoptionAgentFirst": "{{n}} / {{total}} agents, first {{total}} phones only",
       "adoptionApp": "Install via command",
       "channelPick": "Rollout channel",
       "compatibility": "Compatibility",

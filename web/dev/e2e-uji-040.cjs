@@ -21,7 +21,7 @@ const DEV_W = '00000000-0000-4000-8000-0000000000a2';
 const DEV_X = '00000000-0000-4000-8000-0000000000a3';
 const NOW = '2026-01-01T00:00:00Z';
 
-const state = { role: 'owner', commands: [], setup: false, restore: null, dir: null, tasks: [], deviceQueries: [], paged: false };
+const state = { role: 'owner', commands: [], setup: false, restore: null, dir: null, tasks: [], deviceQueries: [], paged: false, agentRelease: false };
 // The backup folder of the install kind under test, as the server reports it.
 const backupDir = () => state.dir ?? ({ windows: 'C:\\ProgramData\\Cendoryx\\data\\backups', linux: '/var/lib/cendoryx/backups' }[state.restore?.install_kind] ?? '/var/lib/cendoryx/data/backups');
 
@@ -91,7 +91,7 @@ async function stub(route) {
     if (state.history) return json({ commands: state.history, next_page_token: '' });
     return json({ commands: [{ id: 'c0', type: 'lock', status: 'queued', payload: {}, created_at: NOW, created_by: 'owner' }], next_page_token: '' });
   }
-  if (p === '/v1/apps') return json({ releases: [release] });
+  if (p === '/v1/apps') return json({ releases: state.agentRelease ? [release, { ...release, id: '00000000-0000-4000-8000-0000000000b2', package: 'id.cendoryx.agent' }] : [release] });
   if (p === `/v1/devices/${DEV_A}/apps`) {
     return json({ count: 2, apps: [{ package: 'id.cendoryx.agent', system: false }, { package: 'id.gudang.scan', label: 'Scan Gudang', system: false }] });
   }
@@ -211,6 +211,18 @@ function startStaticServer() {
         assert.equal(state.commands.length, 1);
       } finally {
         state.paged = false;
+      }
+    });
+
+    await check('agent adoption says when it only counted the first 100 phones', async () => {
+      state.paged = state.agentRelease = true;
+      try {
+        await goto('/apps');
+        const row = page.getByRole('row').filter({ hasText: 'id.cendoryx.agent' });
+        await row.waitFor();
+        assert.match(await row.innerText(), /0 \/ 3 agents, first 3 phones only/);
+      } finally {
+        state.paged = state.agentRelease = false;
       }
     });
 
