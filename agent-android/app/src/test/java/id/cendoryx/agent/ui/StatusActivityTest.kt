@@ -480,13 +480,78 @@ class StatusActivityTest {
             activity.findViewById<TextView>(R.id.shift_title).text.toString(),
         )
 
-        // On non-shared_login group, unknown_operator rejection explains shifts aren't used here.
+        // On non-shared_login group, stale rejection is cleared/hidden rather than shown.
         store.saveDeviceMode("dedicated")
         store.saveShiftRejected("unknown_operator")
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(
-            activity.getString(R.string.shift_rejected_not_shared_login),
+            activity.getString(R.string.shift_none),
             activity.findViewById<TextView>(R.id.shift_status).text.toString(),
+        )
+
+        // Switching mode clears any stored shift rejection reason (even when entering shared_login).
+        store.saveDeviceMode("shared_login")
+        assertEquals(null, store.shiftRejectReason())
+        store.saveShiftRejected("unknown_operator")
+        assertEquals(
+            activity.getString(R.string.shift_rejected_unknown_operator),
+            activity.findViewById<TextView>(R.id.shift_status).text.toString(),
+        )
+        store.saveDeviceMode("shared_anonymous")
+        assertEquals(null, store.shiftRejectReason())
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            activity.getString(R.string.shift_none),
+            activity.findViewById<TextView>(R.id.shift_status).text.toString(),
+        )
+    }
+
+    @Test
+    fun releasedDeviceShowsReleasedMessageWithoutWifiPromptWhileNormalReenrollStaysUnchanged() {
+        // 1. Last applied policy is empty sentinel (2147483647) + REENROLL_REQUIRED -> released screen.
+        val emptySentinel = 2147483647L
+        store.saveState(
+            id.cendoryx.agent.core.AgentState(
+                phase = id.cendoryx.agent.core.AgentPhase.REENROLL_REQUIRED,
+                credential = null,
+                lastError = "credential rejected",
+            ),
+        )
+        store.savePolicy(PublishedAgentPolicy("00000000-0000-0000-0000-000000000000", emptySentinel, "", emptyMap()))
+        store.savePolicyApply(id.cendoryx.agent.core.PolicyApplyResult(emptySentinel, emptyList()))
+        val releasedController = buildStatusController()
+        val releasedActivity = releasedController.get()
+
+        assertEquals(View.VISIBLE, releasedActivity.findViewById<View>(R.id.enroll_progress).visibility)
+        assertEquals(
+            releasedActivity.getString(R.string.released_title),
+            releasedActivity.findViewById<TextView>(R.id.enroll_title).text.toString(),
+        )
+        val releasedBody = releasedActivity.findViewById<TextView>(R.id.enroll_body).text.toString()
+        assertEquals(releasedActivity.getString(R.string.released_body), releasedBody)
+        assertFalse("released copy must not tell user to keep Wi-Fi on", releasedBody.contains("Wi-Fi", ignoreCase = true))
+        assertEquals(View.GONE, releasedActivity.findViewById<View>(R.id.enroll_step_owner).visibility)
+        assertTrue(
+            releasedActivity.findViewById<TextView>(R.id.phase).text.toString()
+                .contains(releasedActivity.getString(R.string.phase_released)),
+        )
+
+        // 2. Normal non-empty policy + REENROLL_REQUIRED -> still shows re-enrollment required & setup steps.
+        store.savePolicy(PublishedAgentPolicy("p-5", 5L, "", emptyMap()))
+        store.savePolicyApply(id.cendoryx.agent.core.PolicyApplyResult(5L, emptyList()))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(
+            releasedActivity.getString(R.string.enroll_title),
+            releasedActivity.findViewById<TextView>(R.id.enroll_title).text.toString(),
+        )
+        assertEquals(
+            releasedActivity.getString(R.string.enroll_body),
+            releasedActivity.findViewById<TextView>(R.id.enroll_body).text.toString(),
+        )
+        assertEquals(View.VISIBLE, releasedActivity.findViewById<View>(R.id.enroll_step_owner).visibility)
+        assertTrue(
+            releasedActivity.findViewById<TextView>(R.id.phase).text.toString()
+                .contains(releasedActivity.getString(R.string.phase_reenroll)),
         )
     }
 }

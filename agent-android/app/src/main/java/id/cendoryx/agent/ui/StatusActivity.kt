@@ -329,10 +329,15 @@ class StatusActivity : Activity() {
         text(R.id.device_owner, R.string.status_device_owner, getString(if (CendoryxAdminReceiver.isDeviceOwner(this)) R.string.yes else R.string.no))
         text(R.id.server, R.string.status_server, store.serverUrl() ?: getString(R.string.not_configured))
 
-        val phaseLabel = when (state.phase) {
-            AgentPhase.ENROLLED -> R.string.phase_enrolled
-            AgentPhase.REENROLL_REQUIRED -> R.string.phase_reenroll
-            AgentPhase.UNENROLLED -> R.string.phase_unenrolled
+        val seen = store.policyVersionSeen()
+        val apply = store.policyApplyResult()
+        val released = state.phase == AgentPhase.REENROLL_REQUIRED && apply?.version == NO_POLICY_VERSION
+
+        val phaseLabel = when {
+            released -> R.string.phase_released
+            state.phase == AgentPhase.ENROLLED -> R.string.phase_enrolled
+            state.phase == AgentPhase.REENROLL_REQUIRED -> R.string.phase_reenroll
+            else -> R.string.phase_unenrolled
         }
         text(R.id.phase, R.string.status_phase, getString(phaseLabel))
 
@@ -360,8 +365,6 @@ class StatusActivity : Activity() {
 
         // Seen vs applied: seeing a version only means it was fetched and stored; applied
         // means every rule reached a terminal outcome (ADR 0038, ADR 0041).
-        val seen = store.policyVersionSeen()
-        val apply = store.policyApplyResult()
         val policyText = when {
             seen == null -> getString(R.string.absent)
             seen == NO_POLICY_VERSION -> getString(R.string.status_policy_none)
@@ -383,12 +386,11 @@ class StatusActivity : Activity() {
 
         val activeShift = store.activeShift() != null
         val sharedLogin = store.deviceMode() == "shared_login"
-        val shiftRejection = if (!activeShift) store.shiftRejectReason() else null
+        val shiftRejection = if (!activeShift && sharedLogin) store.shiftRejectReason() else null
         val shiftStatusText = when {
             activeShift && store.shiftSyncState() == AgentStore.SHIFT_STATE_ACCEPTED ->
                 getString(R.string.shift_active_confirmed)
             activeShift -> getString(R.string.shift_active)
-            shiftRejection == "unknown_operator" && !sharedLogin -> getString(R.string.shift_rejected_not_shared_login)
             shiftRejection == "unknown_operator" -> getString(R.string.shift_rejected_unknown_operator)
             shiftRejection != null -> getString(R.string.shift_rejected_other, shiftRejection)
             else -> getString(R.string.shift_none)
@@ -420,16 +422,38 @@ class StatusActivity : Activity() {
             isEnabled = canReturnToKiosk && !kioskReturnBusy
         }
 
-        renderEnrollProgress(state.phase == AgentPhase.ENROLLED, state.credential != null, apply != null && apply.version == seen && seen != null)
+        renderEnrollProgress(
+            enrolled = state.phase == AgentPhase.ENROLLED,
+            hasCredential = state.credential != null,
+            policyApplied = apply != null && apply.version == seen,
+            released = released,
+        )
 
     }
 
     /**
      * Screen 15 (design-system §12): enrollment progress, visible until the device is
-     * enrolled with a credential and its policy is applied. Each step reflects stored agent
-     * state, never an optimistic guess.
+     * enrolled with a credential and its policy is applied. When the last applied policy is
+     * the empty sentinel and the server rejected the credential, the device has been released
+     * rather than awaiting setup. Each step reflects stored agent state, never a guess.
      */
-    private fun renderEnrollProgress(enrolled: Boolean, hasCredential: Boolean, policyApplied: Boolean) {
+    private fun renderEnrollProgress(enrolled: Boolean, hasCredential: Boolean, policyApplied: Boolean, released: Boolean) {
+        val container = findViewById<View>(R.id.enroll_progress)
+        val title = findViewById<TextView>(R.id.enroll_title)
+        val body = findViewById<TextView>(R.id.enroll_body)
+        val stepIds = listOf(
+            R.id.enroll_step_owner,
+            R.id.enroll_step_server,
+            R.id.enroll_step_identity,
+            R.id.enroll_step_policy,
+        )
+        if (released) {
+            container.visibility = View.VISIBLE
+            title.setText(R.string.released_title)
+            body.setText(R.string.released_body)
+            for (viewId in stepIds) findViewById<View>(viewId).visibility = View.GONE
+            return
+        }
         val steps = listOf(
             R.id.enroll_step_owner to (R.string.enroll_step_owner to CendoryxAdminReceiver.isDeviceOwner(this)),
             R.id.enroll_step_server to (R.string.enroll_step_server to (store.serverUrl() != null)),
@@ -437,11 +461,14 @@ class StatusActivity : Activity() {
             R.id.enroll_step_policy to (R.string.enroll_step_policy to policyApplied),
         )
         val allDone = steps.all { it.second.second }
-        findViewById<View>(R.id.enroll_progress).visibility = if (allDone) View.GONE else View.VISIBLE
+        container.visibility = if (allDone) View.GONE else View.VISIBLE
         if (allDone) return
+        title.setText(R.string.enroll_title)
+        body.setText(R.string.enroll_body)
         for ((viewId, step) in steps) {
             val (label, done) = step
             findViewById<TextView>(viewId).apply {
+                visibility = View.VISIBLE
                 text = getString(if (done) R.string.enroll_step_done else R.string.enroll_step_todo, getString(label))
                 setTextColor(getColor(if (done) R.color.op_ok else R.color.op_ink2))
             }

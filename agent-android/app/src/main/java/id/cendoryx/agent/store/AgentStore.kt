@@ -149,8 +149,11 @@ class AgentStore(context: Context) {
 
     @Synchronized
     fun saveDeviceMode(mode: String?) {
+        val normalized = mode?.takeIf { it.isNotBlank() }
+        val previous = prefs.getString(KEY_DEVICE_MODE, null)?.takeIf { it.isNotBlank() }
         val ed = prefs.edit()
-        if (mode.isNullOrBlank()) ed.remove(KEY_DEVICE_MODE) else ed.putString(KEY_DEVICE_MODE, mode)
+        if (normalized == null) ed.remove(KEY_DEVICE_MODE) else ed.putString(KEY_DEVICE_MODE, normalized)
+        if (previous != normalized || normalized != "shared_login") ed.remove(KEY_SHIFT_REJECT_REASON)
         ed.apply()
     }
 

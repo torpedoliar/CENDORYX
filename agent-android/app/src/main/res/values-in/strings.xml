@@ -25,6 +25,7 @@
     <string name="phase_unenrolled">belum terdaftar</string>
     <string name="phase_enrolled">terdaftar</string>
     <string name="phase_reenroll">perlu daftar ulang</string>
+    <string name="phase_released">sudah dilepas</string>
     <string name="credential_absent">tidak ada</string>
     <string name="credential_present">tersimpan</string>
     <string name="credential_present_until">tersimpan, berlaku sampai %1$s</string>
@@ -44,7 +45,6 @@
     <string name="shift_active">Sudah check in (antre)</string>
     <string name="shift_active_confirmed">Sudah check in</string>
     <string name="shift_rejected_unknown_operator">Check in ditolak: Employee ID tidak dikenal atau nonaktif</string>
-    <string name="shift_rejected_not_shared_login">Check in ditolak: perangkat ini tidak memakai shift</string>
     <string name="shift_rejected_other">Check in ditolak: %1$s</string>
     <string name="shift_none">Belum check in</string>
     <string name="shift_employee_hint">Employee ID</string>
@@ -63,6 +63,8 @@
     <string name="shift_feedback_ended">Shift selesai — diantre untuk sinkron</string>
     <string name="enroll_title">Menyiapkan perangkat ini</string>
     <string name="enroll_body">Dikelola oleh organisasi Anda. Biarkan perangkat terhubung Wi-Fi dan jangan dimatikan.</string>
+    <string name="released_title">Perangkat ini sudah dilepas</string>
+    <string name="released_body">Perangkat ini tidak lagi dikelola oleh kantor Anda dan pembatasannya sudah dicabut.</string>
     <string name="enroll_step_owner">Device Owner terpasang</string>
     <string name="enroll_step_server">Server terkonfigurasi</string>
     <string name="enroll_step_identity">Identitas perangkat diterbitkan</string>
