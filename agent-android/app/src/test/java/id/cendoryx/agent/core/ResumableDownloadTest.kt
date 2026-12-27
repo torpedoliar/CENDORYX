@@ -345,4 +345,24 @@ class ResumableDownloadTest {
         assertFalse(active.exists())
         assertArrayEquals(payload, dest.readBytes())
     }
+
+    @Test fun completePartialMatchingSizeBytesSkipsServerRequest() {
+        val payload = "already-complete-download-bytes".toByteArray()
+        val expectedSha = sha256(payload)
+        val pDir = partialDir()
+        val partial = File(pDir, "$expectedSha.part").apply { writeBytes(payload) }
+        val requests = AtomicInteger(0)
+
+        handler = { _, out ->
+            requests.incrementAndGet()
+            send(out, 500, "Should Not Be Called", emptyMap(), ByteArray(0))
+        }
+
+        val dest = File(tmp.root, "complete.apk")
+        val res = api().downloadApk("tok", path, dest, expectedSha, payload.size.toLong(), partialDir = pDir)
+        assertTrue("complete partial must succeed without network, got $res", res is AgentResponse.Success)
+        assertEquals("server must not be hit when partial is already complete", 0, requests.get())
+        assertArrayEquals(payload, dest.readBytes())
+        assertFalse("partial must be moved out", partial.exists())
+    }
 }

@@ -84,6 +84,25 @@ class HttpAgentApi(
         val dir = partialDir ?: dest.parentFile
         val partial = if (dir != null) ResumableDownloads.partialFile(dir, expectedSha256) else null
         if (dir != null && partial != null) ResumableDownloads.prune(dir, exclude = partial)
+        if (partial != null && partial.isFile && partial.length() == maxBytes && maxBytes > 0L) {
+            val actual = try {
+                ApkDigest.sha256Hex(partial)
+            } catch (_: java.io.IOException) {
+                null
+            }
+            if (actual != null && actual.equals(expectedSha256, ignoreCase = true)) {
+                return try {
+                    if (partial.absolutePath != dest.absolutePath) {
+                        ResumableDownloads.moveIntoPlace(partial, dest)
+                    }
+                    AgentResponse.Success(Unit)
+                } catch (e: java.io.IOException) {
+                    dest.delete()
+                    AgentResponse.Retryable(0, "download I/O: " + (e.message ?: e.javaClass.simpleName))
+                }
+            }
+            partial.delete()
+        }
         val downloadTarget = partial ?: dest
         return try {
             val copied = transport.download(

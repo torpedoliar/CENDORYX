@@ -11,9 +11,15 @@ import java.io.IOException
 object ResumableDownloads {
     const val PARTIAL_MAX_AGE_MS = 24L * 60 * 60 * 1000L
     const val PARTIAL_MAX_TOTAL_BYTES = 200L * 1024 * 1024L
+    const val DOWNLOAD_RETRY_BASE_MS = 1_000L
+    const val DOWNLOAD_RETRY_MAX_MS = 4_000L
+    const val DOWNLOAD_MAX_STALL_RETRIES = 3
+    const val DOWNLOAD_MAX_TOTAL_ATTEMPTS = 12
+    const val DOWNLOAD_MAX_TOTAL_WAIT_MS = 15_000L
 
     private val SHA256_HEX = Regex("^[0-9a-f]{64}$")
     private val CONTENT_RANGE = Regex("^bytes (\\d+)-(\\d+)/(\\d+|\\*)$")
+    private val PERMANENT_HTTP_ERROR = Regex("\\bHTTP\\s+(400|401|403|404|405|410|414|415|422)\\b")
 
     data class ContentRange(
         val start: Long,
@@ -119,5 +125,65 @@ object ResumableDownloads {
             throw e
         }
         source.delete()
+    }
+
+    /** Only transient network/server drops retry inside a command; auth, 404, hash, and size fail fast. */
+    fun isRetryableDownload(response: AgentResponse<Unit>): Boolean {
+        if (response !is AgentResponse.Retryable) return false
+        val reason = response.reason
+        if (reason.contains("exceeds the size bound", ignoreCase = true)) return false
+        if (reason.contains("hash mismatch", ignoreCase = true)) return false
+        if (PERMANENT_HTTP_ERROR.containsMatchIn(reason)) return false
+        return true
+    }
+
+    /**
+     * Retries interrupted downloads within one command while bounding total wait so other
+     * commands behind it in SyncEngine's sequential loop are not starved.
+     */
+    fun downloadWithRetry(
+        progressBytes: () -> Long,
+        sleep: (Long) -> Unit = Thread::sleep,
+        baseDelayMs: Long = DOWNLOAD_RETRY_BASE_MS,
+        maxDelayMs: Long = DOWNLOAD_RETRY_MAX_MS,
+        maxStallRetries: Int = DOWNLOAD_MAX_STALL_RETRIES,
+        maxTotalAttempts: Int = DOWNLOAD_MAX_TOTAL_ATTEMPTS,
+        maxTotalWaitMs: Long = DOWNLOAD_MAX_TOTAL_WAIT_MS,
+        attempt: () -> AgentResponse<Unit>,
+    ): AgentResponse<Unit> {
+        var attempts = 0
+        var consecutiveStalls = 0
+        var waitedMs = 0L
+        while (true) {
+            val before = progressBytes()
+            val result = attempt()
+            attempts++
+            if (!isRetryableDownload(result)) return result
+            val failure = result as AgentResponse.Retryable
+            val after = progressBytes()
+            val delayMs = if (after > before) {
+                consecutiveStalls = 0
+                baseDelayMs
+            } else {
+                consecutiveStalls++
+                if (consecutiveStalls > maxStallRetries) {
+                    return AgentResponse.Retryable(failure.status, "${failure.reason} (no progress after $attempts attempts)")
+                }
+                minOf(maxDelayMs, baseDelayMs shl (consecutiveStalls - 1))
+            }
+            if (attempts >= maxTotalAttempts) {
+                return AgentResponse.Retryable(failure.status, "${failure.reason} (stopped after $attempts attempts)")
+            }
+            if (waitedMs + delayMs > maxTotalWaitMs) {
+                return AgentResponse.Retryable(failure.status, "${failure.reason} (wait budget reached after $attempts attempts)")
+            }
+            try {
+                sleep(delayMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return failure
+            }
+            waitedMs += delayMs
+        }
     }
 }
