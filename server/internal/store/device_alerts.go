@@ -16,13 +16,15 @@ import (
 // ADR 0010): a device unseen for over the offline threshold, a low battery that is not
 // on charge, and low free storage. Each condition is deduplicated by its OPEN or
 // acknowledged alert — an ongoing condition needs one alert, not a per-sweep drumbeat;
-// the condition clearing resolves the alert and so reopens the tap if it returns. A
+// the condition clearing resolves the alert, acknowledged or not, and so reopens the tap
+// if it returns. The same sweep closes the other alerts whose cause has ended. A
 // freshly raised alert also enqueues the configured Email/Telegram notifications in the
 // same transaction, exactly like the custody pipeline.
 const (
 	DeviceOfflineThreshold = time.Hour
 	LowBatteryPercent      = 15
 	LowStorageFreeBytes    = int64(1) << 30 // 1 GiB
+	refusedLoginAlertAge   = 24 * time.Hour
 )
 
 func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now time.Time) (int, error) {
@@ -152,19 +154,42 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 		if _, err := tx.Exec(ctx, `UPDATE alert a SET status = 'resolved', resolved_at = $1,
 			       acknowledged_at = COALESCE(a.acknowledged_at, $1)
 			  FROM device d
-			 WHERE a.device_id = d.id AND a.status = 'open'
+			 WHERE a.device_id = d.id AND a.status IN ('open', 'acknowledged')
 			   AND ((a.type = 'device.offline' AND d.last_seen_at >= $2)
 			     OR (a.type = 'device.battery_low' AND (d.battery_percent IS NULL OR d.battery_percent > $3 OR d.charging IS TRUE))
 			     OR (a.type = 'device.storage_low' AND (d.storage_free_bytes IS NULL OR d.storage_free_bytes >= $4)))`,
 			now, now.Add(-threshold), LowBatteryPercent, LowStorageFreeBytes); err != nil {
 			return fmt.Errorf("resolve cleared condition alerts: %w", err)
 		}
-		return nil
+		return resolveEndedAlerts(ctx, tx, now)
 	})
 	if err != nil {
 		return raised, err
 	}
 	return raised, nil
+}
+
+// resolveEndedAlerts closes the alerts that do not follow device state: a refused login a
+// day later, a failed backup after a successful one, an unreachable License Server after a
+// later answer, and a license set alert after a newer set is installed. The comparisons are
+// strict: a set's own alerts may carry its install instant.
+func resolveEndedAlerts(ctx context.Context, tx pgx.Tx, now time.Time) error {
+	if _, err := tx.Exec(ctx, `UPDATE alert a SET status = 'resolved', resolved_at = $1,
+		       acknowledged_at = COALESCE(a.acknowledged_at, $1)
+		 WHERE a.status IN ('open', 'acknowledged')
+		   AND ((a.type IN ('operator.unknown', 'shift.not_shared_mode') AND a.raised_at <= $2)
+		     OR (a.type = 'backup.failed' AND EXISTS (SELECT 1 FROM backup_run b
+		           WHERE b.status = 'succeeded' AND b.finished_at > a.raised_at))
+		     OR (a.type = 'license.server_unreachable' AND EXISTS (SELECT 1 FROM instance_settings s
+		           WHERE s.key = 'license.connection' AND s.value->>'unreachable' = 'false'
+		             AND (s.value->>'last_check_in')::timestamptz > a.raised_at))
+		     OR (a.type IN ('license.package_expiring', 'license.package_expired', 'license.package_voided',
+		                    'license.v2_grace_forfeited', 'license.set_conflict')
+		         AND EXISTS (SELECT 1 FROM license_set l WHERE l.installed_at > a.raised_at)))`,
+		now, now.Add(-refusedLoginAlertAge)); err != nil {
+		return fmt.Errorf("resolve ended alerts: %w", err)
+	}
+	return nil
 }
 
 // raiseConditionAlert inserts one deduplicated alert and queues its notifications inside
@@ -226,7 +251,7 @@ func (p *PG) checkGeofence(ctx context.Context, tx pgx.Tx, tenantID, deviceID st
 	case !outside && open:
 		if _, err := tx.Exec(ctx, `UPDATE alert SET status = 'resolved', resolved_at = $1,
 			       acknowledged_at = COALESCE(acknowledged_at, $1)
-			  WHERE device_id = $2::uuid AND type = 'device.geofence' AND status = 'open'`,
+			  WHERE device_id = $2::uuid AND type = 'device.geofence' AND status IN ('open','acknowledged')`,
 			time.Now().UTC(), ids.Normalize(deviceID)); err != nil {
 			return fmt.Errorf("resolve geofence alert: %w", err)
 		}
