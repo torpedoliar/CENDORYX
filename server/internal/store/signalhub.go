@@ -48,7 +48,7 @@ type signalNote struct {
 // NewSignalHub starts the listen loop. A hub that cannot reach the database still works —
 // Wait simply falls through to its hold timeout, which is exactly the degraded-but-correct
 // behaviour the doorbell promises. The loop reconnects with backoff and wakes everyone on
-// every reconnect: notifications missed while disconnected are covered by the cursor.
+// every reconnect (paced): notifications missed while disconnected are covered by the cursor.
 func NewSignalHub(ctx context.Context, databaseURL string) *SignalHub {
 	hub := &SignalHub{
 		device:    map[string][]chan struct{}{},
@@ -183,22 +183,14 @@ func (h *SignalHub) Wake(tenantID, deviceID string) {
 	h.wake(deviceKey(tenantID, deviceID))
 }
 
-// wakeAll fires after a reconnect (or teardown) so no waiter sits on a note that may have
-// been missed while the listen connection was down.
+// wakeAll fires when the listen connection drops or comes back, so no waiter sits on a note
+// that may have been missed. It is paced like a group wake: every waiter re-checks the
+// database, and all of them at once is the storm the pacing exists to prevent.
 func (h *SignalHub) wakeAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, t := range h.queued {
-		t.Stop() // everyone is rung below
-	}
-	clear(h.queued)
-	h.nextSlot = time.Time{}
-	for _, m := range []map[string][]chan struct{}{h.device, h.group} {
-		for _, chs := range m {
-			for _, ch := range chs {
-				ring(ch)
-			}
-		}
+	for _, chs := range h.device { // every waiter registers under its device key
+		h.spreadLocked(chs)
 	}
 }
 
@@ -235,8 +227,17 @@ func (h *SignalHub) Close() {
 	}
 	h.closed = true
 	close(h.done)
+	// Shutting down cannot wait for the pacing: everyone is answered now.
+	for _, t := range h.queued {
+		t.Stop()
+	}
+	clear(h.queued)
+	for _, chs := range h.device {
+		for _, ch := range chs {
+			ring(ch)
+		}
+	}
 	h.mu.Unlock()
-	h.wakeAll()
 }
 
 // loop keeps one LISTEN connection alive for the process lifetime.

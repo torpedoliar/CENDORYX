@@ -72,6 +72,9 @@ func Open(ctx context.Context, databaseURL string) (*PG, error) {
 
 func (p *PG) Close() { p.pool.Close() }
 
+// MaxConns is the size of the connection pool.
+func (p *PG) MaxConns() int { return int(p.pool.Config().MaxConns) }
+
 // Ping proves the database answers a query right now (readiness, not just wiring).
 func (p *PG) Ping(ctx context.Context) error {
 	var one int

@@ -181,6 +181,7 @@ sleep = max(sleep, retry_after_seconds dari server)
 - Reset `attempt` setelah satu request sukses.
 - **Thundering herd**: setelah server pulih atau jaringan pabrik kembali, 1.000 perangkat bisa menyerbu sekaligus. Karena itu: (1) sinkron dipicu `NETWORK_RESTORED` ditunda acak 0–30 s; (2) heartbeat terjadwal ber-jitter ±10 %; (3) server boleh mengembalikan `resource_exhausted` + `retry_after_seconds` ber-jitter saat beban tinggi.
 - HTTP `Retry-After` ([RFC 9110 §10.2.3](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3)) dihormati juga bila ada perantara yang mengembalikan 503.
+- **Antrean server**: hanya sebagian kolam database (3/5) yang boleh dipakai permintaan perangkat sekaligus. Yang tidak mendapat giliran dalam 5 s dijawab 503 + `Retry-After: 5` tanpa diproses, jadi aman diulang; `POST /v1/agent/commands/{id}/ack` tidak pernah ditolak. Long-poll yang menunggu dan unduhan tidak memegang giliran.
 - Timeout per request: 30 s (kecuali long-poll: hold + 30 s). Connect deadline dikirim via header `Connect-Timeout-Ms`.
 
 ## 10. Jam & clock skew

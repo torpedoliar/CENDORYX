@@ -44,6 +44,14 @@ func requireDevice(opts Options, next func(http.ResponseWriter, *http.Request, s
 // poll may use it.
 func requireDeviceOrReleasing(opts Options, next func(http.ResponseWriter, *http.Request, store.EnrolledDevice)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		release, ok := enterAgentGate(r.Context(), opts.agentSlots)
+		if !ok && r.Pattern != agentAckPattern {
+			w.Header().Set("Retry-After", "5")
+			writeJSON(w, http.StatusServiceUnavailable, statusResponse{Status: "unavailable", Reason: "server is busy; try again later"})
+			return
+		}
+		defer release()
+		r = r.WithContext(context.WithValue(r.Context(), agentSlotKey{}, release))
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		var dev store.EnrolledDevice

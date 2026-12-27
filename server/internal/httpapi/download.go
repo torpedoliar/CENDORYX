@@ -19,6 +19,7 @@ var (
 // client resume with If-Range and get the whole file again if the bytes are not the same.
 // The caller has already authorised the request and sets Content-Type.
 func serveDownload(w http.ResponseWriter, r *http.Request, sha string, modtime time.Time, content io.ReadSeeker) {
+	releaseAgentSlot(r)
 	w.Header().Set("X-Cendoryx-Sha256", sha)
 	w.Header().Set("ETag", `"`+sha+`"`)
 	iw := &idleWriter{ResponseWriter: w, rc: http.NewResponseController(w), path: r.URL.Path,

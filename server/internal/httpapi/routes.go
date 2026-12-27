@@ -136,7 +136,7 @@ func registerAgentRoutes(mux *http.ServeMux, opts Options) {
 	mux.Handle("GET /v1/agent/commands", requireDeviceOrReleasing(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
 		handleClaimCommands(w, req, opts, dev)
 	}))
-	mux.Handle("POST /v1/agent/commands/{id}/ack", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
+	mux.Handle(agentAckPattern, requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
 		handleAckCommand(w, req, opts, dev)
 	}))
 	// Doorbell long-poll and the outbox upload (ADR 0031, agent-v1 §5/§8): same identity,

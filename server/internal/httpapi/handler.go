@@ -73,6 +73,11 @@ func (o Options) loginPolicy() auth.LoginPolicy {
 // ignore every client-supplied tenant. Devices alone keeps the unauthenticated demo
 // path for local development (see ADR 0018).
 type Options struct {
+	// AgentSlots caps the device requests that use the database at once, so the rest of the
+	// pool stays free for the dashboard and admin commands; 0 = no cap.
+	AgentSlots int
+	agentSlots chan struct{}
+
 	Devices    store.Reader
 	TenantID   string
 	Auth       store.AuthStore
@@ -365,6 +370,9 @@ type listDevicesResponse struct {
 func New(opts Options) http.Handler {
 	if opts.Now == nil {
 		opts.Now = time.Now
+	}
+	if opts.AgentSlots > 0 {
+		opts.agentSlots = make(chan struct{}, opts.AgentSlots)
 	}
 	if opts.SessionTTL <= 0 {
 		opts.SessionTTL = 8 * time.Hour

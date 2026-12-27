@@ -221,6 +221,7 @@ func handleAgentRemoteWS(w http.ResponseWriter, r *http.Request, opts Options, d
 		return
 	}
 	_ = opts.Remote.MarkRemoteSessionActive(r.Context(), dev.TenantID, sn, "", opts.Now())
+	releaseAgentSlot(r) // the relay lasts as long as the session
 	if err := opts.RemoteHub.AttachAgent(dev.TenantID, dev.DeviceID, sn, c); err != nil {
 		_ = c.Close(remote.ClosePolicy, err.Error())
 	}

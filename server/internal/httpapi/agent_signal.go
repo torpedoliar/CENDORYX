@@ -74,7 +74,11 @@ func handleAgentSignal(w http.ResponseWriter, r *http.Request, opts Options, dev
 		}
 	}
 	if len(reasons) == 0 && hold > 0 && opts.Signals != nil {
+		releaseAgentSlot(r) // a waiting phone needs no database
 		opts.Signals.Wait(r.Context(), dev.TenantID, dev.DeviceID, next.GroupID, hold)
+		// Queue again for the re-check, but never fail a request that was already held.
+		release, _ := enterAgentGate(r.Context(), opts.agentSlots)
+		defer release()
 		// Re-check after the wake: the note itself is not trusted, the state is.
 		reasons, next, err = opts.Agent.SignalReasons(r.Context(), dev.TenantID, dev.DeviceID, cur)
 		if err != nil {

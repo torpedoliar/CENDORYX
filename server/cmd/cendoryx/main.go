@@ -240,6 +240,9 @@ func run(ctx context.Context) {
 		defer reader.Close()
 		opts.Devices = reader
 		opts.TenantID = cfg.DemoTenantID
+		// Phones get three fifths of the pool; the rest stays free for the dashboard and
+		// admin commands however many of them check in at once.
+		opts.AgentSlots = max(1, reader.MaxConns()*3/5)
 		if cfg.AuthEnabled {
 			opts.Auth = reader
 			opts.Taxonomy = reader

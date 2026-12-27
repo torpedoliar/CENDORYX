@@ -131,3 +131,49 @@ func TestSignalHubDropsFinishedWaitersFromTheSpread(t *testing.T) {
 		}
 	})
 }
+
+// After the listen connection comes back every held phone has to re-check. Waking them all
+// at once is the same storm a fleet-wide publish would be; shutting down must not wait.
+func TestSignalHubSpreadsTheWakeAfterAReconnect(t *testing.T) {
+	const tenant, n = "00000000-0000-0000-0000-000000000011", 100
+	hub := &SignalHub{
+		device:   map[string][]chan struct{}{},
+		group:    map[string][]chan struct{}{},
+		inflight: map[string]int{},
+		done:     make(chan struct{}),
+		ready:    make(chan struct{}),
+	}
+	hold := func() []chan struct{} {
+		held := make([]chan struct{}, n)
+		for i := range held {
+			held[i] = hub.register([]string{deviceKey(tenant, fmt.Sprint(i)), groupKey(tenant, "g")})[0]
+		}
+		return held
+	}
+	woken := func(held []chan struct{}) (count int) {
+		for _, ch := range held {
+			count += len(ch)
+		}
+		return count
+	}
+
+	held := hold()
+	hub.wakeAll()
+	time.Sleep(100 * time.Millisecond)
+	if got := woken(held); got == 0 || got > n/2 {
+		t.Fatalf("%d of %d woken after 100 ms, want them spread", got, n)
+	}
+	time.Sleep(n * time.Second / spreadWakesPerSecond)
+	if got := woken(held); got != n {
+		t.Fatalf("only %d of %d were ever woken", got, n)
+	}
+
+	hub.inflight = map[string]int{}
+	clear(hub.device)
+	clear(hub.group)
+	held = hold()
+	hub.Close()
+	if got := woken(held); got != n {
+		t.Fatalf("shutdown woke %d of %d at once", got, n)
+	}
+}
