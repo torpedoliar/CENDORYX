@@ -28,6 +28,14 @@ Lima menu di samping (`app/nav.ts`), tab di dalamnya (`app/AppTabs.tsx`). Alamat
 
 `/policies` dan `/kiosk` tidak tampil di menu mode live.
 
+## Lonceng notifikasi
+- Bilah atas: `app/NotificationBell.tsx` (menggantikan jam), data `app/useNotifications.ts`: muat ulang 30 detik, melambat sampai 5 menit saat gagal, berhenti saat tab tersembunyi. Gagal = "Belum bisa diperiksa", bukan 0.
+- Kontrak: `GET /v1/notifications?scope=active|resolved`, `POST /v1/notifications/read` (`{groups:[{key,up_to}]}` atau `{all_up_to}`); waktu dikirim balik persis seperti diterima.
+- Jenis, kategori, tujuan, hitungan, kelompok hari: `lib/notifications.ts`. Server tidak mengirim URL atau kalimat. Jenis sumber non-`alert` dicocokkan per awalan (`update*`, `*remote_task*`, `enrollment*`); jenis tak dikenal menuju `/alerts`.
+- Tujuan klik disorot lewat `lib/spot.ts` pada elemen `data-spot`.
+- `/alerts?type=&site=` (diteruskan ke API sebagai `type`, `site_id`) menampilkan `device_name`/`site_name` dan memakai `next_page_token`. `/settings?tab=server&panel=backup|updates` membuka panelnya.
+- Mode demo: `mock/notifications.ts`, diberi label "data contoh".
+
 ## Pola bersama
 - Beranda "Perlu tindakan": baris dibuat di `pages/overview/actionItems.ts` hanya dari data API. Sumber yang gagal dibaca menjadi baris "belum bisa diperiksa"; "tidak ada" hanya bila semua sumber menjawab.
 - Pesan gagal: selalu lewat `formatUserError` (`lib/errors.ts`), tiga baris: apa yang terjadi, langkahnya, `Detail: <kode>`. Jangan tampilkan `err.message`/`reason` server. Baris baru tampil karena `white-space: pre-line` pada `role=alert|status`.
@@ -44,8 +52,9 @@ Lima menu di samping (`app/nav.ts`), tab di dalamnya (`app/AppTabs.tsx`). Alamat
 - Paritas i18n: `cd web && node dev/check-i18n.mjs`
 - Typecheck & build: `cd web && pnpm typecheck && pnpm build && pnpm build:file`
 - Unit test TOTP (CI): `cd web && node dev/totp.test.cjs`
-- Unit test lain: `node dev/action-items.test.cjs`, `dev/connection-code.test.cjs`, `dev/license-errors.test.cjs`
+- Unit test lain: `node dev/notifications.test.cjs`, `dev/action-items.test.cjs`, `dev/connection-code.test.cjs`, `dev/license-errors.test.cjs`
 - E2E stub (tanpa API, setelah `pnpm build`): `node dev/e2e-enrollment-wizard.cjs` — jaminan wizard Tambah HP (tautan Pengaturan, Windows tanpa APK, cabut token, cetak QR, status basi).
+- E2E stub lonceng: `node dev/e2e-notifications.cjs` (`CENDORYX_SHOTS=<folder>` menyimpan tangkapan layar).
 - E2E API asli (di luar CI): `node dev/e2e-tahap2-live.cjs --phase=unconfigured|configured`, `node dev/e2e-tahap3-live.cjs` (butuh `TAHAP3_PG_NAME` = kontainer Postgres sekali pakai)
 - E2E Playwright (CI butuh API + Vite berjalan kecuali `e2e-demo-gate`): `cd web && node dev/e2e-login.cjs` (juga `e2e-alerts`, `e2e-audit`, `e2e-commands`, `e2e-demo-gate`).
 - Dev server: `cd web && pnpm dev` (default `http://localhost:5173`).

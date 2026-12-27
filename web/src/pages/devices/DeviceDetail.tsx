@@ -14,7 +14,7 @@ import {
 import { fmtAgo, fmtDate, fmtDateTime, fmtDay, fmtTime } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
-import { dispatchDeviceCommand, fetchDevice, resolveApiBase, retireDevice, type ApiCommand, type ApiDeviceDetail } from '../../lib/api'
+import { ApiError, dispatchDeviceCommand, fetchDevice, resolveApiBase, retireDevice, type ApiCommand, type ApiDeviceDetail } from '../../lib/api'
 import { formatRuleApplyReason, formatUserError } from '../../lib/errors'
 import { policyVersionLabel, releaseView } from '../../lib/releaseState'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
@@ -91,7 +91,7 @@ function Header({ d, source, onSource }: { d: Device; source: Source; onSource: 
   const statusNote = d.status === 'online' ? t('status.compliant') : d.status === 'offline' ? t('status.offline') + ' · ' + fmtAgo(d.lastSeen) : t('issue.' + d.issues[0])
   const act = (k: string) => toast({ tone: d.status === 'offline' ? 'info' : 'ok', title: t('device.cmdType.' + (k === 'sync' ? 'policy' : k), { arg: policyById[d.policyId].name }) + ' → ' + d.id, body: d.status === 'offline' ? t('devices.willApply') : undefined })
   return (
-    <div className="px-4 pt-5 pb-5 sm:px-6">
+    <div className="px-4 pt-5 pb-5 sm:px-6" data-spot="device">
       <Link to="/devices" className="inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink"><ArrowLeft className="size-3.5" />{t('device.back')}</Link>
       <div className="mt-3 flex flex-wrap items-start gap-5">
         <div className="min-w-0">
@@ -132,7 +132,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
   const toast = useToast()
   const { mode, admin } = useSession()
   const { siteName, groupName } = useTaxonomy()
-  const [detail, setDetail] = useState<{ k: 'loading' } | { k: 'error'; message: string } | { k: 'ready'; device: ApiDeviceDetail }>({ k: 'loading' })
+  const [detail, setDetail] = useState<{ k: 'loading' } | { k: 'error'; message: string; gone?: boolean } | { k: 'ready'; device: ApiDeviceDetail }>({ k: 'loading' })
   const [remoteOpen, setRemoteOpen] = useState(false)
   const remoteLocked = useLocked('remote_view')
   const [moveOpen, setMoveOpen] = useState(false)
@@ -158,7 +158,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
       const d = await fetchDevice(base, deviceId, { credentials, signal })
       if (!signal?.aborted) setDetail({ k: 'ready', device: d })
     } catch (e) {
-      if (!signal?.aborted) setDetail((prev) => (prev.k === 'ready' ? prev : { k: 'error', message: formatUserError(e, t, 'device.liveDetailError') }))
+      if (!signal?.aborted) setDetail((prev) => (prev.k === 'ready' ? prev : { k: 'error', message: formatUserError(e, t, 'device.liveDetailError'), gone: e instanceof ApiError && e.status === 404 }))
     }
   }, [base, deviceId, credentials])
   useEffect(() => {
@@ -210,7 +210,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
   }
   return (
     <div className="pb-10">
-      <div className="px-4 pt-5 pb-5 sm:px-6">
+      <div className="px-4 pt-5 pb-5 sm:px-6" data-spot={d ? 'device' : undefined}>
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/devices" className="inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink"><ArrowLeft className="size-3.5" />{t('device.back')}</Link>
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -281,7 +281,13 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           </div>
         )}
         {detail.k === 'loading' && <p className="mt-2 text-[13px] text-ink-3">{t('device.liveLoading')}</p>}
-        {detail.k === 'error' && <p role="alert" className="mt-2 text-[13px] text-danger">{detail.message}</p>}
+        {detail.k === 'error' && !detail.gone && <p role="alert" className="mt-2 text-[13px] text-danger">{detail.message}</p>}
+        {detail.k === 'error' && detail.gone && (
+          <div role="alert" data-spot="device" className="mt-3 rounded-card border border-line bg-sunken px-4 py-3 text-[13px] text-ink-2">
+            <p className="font-semibold text-ink">{t('notifications.gone')}</p>
+            <Link to="/devices" className="mt-1 inline-block font-semibold text-info hover:underline">{t('notifications.toList')}</Link>
+          </div>
+        )}
         {d && <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-[12px] text-ink-2">
           <span>{t('device.serial')}: <span className="font-mono">{d.serial_number ?? '—'}</span></span>
           <span>{t('device.platform')}: <span className="font-mono">{d.platform}</span></span>
@@ -354,7 +360,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
             })}
           </ul>}
         {d && base && (
-          <div ref={locationFocusRef} tabIndex={-1} className="outline-none">
+          <div ref={locationFocusRef} tabIndex={-1} className="outline-none" data-spot="location">
             <LiveLocationPanel base={base} deviceId={deviceId} credentials={credentials} />
           </div>
         )}

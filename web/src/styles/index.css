@@ -125,6 +125,9 @@
 }
 @keyframes grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes scan-sweep { from { transform: translateY(0); } to { transform: translateY(100%); } }
+/* What a notification pointed at: the outline stays for reduced motion, the pulse does not. */
+@keyframes spot-pulse { 0% { background-color: var(--safety-soft); } 100% { background-color: transparent; } }
+.spot { outline: 2px solid var(--safety) !important; outline-offset: -2px; border-radius: var(--radius-card); animation: spot-pulse 1.6s var(--ease-snap) 1; }
 
 [data-motion="reduced"] *, [data-motion="reduced"] *::before, [data-motion="reduced"] *::after {
   animation-duration: 0.01ms !important;

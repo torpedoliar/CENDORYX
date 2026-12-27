@@ -521,8 +521,164 @@ export const id: Shape<typeof en> = {
     "adbCommand": "adb install cendoryx-agent.apk",
     "mockPayload": "QR hanya contoh: URL unduhan, checksum sertifikat, dan kata sandi Wi-Fi masih placeholder. Belum bisa mendaftarkan perangkat sungguhan."
   },
+  "notifications": {
+    "title_": "Notifikasi",
+    "bellUnread": "Notifikasi, {{n}} belum dibaca",
+    "bellUnknown": "Notifikasi, belum bisa diperiksa",
+    "unread": "{{n}} belum dibaca",
+    "unreadDot": "Belum dibaca",
+    "sample": "data contoh",
+    "search": "Cari notifikasi",
+    "searchHint": "Judul, nama HP, atau lokasi…",
+    "markAll": "Tandai semua dibaca",
+    "loading": "Memuat…",
+    "unchecked": "Belum bisa diperiksa",
+    "uncheckedHint": "Bisa saja ada masalah yang belum terlihat.",
+    "retry": "Coba lagi",
+    "stale": "Belum bisa diperiksa. Menampilkan data pukul {{time}}.",
+    "empty": "Tidak ada notifikasi",
+    "emptyTab": "Belum ada notifikasi di kategori ini",
+    "emptyResolved": "Belum ada yang selesai dalam 7 hari",
+    "noMatch": "Tidak ada notifikasi yang cocok",
+    "truncated": "Hanya {{n}} kelompok terbaru yang ditampilkan.",
+    "showResolved": "Lihat yang sudah selesai (7 hari)",
+    "showActive": "Kembali ke notifikasi aktif",
+    "resolvedSubtitle": "Sudah selesai dalam 7 hari",
+    "retired": "HP ini sudah dilepas",
+    "answerBy": "jawab sebelum {{time}}",
+    "gone": "Sudah tidak ada",
+    "toList": "Lihat daftar HP",
+    "tabsLabel": "Kategori notifikasi",
+    "tab": {
+      "all": "Semua",
+      "action": "Perlu tindakan",
+      "device": "HP",
+      "license": "Lisensi",
+      "server": "Server"
+    },
+    "box": {
+      "action": "perlu tindakan",
+      "device": "HP",
+      "ops": "lisensi & server"
+    },
+    "day": {
+      "today": "Hari ini",
+      "yesterday": "Kemarin"
+    },
+    "category": {
+      "device": "HP",
+      "people": "Orang & shift",
+      "license": "Lisensi",
+      "server": "Server",
+      "other": "Peringatan"
+    },
+    "go": {
+      "device": "Buka HP",
+      "devices": "Lihat {{n}} HP",
+      "license": "Buka Lisensi",
+      "server": "Buka Server",
+      "operators": "Buka Operator",
+      "enrollment": "Buka Tambah HP",
+      "alerts": "Buka Peringatan"
+    },
+    "title": {
+      "wipeFailed": {
+        "one": "Hapus data HP perlu diperiksa",
+        "many": "{{n}} hapus data HP perlu diperiksa"
+      },
+      "geofence": {
+        "one": "HP di luar area",
+        "many": "{{n}} HP di luar area"
+      },
+      "offline": {
+        "one": "HP tidak tersambung",
+        "many": "{{n}} HP tidak tersambung"
+      },
+      "battery": {
+        "one": "Baterai HP lemah",
+        "many": "{{n}} HP baterainya lemah"
+      },
+      "storage": {
+        "one": "Penyimpanan HP hampir penuh",
+        "many": "{{n}} HP penyimpanannya hampir penuh"
+      },
+      "operatorUnknown": {
+        "one": "Operator tak dikenal saat masuk shift",
+        "many": "{{n}} HP dengan operator tak dikenal"
+      },
+      "notShared": {
+        "one": "Check In di HP yang bukan bersama",
+        "many": "Check In di {{n}} HP yang bukan bersama"
+      },
+      "licenseUnreachable": {
+        "one": "Server lisensi tidak terjangkau",
+        "many": "Server lisensi tidak terjangkau"
+      },
+      "licenseConflict": {
+        "one": "Lisensi baru ditolak",
+        "many": "Lisensi baru ditolak"
+      },
+      "licenseForfeited": {
+        "one": "Lisensi berakhir tanpa masa tenggang",
+        "many": "Lisensi berakhir tanpa masa tenggang"
+      },
+      "packageExpiring": {
+        "one": "Paket lisensi segera berakhir",
+        "many": "Paket lisensi segera berakhir"
+      },
+      "packageExpired": {
+        "one": "Paket lisensi sudah berakhir",
+        "many": "Paket lisensi sudah berakhir"
+      },
+      "packageVoided": {
+        "one": "Paket lisensi dicabut",
+        "many": "Paket lisensi dicabut"
+      },
+      "backupFailed": {
+        "one": "Backup terjadwal gagal",
+        "many": "Backup terjadwal gagal"
+      },
+      "updateFailed": {
+        "one": "Pembaruan server gagal",
+        "many": "Pembaruan server gagal"
+      },
+      "remoteTask": {
+        "one": "Tugas server menunggu persetujuan",
+        "many": "{{n}} tugas server menunggu persetujuan"
+      },
+      "enrollment": {
+        "one": "HP gagal ditambahkan",
+        "many": "{{n}} HP gagal ditambahkan"
+      },
+      "unknown": {
+        "one": "Peringatan baru",
+        "many": "{{n}} peringatan baru"
+      }
+    },
+    "detail": {
+      "wipeFailed": "Data mungkin masih ada di HP.",
+      "geofence": "Periksa lokasi terakhir yang dilaporkan.",
+      "offline": "Periksa daya dan jaringan.",
+      "battery": "Isi daya sebelum shift berikutnya.",
+      "storage": "Kosongkan ruang simpan HP.",
+      "operatorUnknown": "Ada nomor karyawan yang belum terdaftar.",
+      "notShared": "HP tidak dalam mode bersama.",
+      "licenseUnreachable": "Lisensi belum bisa diperiksa ulang.",
+      "licenseConflict": "Lisensi sebelumnya masih dipakai.",
+      "licenseForfeited": "Dashboard hanya bisa dibaca sampai diperpanjang.",
+      "packageExpiring": "Perpanjang sebelum berakhir.",
+      "packageExpired": "Perpanjang untuk memakainya lagi.",
+      "packageVoided": "Hubungi pemasok Cendoryx.",
+      "backupFailed": "Data sejak backup berhasil terakhir berisiko hilang.",
+      "updateFailed": "Periksa riwayat pembaruan.",
+      "remoteTask": "Setujui atau tolak.",
+      "enrollment": "Periksa sebab penolakannya.",
+      "unknown": "Buka daftar peringatan untuk rinciannya."
+    }
+  },
   "alerts": {
     "title": "Peringatan",
+    "loadMore": "Muat lebih banyak",
     "subtitle": "Masalah perangkat dan pelanggaran keamanan di semua lokasi",
     "mockLabel": "HANYA MOCK LOKAL —",
     "localOnly": "Konfirmasi dan tunda hanya mengubah tampilan browser ini. Server, perangkat, dan notifikasi tidak diperbarui.",

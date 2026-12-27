@@ -481,6 +481,10 @@ export type ApiAlert = {
   severity: "info" | "warning" | "critical"
   status: "open" | "acknowledged" | "resolved"
   summary: string
+  /** Names behind device_id, so the screen never shows a bare UUID. */
+  device_name?: string
+  site_id?: string
+  site_name?: string
   raised_at: string
   acknowledged_at?: string
   resolved_at?: string
@@ -491,13 +495,19 @@ export type ApiAlertsPage = {
   next_page_token: string
 }
 
-export async function fetchAlerts(
-  base: string,
-  opts: { status?: string; signal?: AbortSignal } = {},
-): Promise<ApiAlert[]> {
+type AlertQuery = { status?: string; type?: string; siteId?: string; pageToken?: string; signal?: AbortSignal }
+
+export async function fetchAlerts(base: string, opts: AlertQuery = {}): Promise<ApiAlert[]> {
+  return (await fetchAlertsPage(base, opts)).alerts
+}
+
+export async function fetchAlertsPage(base: string, opts: AlertQuery = {}): Promise<ApiAlertsPage> {
   const q = new URLSearchParams()
   q.set("page_size", "100") // one screen: more than 100 keeps only the newest page
   if (opts.status) q.set("status", opts.status)
+  if (opts.type) q.set("type", opts.type)
+  if (opts.siteId) q.set("site_id", opts.siteId)
+  if (opts.pageToken) q.set("page_token", opts.pageToken)
   const res = await fetch(base + "/v1/alerts?" + q.toString(), {
     signal: opts.signal,
     credentials: "include",
@@ -506,7 +516,7 @@ export async function fetchAlerts(
   if (!res.ok) throw await readApiError(res)
   const body = (await res.json()) as ApiAlertsPage
   if (!Array.isArray(body.alerts)) throw new Error("Malformed response")
-  return body.alerts
+  return body
 }
 
 export async function acknowledgeAlert(base: string, id: string): Promise<ApiAlert> {
@@ -518,6 +528,50 @@ export async function acknowledgeAlert(base: string, id: string): Promise<ApiAle
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiAlert
 }
+
+/** One bell card: same-kind events at one site (GET /v1/notifications). */
+export type ApiNotificationGroup = {
+  key: string
+  type: string
+  category?: string
+  severity: "info" | "warning" | "critical"
+  count: number
+  latest_at: string
+  unread: boolean
+  site?: { id: string; name: string } | null
+  /** Sent only when the group covers a single phone. */
+  subject?: { device_id?: string; name?: string; retired?: boolean } | null
+  expires_at?: string
+}
+
+export type ApiNotifications = {
+  generated_at: string
+  unread: number
+  truncated: boolean
+  groups: ApiNotificationGroup[]
+}
+
+export async function fetchNotifications(base: string, scope: "active" | "resolved", signal?: AbortSignal): Promise<ApiNotifications> {
+  const res = await fetch(base + "/v1/notifications?scope=" + scope, { signal, credentials: "include", headers: { Accept: "application/json" } })
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as ApiNotifications
+  if (!Array.isArray(body.groups)) throw new Error("Malformed response")
+  return body
+}
+
+/** `latest_at` and `generated_at` go back exactly as sent: trimming them leaves the group unread. */
+export async function markNotificationsRead(base: string, body: { groups: { key: string; up_to: string }[] } | { all_up_to: string }): Promise<void> {
+  const res = await fetch(base + "/v1/notifications/read", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(body),
+    // The click also navigates away; the write must still arrive.
+    keepalive: true,
+  })
+  if (!res.ok) throw await readApiError(res)
+}
+
 export type ApiAuditEvent = {
   id: string
   device_id?: string

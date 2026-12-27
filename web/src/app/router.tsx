@@ -73,10 +73,18 @@ const groupDetailRoute = createRoute({
 })
 const releasesRoute = createRoute({ getParentRoute: () => root, path: '/releases', beforeLoad: () => { throw redirect({ to: '/apps' }) } })
 const webFilterRoute = createRoute({ getParentRoute: () => root, path: '/web-filter', component: WebFilterPage })
-const alertsRoute = createRoute({ getParentRoute: () => root, path: '/alerts', component: AlertsPage })
+const alertsRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/alerts',
+  component: AlertsPage,
+  validateSearch: (s: Record<string, unknown>): { type?: string; site?: string } => {
+    const read = (v: unknown) => (typeof v === 'string' ? v.replace(/\?api=.*$/, '') : '') || undefined
+    return { type: read(s.type), site: read(s.site) }
+  },
+})
 const SETTINGS_TABS = ['license', 'server'] as const
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
-const SETTINGS_PANELS = ['network', 'agent'] as const
+const SETTINGS_PANELS = ['network', 'agent', 'backup', 'updates'] as const
 export type SettingsPanel = (typeof SETTINGS_PANELS)[number]
 const settingsRoute = createRoute({
   getParentRoute: () => root,

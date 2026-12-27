@@ -518,8 +518,164 @@ export const en = {
     "adbCommand": "adb install cendoryx-agent.apk",
     "mockPayload": "Sample QR only: download URL, certificate checksum, and Wi-Fi password are placeholders. It cannot provision a real device."
   },
+  "notifications": {
+    "title_": "Notifications",
+    "bellUnread": "Notifications, {{n}} unread",
+    "bellUnknown": "Notifications, could not be checked",
+    "unread": "{{n}} unread",
+    "unreadDot": "Unread",
+    "sample": "sample data",
+    "search": "Search notifications",
+    "searchHint": "Title, phone, or site…",
+    "markAll": "Mark all as read",
+    "loading": "Loading…",
+    "unchecked": "Could not be checked",
+    "uncheckedHint": "There may be problems you cannot see yet.",
+    "retry": "Try again",
+    "stale": "Could not be checked. Showing data from {{time}}.",
+    "empty": "No notifications",
+    "emptyTab": "Nothing in this category",
+    "emptyResolved": "Nothing finished in the last 7 days",
+    "noMatch": "No matching notifications",
+    "truncated": "Only the newest {{n}} groups are shown.",
+    "showResolved": "See what is finished (7 days)",
+    "showActive": "Back to current notifications",
+    "resolvedSubtitle": "Finished in the last 7 days",
+    "retired": "This phone has been released",
+    "answerBy": "answer before {{time}}",
+    "gone": "No longer there",
+    "toList": "See the phone list",
+    "tabsLabel": "Notification categories",
+    "tab": {
+      "all": "All",
+      "action": "Needs action",
+      "device": "Phones",
+      "license": "License",
+      "server": "Server"
+    },
+    "box": {
+      "action": "need action",
+      "device": "phones",
+      "ops": "license & server"
+    },
+    "day": {
+      "today": "Today",
+      "yesterday": "Yesterday"
+    },
+    "category": {
+      "device": "Phone",
+      "people": "People & shifts",
+      "license": "License",
+      "server": "Server",
+      "other": "Alert"
+    },
+    "go": {
+      "device": "Open phone",
+      "devices": "See {{n}} phones",
+      "license": "Open License",
+      "server": "Open Server",
+      "operators": "Open Operators",
+      "enrollment": "Open Add phone",
+      "alerts": "Open Alerts"
+    },
+    "title": {
+      "wipeFailed": {
+        "one": "Phone wipe needs checking",
+        "many": "{{n}} phone wipes need checking"
+      },
+      "geofence": {
+        "one": "Phone outside its area",
+        "many": "{{n}} phones outside their area"
+      },
+      "offline": {
+        "one": "Phone not connected",
+        "many": "{{n}} phones not connected"
+      },
+      "battery": {
+        "one": "Phone battery low",
+        "many": "{{n}} phones low on battery"
+      },
+      "storage": {
+        "one": "Phone storage almost full",
+        "many": "{{n}} phones low on storage"
+      },
+      "operatorUnknown": {
+        "one": "Unknown operator at shift sign-in",
+        "many": "{{n}} phones with an unknown operator"
+      },
+      "notShared": {
+        "one": "Check In on a non-shared phone",
+        "many": "Check In on {{n}} non-shared phones"
+      },
+      "licenseUnreachable": {
+        "one": "License server unreachable",
+        "many": "License server unreachable"
+      },
+      "licenseConflict": {
+        "one": "New license rejected",
+        "many": "New license rejected"
+      },
+      "licenseForfeited": {
+        "one": "License ended without a grace period",
+        "many": "License ended without a grace period"
+      },
+      "packageExpiring": {
+        "one": "License package ending soon",
+        "many": "License packages ending soon"
+      },
+      "packageExpired": {
+        "one": "License package ended",
+        "many": "License packages ended"
+      },
+      "packageVoided": {
+        "one": "License package withdrawn",
+        "many": "License packages withdrawn"
+      },
+      "backupFailed": {
+        "one": "Scheduled backup failed",
+        "many": "Scheduled backups failed"
+      },
+      "updateFailed": {
+        "one": "Server update failed",
+        "many": "Server updates failed"
+      },
+      "remoteTask": {
+        "one": "A server task is waiting for approval",
+        "many": "{{n}} server tasks waiting for approval"
+      },
+      "enrollment": {
+        "one": "A phone could not be added",
+        "many": "{{n}} phones could not be added"
+      },
+      "unknown": {
+        "one": "New alert",
+        "many": "{{n}} new alerts"
+      }
+    },
+    "detail": {
+      "wipeFailed": "Data may still be on the phone.",
+      "geofence": "Check the last reported location.",
+      "offline": "Check power and network.",
+      "battery": "Charge before the next shift.",
+      "storage": "Free up space on the phone.",
+      "operatorUnknown": "An employee number is not registered.",
+      "notShared": "The phone is not in shared mode.",
+      "licenseUnreachable": "The license cannot be checked.",
+      "licenseConflict": "The previous license is still in use.",
+      "licenseForfeited": "The dashboard is read-only until renewed.",
+      "packageExpiring": "Renew before it ends.",
+      "packageExpired": "Renew to use it again.",
+      "packageVoided": "Contact your Cendoryx supplier.",
+      "backupFailed": "Data since the last good backup is at risk.",
+      "updateFailed": "Check the update history.",
+      "remoteTask": "Approve or reject it.",
+      "enrollment": "Check why it was rejected.",
+      "unknown": "Open the alert list for details."
+    }
+  },
   "alerts": {
     "title": "Alerts",
+    "loadMore": "Load more",
     "subtitle": "Device issues and security violations across your sites",
     "mockLabel": "LOCAL MOCK ONLY —",
     "localOnly": "Acknowledge and snooze change this browser view only. No server, device, or notification is updated.",

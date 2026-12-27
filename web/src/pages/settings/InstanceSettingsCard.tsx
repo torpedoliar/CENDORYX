@@ -84,7 +84,7 @@ function patchOf(loaded: ApiInstanceSettings, d: Draft): ApiInstanceSettingsPatc
  * and retention. They configure the server itself, so only an instance admin sees this card;
  * a change applies at once on every API process, no restart and no file to edit.
  */
-export function InstanceSettingsCard({ initialTab }: { initialTab?: 'network' | 'agent' } = {}) {
+export function InstanceSettingsCard({ initialTab }: { initialTab?: 'network' | 'agent' | 'backup' | 'updates' } = {}) {
   const { t } = useTranslation()
   const { mode, admin } = useSession()
   const base = useMemo(resolveApiBase, [])
@@ -187,7 +187,7 @@ export function InstanceSettingsCard({ initialTab }: { initialTab?: 'network' | 
 
   return (
     <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6">
-      <Card className="p-5 sm:p-6">
+      <Card className="p-5 sm:p-6" data-spot={initialTab ? 'instance' : undefined}>
         <div className="flex flex-wrap items-center gap-2">
           <Server className="size-4 text-ink-3" aria-hidden />
           <MechLabel>{t('instance.title')}</MechLabel>

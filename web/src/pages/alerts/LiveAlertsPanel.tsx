@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BellRing, Check, RefreshCw } from 'lucide-react'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { BellRing, Check, RefreshCw, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
-import { acknowledgeAlert, ApiError, fetchAlerts, shortId, type ApiAlert } from '../../lib/api'
+import { acknowledgeAlert, ApiError, fetchAlertsPage, shortId, type ApiAlert } from '../../lib/api'
 import { formatAlertSummary, formatAlertType, formatUserError } from '../../lib/errors'
 import { fmtAgo, fmtDateTime, fmtNum } from '../../lib/format'
 import { useToast } from '../../app/toast'
 import { EmptyState } from '../../components/EmptyState'
 import { useSession } from '../../app/AuthSession'
 import { ALERTS_ACK_ROLES } from '../../lib/roles'
+import { useTaxonomy } from '../../app/Taxonomy'
 
 type State =
   | { k: 'loading' }
   | { k: 'error'; message: string }
-  | { k: 'ready'; alerts: ApiAlert[] }
+  | { k: 'ready'; alerts: ApiAlert[]; next: string }
 
 const STATUSES = ['open', 'acknowledged', 'resolved'] as const
 
@@ -28,6 +30,9 @@ const severityTone = (severity: ApiAlert['severity']): 'danger' | 'warning' | 'i
 export function LiveAlertsPanel({ base }: { base: string }) {
   const { t } = useTranslation()
   const toast = useToast()
+  const { type, site } = useSearch({ from: '/alerts' })
+  const navigate = useNavigate()
+  const { siteName } = useTaxonomy()
   const [status, setStatus] = useState<string>('all')
   const [state, setState] = useState<State>({ k: 'loading' })
   const [busy, setBusy] = useState<string | null>(null)
@@ -36,26 +41,44 @@ export function LiveAlertsPanel({ base }: { base: string }) {
   const { mode, admin } = useSession()
   const canAck = mode !== 'api' || (admin != null && ALERTS_ACK_ROLES.has(admin.role))
 
+  // Filtered here too, so a server that ignores the parameters cannot show other kinds.
+  const match = useCallback((list: ApiAlert[]) => list.filter((a) => (!type || a.type === type) && (!site || !a.site_id || a.site_id === site)), [type, site])
+
   const load = useCallback(async (wantStatus: string) => {
     setState({ k: 'loading' })
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 6000)
     try {
       const [everything, filtered] = await Promise.all([
-        fetchAlerts(base, { signal: controller.signal }),
-        wantStatus === 'all' ? null : fetchAlerts(base, { status: wantStatus, signal: controller.signal }),
+        fetchAlertsPage(base, { type, siteId: site, signal: controller.signal }),
+        wantStatus === 'all' ? null : fetchAlertsPage(base, { status: wantStatus, type, siteId: site, signal: controller.signal }),
       ])
-      setAll(everything)
-      setState({ k: 'ready', alerts: filtered ?? everything })
+      const shown = filtered ?? everything
+      setAll(match(everything.alerts))
+      setState({ k: 'ready', alerts: match(shown.alerts), next: shown.next_page_token })
     } catch (e) {
       const message = formatUserError(e, t, 'alerts.liveError')
       setState({ k: 'error', message })
     } finally {
       clearTimeout(timer)
     }
-  }, [base, t])
+  }, [base, t, type, site, match])
 
   useEffect(() => { void load(status) }, [load, status])
+
+  // A bell link can stand for more phones than one page holds.
+  const loadMore = async (token: string) => {
+    setBusy('more')
+    try {
+      const page = await fetchAlertsPage(base, { status: status === 'all' ? undefined : status, type, siteId: site, pageToken: token })
+      if (status === 'all') setAll((list) => [...list, ...match(page.alerts)])
+      setState((s) => (s.k === 'ready' ? { k: 'ready', alerts: [...s.alerts, ...match(page.alerts)], next: page.next_page_token } : s))
+    } catch (e) {
+      toast({ tone: 'info', title: formatUserError(e, t, 'alerts.liveError') })
+    } finally {
+      setBusy(null)
+    }
+  }
 
   const acknowledge = async (id: string) => {
     setBusy(id)
@@ -93,6 +116,15 @@ export function LiveAlertsPanel({ base }: { base: string }) {
         </div>
       </div>
 
+      {(type || site) && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-2.5 text-[13px]" data-testid="alerts-filter">
+          <span className="font-semibold">
+            {[type ? formatAlertType(type, t) : null, site ? (all.find((a) => a.site_name)?.site_name ?? siteName(site)) : null].filter(Boolean).join(' · ')}
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => void navigate({ to: '/alerts', search: {} })}><X className="size-3.5" />{t('alerts.clear')}</Button>
+        </div>
+      )}
+
       <div className="grid gap-3 p-5 sm:grid-cols-3">
         {STATUSES.map((s) => (
           <div key={s} className="rounded-ctl border border-line bg-surface px-4 py-3">
@@ -111,12 +143,12 @@ export function LiveAlertsPanel({ base }: { base: string }) {
         </div>
       )}
       {state.k === 'ready' && alerts.length === 0 && (
-        (status === 'all'
+        (status === 'all' && !type && !site
         ? <EmptyState kind="alerts" to="/devices" />
         : <div className="p-10 text-center text-[13px] text-ink-3">{t('alerts.liveEmpty')}</div>)
       )}
       {state.k === 'ready' && alerts.length > 0 && (
-        <div className="divide-y divide-line">
+        <div className="divide-y divide-line" data-spot="alerts">
           {alerts.map((a) => (
             <div key={a.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5">
               <Led tone={severityTone(a.severity)} size={9} label={t('severity.' + a.severity, { defaultValue: a.severity })} />
@@ -128,7 +160,12 @@ export function LiveAlertsPanel({ base }: { base: string }) {
                 </div>
                 {a.summary && <div className="mt-0.5 text-[13px] text-ink-2">{formatAlertSummary(a, t)}</div>}
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
-                  {a.device_id && <span className="font-mono" title={a.device_id}>{shortId(a.device_id)}</span>}
+                  {a.device_id && (
+                    <Link to="/devices/$deviceId" params={{ deviceId: a.device_id }} className="font-semibold text-ink-2 hover:underline">
+                      {a.device_name || shortId(a.device_id)}
+                    </Link>
+                  )}
+                  {(a.site_name || a.site_id) && <span>{a.site_name || siteName(a.site_id!)}</span>}
                   <time dateTime={a.raised_at} title={fmtDateTime(Date.parse(a.raised_at))}>{fmtAgo(Date.parse(a.raised_at))}</time>
                 </div>
               </div>
@@ -139,6 +176,11 @@ export function LiveAlertsPanel({ base }: { base: string }) {
               )}
             </div>
           ))}
+        </div>
+      )}
+      {state.k === 'ready' && state.next && (
+        <div className="flex justify-center border-t border-line px-5 py-3">
+          <Button size="sm" disabled={busy === 'more'} onClick={() => void loadMore(state.next)}>{t('alerts.loadMore')}</Button>
         </div>
       )}
       {state.k === 'ready' && <div className="border-t border-line px-5 py-2.5 text-[12px] text-ink-3"><span className="font-mono">{t('alerts.openCount', { n: fmtNum(openCount) })}</span></div>}
