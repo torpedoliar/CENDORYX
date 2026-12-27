@@ -48,3 +48,86 @@ func TestSignalHubSpreadsGroupWakes(t *testing.T) {
 		t.Fatalf("the last waiter woke after %s, want about %s", took, span)
 	}
 }
+
+// A finished long-poll leaves nothing behind: a leftover waiter or timer would take a slot
+// and delay every handset behind it.
+func TestSignalHubDropsFinishedWaitersFromTheSpread(t *testing.T) {
+	const tenant, n = "00000000-0000-0000-0000-000000000011", 100
+	gk := groupKey(tenant, "g")
+	newHub := func() *SignalHub {
+		return &SignalHub{
+			device:   map[string][]chan struct{}{},
+			group:    map[string][]chan struct{}{},
+			inflight: map[string]int{},
+			done:     make(chan struct{}),
+			ready:    make(chan struct{}),
+		}
+	}
+	keys := func(i int) []string { return []string{deviceKey(tenant, fmt.Sprint(i)), gk} }
+	fill := func(h *SignalHub) [][]chan struct{} {
+		held := make([][]chan struct{}, n)
+		for i := range held {
+			held[i] = h.register(keys(i))
+		}
+		return held
+	}
+	// A waiter that registers now and is published to must not queue behind the departed.
+	wokenAtOnce := func(t *testing.T, h *SignalHub) {
+		t.Helper()
+		chs := h.register(keys(n))
+		h.wake(gk)
+		select {
+		case <-chs[0]:
+		case <-time.After(100 * time.Millisecond):
+			t.Fatal("a later publish waits behind waiters that are gone")
+		}
+	}
+
+	t.Run("unregister", func(t *testing.T) {
+		h := newHub()
+		held := fill(h)
+		h.wake(gk)
+		h.unregister(keys(50), held[50])
+		if _, slot := h.queued[held[50][0]]; slot || len(h.group[gk]) != n-1 {
+			t.Fatalf("after one unregister: group waiters = %d, want %d and no slot for it", len(h.group[gk]), n-1)
+		}
+		for i, chs := range held {
+			if i != 50 {
+				h.unregister(keys(i), chs)
+			}
+		}
+		if len(h.group[gk]) != 0 || len(h.queued) != 0 {
+			t.Fatalf("left behind: group waiters = %d, queued = %d", len(h.group[gk]), len(h.queued))
+		}
+		wokenAtOnce(t, h)
+	})
+
+	t.Run("wake all", func(t *testing.T) {
+		h := newHub()
+		held := fill(h)
+		h.wake(gk)
+		h.wakeAll()
+		for i, chs := range held {
+			<-chs[0]
+			h.unregister(keys(i), chs)
+		}
+		if len(h.queued) != 0 {
+			t.Fatalf("queued after wakeAll = %d", len(h.queued))
+		}
+		wokenAtOnce(t, h)
+	})
+
+	t.Run("re-registered during the spread", func(t *testing.T) {
+		h := newHub()
+		held := fill(h)
+		h.wake(gk)
+		h.unregister(keys(50), held[50])
+		again := h.register(keys(50))
+		h.wake(gk) // the next change while the first spread is still running
+		select {
+		case <-again[0]:
+		case <-time.After(2 * n * time.Second / spreadWakesPerSecond):
+			t.Fatal("the re-registered waiter missed the publish")
+		}
+	})
+}

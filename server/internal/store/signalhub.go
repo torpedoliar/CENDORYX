@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,8 +24,8 @@ type SignalHub struct {
 	done      chan struct{}
 	ready     chan struct{} // closed once the first LISTEN is live
 	listenURL string
-	nextSlot  time.Time              // when the next paced group wake is due
-	queued    map[chan struct{}]bool // waiters that already have a slot
+	nextSlot  time.Time                     // when the next paced group wake is due
+	queued    map[chan struct{}]*time.Timer // waiters that already have a slot
 }
 
 // maxHoldsPerDevice bounds concurrent long-polls of ONE device. A device needs exactly one
@@ -108,26 +109,23 @@ func (h *SignalHub) unregister(keys []string, chs []chan struct{}) {
 			delete(h.inflight, keys[0])
 		}
 	}
+	// Every key holds the same one channel.
+	ch := chs[0]
 	for _, k := range keys {
 		m := h.device
 		if len(k) > 0 && k[0] == 'g' {
 			m = h.group
 		}
-		left := make([]chan struct{}, 0, len(m[k]))
-		for _, c := range m[k] {
-			drop := false
-			for i, want := range chs {
-				if c == want {
-					chs = append(chs[:i], chs[i+1:]...)
-					drop = true
-					break
-				}
-			}
-			if !drop {
-				left = append(left, c)
-			}
+		if i := slices.Index(m[k], ch); i >= 0 {
+			m[k] = slices.Delete(m[k], i, i+1)
 		}
-		m[k] = left
+	}
+	if t := h.queued[ch]; t != nil {
+		t.Stop()
+		delete(h.queued, ch)
+	}
+	if len(h.queued) == 0 {
+		h.nextSlot = time.Time{} // nobody is waiting, so the next publish starts at once
 	}
 }
 
@@ -152,14 +150,13 @@ func (h *SignalHub) spreadLocked(chs []chan struct{}) {
 		h.nextSlot = now
 	}
 	if h.queued == nil {
-		h.queued = map[chan struct{}]bool{}
+		h.queued = map[chan struct{}]*time.Timer{}
 	}
 	for _, ch := range chs {
-		if h.queued[ch] {
+		if h.queued[ch] != nil {
 			continue
 		}
-		h.queued[ch] = true
-		time.AfterFunc(h.nextSlot.Sub(now), func() {
+		h.queued[ch] = time.AfterFunc(h.nextSlot.Sub(now), func() {
 			h.mu.Lock()
 			delete(h.queued, ch)
 			h.mu.Unlock()
@@ -191,6 +188,11 @@ func (h *SignalHub) Wake(tenantID, deviceID string) {
 func (h *SignalHub) wakeAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	for _, t := range h.queued {
+		t.Stop() // everyone is rung below
+	}
+	clear(h.queued)
+	h.nextSlot = time.Time{}
 	for _, m := range []map[string][]chan struct{}{h.device, h.group} {
 		for _, chs := range m {
 			for _, ch := range chs {
