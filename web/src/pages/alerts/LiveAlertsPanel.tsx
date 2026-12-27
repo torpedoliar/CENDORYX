@@ -11,6 +11,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { useSession } from '../../app/AuthSession'
 import { ALERTS_ACK_ROLES } from '../../lib/roles'
 import { useTaxonomy } from '../../app/Taxonomy'
+import { spotlight } from '../../lib/spot'
 
 type State =
   | { k: 'loading' }
@@ -161,7 +162,7 @@ export function LiveAlertsPanel({ base }: { base: string }) {
                 {a.summary && <div className="mt-0.5 text-[13px] text-ink-2">{formatAlertSummary(a, t)}</div>}
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
                   {a.device_id && (
-                    <Link to="/devices/$deviceId" params={{ deviceId: a.device_id }} className="font-semibold text-ink-2 hover:underline">
+                    <Link to="/devices/$deviceId" params={{ deviceId: a.device_id }} onClick={() => spotlight(['device'])} className="font-semibold text-ink-2 hover:underline">
                       {a.device_name && a.device_name !== a.device_id ? a.device_name : shortId(a.device_id)}
                     </Link>
                   )}
