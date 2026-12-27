@@ -362,10 +362,6 @@ func serveAPKRelease(w http.ResponseWriter, r *http.Request, opts Options, tenan
 		writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "app release not found"})
 		return
 	}
-	// Streaming a build takes longer than the global WriteTimeout; extend this connection.
-	if rc := http.NewResponseController(w); rc != nil {
-		_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Minute))
-	}
 	release, err := opts.Apps.GetAPKRelease(r.Context(), tenantID, releaseID)
 	if err != nil {
 		if errors.Is(err, store.ErrReleaseNotFound) {
@@ -383,19 +379,9 @@ func serveAPKRelease(w http.ResponseWriter, r *http.Request, opts Options, tenan
 		return
 	}
 	defer f.Close()
-	stat, err := f.Stat()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "app release bytes are unavailable"})
-		return
-	}
 	w.Header().Set("Content-Type", "application/vnd.android.package-archive")
-	w.Header().Set("Content-Length", strconv.FormatInt(stat.Size(), 10))
-	w.Header().Set("X-Cendoryx-Sha256", release.SHA256)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+release.Package+`-`+strconv.FormatInt(release.VersionCode, 10)+`.apk"`)
-	w.WriteHeader(http.StatusOK)
-	if _, err := io.Copy(w, f); err != nil {
-		slog.Warn("apk stream interrupted", "release", release.ID, "error", err)
-	}
+	serveDownload(w, r, release.SHA256, time.Time{}, f)
 }
 
 type kioskApprovalRequest struct {

@@ -330,8 +330,9 @@ object AgentWire {
             url = serverUrl + path,
             headers = headers(credential, userAgent),
             body = "",
-            // A 100 MiB build over a slow plant link needs more than the JSON read timeout.
-            readTimeoutOverrideMs = 120_000,
+            // A 100 MiB build over a slow plant link uses resumable Range retries; cap one
+            // stalled read at 30s so a hung download does not starve queued commands.
+            readTimeoutOverrideMs = 30_000,
         )
     }
 

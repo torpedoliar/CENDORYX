@@ -2000,14 +2000,15 @@ export async function fetchInstanceBackups(base: string, opts: ApiRequestOptions
   return (await res.json()) as ApiBackupsList
 }
 
-export async function runInstanceBackup(base: string, credentials?: RequestCredentials): Promise<{ run: ApiBackupRun }> {
+/** `run` is absent (202) while the backup is still going; follow it with fetchInstanceBackups. */
+export async function runInstanceBackup(base: string, credentials?: RequestCredentials): Promise<{ run?: ApiBackupRun }> {
   const res = await fetch(base + "/v1/instance/backups/run", {
     method: "POST",
     headers: { Accept: "application/json" },
     credentials: credentials ?? "omit",
   })
   if (!res.ok) throw await readApiError(res)
-  return (await res.json()) as { run: ApiBackupRun }
+  return (await res.json()) as { run?: ApiBackupRun }
 }
 
 export async function fetchInstanceHealth(base: string, opts: ApiRequestOptions = {}): Promise<ApiInstanceHealth> {

@@ -175,13 +175,9 @@ func handleServeAgentAPK(w http.ResponseWriter, r *http.Request, opts Options) {
 		return
 	}
 	defer f.Close()
-	if rc := http.NewResponseController(w); rc != nil {
-		_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Minute))
-	}
 	w.Header().Set("Content-Type", "application/vnd.android.package-archive")
-	w.Header().Set("X-Cendoryx-Sha256", m.SHA256)
 	w.Header().Set("Cache-Control", "no-cache")
-	http.ServeContent(w, r, agentapk.FileName, m.UploadedAt, f)
+	serveDownload(w, r, m.SHA256, m.UploadedAt, f)
 }
 
 // handleUploadAgentAPK streams the upload to a staged file, reads the manifest and the

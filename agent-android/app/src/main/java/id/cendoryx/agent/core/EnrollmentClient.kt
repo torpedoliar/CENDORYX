@@ -18,6 +18,11 @@ fun interface HttpTransport {
     @Throws(IOException::class)
     fun download(request: HttpRequest, dest: java.io.File, maxBytes: Long): Long =
         throw IOException("this transport cannot stream downloads")
+
+    /** Resumable variant: callers pass the partial file keyed by [expectedSha256]. */
+    @Throws(IOException::class)
+    fun download(request: HttpRequest, dest: java.io.File, maxBytes: Long, expectedSha256: String): Long =
+        download(request, dest, maxBytes)
 }
 
 /** HttpURLConnection transport (no third-party HTTP stack in the skeleton). */
@@ -75,7 +80,23 @@ class UrlConnectionTransport(
         }
     }
 
-    override fun download(request: HttpRequest, dest: java.io.File, maxBytes: Long): Long {
+    override fun download(request: HttpRequest, dest: java.io.File, maxBytes: Long): Long =
+        downloadInternal(request, dest, maxBytes, expectedSha256 = null)
+
+    override fun download(request: HttpRequest, dest: java.io.File, maxBytes: Long, expectedSha256: String): Long =
+        downloadInternal(request, dest, maxBytes, expectedSha256 = ResumableDownloads.normalizeSha256(expectedSha256))
+
+    private class DownloadSizeExceededException : IOException("download exceeds the size bound")
+
+    private fun downloadInternal(request: HttpRequest, dest: java.io.File, maxBytes: Long, expectedSha256: String?): Long {
+        if (expectedSha256 != null) {
+            dest.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        }
+        var offset = if (expectedSha256 != null && dest.isFile) dest.length() else 0L
+        if (expectedSha256 != null && offset > maxBytes) {
+            dest.delete()
+            offset = 0L
+        }
         val conn = URL(request.url).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = request.method
@@ -89,28 +110,86 @@ class UrlConnectionTransport(
                 conn.sslSocketFactory = ctx.socketFactory
             }
             request.headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+            // Keep byte offsets exact for Range/Content-Range and Content-Length checks.
+            conn.setRequestProperty("Accept-Encoding", "identity")
+            if (expectedSha256 != null && offset > 0L) {
+                conn.setRequestProperty("Range", "bytes=$offset-")
+                conn.setRequestProperty("If-Range", "\"$expectedSha256\"")
+            }
             val status = conn.responseCode
+            if (status == HttpURLConnection.HTTP_PARTIAL) {
+                if (expectedSha256 == null || offset <= 0L) {
+                    dest.delete()
+                    conn.inputStream?.close()
+                    throw IOException("unexpected HTTP 206")
+                }
+                val range = ResumableDownloads.validatePartialResponse(
+                    offset = offset,
+                    maxBytes = maxBytes,
+                    expectedSha = expectedSha256,
+                    contentRangeHeader = conn.getHeaderField("Content-Range"),
+                    serverShaHeader = conn.getHeaderField("X-Cendoryx-Sha256"),
+                ) ?: run {
+                    dest.delete()
+                    conn.inputStream?.close()
+                    throw IOException("invalid Content-Range or sha256")
+                }
+                val expectedTotal = range.completeLength
+                    ?: conn.contentLengthLong.takeIf { it >= 0L }?.let { offset + it }
+                return streamToFile(conn, dest, append = true, startTotal = offset, maxBytes = maxBytes, expectedTotal = expectedTotal)
+            }
+            if (status == 416) {
+                if (expectedSha256 != null) dest.delete()
+                conn.errorStream?.close()
+                throw IOException("HTTP 416")
+            }
             if (status < 200 || status > 299) {
                 conn.errorStream?.close()
                 throw IOException("HTTP " + status)
             }
-            var total = 0L
-            dest.outputStream().use { out ->
+            val expectedTotal = conn.contentLengthLong.takeIf { it >= 0L }
+            return streamToFile(conn, dest, append = false, startTotal = 0L, maxBytes = maxBytes, expectedTotal = expectedTotal)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun streamToFile(
+        conn: HttpURLConnection,
+        dest: java.io.File,
+        append: Boolean,
+        startTotal: Long,
+        maxBytes: Long,
+        expectedTotal: Long?,
+    ): Long {
+        if (expectedTotal != null && expectedTotal > maxBytes) {
+            dest.delete()
+            conn.inputStream?.close()
+            throw IOException("download exceeds the size bound")
+        }
+        var total = startTotal
+        try {
+            java.io.FileOutputStream(dest, append).use { out ->
                 conn.inputStream.use { input ->
                     val chunk = ByteArray(8192)
                     while (true) {
                         val n = input.read(chunk)
                         if (n < 0) break
                         total += n
-                        if (total > maxBytes) throw IOException("download exceeds the size bound")
+                        if (total > maxBytes) throw DownloadSizeExceededException()
                         out.write(chunk, 0, n)
                     }
                 }
             }
-            return total
-        } finally {
-            conn.disconnect()
+        } catch (e: DownloadSizeExceededException) {
+            // Delete only after FileOutputStream has closed (required on Windows).
+            dest.delete()
+            throw e
         }
+        if (expectedTotal != null && total < expectedTotal) {
+            throw IOException("incomplete download ($total/$expectedTotal)")
+        }
+        return total
     }
 
     // InputStream.readNBytes is API 33+; keep a minSdk-26-safe loop.

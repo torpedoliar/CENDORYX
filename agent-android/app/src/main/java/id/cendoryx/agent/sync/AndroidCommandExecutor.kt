@@ -16,6 +16,7 @@ import id.cendoryx.agent.core.ApkDownloader
 import id.cendoryx.agent.core.CommandAction
 import id.cendoryx.agent.core.CommandExecutor
 import id.cendoryx.agent.core.ExecutionResult
+import id.cendoryx.agent.core.ResumableDownloads
 import id.cendoryx.agent.store.AgentStore
 import java.io.File
 import java.io.IOException
@@ -39,6 +40,11 @@ class AndroidCommandExecutor(
     private val apkDownloader: ApkDownloader? = null,
     private val resumeKiosk: (() -> ExecutionResult)? = null,
     private val resetRunner: (DevicePolicyManager) -> Unit = ::factoryReset,
+    private val downloadProgressBytes: (String) -> Long = { sha ->
+        ResumableDownloads.partialFile(File(context.filesDir, "download-partials"), sha)?.takeIf { it.isFile }?.length() ?: 0L
+    },
+    private val downloadSleep: (Long) -> Unit = Thread::sleep,
+    private val downloadNowMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : CommandExecutor {
 
     override fun execute(action: CommandAction): ExecutionResult = when (action) {
@@ -153,7 +159,7 @@ class AndroidCommandExecutor(
         val downloader = apkDownloader ?: return ExecutionResult.Failed("apk download is unavailable")
         val dest = File(context.cacheDir, "command-" + action.releaseId + ".apk")
         return try {
-            when (val res = downloader.download(action, dest)) {
+            when (val res = downloadWithRetry(downloader, action, dest)) {
                 is AgentResponse.Success -> Unit
                 is AgentResponse.Unauthorized -> return ExecutionResult.Failed("apk download refused (HTTP " + res.status + ")")
                 is AgentResponse.Retryable -> return ExecutionResult.Failed("apk download failed: " + (res.reason ?: "network"))
@@ -163,6 +169,18 @@ class AndroidCommandExecutor(
         } finally {
             dest.delete()
         }
+    }
+
+    private fun downloadWithRetry(
+        downloader: ApkDownloader,
+        action: CommandAction.InstallApp,
+        dest: File,
+    ): AgentResponse<Unit> = ResumableDownloads.downloadWithRetry(
+        progressBytes = { downloadProgressBytes(action.sha256) },
+        sleep = downloadSleep,
+        nowMs = downloadNowMs,
+    ) {
+        downloader.download(action, dest)
     }
 
     private fun installerFor(): android.content.pm.PackageInstaller =
@@ -251,7 +269,7 @@ class AndroidCommandExecutor(
         val dest = File(staging, action.sha256 + ".tmp")
         return try {
             val proxy = CommandAction.InstallApp(action.name, "push", 1, action.sha256, action.sizeBytes, action.url)
-            when (val res = downloader.download(proxy, dest)) {
+            when (val res = downloadWithRetry(downloader, proxy, dest)) {
                 is AgentResponse.Success -> Unit
                 is AgentResponse.Unauthorized -> return ExecutionResult.Failed("file download refused (HTTP " + res.status + ")")
                 is AgentResponse.Retryable -> return ExecutionResult.Failed("file download failed: " + (res.reason ?: "network"))
