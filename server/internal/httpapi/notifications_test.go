@@ -51,7 +51,8 @@ func notificationServer(t *testing.T, fake *fakeNotifications, role string, inst
 	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011", InstanceAdmin: instanceAdmin,
 		Email: "owner@example.com", DisplayName: "Owner", Role: role, ExpiresAt: time.Now().Add(time.Hour)}
 	h := New(Options{Auth: fa, Devices: &fakeReader{}, Notifications: fake, AllowedOrigins: []string{"http://localhost:5173"},
-		Now: func() time.Time { return notificationNow }})
+		TaskInstallationID: func() string { return "installation-1" },
+		Now:                func() time.Time { return notificationNow }})
 	code, _ := auth.TOTPCode(secret, uint64(notificationNow.Unix()/30))
 	login := loginReq(t, h, "owner@example.com", testPassword, code)
 	return h, login.Result().Cookies(), fa.session.TenantID
@@ -79,7 +80,7 @@ func TestNotificationsFollowTheContract(t *testing.T) {
 	if rr.Code != http.StatusOK || strings.TrimSpace(rr.Body.String()) != want {
 		t.Fatalf("status %d body %s", rr.Code, rr.Body.String())
 	}
-	if fake.tenant != tenant || fake.viewer.AdminID != "admin-1" || fake.resolved {
+	if fake.tenant != tenant || fake.viewer.AdminID != "admin-1" || fake.viewer.InstallationID != "installation-1" || fake.resolved {
 		t.Fatalf("tenant %q viewer %+v resolved %v", fake.tenant, fake.viewer, fake.resolved)
 	}
 	if rr = serve(h, "GET", "/v1/notifications?scope=resolved", "", cookies); rr.Code != http.StatusOK || !fake.resolved {

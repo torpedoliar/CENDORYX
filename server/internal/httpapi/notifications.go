@@ -54,10 +54,15 @@ type markReadRequest struct {
 // maxReadGroups matches the number of groups one GET can show.
 const maxReadGroups = 100
 
-// notificationViewer takes everything that decides visibility from the session alone.
-func notificationViewer(s store.Session) store.NotificationViewer {
-	return store.NotificationViewer{AdminID: s.AdminID, InstanceAdmin: s.InstanceAdmin,
+// notificationViewer takes everything that decides visibility from the session and the
+// server itself, never from the request.
+func notificationViewer(opts Options, s store.Session) store.NotificationViewer {
+	v := store.NotificationViewer{AdminID: s.AdminID, InstanceAdmin: s.InstanceAdmin,
 		EnrollmentIssue: auth.Role(s.Role).Can(auth.CapEnrollmentIssue)}
+	if opts.TaskInstallationID != nil {
+		v.InstallationID = opts.TaskInstallationID()
+	}
+	return v
 }
 
 func registerNotificationRoutes(mux *http.ServeMux, opts Options) {
@@ -84,7 +89,7 @@ func handleListNotifications(w http.ResponseWriter, r *http.Request, opts Option
 	defer cancel()
 	// Taken before the query, so "read all up to" never covers what came in during it.
 	now := opts.Now().UTC().Truncate(time.Microsecond)
-	feed, err := opts.Notifications.ListNotifications(ctx, s.TenantID, notificationViewer(s), scope == "resolved", now)
+	feed, err := opts.Notifications.ListNotifications(ctx, s.TenantID, notificationViewer(opts, s), scope == "resolved", now)
 	if err != nil {
 		writeStoreError(w, "list notifications", err)
 		return
@@ -131,7 +136,7 @@ func handleMarkNotificationsRead(w http.ResponseWriter, r *http.Request, opts Op
 			invalid("all_up_to must be RFC3339")
 			return
 		}
-		err = opts.Notifications.MarkAllNotificationsRead(ctx, s.TenantID, notificationViewer(s), upTo, opts.Now())
+		err = opts.Notifications.MarkAllNotificationsRead(ctx, s.TenantID, notificationViewer(opts, s), upTo, opts.Now())
 	} else {
 		reads := make([]store.NotificationRead, 0, len(req.Groups))
 		for _, g := range req.Groups {
@@ -142,7 +147,7 @@ func handleMarkNotificationsRead(w http.ResponseWriter, r *http.Request, opts Op
 			}
 			reads = append(reads, store.NotificationRead{Key: g.Key, UpTo: upTo})
 		}
-		err = opts.Notifications.MarkNotificationsRead(ctx, s.TenantID, notificationViewer(s), reads, opts.Now())
+		err = opts.Notifications.MarkNotificationsRead(ctx, s.TenantID, notificationViewer(opts, s), reads, opts.Now())
 	}
 	if err != nil {
 		writeStoreError(w, "mark notifications read", err)
