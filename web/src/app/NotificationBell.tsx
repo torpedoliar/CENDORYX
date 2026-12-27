@@ -89,6 +89,8 @@ export function NotificationBell() {
   const unknown = failed && !active
   const groups = data?.groups ?? []
   const counts = tally(groups)
+  // Nothing that is finished still needs action.
+  const tabs = view === 'resolved' ? TABS.filter((tab) => tab !== 'action') : TABS
 
   function title(g: ApiNotificationGroup) {
     return t(`notifications.title.${kindOf(g.type)}.${g.count > 1 ? 'many' : 'one'}`, { n: fmtNum(g.count) })
@@ -118,11 +120,11 @@ export function NotificationBell() {
   }
 
   const tabKeys = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const at = TABS.indexOf(filter as (typeof TABS)[number])
-    const next = e.key === 'ArrowRight' ? at + 1 : e.key === 'ArrowLeft' ? at - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : null
+    const at = tabs.indexOf(filter as (typeof TABS)[number])
+    const next = e.key === 'ArrowRight' ? at + 1 : e.key === 'ArrowLeft' ? at - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : null
     if (next === null) return
     e.preventDefault()
-    const tab = TABS[(next + TABS.length) % TABS.length]
+    const tab = tabs[(next + tabs.length) % tabs.length]
     setFilter(tab)
     e.currentTarget.querySelector<HTMLElement>(`[data-tab="${tab}"]`)?.focus()
   }
@@ -248,7 +250,7 @@ export function NotificationBell() {
               onKeyDown={tabKeys}
               className="mx-4 mt-3 flex shrink-0 gap-1 overflow-x-auto rounded-[12px] bg-sunken p-1 [scrollbar-width:none]"
             >
-              {TABS.map((tab) => {
+              {tabs.map((tab) => {
                 const on = filter === tab
                 return (
                   <button

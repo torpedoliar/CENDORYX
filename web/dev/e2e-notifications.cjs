@@ -239,6 +239,7 @@ const DESTINATIONS = {
       await openPanel();
       await panel.getByRole('button', { name: 'Lihat yang sudah selesai (7 hari)' }).click();
       await panel.getByText('HP ini sudah dilepas').waitFor();
+      assert.equal(await panel.getByRole('tab', { name: /Perlu tindakan/ }).count(), 0, 'finished work needs no action');
       assert.equal(await panel.locator('button[data-testid="notif-card"]').count(), 0);
       await panel.getByRole('button', { name: 'Kembali ke notifikasi aktif' }).click();
       await page.mouse.click(5, height - 5);
