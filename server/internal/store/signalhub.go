@@ -23,12 +23,18 @@ type SignalHub struct {
 	done      chan struct{}
 	ready     chan struct{} // closed once the first LISTEN is live
 	listenURL string
+	nextSlot  time.Time              // when the next paced group wake is due
+	queued    map[chan struct{}]bool // waiters that already have a slot
 }
 
 // maxHoldsPerDevice bounds concurrent long-polls of ONE device. A device needs exactly one
 // hold; more than a couple in flight is either a bug or an attempt to exhaust the server's
 // goroutines/memory, so extra requests are answered immediately instead of held.
 const maxHoldsPerDevice = 2
+
+// spreadWakesPerSecond paces group wakes across the whole hub, so thousands of handsets do
+// not sync in the same instant and starve the dashboard: 5,000 waiters take 25 s.
+const spreadWakesPerSecond = 200
 
 // signalNote is the NOTIFY payload both notify helpers send.
 type signalNote struct {
@@ -125,19 +131,49 @@ func (h *SignalHub) unregister(keys []string, chs []chan struct{}) {
 	}
 }
 
-// wake wakes every waiter of one key.
+// wake wakes every waiter of one key: a device's at once, a group's paced.
 func (h *SignalHub) wake(key string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	m := h.device
 	if len(key) > 0 && key[0] == 'g' {
-		m = h.group
+		h.spreadLocked(h.group[key])
+		return
 	}
-	for _, ch := range m[key] {
-		select {
-		case ch <- struct{}{}:
-		default:
+	for _, ch := range h.device[key] {
+		ring(ch)
+	}
+}
+
+// spreadLocked gives each waiter the next free slot. A waiter that already has one keeps
+// it, so repeated publishes do not lengthen the queue.
+func (h *SignalHub) spreadLocked(chs []chan struct{}) {
+	now := time.Now()
+	if h.nextSlot.Before(now) {
+		h.nextSlot = now
+	}
+	if h.queued == nil {
+		h.queued = map[chan struct{}]bool{}
+	}
+	for _, ch := range chs {
+		if h.queued[ch] {
+			continue
 		}
+		h.queued[ch] = true
+		time.AfterFunc(h.nextSlot.Sub(now), func() {
+			h.mu.Lock()
+			delete(h.queued, ch)
+			h.mu.Unlock()
+			ring(ch)
+		})
+		h.nextSlot = h.nextSlot.Add(time.Second / spreadWakesPerSecond)
+	}
+}
+
+// ring never blocks: a waiter's channel holds one wake.
+func ring(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
 	}
 }
 
@@ -158,10 +194,7 @@ func (h *SignalHub) wakeAll() {
 	for _, m := range []map[string][]chan struct{}{h.device, h.group} {
 		for _, chs := range m {
 			for _, ch := range chs {
-				select {
-				case ch <- struct{}{}:
-				default:
-				}
+				ring(ch)
 			}
 		}
 	}

@@ -29,6 +29,7 @@ Lapisan akses database PostgreSQL 16 (`pgx/v5`) untuk instance MDM: pool koneksi
 
 ## Jebakan terbukti dari kode
 - `defaultMaxConns = 20`, `statement_timeout = 30000` ms, `idle_in_transaction_session_timeout = 60000` ms (bisa di-override lewat query URL DB) (`server/internal/store/pg.go:34-60`).
+- `SignalHub` membangunkan HP satu per satu untuk catatan grup (200 per detik di seluruh hub; 5.000 HP = 25 detik); catatan satu perangkat (perintah, kunci, hapus) tetap seketika (`signalhub.go`, `spreadWakesPerSecond`).
 - `SignalHub` menahan satu koneksi `LISTEN` permanen selama proses hidup (`pg.go:45-47`, `signalhub.go:207`).
 - Role runtime `cendoryx_app` hanya mendapat grant kolom spesifik (`dev/app-role.sql`): misalnya `audit_event` hanya `SELECT, INSERT` (append-only); `admin_user` tidak boleh dihapus/dibuat runtime. Lupa menerapkan ulang `dev/app-role.sql` setelah migrasi membuat query gagal 500.
 - `audit_event` memakai `FORCE ROW LEVEL SECURITY`: query tanpa `set_config('app.tenant_id', ...)` mengembalikan 0 baris tanpa error (`server/README.md:114`).
