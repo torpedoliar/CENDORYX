@@ -34,6 +34,7 @@ type MemStore struct {
 	activities        []InstallationActivity
 	nextActivityID    int64
 	remoteTasks       map[string]RemoteTask
+	notificationReads map[string]map[string]time.Time // operator id -> group key
 	licenses          map[string]IssuedLicense
 	licenseSeq        map[string]int64
 	licenseSets       map[string][]LicenseSetRecord

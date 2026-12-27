@@ -54,6 +54,11 @@ type Store interface {
 	FinishBackupRun(ctx context.Context, id, status, fileName string, sizeBytes int64, sha256, errMsg string, finishedAt time.Time) error
 	ListBackupRuns(ctx context.Context, limit int) ([]BackupRun, error)
 
+	// Notification bell: remote tasks that ended badly, and each operator's read marks.
+	ListAttentionTasks(ctx context.Context, now time.Time) ([]AttentionTask, error)
+	ListNotificationReads(ctx context.Context, operatorID string) (map[string]time.Time, error)
+	MarkNotificationsRead(ctx context.Context, operatorID string, marks map[string]time.Time) error
+
 	GetOperatorByEmail(ctx context.Context, email string) (Operator, error)
 	GetOperator(ctx context.Context, id string) (Operator, error)
 	ListOperators(ctx context.Context) ([]Operator, error)

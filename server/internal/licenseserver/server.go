@@ -1693,6 +1693,7 @@ func NewHandler(opts Options) http.Handler {
 	}))
 
 	registerOverviewRoute(mux, opts)
+	registerNotificationRoutes(mux, opts)
 
 	// First-run Setup Wizard routes
 	registerSetupRoutes(mux, opts)

@@ -320,6 +320,10 @@ type InstallationAggregateView struct {
 	DevicesUsed      int        `json:"devices_used"`
 	OverCapacity     bool       `json:"over_capacity"`
 	WritesBlocked    bool       `json:"writes_blocked"`
+	// IssuedAt is the set's issue time; LapsedAt is when the last seat package of a set
+	// with no seats left ran out (nil for a cancelled set). Both feed the notifications.
+	IssuedAt time.Time  `json:"-"`
+	LapsedAt *time.Time `json:"-"`
 }
 
 type ActivationCode struct {
