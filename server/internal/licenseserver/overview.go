@@ -64,9 +64,7 @@ func buildOverview(now time.Time, customers []Customer, insts []Installation, re
 	o.Attention = []OverviewAttention{}
 	o.Activity = []AuditEntry{}
 
-	custName := map[string]string{}
 	for _, c := range customers {
-		custName[c.ID] = c.Name
 		o.Customers.Total++
 		if c.Active {
 			o.Customers.Active++
@@ -74,81 +72,44 @@ func buildOverview(now time.Time, customers []Customer, insts []Installation, re
 			o.Customers.Inactive++
 		}
 	}
-
-	var items []OverviewAttention
 	for _, in := range insts {
 		o.Installations.Total++
 		if in.LastCheckinAt != nil && now.Sub(*in.LastCheckinAt) <= 24*time.Hour {
 			o.Installations.CheckedIn24h++
 		}
 		o.Delivery[in.DeliveryState]++
-		name := in.Name
-		if name == "" {
-			name = in.ID
-		}
-		cname := in.CustomerName
-		if cname == "" {
-			cname = custName[in.CustomerID]
-		}
-		base := OverviewAttention{CustomerID: in.CustomerID, CustomerName: cname, InstallationID: in.ID, InstallationName: name}
 
 		if in.LatestSetFormat >= license.SetFormatVersion && in.Aggregate != nil {
 			if in.Aggregate.State == "valid" {
 				o.Licenses.Active++
 				o.Licenses.Seats += in.Aggregate.SeatsTotal
-				if in.ExpiringSoon && in.Aggregate.ExpiresAt != nil {
-					o.Licenses.Expiring30d++
-					a := base
-					a.Kind, a.Severity, a.At = "expiring", "warn", in.Aggregate.ExpiresAt
-					a.Days = int(in.Aggregate.ExpiresAt.Sub(now).Hours() / 24)
-					if a.Days <= 7 {
-						a.Severity = "danger"
-					}
-					items = append(items, a)
-				}
 			}
 		} else if l := in.LatestLicense; l != nil {
-			authState := computeAuthoritativeLicenseState(l, now)
-			if authState == "valid" || authState == "grace" {
+			if state := computeAuthoritativeLicenseState(l, now); state == "valid" || state == "grace" {
 				o.Licenses.Active++
 				o.Licenses.Seats += l.Seats
-				if in.ExpiringSoon && l.ExpiresAt != nil {
-					o.Licenses.Expiring30d++
-					a := base
-					a.Kind, a.Severity, a.At = "expiring", "warn", l.ExpiresAt
-					a.Days = int(l.ExpiresAt.Sub(now).Hours() / 24)
-					if a.Days <= 7 {
-						a.Severity = "danger"
-					}
-					items = append(items, a)
-				}
 			}
-		}
-		if in.DeliveryState == "terbit_belum_diambil" {
-			o.Licenses.PendingPickup++
-			a := base
-			a.Kind, a.Severity = "pending_pickup", "warn"
-			if in.LatestLicense != nil {
-				a.At = &in.LatestLicense.IssuedAt
-			}
-			items = append(items, a)
-		}
-		if in.LastCheckinAt != nil && now.Sub(*in.LastCheckinAt) > overviewSilentAfter {
-			a := base
-			a.Kind, a.Severity, a.At = "silent", "warn", in.LastCheckinAt
-			a.Days = int(now.Sub(*in.LastCheckinAt).Hours() / 24)
-			items = append(items, a)
 		}
 	}
-	for _, rc := range regCodes {
-		if rc.UsedAt == nil && rc.RevokedAt == nil && rc.ExpiresAt.Before(now) && now.Sub(rc.ExpiresAt) <= overviewRegCodeWindow {
-			cname := rc.CustomerName
-			if cname == "" {
-				cname = custName[rc.CustomerID]
-			}
-			exp := rc.ExpiresAt
-			items = append(items, OverviewAttention{Kind: "registration_expired", Severity: "warn", CustomerID: rc.CustomerID, CustomerName: cname, Label: rc.CodePrefix, At: &exp})
+
+	// The rows the console asks the server for; it counts the other kinds itself.
+	var items []OverviewAttention
+	for _, p := range stateProblems(now, problemInput{Customers: customers, Installations: insts, RegCodes: regCodes}) {
+		switch p.Kind {
+		case problemExpiring:
+			o.Licenses.Expiring30d++
+		case problemPendingPickup:
+			o.Licenses.PendingPickup++
+		case problemSilent, problemRegistrationExpired:
+		default:
+			continue
 		}
+		severity := "warn"
+		if p.Severity == severityCritical {
+			severity = "danger"
+		}
+		items = append(items, OverviewAttention{Kind: p.Kind, Severity: severity, CustomerID: p.CustomerID, CustomerName: p.CustomerName,
+			InstallationID: p.InstallationID, InstallationName: p.InstallationName, Label: p.Label, Days: p.Days, At: p.At})
 	}
 	rank := func(a OverviewAttention) int {
 		switch {
@@ -184,17 +145,7 @@ func registerOverviewRoute(mux *http.ServeMux, opts Options) {
 	mux.Handle("GET /v1/overview", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
 		ctx := r.Context()
 		now := opts.now()
-		customers, err := opts.Store.ListCustomers(ctx)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "error", "failed to build overview")
-			return
-		}
-		insts, err := opts.Store.ListInstallations(ctx, now)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "error", "failed to build overview")
-			return
-		}
-		regCodes, err := opts.Store.ListRegistrationCodes(ctx)
+		in, err := loadProblemState(ctx, opts.Store, now)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "error", "failed to build overview")
 			return
@@ -204,6 +155,6 @@ func registerOverviewRoute(mux *http.ServeMux, opts Options) {
 			writeError(w, http.StatusInternalServerError, "error", "failed to build overview")
 			return
 		}
-		writeJSON(w, http.StatusOK, buildOverview(now, customers, insts, regCodes, audit))
+		writeJSON(w, http.StatusOK, buildOverview(now, in.Customers, in.Installations, in.RegCodes, audit))
 	}))
 }

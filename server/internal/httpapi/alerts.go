@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
@@ -21,6 +22,10 @@ type alertDTO struct {
 	RaisedAt       string  `json:"raised_at"`
 	AcknowledgedAt *string `json:"acknowledged_at,omitempty"`
 	ResolvedAt     *string `json:"resolved_at,omitempty"`
+	// Device and site names travel with the list only.
+	DeviceName *string `json:"device_name,omitempty"`
+	SiteID     *string `json:"site_id,omitempty"`
+	SiteName   *string `json:"site_name,omitempty"`
 }
 
 type listAlertsResponse struct {
@@ -30,7 +35,8 @@ type listAlertsResponse struct {
 
 func toAlertDTO(a store.Alert) alertDTO {
 	d := alertDTO{ID: a.ID, TenantID: a.TenantID, DeviceID: a.DeviceID, Type: a.Type, Severity: a.Severity,
-		Status: a.Status, Summary: a.Summary, RaisedAt: a.RaisedAt.UTC().Format(time.RFC3339)}
+		Status: a.Status, Summary: a.Summary, RaisedAt: a.RaisedAt.UTC().Format(time.RFC3339),
+		DeviceName: a.DeviceName, SiteID: a.SiteID, SiteName: a.SiteName}
 	if a.AcknowledgedAt != nil {
 		s := a.AcknowledgedAt.UTC().Format(time.RFC3339)
 		d.AcknowledgedAt = &s
@@ -42,7 +48,7 @@ func toAlertDTO(a store.Alert) alertDTO {
 	return d
 }
 
-func handleListAlerts(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
+func handleListAlerts(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
 	q := r.URL.Query()
 	pageSize, err := parsePageSize(q.Get("page_size"))
 	if err != nil {
@@ -54,21 +60,26 @@ func handleListAlerts(w http.ResponseWriter, r *http.Request, opts Options, tena
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "status must be open, acknowledged or resolved"})
 		return
 	}
+	filter := store.AlertFilter{Status: status, Type: q.Get("type"), SiteID: q.Get("site_id")}
+	if filter.SiteID != "" && !ids.IsUUID(filter.SiteID) {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "site_id must be a UUID"})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	page, err := opts.Alerts.ListAlerts(ctx, tenantID, status, pageSize, q.Get("page_token"))
+	page, err := opts.Alerts.ListAlerts(ctx, s.TenantID, filter, pageSize, q.Get("page_token"))
 	if err != nil {
 		writeStoreError(w, "list alerts", err)
 		return
 	}
 	out := listAlertsResponse{Alerts: make([]alertDTO, 0, len(page.Alerts)), NextPageToken: page.NextToken}
 	for _, a := range page.Alerts {
-		out.Alerts = append(out.Alerts, toAlertDTO(a))
+		out.Alerts = append(out.Alerts, alertFor(s, a))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-func handleGetAlert(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
+func handleGetAlert(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
 	id := r.PathValue("id")
 	if !ids.IsUUID(id) {
 		writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "alert not found"})
@@ -76,7 +87,7 @@ func handleGetAlert(w http.ResponseWriter, r *http.Request, opts Options, tenant
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	a, err := opts.Alerts.GetAlert(ctx, tenantID, id)
+	a, err := opts.Alerts.GetAlert(ctx, s.TenantID, id)
 	if err != nil {
 		if errors.Is(err, store.ErrAlertNotFound) {
 			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "alert not found"})
@@ -85,7 +96,15 @@ func handleGetAlert(w http.ResponseWriter, r *http.Request, opts Options, tenant
 		writeStoreError(w, "read alert", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toAlertDTO(a))
+	writeJSON(w, http.StatusOK, alertFor(s, a))
+}
+
+// alertFor is the alert as this role may see it: an employee number needs custody.read.
+func alertFor(s store.Session, a store.Alert) alertDTO {
+	if !auth.Role(s.Role).Can(auth.CapCustodyRead) {
+		a = a.WithoutEmployee()
+	}
+	return toAlertDTO(a)
 }
 
 // handleAcknowledgeAlert is the first write operation: open -> acknowledged, idempotent,
@@ -111,5 +130,5 @@ func handleAcknowledgeAlert(w http.ResponseWriter, r *http.Request, opts Options
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, toAlertDTO(a))
+	writeJSON(w, http.StatusOK, alertFor(s, a))
 }

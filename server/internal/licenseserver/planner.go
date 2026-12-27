@@ -1123,7 +1123,18 @@ func ComputeInstallationAggregate(inst Installation, latestSet *LicenseSetRecord
 		if agg.State == license.StateValid {
 			st = "valid"
 		}
+		var lapsed *time.Time
+		if st == "expired" && agg.SeatsTotal == 0 {
+			for _, p := range s.Packages {
+				if p.Kind != license.PackageKindEdition && p.ExpiresAt != nil && p.ExpiresAt.Before(now) &&
+					(lapsed == nil || p.ExpiresAt.After(*lapsed)) {
+					lapsed = utcTimePtr(p.ExpiresAt)
+				}
+			}
+		}
 		return &InstallationAggregateView{
+			IssuedAt:         s.IssuedAt.UTC(),
+			LapsedAt:         lapsed,
 			SeatsTotal:       agg.SeatsTotal,
 			Edition:          agg.Edition,
 			State:            st,

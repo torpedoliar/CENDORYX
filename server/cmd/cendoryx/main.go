@@ -247,6 +247,7 @@ func run(ctx context.Context) {
 			opts.Auth = reader
 			opts.Taxonomy = reader
 			opts.Alerts = reader
+			opts.Notifications = reader
 			opts.Audit = reader
 			opts.Commands = reader
 			opts.Policies = reader
