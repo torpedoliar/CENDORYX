@@ -47,6 +47,7 @@ export const id: Shape<typeof en> = {
       "channelDefault": "Bawaan sistem",
       "channelCustom": "Kustom",
       "channelOff": "Mati",
+      "noRecipient": "Penerima belum diisi: peringatan hanya tampil di dashboard. Pilih Kustom untuk mengirimnya.",
       "saved": "Pengaturan tersimpan.",
       "saveButton": "Simpan ke server",
       "saveError": "Pengaturan gagal disimpan.",

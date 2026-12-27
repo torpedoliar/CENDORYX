@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button, Card, MechLabel, Segmented } from '../../components/ui'
+import { Button, Card, Led, MechLabel, Segmented } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
 import { fetchSettings, resolveApiBase, saveSettings, type ApiSettings } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
@@ -90,6 +90,11 @@ export function LiveSettingsCard() {
           { value: 'custom', label: t('settings.live.channelCustom') },
           { value: 'off', label: t('settings.live.channelOff') },
         ]} />
+      {value.mode === 'default' && loaded?.default_recipients_apply === false && (
+        <p className="flex items-start gap-2 text-[13px] text-ink-2">
+          <Led tone="warning" size={7} />{t('settings.live.noRecipient')}
+        </p>
+      )}
       {value.mode === 'custom' && (
         <input className={inputCls} value={value.value} placeholder={placeholder} disabled={!canWrite}
           onChange={(e) => onChange({ mode: 'custom', value: e.target.value })} aria-label={label} />

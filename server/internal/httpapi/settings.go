@@ -29,15 +29,18 @@ func registerSettingsRoutes(mux *http.ServeMux, opts Options) {
 	}), opts))
 }
 
-// settingsDTO documents the null/empty contract: null means "use the deployment default",
-// while an empty string disables that channel for the tenant.
+// settingsDTO documents the null/empty contract: null means "use the deployment default"
+// (for recipients only while DefaultRecipientsApply), while an empty string disables that
+// channel for the tenant.
 type settingsDTO struct {
 	OfflineThresholdMinutes        *int    `json:"offline_threshold_minutes"`
 	AlertEmailTo                   *string `json:"alert_email_to"`
 	AlertTelegramChatID            *string `json:"alert_telegram_chat_id"`
 	DefaultOfflineThresholdMinutes int     `json:"default_offline_threshold_minutes"`
-	UpdatedBy                      string  `json:"updated_by,omitempty"`
-	UpdatedAt                      string  `json:"updated_at,omitempty"`
+	// DefaultRecipientsApply is false when a null recipient sends nothing (several companies).
+	DefaultRecipientsApply bool   `json:"default_recipients_apply"`
+	UpdatedBy              string `json:"updated_by,omitempty"`
+	UpdatedAt              string `json:"updated_at,omitempty"`
 }
 
 type settingsPutRequest struct {
@@ -52,6 +55,7 @@ func settingsDTOOf(s store.TenantSettings) settingsDTO {
 		AlertEmailTo:                   s.AlertEmailTo,
 		AlertTelegramChatID:            s.AlertTelegramChatID,
 		DefaultOfflineThresholdMinutes: int(store.DeviceOfflineThreshold / time.Minute),
+		DefaultRecipientsApply:         !s.SeveralTenants,
 		UpdatedBy:                      s.UpdatedBy,
 	}
 	if !s.UpdatedAt.IsZero() {

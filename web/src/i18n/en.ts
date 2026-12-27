@@ -44,6 +44,7 @@ export const en = {
       "channelDefault": "System default",
       "channelCustom": "Custom",
       "channelOff": "Off",
+      "noRecipient": "No recipient yet: alerts only show in the dashboard. Choose Custom to send them.",
       "saved": "Settings saved.",
       "saveButton": "Save to server",
       "saveError": "The settings could not be saved.",

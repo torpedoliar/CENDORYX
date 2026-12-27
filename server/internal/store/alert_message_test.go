@@ -20,7 +20,8 @@ func TestAlertNotificationWording(t *testing.T) {
 	// A serial typed by the handset: it must not start a new line or a mail header.
 	mustExec(t, r.mig, "UPDATE device SET serial_number = $2, battery_percent = 9 WHERE id = $1::uuid", id, r.tag+"\r\nBcc: x@evil.test‮")
 	name := r.tag + " Bcc: x@evil.test"
-	r.app.SetAlertDelivery(AlertDelivery{EmailTo: "ops@example.test", EmailTransport: true, TelegramChat: "-1001", TelegramTransport: true})
+	r.app.SetAlertDelivery(AlertDelivery{EmailTransport: true, TelegramTransport: true})
+	defer ownRecipients(t, r.mig, probeTenantA, "ops@example.test", "-1001")()
 
 	// latest returns the newest queued message and checks both channels carry the same one.
 	latest := func() (subject, body string) {

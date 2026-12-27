@@ -1815,6 +1815,8 @@ export type ApiSettings = {
   alert_email_to: string | null
   alert_telegram_chat_id: string | null
   default_offline_threshold_minutes: number
+  /** false = more than one company on this server: a null recipient sends nothing. */
+  default_recipients_apply?: boolean
   updated_by?: string
   updated_at?: string
 }

@@ -163,7 +163,8 @@ func (p *PG) raiseInstanceAlert(ctx context.Context, kind, severity, summary str
 			).Scan(&alertID); err != nil {
 				return fmt.Errorf("insert backup.failed alert: %w", err)
 			}
-			return p.enqueueAlertNotifications(ctx, tx, tid, alertID, kind, severity, summary, now)
+			// About the server, not the company: the server recipient always stands in.
+			return queueAlertNotifications(ctx, tx, p.alertDelivery(), tid, alertID, kind, severity, summary, now)
 		}); err != nil {
 			return err
 		}
