@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -171,9 +172,14 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 
 // resolveEndedAlerts closes the alerts that do not follow device state: a refused login a
 // day later, a failed backup after a successful one, an unreachable License Server after a
-// later answer, and a license set alert after a newer set is installed. The comparisons are
-// strict: a set's own alerts may carry its install instant.
+// later answer, and a license set alert after a newer set is installed. A package alert
+// stays when that newer set still has the package expired or inside the reminder window.
+// The comparisons are strict: a set's own alerts may carry its install instant.
 func resolveEndedAlerts(ctx context.Context, tx pgx.Tx, now time.Time) error {
+	due, err := duePackageRefs(ctx, tx, now)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `UPDATE alert a SET status = 'resolved', resolved_at = $1,
 		       acknowledged_at = COALESCE(a.acknowledged_at, $1)
 		 WHERE a.status IN ('open', 'acknowledged')
@@ -185,11 +191,29 @@ func resolveEndedAlerts(ctx context.Context, tx pgx.Tx, now time.Time) error {
 		             AND (s.value->>'last_check_in')::timestamptz > a.raised_at))
 		     OR (a.type IN ('license.package_expiring', 'license.package_expired', 'license.package_voided',
 		                    'license.v2_grace_forfeited', 'license.set_conflict')
-		         AND EXISTS (SELECT 1 FROM license_set l WHERE l.installed_at > a.raised_at)))`,
-		now, now.Add(-refusedLoginAlertAge)); err != nil {
+		         AND EXISTS (SELECT 1 FROM license_set l WHERE l.installed_at > a.raised_at)
+		         AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) ref WHERE strpos(a.summary, ref) > 0)))`,
+		now, now.Add(-refusedLoginAlertAge), due); err != nil {
 		return fmt.Errorf("resolve ended alerts: %w", err)
 	}
 	return nil
+}
+
+// duePackageRefs names the installed packages that are expired or inside the reminder window.
+func duePackageRefs(ctx context.Context, tx pgx.Tx, now time.Time) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT package_id::text FROM license_package WHERE expires_at <= $1`,
+		now.AddDate(0, 0, license.ExpiryReminderDays[0]))
+	if err != nil {
+		return nil, fmt.Errorf("query due license packages: %w", err)
+	}
+	refs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("scan due license packages: %w", err)
+	}
+	for i, id := range refs {
+		refs[i] = license.ShortPackageRef(id)
+	}
+	return refs, nil
 }
 
 // raiseConditionAlert inserts one deduplicated alert and queues its notifications inside

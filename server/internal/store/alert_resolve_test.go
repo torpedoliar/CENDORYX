@@ -191,32 +191,76 @@ func TestAlertsResolveAfterAcknowledgement(t *testing.T) {
 		expect(a, "resolved", "after reconnect")
 	})
 
-	t.Run("license package alerts close when a newer set is installed", func(t *testing.T) {
+	t.Run("license package alerts close only when the newer set fixes the package", func(t *testing.T) {
 		install := func(at time.Time) {
 			t.Helper()
 			exec(`INSERT INTO license_set (format_version, set_id, sequence, issued_at, signed_file, installed_at)
 				VALUES (3, gen_random_uuid(), 1, $1, '{}', $1)
 				ON CONFLICT (singleton) DO UPDATE SET installed_at = EXCLUDED.installed_at`, at)
 		}
+		// packageExpires puts a base package in the installed set, expiring in that many days.
+		packageExpires := func(id string, days int) {
+			t.Helper()
+			exec(`INSERT INTO license_package (package_id, set_sequence, kind, seats, edition, term, issued_at, expires_at)
+				VALUES ($1, 1, 'base', 10, 'essential', 'annual', $2, $3)
+				ON CONFLICT (package_id) DO UPDATE SET expires_at = EXCLUDED.expires_at`,
+				id, now.AddDate(-1, 0, 0), now.AddDate(0, 0, days))
+		}
+		const (
+			near      = "11111111-0000-4000-8000-000000000001"
+			expired   = "22222222-0000-4000-8000-000000000002"
+			renewed   = "33333333-0000-4000-8000-000000000003"
+			removed   = "44444444-0000-4000-8000-000000000004"
+			forfeited = "55555555-0000-4000-8000-000000000005"
+		)
+		// The summaries carry the short package reference the reminder writer puts there.
+		alerts := []struct{ name, kind, summary string }{
+			{"near", "license.package_expiring", "Paket lisensi 11111111...0001 (base) akan berakhir"},
+			{"expired", "license.package_expired", "Paket lisensi 22222222...0002 (base) berakhir"},
+			{"renewed", "license.package_expiring", "Paket lisensi 33333333...0003 (base) akan berakhir"},
+			{"removed", "license.package_voided", "Paket lisensi 44444444...0004 (base) dicabut"},
+			{"forfeited", "license.v2_grace_forfeited", "Lisensi v2 (55555555...0005, 10 seat) berakhir"},
+			{"conflict", "license.set_conflict", "Set lisensi #2 ditolak"},
+		}
 		raised := now.Add(-time.Hour)
 		install(raised) // the set that caused the alerts is stamped with the same instant
-		kinds := []string{"license.package_expiring", "license.package_expired", "license.package_voided",
-			"license.v2_grace_forfeited", "license.set_conflict"}
 		ids := map[string]string{}
-		for _, kind := range kinds {
-			if err := app.RaiseLicenseAlert(ctx, kind, "warning", kind, raised); err != nil {
+		for _, a := range alerts {
+			if err := app.RaiseLicenseAlert(ctx, a.kind, "warning", a.summary, raised); err != nil {
 				t.Fatal(err)
 			}
-			ids[kind] = acknowledge(tenantA, kind)
+			var id string
+			if err := pool.QueryRow(ctx, `SELECT id::text FROM alert WHERE tenant_id = $1 AND summary = $2`, tenantA, a.summary).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			ids[a.name] = id
+			if _, err := app.AcknowledgeAlert(ctx, tenantA, id, now, AuditActor{Kind: "admin", Identifier: "resolve-test"}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		derive(tenantA)
-		for _, kind := range kinds {
-			expect(ids[kind], "acknowledged", kind+" with the same set")
+		for _, a := range alerts {
+			expect(ids[a.name], "acknowledged", a.name+" with the same set")
 		}
+
+		install(now.Add(-time.Minute))
+		packageExpires(near, 5)
+		packageExpires(expired, -3)
+		packageExpires(renewed, 400)
+		packageExpires(forfeited, 400)
+		derive(tenantA)
+		expect(ids["near"], "acknowledged", "newer set, package still about to expire")
+		expect(ids["expired"], "acknowledged", "newer set, package still expired")
+		expect(ids["renewed"], "resolved", "package renewed")
+		expect(ids["forfeited"], "resolved", "forfeited package renewed")
+		expect(ids["removed"], "resolved", "package no longer in the set")
+		expect(ids["conflict"], "resolved", "set conflict after a newer set")
+
 		install(now)
+		packageExpires(near, 61)
+		exec(`UPDATE license_package SET term = 'perpetual', expires_at = NULL, maintenance_until = $2 WHERE package_id = $1`, expired, now)
 		derive(tenantA)
-		for _, kind := range kinds {
-			expect(ids[kind], "resolved", kind+" with a newer set")
-		}
+		expect(ids["near"], "resolved", "package beyond the reminder window")
+		expect(ids["expired"], "resolved", "package now perpetual")
 	})
 }

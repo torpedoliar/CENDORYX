@@ -14,9 +14,6 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
-// ADR 0066 §7: reminder thresholds in descending days-before-expiry.
-var packageExpiryThresholds = []int{60, 30, 14, 7, 1}
-
 // LifecycleSetDB is the optional store extension implemented by *store.PG for v3 set
 // persistence, notice ack bookkeeping, and deduplicated package expiry reminders. Keeping
 // it separate from LifecycleDB preserves compatibility with legacy in-memory test fakes.
@@ -88,7 +85,7 @@ func EvaluateLicenseSetReminders(
 			if inserted {
 				summary := fmt.Sprintf(
 					"Paket lisensi %s (%s, %d seat, edisi %s) dicabut pada set #%d. Kuota atau fitur efektif dapat berkurang seketika; hubungi operator License Server untuk penyesuaian paket.",
-					shortPackageRef(pid), prev.Kind, prev.Seats, prev.Edition, newSet.Sequence,
+					license.ShortPackageRef(pid), prev.Kind, prev.Seats, prev.Edition, newSet.Sequence,
 				)
 				if err := db.RaiseLicenseAlert(ctx, "license.package_voided", "warning", summary, t); err != nil {
 					slog.Warn("raise package void alert failed", "package_id", pid, "error", err)
@@ -109,13 +106,13 @@ func EvaluateLicenseSetReminders(
 			alertKind := "license.package_expired"
 			summary := fmt.Sprintf(
 				"Paket lisensi %s (%s, %d seat, edisi %s) berakhir pada %s UTC. Tidak ada masa tenggang pada format v3; perpanjang paket melalui License Server agar kuota/fitur kembali aktif.",
-				shortPackageRef(pid), pkg.Kind, pkg.Seats, pkg.Edition, exp.Format("2006-01-02 15:04"),
+				license.ShortPackageRef(pid), pkg.Kind, pkg.Seats, pkg.Edition, exp.Format("2006-01-02 15:04"),
 			)
 			if pkg.Kind == license.PackageKindBase && graceForfeitedUntil != nil {
 				alertKind = "license.v2_grace_forfeited"
 				summary = fmt.Sprintf(
 					"Lisensi v2 (%s, %d seat, edisi %s) berakhir %s UTC dan masa tenggang 14 hari (hingga %s UTC) hangus setelah konversi ke format v3. Status menjadi kedaluwarsa dan dashboard masuk mode baca-saja sampai paket base diperpanjang.",
-					shortPackageRef(pid), pkg.Seats, pkg.Edition, exp.Format("2006-01-02"), graceForfeitedUntil.UTC().Format("2006-01-02"),
+					license.ShortPackageRef(pid), pkg.Seats, pkg.Edition, exp.Format("2006-01-02"), graceForfeitedUntil.UTC().Format("2006-01-02"),
 				)
 			}
 			entry := store.LicenseReminderEntry{
@@ -139,7 +136,7 @@ func EvaluateLicenseSetReminders(
 
 		// Package still valid at t <= exp: find all passed thresholds in {60, 30, 14, 7, 1}.
 		var passed []int
-		for _, days := range packageExpiryThresholds {
+		for _, days := range license.ExpiryReminderDays {
 			windowStart := exp.Add(-time.Duration(days) * 24 * time.Hour)
 			if !t.Before(windowStart) {
 				passed = append(passed, days)
@@ -178,7 +175,7 @@ func EvaluateLicenseSetReminders(
 			}
 			summary := fmt.Sprintf(
 				"Paket lisensi %s (%s, %d seat, edisi %s) akan berakhir dalam <=%d hari (sisa %d hari, berakhir %s UTC). Perpanjang sebelum tanggal berakhir agar kapasitas/edisi tidak berkurang seketika.",
-				shortPackageRef(pid), pkg.Kind, pkg.Seats, pkg.Edition, urgent, daysLeft, exp.Format("2006-01-02 15:04"),
+				license.ShortPackageRef(pid), pkg.Kind, pkg.Seats, pkg.Edition, urgent, daysLeft, exp.Format("2006-01-02 15:04"),
 			)
 			if err := db.RaiseLicenseAlert(ctx, "license.package_expiring", "warning", summary, t); err != nil {
 				slog.Warn("raise package expiring alert failed", "package_id", pid, "error", err)
@@ -233,7 +230,7 @@ func BuildLicenseReminders(set license.Set, effNow time.Time, events []store.Lic
 		}
 		if ps.Counted {
 			urgent := 0
-			for _, days := range packageExpiryThresholds {
+			for _, days := range license.ExpiryReminderDays {
 				if !t.Before(exp.Add(-time.Duration(days) * 24 * time.Hour)) {
 					urgent = days
 				}
@@ -304,11 +301,4 @@ func BuildLicenseReminders(set license.Set, effNow time.Time, events []store.Lic
 		return out[i].ID < out[j].ID
 	})
 	return out
-}
-
-func shortPackageRef(id string) string {
-	if len(id) <= 13 {
-		return id
-	}
-	return id[:8] + "..." + id[len(id)-4:]
 }
