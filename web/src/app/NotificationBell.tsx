@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button, cx } from '../components/ui'
-import type { ApiNotificationGroup } from '../lib/api'
+import { shortId, type ApiNotificationGroup } from '../lib/api'
 import { fmtAgo, fmtDate, fmtDateTime, fmtNum, fmtTime } from '../lib/format'
 import { dur, snap } from '../lib/motion'
 import {
@@ -95,7 +95,9 @@ export function NotificationBell() {
   }
   function detail(g: ApiNotificationGroup) {
     if (g.subject?.retired) return t('notifications.retired')
-    const where = [g.count === 1 ? g.subject?.name : null, g.site?.name].filter(Boolean).join(' · ')
+    // A phone without a serial number is named by its id on the server: show the short form.
+    const phone = g.subject?.name && g.subject.name === g.subject.device_id ? shortId(g.subject.name) : g.subject?.name
+    const where = [g.count === 1 ? phone : null, g.site?.name].filter(Boolean).join(' · ')
     if (g.expires_at) return [where, t('notifications.answerBy', { time: fmtDateTime(Date.parse(g.expires_at)) })].filter(Boolean).join(' · ')
     return where || t(`notifications.detail.${kindOf(g.type)}`)
   }

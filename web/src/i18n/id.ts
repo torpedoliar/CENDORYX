@@ -760,6 +760,7 @@ export const id: Shape<typeof en> = {
       "deviceBatteryLow": "Baterai {{device}} di {{pct}}% dan tidak mengisi daya",
       "deviceStorageLow": "Penyimpanan {{device}} menipis ({{free}} MiB tersedia)",
       "deviceGeofence": "{{device}} keluar dari geofence lokasi ({{meters}} m dari pusat)",
+      "operatorUnknownHidden": "Check In ditolak: operator tidak dikenal atau tidak aktif",
       "operatorUnknown": "Check In ditolak: operator {{operator}} tidak dikenal atau tidak aktif",
       "shiftNotSharedMode": "Check In ditolak: perangkat tidak dalam mode bersama (login)",
       "licenseServerUnreachable": "Lisensi berakhir dalam 30 hari atau sudah kedaluwarsa, dan server lisensi tidak terjangkau.",

@@ -53,6 +53,8 @@ for (const lang of ['id', 'en']) {
     assert.notEqual(title, t('alerts.type.unknown'), `${lang} ${type}: no title`);
     assert.ok(body && body !== title && body !== t('alerts.summaries.unknown') && !/\{\{|^alerts\./.test(body), `${lang} ${type}: no explanation: ${body}`);
   }
+  // What helpdesk and viewer receive: the same sentence without the employee number.
+  assert.equal(formatAlertSummary({ type: 'operator.unknown', summary: 'Shift login refused: unknown or inactive operator' }, t), messages.alerts.summaries.operatorUnknownHidden);
   assert.match(formatAlertSummary({ type: 'license.package_voided', summary: SENT['license.package_voided'] }, t), /25/);
   const expiring = formatAlertSummary({ type: 'license.package_expiring', summary: SENT['license.package_expiring'] }, t);
   for (const part of ['50', '12', '2027-01-07']) assert.ok(expiring.includes(part), `${lang}: ${expiring}`);

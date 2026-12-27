@@ -37,7 +37,7 @@ const GROUPS = [
 const RESOLVED = [group('device.storage_low', 'warning', 60 * 48, { site, unread: false, subject: { device_id: DEVICE, name: 'HP-GDG-09', retired: true } })];
 
 const state = { groups: GROUPS, fail: false, posts: [], alertQueries: [] };
-const reset = () => { state.groups = GROUPS.map((g) => ({ ...g })); state.fail = false; state.posts = []; };
+const reset = () => { state.groups = GROUPS.map((g) => ({ ...g })); state.fail = false; state.expired = false; state.posts = []; };
 
 async function stub(route) {
   const req = route.request();
@@ -52,6 +52,7 @@ async function stub(route) {
   if (p === '/v1/notifications/read') {
     const body = req.postDataJSON();
     state.posts.push(body);
+    if (state.expired) return route.fulfill({ status: 403, json: { status: 'forbidden', reason: 'license expired' } });
     for (const g of state.groups) if (body.all_up_to || body.groups.some((x) => x.key === g.key)) g.unread = false;
     return route.fulfill({ status: 204 });
   }
@@ -193,6 +194,19 @@ const DESTINATIONS = {
           await page.getByText('HP-GDG-04').waitFor();
         }
       }
+
+      // An expired license refuses the read receipt: no error, and the destination still opens.
+      reset();
+      state.expired = true;
+      await goto('/overview');
+      await openPanel();
+      await cards.and(page.locator('[data-type="device.battery_low"]')).click();
+      await page.waitForURL(new RegExp('#/devices/' + DEVICE));
+      await page.locator('[data-spot="device"].spot').waitFor();
+      assert.equal(state.posts.length, 1);
+      await openPanel();
+      assert.equal(await panel.getByRole('alert').count(), 0, 'no error shown');
+      assert.equal(await page.getByText(/403|lisensi sudah berakhir/i).count(), 0, 'no error shown');
 
       // Mark all covers what is on screen.
       reset();

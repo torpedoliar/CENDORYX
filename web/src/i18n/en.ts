@@ -757,6 +757,7 @@ export const en = {
       "deviceBatteryLow": "{{device}} battery at {{pct}}% and not charging",
       "deviceStorageLow": "{{device}} storage low ({{free}} MiB free)",
       "deviceGeofence": "{{device}} left the site geofence ({{meters}} m from centre)",
+      "operatorUnknownHidden": "Check In refused: unknown or inactive operator",
       "operatorUnknown": "Check In refused: unknown or inactive operator {{operator}}",
       "shiftNotSharedMode": "Check In refused: device is not in shared-login mode",
       "licenseServerUnreachable": "License expires within 30 days or has expired, and the license server is unreachable.",

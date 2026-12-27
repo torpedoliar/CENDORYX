@@ -162,7 +162,7 @@ export function LiveAlertsPanel({ base }: { base: string }) {
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
                   {a.device_id && (
                     <Link to="/devices/$deviceId" params={{ deviceId: a.device_id }} className="font-semibold text-ink-2 hover:underline">
-                      {a.device_name || shortId(a.device_id)}
+                      {a.device_name && a.device_name !== a.device_id ? a.device_name : shortId(a.device_id)}
                     </Link>
                   )}
                   {(a.site_name || a.site_id) && <span>{a.site_name || siteName(a.site_id!)}</span>}
