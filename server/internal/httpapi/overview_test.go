@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ func (f *fakeOverview) Overview(_ context.Context, tenantID string, _ time.Time)
 	return store.OverviewCounts{
 		DevicesTotal: 5, DevicesOnline: 3, DevicesOffline: 2,
 		AlertsOpen: 4, AlertsAcknowledged: 1, ShiftsActive: 2, AppReleases: 6,
+		Sites: []store.SiteCounts{{ID: "site-1", Total: 5, Online: 3, Attention: 1}},
 	}, nil
 }
 
@@ -65,6 +67,9 @@ func TestOverviewRoleMatrixAndCounts(t *testing.T) {
 			if out.DevicesTotal != 5 || out.DevicesOnline != 3 || out.DevicesOffline != 2 ||
 				out.AlertsOpen != 4 || out.AlertsAcknowledged != 1 || out.ShiftsActive != 2 || out.AppReleases != 6 {
 				t.Fatalf("counts = %+v", out)
+			}
+			if !strings.Contains(rr.Body.String(), `"sites":[{"id":"site-1","total":5,"online":3,"attention":1}]`) {
+				t.Fatalf("sites = %s", rr.Body.String())
 			}
 			if reader.gotTenant != "00000000-0000-0000-0000-000000000011" {
 				t.Fatalf("tenant = %q", reader.gotTenant)

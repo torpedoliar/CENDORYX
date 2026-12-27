@@ -67,7 +67,8 @@ func TestAlertNotificationLifecycle(t *testing.T) {
 			Payload: json.RawMessage(payload), OccurredAt: at}
 	}
 	// One refused login with both channels configured: an alert plus two notifications.
-	pApp.SetAlertDelivery(AlertDelivery{EmailTo: "ops@example.test", TelegramChat: "-1001", EmailTransport: true, TelegramTransport: true})
+	pApp.SetAlertDelivery(AlertDelivery{EmailTransport: true, TelegramTransport: true})
+	defer ownRecipients(t, pMig, tenantA, "ops@example.test", "-1001")()
 	results, _, err := pApp.UploadEvents(ctx, tenantA, deviceID, []AgentEvent{
 		ev(1, "aaaaaaaa-1111-4111-8111-111111111111", `{"operator":"NOBODY-1"}`, now),
 	}, now)

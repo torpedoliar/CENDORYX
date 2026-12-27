@@ -71,12 +71,27 @@ func (p *PG) alertDelivery() AlertDelivery {
 	return p.delivery
 }
 
-// enqueueAlertNotifications inserts one queued row per configured channel, inside the
-// caller's alert transaction. It is a no-op when no channel is configured. A per-tenant
-// destination (T13 settings) wins over the deployment default, and an explicit empty value
-// disables that channel for the tenant.
+// enqueueAlertNotifications queues a company alert. The server default recipient stands in
+// for a missing company recipient only while the server holds one company: otherwise it
+// would send one company's staff and phones to somebody else.
 func (p *PG) enqueueAlertNotifications(ctx context.Context, tx pgx.Tx, tenantID, alertID, alertType, severity, summary string, now time.Time) error {
-	d, err := tenantAlertDelivery(ctx, tx, tenantID, p.alertDelivery())
+	fallback := p.alertDelivery()
+	several, err := serverHasSeveralTenants(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if several {
+		fallback.EmailTo, fallback.TelegramChat = "", ""
+	}
+	return queueAlertNotifications(ctx, tx, fallback, tenantID, alertID, alertType, severity, summary, now)
+}
+
+// queueAlertNotifications inserts one queued row per configured channel, inside the
+// caller's alert transaction. It is a no-op when no channel is configured. A per-tenant
+// destination (T13 settings) wins over fallback, and an explicit empty value disables that
+// channel for the tenant.
+func queueAlertNotifications(ctx context.Context, tx pgx.Tx, fallback AlertDelivery, tenantID, alertID, alertType, severity, summary string, now time.Time) error {
+	d, err := tenantAlertDelivery(ctx, tx, tenantID, fallback)
 	if err != nil {
 		return err
 	}

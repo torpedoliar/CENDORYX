@@ -127,3 +127,95 @@ func TestOverviewCounts(t *testing.T) {
 		t.Fatalf("tenant B saw tenant A data: %+v", other)
 	}
 }
+
+// The landing page's per-site figures are counted by the server: paging the fleet in the
+// browser stopped at 1,000 phones and silently under-reported every site.
+func TestOverviewCountsPerSiteBeyondOneThousandDevices(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	_, _, app, mig, _ := openIsolatedLicenseSetDB(t, ctx, "")
+
+	scan := func(sql string, args ...any) (id string) {
+		t.Helper()
+		if err := mig.pool.QueryRow(ctx, sql, args...).Scan(&id); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		return id
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := mig.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	partner := scan(`INSERT INTO partner (id, name) VALUES (gen_random_uuid(), 'P') RETURNING id::text`)
+	tenant := func(name string) string {
+		return scan(`INSERT INTO tenant (id, partner_id, name) VALUES (gen_random_uuid(), $1, $2) RETURNING id::text`, partner, name)
+	}
+	// site creates a location with n phones, the first `online` of them seen a minute ago and
+	// the rest never.
+	site := func(tn, name string, n, online int) string {
+		id := scan(`INSERT INTO site (id, tenant_id, name, time_zone) VALUES (gen_random_uuid(), $1, $2, 'Asia/Jakarta') RETURNING id::text`, tn, name)
+		group := scan(`INSERT INTO device_group (id, tenant_id, site_id, name, device_mode) VALUES (gen_random_uuid(), $1, $2, $3, 'shared_login') RETURNING id::text`, tn, id, name)
+		exec(`INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number, last_seen_at)
+			SELECT gen_random_uuid(), $1, $2, $3, 'android', $4 || '-' || g,
+			       CASE WHEN g <= $6 THEN now() - interval '1 minute' END
+			  FROM generate_series(1, $5::int) g`, tn, id, group, name, n, online)
+		return id
+	}
+	tenantA, tenantB := tenant("A"), tenant("B")
+	big, dark, small := site(tenantA, "big", 700, 450), site(tenantA, "dark", 500, 0), site(tenantA, "small", 101, 101)
+	empty := site(tenantA, "empty", 0, 0)
+	other := site(tenantB, "other", 40, 10)
+
+	exec(`UPDATE device SET retired_at = now() WHERE serial_number = 'small-101'`)
+	alert := func(tn, serial, kind, status string) {
+		exec(`INSERT INTO alert (id, tenant_id, device_id, type, status, summary, acknowledged_at)
+			SELECT gen_random_uuid(), $1, id, $3, $4, 'probe', CASE WHEN $4 = 'acknowledged' THEN now() END
+			  FROM device WHERE tenant_id = $1 AND serial_number = $2`, tn, serial, kind, status)
+	}
+	alert(tenantA, "big-1", "test.one", "open")
+	alert(tenantA, "big-1", "test.two", "open") // one phone, counted once
+	alert(tenantA, "big-2", "test.one", "open")
+	alert(tenantA, "big-3", "test.one", "acknowledged")
+	alert(tenantA, "small-101", "test.one", "open") // retired phone
+	alert(tenantB, "other-1", "test.one", "open")
+
+	sites := func(tn string) (OverviewCounts, map[string]SiteCounts) {
+		t.Helper()
+		out, err := app.Overview(ctx, tn, time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]SiteCounts{}
+		var total int64
+		for _, s := range out.Sites {
+			m[s.ID] = s
+			total += s.Total
+		}
+		if total != out.DevicesTotal {
+			t.Fatalf("sites add up to %d, fleet is %d", total, out.DevicesTotal)
+		}
+		return out, m
+	}
+	out, got := sites(tenantA)
+	want := map[string]SiteCounts{
+		big:   {ID: big, Total: 700, Online: 450, Attention: 2},
+		dark:  {ID: dark, Total: 500},
+		small: {ID: small, Total: 100, Online: 100},
+	}
+	if out.DevicesTotal != 1300 || len(got) != len(want) {
+		t.Fatalf("total=%d sites=%+v", out.DevicesTotal, got)
+	}
+	for id, w := range want {
+		if got[id] != w {
+			t.Fatalf("site = %+v, want %+v", got[id], w)
+		}
+	}
+	if _, ok := got[empty]; ok {
+		t.Fatalf("a site without phones carries no figures: %+v", got[empty])
+	}
+	if _, got := sites(tenantB); len(got) != 1 || got[other] != (SiteCounts{ID: other, Total: 40, Online: 10, Attention: 1}) {
+		t.Fatalf("tenant B = %+v", got)
+	}
+}

@@ -1634,6 +1634,8 @@ export type ApiOverview = {
   alerts_acknowledged: number
   shifts_active: number
   app_releases: number
+  /** Locations that have phones; `attention` counts phones with an open alert. */
+  sites: { id: string; total: number; online: number; attention: number }[]
 }
 
 export async function fetchOverview(
@@ -1813,6 +1815,8 @@ export type ApiSettings = {
   alert_email_to: string | null
   alert_telegram_chat_id: string | null
   default_offline_threshold_minutes: number
+  /** false = more than one company on this server: a null recipient sends nothing. */
+  default_recipients_apply?: boolean
   updated_by?: string
   updated_at?: string
 }
