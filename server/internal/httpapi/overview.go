@@ -33,6 +33,8 @@ type overviewDTO struct {
 	AlertsAcknowledged int64 `json:"alerts_acknowledged"`
 	ShiftsActive       int64 `json:"shifts_active"`
 	AppReleases        int64 `json:"app_releases"`
+	// Sites lists only locations that have phones.
+	Sites []store.SiteCounts `json:"sites"`
 }
 
 func handleOverview(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
@@ -47,9 +49,12 @@ func handleOverview(w http.ResponseWriter, r *http.Request, opts Options, tenant
 		writeStoreError(w, "overview", err)
 		return
 	}
+	if counts.Sites == nil {
+		counts.Sites = []store.SiteCounts{}
+	}
 	writeJSON(w, http.StatusOK, overviewDTO{
 		DevicesTotal: counts.DevicesTotal, DevicesOnline: counts.DevicesOnline, DevicesOffline: counts.DevicesOffline,
 		AlertsOpen: counts.AlertsOpen, AlertsAcknowledged: counts.AlertsAcknowledged,
-		ShiftsActive: counts.ShiftsActive, AppReleases: counts.AppReleases,
+		ShiftsActive: counts.ShiftsActive, AppReleases: counts.AppReleases, Sites: counts.Sites,
 	})
 }

@@ -1634,6 +1634,8 @@ export type ApiOverview = {
   alerts_acknowledged: number
   shifts_active: number
   app_releases: number
+  /** Locations that have phones; `attention` counts phones with an open alert. */
+  sites: { id: string; total: number; online: number; attention: number }[]
 }
 
 export async function fetchOverview(

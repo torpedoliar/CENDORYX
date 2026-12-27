@@ -64,7 +64,6 @@ export function LiveOverviewBody() {
   const [groups, setGroups] = useState<ApiGroup[] | null>(null)
   const [policies, setPolicies] = useState<ApiPolicy[] | null>(null)
   const [overview, setOverview] = useState<ApiOverview | null>(null)
-  const [devices, setDevices] = useState<ApiDevice[] | null>(null)
   const [license, setLicense] = useState<ApiLicense | null>(null)
   // Kept with its reason so the "could not check" row can say why.
   const [licenseFailure, setLicenseFailure] = useState<{ failed: unknown } | null>(null)
@@ -97,8 +96,8 @@ export function LiveOverviewBody() {
       .then((v) => { if (!c.signal.aborted) setLicense(v) })
       .catch((error: unknown) => { if (!c.signal.aborted) setLicenseFailure({ failed: error }) })
     void (async () => {
-      // The map's per-site counts need the fleet; page with the same cap the reports panel
-      // uses so a very large fleet cannot stall the landing page.
+      // The action list checks connections from the fleet; page with the same cap the reports
+      // panel uses so a very large fleet cannot stall the landing page.
       try {
         const all: ApiDevice[] = []
         let token = ''
@@ -108,26 +107,25 @@ export function LiveOverviewBody() {
           token = r.next_page_token
           if (!token) break
         }
-        if (!c.signal.aborted) setDevices(all)
         set('devices', { list: all, partial: token !== '' })
       } catch (error) { set('devices', { failed: error }) }
     })()
     return () => c.abort()
   }, [live, base, instanceAdmin, attempt])
 
+  // Counted by the server: the paged fleet above stops at 1,000 phones.
+  const siteCounts = useMemo(() => overview?.sites && new Map(overview.sites.map((s) => [s.id, s])), [overview])
+
   const mapSites: MapSite[] = useMemo(() => {
     if (!sites) return []
-    const fleet = devices ?? []
     return sites
       .filter((s) => hasValidSiteCoords(s.latitude, s.longitude))
       .map((s) => {
-        const own = fleet.filter((d) => d.site_id === s.id)
-        const online = own.filter((d) => d.connection_state === 'online').length
-        const attention = own.some((d) => (d.attention_reasons?.length ?? 0) > 0 || ['noncompliant', 'non_compliant', 'failed'].includes(d.compliance_state))
-        const worst: MapSite['worst'] = attention ? 'warning' : own.length > 0 && online === 0 ? 'offline' : 'online'
-        return { id: s.id, name: s.name, lat: s.latitude!, lng: s.longitude!, total: own.length, online, worst }
+        const { total = 0, online = 0, attention = 0 } = siteCounts?.get(s.id) ?? {}
+        const worst: MapSite['worst'] = attention > 0 ? 'warning' : total > 0 && online === 0 ? 'offline' : 'online'
+        return { id: s.id, name: s.name, lat: s.latitude!, lng: s.longitude!, total, online, worst }
       })
-  }, [sites, devices])
+  }, [sites, siteCounts])
 
   /** The license step: what the server says, and what the admin may do about it. */
   const licenseStep = useMemo(() => {
@@ -320,17 +318,16 @@ export function LiveOverviewBody() {
               : <ul className="mt-3 divide-y divide-line/60">
                   {sites.map((s) => {
                     // Status is LED + words from the site's real devices, never a fixed colour.
-                    const own = (devices ?? []).filter((d) => d.site_id === s.id)
-                    const online = own.filter((d) => d.connection_state === 'online').length
+                    const { total = 0, online = 0 } = siteCounts?.get(s.id) ?? {}
                     return (
                       <li key={s.id} className="flex flex-wrap items-center gap-2 py-2 text-[14px]">
                         <span className="font-medium">{s.name}</span>
                         <span className="ml-auto flex items-center gap-2 text-[13px] text-ink-2">
-                          {devices == null
+                          {!siteCounts
                             ? t('live.loading')
-                            : own.length === 0
+                            : total === 0
                               ? t('overview.liveBody.siteEmpty')
-                              : <><Led tone={online > 0 ? 'online' : 'offline'} size={7} />{t('overview.onlineOf', { on: online, total: own.length })}</>}
+                              : <><Led tone={online > 0 ? 'online' : 'offline'} size={7} />{t('overview.onlineOf', { on: online, total })}</>}
                         </span>
                         <span className="font-mono text-[12px] text-ink-3">{s.time_zone}</span>
                       </li>
