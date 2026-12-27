@@ -44,6 +44,7 @@ class AndroidCommandExecutor(
         ResumableDownloads.partialFile(File(context.filesDir, "download-partials"), sha)?.takeIf { it.isFile }?.length() ?: 0L
     },
     private val downloadSleep: (Long) -> Unit = Thread::sleep,
+    private val downloadNowMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : CommandExecutor {
 
     override fun execute(action: CommandAction): ExecutionResult = when (action) {
@@ -177,6 +178,7 @@ class AndroidCommandExecutor(
     ): AgentResponse<Unit> = ResumableDownloads.downloadWithRetry(
         progressBytes = { downloadProgressBytes(action.sha256) },
         sleep = downloadSleep,
+        nowMs = downloadNowMs,
     ) {
         downloader.download(action, dest)
     }

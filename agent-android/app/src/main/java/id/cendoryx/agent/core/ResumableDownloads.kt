@@ -16,6 +16,9 @@ object ResumableDownloads {
     const val DOWNLOAD_MAX_STALL_RETRIES = 3
     const val DOWNLOAD_MAX_TOTAL_ATTEMPTS = 12
     const val DOWNLOAD_MAX_TOTAL_WAIT_MS = 15_000L
+    // Measured since the first failure: with 15s connect + 30s read (45s/attempt), worst-case
+    // total idle stays bounded by 45s + 45s + 45s = 135s (2.25 min).
+    const val DOWNLOAD_RETRY_DEADLINE_MS = 45_000L
 
     private val SHA256_HEX = Regex("^[0-9a-f]{64}$")
     private val CONTENT_RANGE = Regex("^bytes (\\d+)-(\\d+)/(\\d+|\\*)$")
@@ -144,22 +147,28 @@ object ResumableDownloads {
     fun downloadWithRetry(
         progressBytes: () -> Long,
         sleep: (Long) -> Unit = Thread::sleep,
+        nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
         baseDelayMs: Long = DOWNLOAD_RETRY_BASE_MS,
         maxDelayMs: Long = DOWNLOAD_RETRY_MAX_MS,
         maxStallRetries: Int = DOWNLOAD_MAX_STALL_RETRIES,
         maxTotalAttempts: Int = DOWNLOAD_MAX_TOTAL_ATTEMPTS,
         maxTotalWaitMs: Long = DOWNLOAD_MAX_TOTAL_WAIT_MS,
+        maxRetryElapsedMs: Long = DOWNLOAD_RETRY_DEADLINE_MS,
         attempt: () -> AgentResponse<Unit>,
     ): AgentResponse<Unit> {
         var attempts = 0
         var consecutiveStalls = 0
         var waitedMs = 0L
+        var firstFailureAtMs: Long? = null
         while (true) {
             val before = progressBytes()
             val result = attempt()
             attempts++
             if (!isRetryableDownload(result)) return result
             val failure = result as AgentResponse.Retryable
+            val failedAt = nowMs()
+            val firstFailure = firstFailureAtMs ?: failedAt.also { firstFailureAtMs = it }
+            val elapsedSinceFirstFailure = (failedAt - firstFailure).coerceAtLeast(0L)
             val after = progressBytes()
             val delayMs = if (after > before) {
                 consecutiveStalls = 0
@@ -174,6 +183,9 @@ object ResumableDownloads {
             if (attempts >= maxTotalAttempts) {
                 return AgentResponse.Retryable(failure.status, "${failure.reason} (stopped after $attempts attempts)")
             }
+            if (elapsedSinceFirstFailure + delayMs >= maxRetryElapsedMs) {
+                return AgentResponse.Retryable(failure.status, "${failure.reason} (retry deadline reached after $attempts attempts)")
+            }
             if (waitedMs + delayMs > maxTotalWaitMs) {
                 return AgentResponse.Retryable(failure.status, "${failure.reason} (wait budget reached after $attempts attempts)")
             }
@@ -184,6 +196,9 @@ object ResumableDownloads {
                 return failure
             }
             waitedMs += delayMs
+            if ((nowMs() - firstFailure).coerceAtLeast(0L) >= maxRetryElapsedMs) {
+                return AgentResponse.Retryable(failure.status, "${failure.reason} (retry deadline reached after $attempts attempts)")
+            }
         }
     }
 }
