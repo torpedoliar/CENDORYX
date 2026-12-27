@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -20,6 +21,13 @@ type BackupRunner interface {
 	RestoreInfo() backup.RestoreInfo
 	RunNow(ctx context.Context, trigger, triggeredBy string) (store.BackupRun, error)
 }
+
+// backupAnswerWait is how long POST .../backups/run waits before answering 202; it must stay
+// below the server's WriteTimeout (10 s).
+var backupAnswerWait = 5 * time.Second
+
+// backupMaxDuration only stops a hung pg_dump from holding the runner forever.
+const backupMaxDuration = 2 * time.Hour
 
 // BackupStore reads backup run history.
 type BackupStore interface {
@@ -136,9 +144,26 @@ func handleRunBackupNow(w http.ResponseWriter, r *http.Request, opts Options, s 
 		writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_configured", Reason: "backup runner is not configured"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
-	defer cancel()
-	run, err := opts.BackupRunner.RunNow(ctx, "manual", "admin:"+s.Email)
+	// The backup runs on its own clock: a large database outlives both the server's write
+	// deadline and any browser wait, so a slow one answers 202 and is followed in the list.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), backupMaxDuration)
+	var run store.BackupRun
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer cancel()
+		defer close(done)
+		run, err = opts.BackupRunner.RunNow(ctx, "manual", "admin:"+s.Email)
+		if err != nil && !errors.Is(err, backup.ErrAlreadyRunning) {
+			slog.Warn("manual backup failed", "error", err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(backupAnswerWait):
+		writeJSON(w, http.StatusAccepted, statusResponse{Status: "running"})
+		return
+	}
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, struct {

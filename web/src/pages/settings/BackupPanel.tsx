@@ -108,6 +108,8 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
   const [running, setRunning] = useState(false)
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
+  // Set after a 202: the run ids that existed before the click, to tell our run apart.
+  const [awaiting, setAwaiting] = useState<Set<string> | null>(null)
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -125,13 +127,40 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
     return () => c.abort()
   }, [reload, loaded.backup_passphrase_set])
 
+  // Also covers a page opened while a backup is already going.
+  const busy = Boolean(list?.running)
+  useEffect(() => {
+    if (!busy) return
+    const c = new AbortController()
+    const id = setInterval(() => void reload(c.signal), 3000)
+    return () => { clearInterval(id); c.abort() }
+  }, [busy, reload])
+
+  useEffect(() => {
+    if (!awaiting || !list || list.running) return
+    setAwaiting(null)
+    const run = list.runs.find((r) => r.trigger === 'manual' && !awaiting.has(r.id))
+    if (run?.status === 'succeeded') {
+      setErr('')
+      setMsg(t('instance.backup.runSuccess', { file: run.file_name || 'archive' }))
+    } else {
+      setErr(t('instance.backup.runError'))
+    }
+  }, [awaiting, list, t])
+
   const triggerNow = async () => {
     if (dirty || running) return
     setRunning(true); setMsg(''); setErr('')
     try {
+      const before = await fetchInstanceBackups(base, { credentials: 'include' })
       const res = await runInstanceBackup(base, 'include')
-      setMsg(t('instance.backup.runSuccess', { file: res.run.file_name || 'archive' }))
-      await reload()
+      if (res.run) {
+        setMsg(t('instance.backup.runSuccess', { file: res.run.file_name || 'archive' }))
+        await reload()
+      } else {
+        setList({ ...before, running: true })
+        setAwaiting(new Set(before.runs.map((r) => r.id)))
+      }
     } catch (e) {
       setErr(formatUserError(e, t, 'instance.backup.runError'))
       await reload()
