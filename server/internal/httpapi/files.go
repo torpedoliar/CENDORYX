@@ -54,12 +54,8 @@ func registerFileRoutes(mux *http.ServeMux, opts Options) {
 			return
 		}
 		defer f.Close()
-		// A download is a long WRITE: the server-wide 10 s WriteTimeout would cut any file
-		// that takes longer over factory Wi-Fi.
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
 		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("X-Cendoryx-Sha256", sha)
-		_, _ = io.Copy(w, f)
+		serveDownload(w, r, sha, time.Time{}, f)
 	}))
 }
 

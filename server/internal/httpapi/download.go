@@ -1,0 +1,44 @@
+package httpapi
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+)
+
+// downloadIdleTimeout is how long one write of a download may stall before the connection is
+// cut. It is not a total limit: a download that keeps moving is never cut.
+var downloadIdleTimeout = 5 * time.Minute
+
+// serveDownload sends content-addressed bytes with Range support. The strong ETag lets a
+// client resume with If-Range and get the whole file again if the bytes are not the same.
+// The caller has already authorised the request and sets Content-Type.
+func serveDownload(w http.ResponseWriter, r *http.Request, sha string, modtime time.Time, content io.ReadSeeker) {
+	w.Header().Set("X-Cendoryx-Sha256", sha)
+	w.Header().Set("ETag", `"`+sha+`"`)
+	iw := &idleWriter{ResponseWriter: w, rc: http.NewResponseController(w), path: r.URL.Path}
+	iw.extend()
+	http.ServeContent(iw, r, "", modtime, content)
+}
+
+// idleWriter moves the write deadline forward on every write. It deliberately does not
+// implement io.ReaderFrom, so ServeContent copies through Write in small chunks.
+type idleWriter struct {
+	http.ResponseWriter
+	rc   *http.ResponseController
+	path string
+}
+
+func (w *idleWriter) extend() {
+	_ = w.rc.SetWriteDeadline(time.Now().Add(downloadIdleTimeout))
+}
+
+func (w *idleWriter) Write(p []byte) (int, error) {
+	w.extend()
+	n, err := w.ResponseWriter.Write(p)
+	if err != nil {
+		slog.Warn("download interrupted", "path", w.path, "error", err)
+	}
+	return n, err
+}
