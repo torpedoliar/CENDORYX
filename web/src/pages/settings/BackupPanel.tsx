@@ -7,6 +7,7 @@ import {
   fetchInstanceBackups, runInstanceBackup,
   type ApiBackupRun, type ApiBackupsList, type ApiInstanceSettings,
 } from '../../lib/api'
+import { backupOutcome } from '../../lib/backupOutcome'
 import { fmtDateTime } from '../../lib/format'
 import { formatUserError } from '../../lib/errors'
 import { psQuote, shQuote } from '../../lib/windowsEnrollment'
@@ -137,15 +138,18 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
   }, [busy, reload])
 
   useEffect(() => {
-    if (!awaiting || !list || list.running) return
+    if (!awaiting || !list) return
+    const outcome = backupOutcome(list, awaiting)
+    if (outcome.state === 'waiting') return
     setAwaiting(null)
-    const run = list.runs.find((r) => r.trigger === 'manual' && !awaiting.has(r.id))
-    if (run?.status === 'succeeded') {
-      setErr('')
-      setMsg(t('instance.backup.runSuccess', { file: run.file_name || 'archive' }))
-    } else {
+    if (outcome.state === 'failed') {
       setErr(t('instance.backup.runError'))
+      return
     }
+    setErr('')
+    setMsg(outcome.state === 'succeeded'
+      ? t('instance.backup.runSuccess', { file: outcome.file || 'archive' })
+      : t('instance.backup.runUnknown'))
   }, [awaiting, list, t])
 
   const triggerNow = async () => {

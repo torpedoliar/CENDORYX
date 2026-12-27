@@ -3281,6 +3281,7 @@ export const en = {
       "runSuccess": "Backup written: {{file}}",
       "runError": "Backup failed.",
       "runFailed": "Backup failed",
+      "runUnknown": "No result for this manual backup: another backup may have been running. Check the history below.",
       "triggerLabel": { "scheduled": "Scheduled", "manual": "Manual" },
       "statusLabel": { "running": "Running", "succeeded": "Succeeded", "failed": "Failed" },
       "loadError": "Cannot load backup history.",

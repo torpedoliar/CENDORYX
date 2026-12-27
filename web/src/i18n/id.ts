@@ -3284,6 +3284,7 @@ export const id: Shape<typeof en> = {
       "runSuccess": "Backup tersimpan: {{file}}",
       "runError": "Backup gagal.",
       "runFailed": "Backup gagal",
+      "runUnknown": "Backup manual ini tidak punya hasil: mungkin backup lain sedang berjalan. Periksa riwayat di bawah.",
       "triggerLabel": { "scheduled": "Terjadwal", "manual": "Manual" },
       "statusLabel": { "running": "Sedang berjalan", "succeeded": "Berhasil", "failed": "Gagal" },
       "loadError": "Gagal memuat riwayat backup.",

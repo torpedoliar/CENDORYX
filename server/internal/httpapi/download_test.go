@@ -132,3 +132,35 @@ func TestMovingDownloadIsNotCutAndStalledOneIs(t *testing.T) {
 		}
 	}
 }
+
+// A client that keeps reading a little at a time never stalls, so only a total limit ends it.
+func TestTricklingDownloadIsCutAtTheTotalLimit(t *testing.T) {
+	defer func(idle, max time.Duration) { downloadIdleTimeout, downloadMaxDuration = idle, max }(downloadIdleTimeout, downloadMaxDuration)
+	downloadIdleTimeout, downloadMaxDuration = 500*time.Millisecond, 2*time.Second
+	content := bytes.Repeat([]byte("cendoryx"), 8<<20)
+	h, _, paths := downloadServer(t, content)
+	for _, path := range paths {
+		resp, served := realDownload(t, h, path)
+		start, got, chunk := time.Now(), 0, make([]byte, 64<<10)
+		var err error
+		for cut := false; !cut && err == nil && time.Since(start) < 8*time.Second; {
+			var n int
+			n, err = resp.Body.Read(chunk)
+			got += n
+			select {
+			case <-served:
+				cut = true
+			case <-time.After(40 * time.Millisecond):
+			}
+		}
+		select {
+		case <-served:
+		default:
+			t.Fatalf("%s: still served after %s (%d bytes)", path, time.Since(start), got)
+		}
+		rest, err := io.Copy(io.Discard, resp.Body)
+		if got+int(rest) >= len(content) || err == nil {
+			t.Fatalf("%s: got %d of %d bytes, err=%v: the total limit must cut it short", path, got+int(rest), len(content), err)
+		}
+	}
+}
