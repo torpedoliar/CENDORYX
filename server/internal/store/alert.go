@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
@@ -23,7 +24,12 @@ type Alert struct {
 	RaisedAt       time.Time
 	AcknowledgedAt *time.Time
 	ResolvedAt     *time.Time
+	// DeviceName, SiteID and SiteName are filled by ListAlerts for device alerts.
+	DeviceName, SiteID, SiteName *string
 }
+
+// AlertFilter narrows a list; an empty field matches everything.
+type AlertFilter struct{ Status, Type, SiteID string }
 
 // AlertPage carries one page plus an opaque next token.
 type AlertPage struct {
@@ -33,7 +39,7 @@ type AlertPage struct {
 
 // AlertStore is the narrow interface for reading and acknowledging alerts.
 type AlertStore interface {
-	ListAlerts(ctx context.Context, tenantID, status string, pageSize int, pageToken string) (AlertPage, error)
+	ListAlerts(ctx context.Context, tenantID string, filter AlertFilter, pageSize int, pageToken string) (AlertPage, error)
 	GetAlert(ctx context.Context, tenantID, alertID string) (Alert, error)
 	AcknowledgeAlert(ctx context.Context, tenantID, alertID string, now time.Time, actor AuditActor) (Alert, error)
 }
@@ -53,25 +59,40 @@ func scanAlert(row pgx.Row) (Alert, error) {
 	return a, nil
 }
 
-func (p *PG) ListAlerts(ctx context.Context, tenantID, status string, pageSize int, pageToken string) (AlertPage, error) {
+// WithoutEmployee drops the employee number from the one summary that carries it, for a
+// reader without custody.read.
+func (a Alert) WithoutEmployee() Alert {
+	if a.Type == "operator.unknown" {
+		a.Summary = strings.TrimSpace(unknownOperatorSummary)
+	}
+	return a
+}
+
+func (p *PG) ListAlerts(ctx context.Context, tenantID string, filter AlertFilter, pageSize int, pageToken string) (AlertPage, error) {
 	offset, err := decodeToken(pageToken)
 	if err != nil {
 		return AlertPage{}, err
 	}
 	out := AlertPage{Alerts: make([]Alert, 0, pageSize)}
 	err = p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT `+alertColumns+`
-		  FROM alert
-		 WHERE ($1::text = '' OR status = $1)
-		 ORDER BY raised_at DESC, id
-		 LIMIT $2 OFFSET $3`, status, pageSize+1, offset)
+		rows, err := tx.Query(ctx, `SELECT a.id::text, a.tenant_id::text, a.device_id::text, a.type, a.severity, a.status,
+		       a.summary, a.raised_at, a.acknowledged_at, a.resolved_at,
+		       COALESCE(NULLIF(d.serial_number, ''), d.id::text), s.id::text, s.name
+		  FROM alert a
+		  LEFT JOIN device d ON d.id = a.device_id
+		  LEFT JOIN site s ON s.id = d.site_id
+		 WHERE ($1::text = '' OR a.status = $1) AND ($2::text = '' OR a.type = $2)
+		   AND ($3::text = '' OR d.site_id = NULLIF($3, '')::uuid)
+		 ORDER BY a.raised_at DESC, a.id
+		 LIMIT $4 OFFSET $5`, filter.Status, filter.Type, filter.SiteID, pageSize+1, offset)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			a, err := scanAlert(rows)
-			if err != nil {
+			var a Alert
+			if err := rows.Scan(&a.ID, &a.TenantID, &a.DeviceID, &a.Type, &a.Severity, &a.Status, &a.Summary,
+				&a.RaisedAt, &a.AcknowledgedAt, &a.ResolvedAt, &a.DeviceName, &a.SiteID, &a.SiteName); err != nil {
 				return err
 			}
 			out.Alerts = append(out.Alerts, a)

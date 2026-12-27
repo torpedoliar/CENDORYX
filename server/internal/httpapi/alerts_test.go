@@ -22,12 +22,13 @@ type fakeAlerts struct {
 	ackErr    error
 	gotTenant string
 	gotStatus string
+	gotFilter store.AlertFilter
 	gotID     string
 	gotSize   int
 }
 
-func (f *fakeAlerts) ListAlerts(_ context.Context, tenantID, status string, pageSize int, _ string) (store.AlertPage, error) {
-	f.gotTenant, f.gotStatus, f.gotSize = tenantID, status, pageSize
+func (f *fakeAlerts) ListAlerts(_ context.Context, tenantID string, filter store.AlertFilter, pageSize int, _ string) (store.AlertPage, error) {
+	f.gotTenant, f.gotStatus, f.gotFilter, f.gotSize = tenantID, filter.Status, filter, pageSize
 	return f.page, f.listErr
 }
 

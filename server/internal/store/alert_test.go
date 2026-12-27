@@ -45,7 +45,7 @@ func TestAlertLifecycleAndIsolation(t *testing.T) {
 	}
 	defer cleanup()
 
-	page, err := pApp.ListAlerts(ctx, tenantA, "open", 10, "")
+	page, err := pApp.ListAlerts(ctx, tenantA, AlertFilter{Status: "open"}, 10, "")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestAlertLifecycleAndIsolation(t *testing.T) {
 	}
 	_, _ = pMig.pool.Exec(ctx, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
 
-	other, err := pApp.ListAlerts(ctx, tenantB, "", 10, "")
+	other, err := pApp.ListAlerts(ctx, tenantB, AlertFilter{}, 10, "")
 	if err != nil {
 		t.Fatalf("tenant B list: %v", err)
 	}

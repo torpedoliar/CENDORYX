@@ -241,6 +241,13 @@ GRANT EXECUTE ON FUNCTION public.cendoryx_installation_device_count() TO cendory
 -- Enrollment rejections (migration 0059, P2): coalesced per-tenant refusal log with 30-day retention.
 GRANT SELECT, INSERT, DELETE ON public.enrollment_rejection TO cendoryx_app;
 GRANT UPDATE (last_seen_at, attempt_count) ON public.enrollment_rejection TO cendoryx_app;
+-- Bell read state (migration 0071). Guarded: tests apply this file to older schemas.
+DO $$
+BEGIN
+    IF to_regclass('public.notification_read') IS NOT NULL THEN
+        GRANT SELECT, INSERT, UPDATE ON public.notification_read TO cendoryx_app;
+    END IF;
+END $$;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 -- In-app backup role (created by the installers, ADR 0027). The dashboard updater runs
 -- migrations without an installer, so new tables and sequences need their read grant here.

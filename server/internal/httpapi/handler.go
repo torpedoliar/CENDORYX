@@ -153,9 +153,11 @@ type Options struct {
 	Taxonomy store.TaxonomyReader
 	// Alerts backs the read and acknowledge endpoints. Mounted only with Auth.
 	// Alerts, Audit and Commands back the read and write endpoints mounted with Auth.
-	Alerts   store.AlertStore
-	Audit    store.AuditStore
-	Commands store.CommandStore
+	Alerts store.AlertStore
+	// Notifications backs the dashboard bell. Mounted only with Auth.
+	Notifications store.NotificationStore
+	Audit         store.AuditStore
+	Commands      store.CommandStore
 	// Policies and Enrollment back the policy publish and enrollment token endpoints
 	// (ADR 0029). Mounted only with Auth.
 	Policies   store.PolicyStore
@@ -425,6 +427,7 @@ func New(opts Options) http.Handler {
 	for _, register := range []func(*http.ServeMux, Options){
 		registerAuthRoutes,
 		registerAlertRoutes,
+		registerNotificationRoutes,
 		registerAuditRoutes,
 		registerLicenseRoutes,
 		registerFileRoutes,
