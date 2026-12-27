@@ -73,25 +73,48 @@ class HttpAgentApi(
      * executor may install it. A mismatch deletes the file and refuses — an install that
      * cannot be verified must never start.
      */
-    fun downloadApk(credential: String, path: String, dest: java.io.File, expectedSha256: String, maxBytes: Long): AgentResponse<Unit> =
-        try {
-            val copied = transport.download(AgentWire.downloadApk(serverUrl, credential, path, userAgent), dest, maxBytes)
+    fun downloadApk(
+        credential: String,
+        path: String,
+        dest: java.io.File,
+        expectedSha256: String,
+        maxBytes: Long,
+        partialDir: java.io.File? = null,
+    ): AgentResponse<Unit> {
+        val dir = partialDir ?: dest.parentFile
+        val partial = if (dir != null) ResumableDownloads.partialFile(dir, expectedSha256) else null
+        if (dir != null && partial != null) ResumableDownloads.prune(dir, exclude = partial)
+        val downloadTarget = partial ?: dest
+        return try {
+            val copied = transport.download(
+                AgentWire.downloadApk(serverUrl, credential, path, userAgent),
+                downloadTarget,
+                maxBytes,
+                expectedSha256,
+            )
             if (copied <= 0) {
+                downloadTarget.delete()
                 dest.delete()
                 AgentResponse.Rejected(0, "empty apk")
             } else {
-                val actual = ApkDigest.sha256Hex(dest)
+                val actual = ApkDigest.sha256Hex(downloadTarget)
                 if (!actual.equals(expectedSha256, ignoreCase = true)) {
+                    downloadTarget.delete()
                     dest.delete()
                     AgentResponse.Rejected(0, "apk hash mismatch")
                 } else {
+                    if (downloadTarget.absolutePath != dest.absolutePath) {
+                        ResumableDownloads.moveIntoPlace(downloadTarget, dest)
+                    }
                     AgentResponse.Success(Unit)
                 }
             }
         } catch (e: java.io.IOException) {
+            // Keep partial bytes so the next attempt can resume; never leave an incomplete dest.
             dest.delete()
             AgentResponse.Retryable(0, "download I/O: " + (e.message ?: e.javaClass.simpleName))
         }
+    }
 
     /** Replaces the server's application-inventory snapshot for this device. */
     fun reportInventory(credential: String, apps: List<InstalledApp>): AgentResponse<Int> =

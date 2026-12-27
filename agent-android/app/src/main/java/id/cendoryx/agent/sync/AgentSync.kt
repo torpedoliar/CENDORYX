@@ -103,7 +103,7 @@ object AgentSync {
         val apkDownloader = ApkDownloader { action, dest ->
             val secret = session.state.credential?.secret
                 ?: return@ApkDownloader AgentResponse.Rejected(0, "no credential")
-            apiDownload(api, secret, action, dest)
+            apiDownload(context, api, secret, action, dest)
         }
         val policyApplier = AndroidPolicyApplier(context, admin, store)
         val executor = AndroidCommandExecutor(
@@ -439,8 +439,15 @@ object AgentSync {
     }
 
     /** The downloader may outlive a rebuilt api (rekey), so resolve it at call time. */
-    private fun apiDownload(api: HttpAgentApi, secret: String, action: CommandAction.InstallApp, dest: java.io.File): AgentResponse<Unit> =
-        api.downloadApk(secret, action.url, dest, action.sha256, action.sizeBytes)
+    private fun apiDownload(context: Context, api: HttpAgentApi, secret: String, action: CommandAction.InstallApp, dest: java.io.File): AgentResponse<Unit> =
+        api.downloadApk(
+            secret,
+            action.url,
+            dest,
+            action.sha256,
+            action.sizeBytes,
+            partialDir = java.io.File(context.filesDir, "download-partials"),
+        )
 
     /**
      * Queues a shift login (ADR 0009): the local event id is kept so the logout can
