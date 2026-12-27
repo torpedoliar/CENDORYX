@@ -31,10 +31,10 @@ func registerAlertRoutes(mux *http.ServeMux, opts Options) {
 		return
 	}
 	mux.Handle("GET /v1/alerts", requireCap(opts, auth.CapAlertsRead, "role cannot read alerts", func(w http.ResponseWriter, r *http.Request, s store.Session) {
-		handleListAlerts(w, r, opts, s.TenantID)
+		handleListAlerts(w, r, opts, s)
 	}))
 	mux.Handle("GET /v1/alerts/{id}", requireCap(opts, auth.CapAlertsRead, "role cannot read alerts", func(w http.ResponseWriter, r *http.Request, s store.Session) {
-		handleGetAlert(w, r, opts, s.TenantID)
+		handleGetAlert(w, r, opts, s)
 	}))
 	// The origin guard sits in front of the session so a cross-site request is dropped
 	// before any credentialed work happens.

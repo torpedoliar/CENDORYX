@@ -7,7 +7,7 @@ Binary utama Cendoryx MDM (`cmd/cendoryx`): konfigurasi bootstrap, dual listener
 - `server/cmd/cendoryx/main.go` — entrypoint, wiring `httpapi.Options`, TLS/mTLS, split listener, background workers, graceful shutdown.
 - `server/cmd/cendoryx/setup.go`, `server/cmd/cendoryx/settings.go`, `server/cmd/cendoryx/central_tasks.go` — setup wizard, live settings, adapter task central.
 - `server/internal/httpapi/handler.go` — `Options`, `New()`, `NewAgent()`, `requireSession`, `requireCap`, gate write lisensi (`licenseWriteBlockReason`).
-- `server/internal/httpapi/routes.go` — registrasi route auth, alert, audit, taxonomy, device, agent.
+- `server/internal/httpapi/routes.go` — registrasi route auth, alert, notifikasi, audit, taxonomy, device, agent.
 - `server/internal/httpapi/setup.go`, `signin.go`, `account_security.go`, `org.go`, `partner.go`, `instance_settings.go`, `network.go`, `maps.go`, `updates.go`, `backup_health.go`, `central_tasks.go`, `license.go` — handler per domain.
 - `server/internal/auth/` (`password.go`, `session.go`, `rbac.go`, `throttle.go`, `totp.go`, `email.go`) — hash password, token sesi, capability RBAC, throttle, TOTP, `NormalizeEmail`.
 - `server/internal/config/` (`config.go`, `bootstrap.go`) — parsing env & file bootstrap.
@@ -41,4 +41,7 @@ Binary utama Cendoryx MDM (`cmd/cendoryx`): konfigurasi bootstrap, dual listener
 - `GET /v1/instance/updates` tanpa updater: `updater.configured=false`, tanpa `error`; di Docker `updater.mode="docker"` (perbarui dengan `deploy/docker-update.sh`).
 - Audit `device.remote.stop` mencatat admin, baik lewat `POST .../stop` maupun saat socket penonton ditutup.
 - Teks email/Telegram peringatan (bahasa Indonesia saja) disusun di `server/internal/store/alert_message.go` dari jenis peringatan dan data HP, bukan dari `summary`; jenis baru tanpa kalimat sendiri terkirim dengan pesan umum. `device.wipe_failed` menulis "belum pasti" bila `failure_reason` berawalan `not confirmed: `.
+- `GET /v1/notifications?scope=active|resolved` (`alerts.read`): `{generated_at, unread, truncated, groups:[{key, type, category, severity, count, latest_at, unread, site|null, subject|null, expires_at?}]}`, paling banyak 100 kelompok, waktu RFC3339Nano. Jenis server (`backup.failed`, `update_run`, `remote_task_execution`) hanya untuk admin server, `enrollment_rejection` hanya untuk `enrollment.issue` (dianggap aktif 24 jam). `scope=resolved` = 7 hari terakhir, selalu terbaca.
+- `POST /v1/notifications/read`: `{groups:[{key, up_to}]}` (1-100) atau `{all_up_to}`; 204. `up_to` di masa depan dipotong, nilai tersimpan tidak mundur, key yang tidak terlihat diabaikan. Ditolak 403 saat dashboard baca-saja karena lisensi.
+- `GET /v1/alerts`: saringan opsional `type` dan `site_id`; baris membawa `device_name`, `site_id`, `site_name`. Nomor karyawan di `operator.unknown` hanya untuk `custody.read` (juga di `GET /v1/alerts/{id}` dan acknowledge).
 - `GET /v1/audit-events`: saringan opsional `actor` (id admin atau `actor_identifier`), `target` (UUID perangkat/grup/operator/admin), `from` (inklusif) dan `to` (eksklusif) RFC 3339. Tiap baris membawa `targets: [{type, id, name?}]` (selalu ada, boleh kosong) dan `actor_name?`; `name` hilang bila sasaran sudah dihapus atau bukan milik tenant. `next_page_token` menunjuk baris terakhir (bukan offset) dan hanya berlaku dengan saringan yang sama.
