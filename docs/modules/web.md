@@ -31,7 +31,7 @@ Lima menu di samping (`app/nav.ts`), tab di dalamnya (`app/AppTabs.tsx`). Alamat
 ## Lonceng notifikasi
 - Bilah atas: `app/NotificationBell.tsx` (menggantikan jam), data `app/useNotifications.ts`: muat ulang 30 detik, melambat sampai 5 menit saat gagal, berhenti saat tab tersembunyi. Gagal = "Belum bisa diperiksa", bukan 0.
 - Kontrak: `GET /v1/notifications?scope=active|resolved`, `POST /v1/notifications/read` (`{groups:[{key,up_to}]}` atau `{all_up_to}`); waktu dikirim balik persis seperti diterima.
-- Jenis, kategori, tujuan, hitungan, kelompok hari: `lib/notifications.ts`. Server tidak mengirim URL atau kalimat. Jenis sumber non-`alert` dicocokkan per awalan (`update*`, `*remote_task*`, `enrollment*`); jenis tak dikenal menuju `/alerts`.
+- Jenis, kategori, tujuan, hitungan, kelompok hari: `lib/notifications.ts`. Server tidak mengirim URL atau kalimat. Kartu tanpa tujuan bila halamannya tidak menampilkan apa pun bagi pengguna: server hanya `instance_admin`, pendaftaran hanya owner/admin. Jenis sumber non-`alert` dicocokkan per awalan (`update*`, `*remote_task*`, `enrollment*`); jenis tak dikenal menuju `/alerts`.
 - Tujuan klik disorot lewat `lib/spot.ts` pada elemen `data-spot`.
 - `/alerts?type=&site=` (diteruskan ke API sebagai `type`, `site_id`) menampilkan `device_name`/`site_name` dan memakai `next_page_token`. `/settings?tab=server&panel=backup|updates` membuka panelnya.
 - Mode demo: `mock/notifications.ts`, diberi label "data contoh".

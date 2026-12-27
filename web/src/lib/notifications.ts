@@ -1,6 +1,6 @@
 /** Pure rules behind the bell: what a group is, where it leads, how it is counted and dated. */
 import type { ApiNotificationGroup } from './api'
-import { PEOPLE_MANAGE_ROLES } from './roles'
+import { ENROLLMENT_ISSUE_ROLES, PEOPLE_MANAGE_ROLES } from './roles'
 
 export type Category = 'device' | 'people' | 'license' | 'server' | 'other'
 export type Tab = 'all' | 'action' | 'device' | 'license' | 'server'
@@ -74,16 +74,23 @@ export type Destination = {
   label: 'device' | 'devices' | 'license' | 'server' | 'operators' | 'enrollment' | 'alerts'
 }
 
-/** `role` is null in demo mode, which sees everything. The server checks access again on arrival. */
-export function destinationFor(g: ApiNotificationGroup, role: string | null): Destination {
+/** Who is looking; null in demo mode, which sees everything. */
+export type Viewer = { role: string; instanceAdmin: boolean } | null
+
+/** null when the page would show this viewer nothing: the card then has no destination. */
+export function destinationFor(g: ApiNotificationGroup, viewer: Viewer): Destination | null {
   const kind = kindOf(g.type)
   const category = categoryOf(g.type)
   if (category === 'license') return { link: { to: '/settings', search: { tab: 'license' } }, spot: ['license'], label: 'license' }
   if (category === 'server') {
+    // InstanceSettingsCard and CentralTasksPanel render for instance admins only.
+    if (viewer && !viewer.instanceAdmin) return null
     const panel = kind === 'backupFailed' ? 'backup' : kind === 'updateFailed' ? 'updates' : undefined
     return { link: { to: '/settings', search: { tab: 'server', panel } }, spot: [panel ? 'instance' : 'tasks'], label: 'server' }
   }
-  if (kind === 'enrollment') return { link: { to: '/enrollment' }, spot: ['enrollment'], label: 'enrollment' }
+  if (kind === 'enrollment') {
+    return viewer && !ENROLLMENT_ISSUE_ROLES.has(viewer.role) ? null : { link: { to: '/enrollment' }, spot: ['enrollment'], label: 'enrollment' }
+  }
 
   const alerts: Destination = {
     link: { to: '/alerts', search: kind === 'unknown' ? {} : { type: g.type, site: g.site?.id } },
@@ -91,7 +98,7 @@ export function destinationFor(g: ApiNotificationGroup, role: string | null): De
     label: g.count > 1 ? 'devices' : 'alerts',
   }
   if (kind === 'unknown' || g.count > 1) return alerts
-  if (kind === 'operatorUnknown' && (role === null || PEOPLE_MANAGE_ROLES.has(role))) {
+  if (kind === 'operatorUnknown' && (!viewer || PEOPLE_MANAGE_ROLES.has(viewer.role))) {
     return { link: { to: '/operators' }, spot: ['operators'], label: 'operators' }
   }
   const deviceId = g.subject?.device_id

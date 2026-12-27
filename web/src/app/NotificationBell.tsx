@@ -46,7 +46,7 @@ export function NotificationBell() {
   const { mode, admin } = useSession()
   const navigate = useNavigate()
   const path = useRouterState({ select: (s) => s.location.pathname })
-  const role = mode === 'api' ? (admin?.role ?? '') : null
+  const viewer = mode === 'api' ? { role: admin?.role ?? '', instanceAdmin: admin?.instance_admin === true } : null
 
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<'active' | 'resolved'>('active')
@@ -310,20 +310,25 @@ export function NotificationBell() {
                     {section.items.map((g) => {
                       const Icon = ICONS[kindOf(g.type)]
                       const category = categoryOf(g.type)
-                      const dest = destinationFor(g, role)
+                      const dest = destinationFor(g, viewer)
                       const gone = g.subject?.retired === true
                       const fresh = view === 'active' && g.unread
                       const Card = gone ? 'div' : 'button'
                       return (
                         <li key={g.key}>
                           <Card
-                            {...(gone ? {} : { type: 'button' as const, onClick: () => void go(g, dest) })}
+                            {...(gone ? {} : {
+                              type: 'button' as const,
+                              // Without a destination the card can still be marked read.
+                              onClick: () => (dest ? void go(g, dest) : markRead(g)),
+                              'aria-disabled': (!dest && !fresh) || undefined,
+                            })}
                             data-testid="notif-card"
                             data-type={g.type}
                             data-unread={fresh}
                             className={cx('flex w-full items-start gap-3 rounded-[14px] border py-3 pr-3 pl-3.5 text-left transition-colors duration-[120ms] focus-visible:-outline-offset-2',
                               fresh ? 'border-safety/60 bg-safety-soft/35' : 'border-line bg-surface',
-                              !gone && (fresh ? 'hover:bg-safety-soft/70' : 'hover:bg-sunken/60'))}
+                              !gone && (dest || fresh) ? (fresh ? 'hover:bg-safety-soft/70' : 'hover:bg-sunken/60') : 'cursor-default')}
                           >
                             <span className="relative mt-0.5 shrink-0">
                               {fresh && <span className="absolute top-1/2 -left-[9px] size-2 -translate-y-1/2 rounded-full bg-info"><span className="sr-only">{t('notifications.unreadDot')}</span></span>}
@@ -346,7 +351,7 @@ export function NotificationBell() {
                                   </span>
                                 )}
                                 <span className={cx(chip, categoryChip[category])}>{t('notifications.category.' + category)}</span>
-                                {!gone && (
+                                {!gone && dest && (
                                   <span className={cx(chip, 'border-transparent bg-sunken font-medium text-ink-2')}>
                                     <ArrowRight className="size-3" aria-hidden />{t('notifications.go.' + dest.label, { n: fmtNum(g.count) })}
                                   </span>

@@ -37,13 +37,14 @@ const GROUPS = [
 const RESOLVED = [group('device.storage_low', 'warning', 60 * 48, { site, unread: false, subject: { device_id: DEVICE, name: 'HP-GDG-09', retired: true } })];
 
 const state = { groups: GROUPS, fail: false, posts: [], alertQueries: [] };
-const reset = () => { state.groups = GROUPS.map((g) => ({ ...g })); state.fail = false; state.expired = false; state.posts = []; };
+const OWNER = { id: 'a1', tenant_id: 't1', role: 'owner', email: 'owner@sinarlogam.example', display_name: 'Owner', instance_admin: true };
+const reset = () => { state.admin = OWNER; state.groups = GROUPS.map((g) => ({ ...g })); state.fail = false; state.expired = false; state.posts = []; };
 
 async function stub(route) {
   const req = route.request();
   const url = new URL(req.url());
   const p = url.pathname;
-  if (p === '/v1/auth/me') return route.fulfill({ json: { admin: { id: 'a1', tenant_id: 't1', role: 'owner', email: 'owner@sinarlogam.example', display_name: 'Owner', instance_admin: true }, expires_at: '2099-01-01T00:00:00Z' } });
+  if (p === '/v1/auth/me') return route.fulfill({ json: { admin: state.admin, expires_at: '2099-01-01T00:00:00Z' } });
   if (p === '/v1/notifications') {
     if (state.fail) return route.fulfill({ status: 500, json: { status: 'error' } });
     const groups = url.searchParams.get('scope') === 'resolved' ? RESOLVED : state.groups;
@@ -207,6 +208,20 @@ const DESTINATIONS = {
       await openPanel();
       assert.equal(await panel.getByRole('alert').count(), 0, 'no error shown');
       assert.equal(await page.getByText(/403|lisensi sudah berakhir/i).count(), 0, 'no error shown');
+
+      // A viewer gets the card but no way into a page that would show them nothing.
+      reset();
+      state.admin = { ...OWNER, role: 'viewer', instance_admin: false };
+      await goto('/overview');
+      await openPanel();
+      for (const type of ['backup.failed', 'enrollment_rejection', 'remote_task_execution']) {
+        assert.doesNotMatch(await cards.and(page.locator(`[data-type="${type}"]`)).innerText(), /Buka/, type);
+      }
+      assert.match(await cards.and(page.locator('[data-type="license.package_expiring"]')).innerText(), /Buka Lisensi/);
+      await cards.and(page.locator('[data-type="backup.failed"]')).click();
+      await panel.locator('[data-type="backup.failed"][data-unread="false"]').waitFor();
+      assert.match(page.url(), /#\/overview$/, 'no navigation');
+      assert.equal(state.posts.length, 1, 'still marked read');
 
       // Mark all covers what is on screen.
       reset();

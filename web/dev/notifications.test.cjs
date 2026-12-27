@@ -21,14 +21,15 @@ const group = (type, extra = {}) => ({
   key: type, type, severity: 'warning', count: 1, latest_at: '2026-12-27T03:00:00.000001Z', unread: true,
   site: { id: 's1', name: 'Gudang Bekasi' }, subject: { device_id: 'd1', name: 'HP-01' }, ...extra,
 });
-const where = (type, extra, role = 'owner') => destinationFor(group(type, extra), role).link;
+const as = (role, instanceAdmin = false) => (role === null ? null : { role, instanceAdmin });
+const where = (type, extra, role = 'owner') => destinationFor(group(type, extra), as(role, role === 'owner')).link;
 
 // One phone opens that phone; several open /alerts narrowed to the kind and site.
 for (const type of ['device.offline', 'device.battery_low', 'device.storage_low', 'device.wipe_failed', 'shift.not_shared_mode']) {
   assert.deepEqual(where(type), { to: '/devices/$deviceId', params: { deviceId: 'd1' } }, type);
   assert.deepEqual(where(type, { count: 40, subject: null }), { to: '/alerts', search: { type, site: 's1' } }, type + ' many');
 }
-assert.deepEqual(destinationFor(group('device.geofence'), 'viewer').spot, ['location', 'device']);
+assert.deepEqual(destinationFor(group('device.geofence'), as('viewer')).spot, ['location', 'device']);
 assert.deepEqual(where('device.offline', { subject: null }), { to: '/alerts', search: { type: 'device.offline', site: 's1' } });
 
 // Role: only people.manage reaches /operators.
@@ -45,7 +46,17 @@ assert.deepEqual(where('remote_task_execution'), { to: '/settings', search: { ta
 assert.deepEqual(where('enrollment_rejection'), { to: '/enrollment' });
 assert.equal(kindOf('something.new'), 'unknown');
 assert.deepEqual(where('something.new'), { to: '/alerts', search: {} }, 'an unknown kind goes to the alert list');
-assert.equal(destinationFor(group('device.offline', { count: 40 }), 'owner').label, 'devices');
+assert.equal(destinationFor(group('device.offline', { count: 40 }), as('owner')).label, 'devices');
+
+// No destination for a page that would show this viewer nothing.
+for (const type of ['backup.failed', 'update_run', 'remote_task_execution']) {
+  assert.equal(destinationFor(group(type), as('owner', false)), null, type + ' needs instance_admin, not a role');
+  assert.ok(destinationFor(group(type), as('admin', true)), type);
+  assert.ok(destinationFor(group(type), null), type + ' demo');
+}
+for (const role of ['operator_manager', 'helpdesk', 'viewer', '']) assert.equal(destinationFor(group('enrollment_rejection'), as(role, true)), null, 'enrollment ' + role);
+for (const role of ['owner', 'admin']) assert.ok(destinationFor(group('enrollment_rejection'), as(role)), role);
+assert.ok(destinationFor(group('license.package_expiring'), as('viewer')), 'every role may read the license');
 
 // Counts: people and shifts sit under phones; info needs no action.
 const all = [
