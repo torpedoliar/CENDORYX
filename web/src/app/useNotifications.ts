@@ -25,23 +25,27 @@ export function useNotifications(showResolved: boolean) {
     if (!live || !base) return
     let timer = 0
     let fails = 0
-    let latest = 0
+    let request: AbortController | null = null
     let stopped = false
     const load = async () => {
       window.clearTimeout(timer)
       if (stopped || document.hidden) return
-      // Only the newest request may answer: a slow old one would undo "read".
-      const mine = ++latest
+      // A reload cancels the request it replaces, so a slow old one cannot undo "read".
+      request?.abort()
+      const mine = (request = new AbortController())
+      const deadline = window.setTimeout(() => mine.abort(), 10_000)
       try {
-        const data = await fetchNotifications(base, 'active', AbortSignal.timeout(10_000))
-        if (stopped || mine !== latest) return
+        const data = await fetchNotifications(base, 'active', mine.signal)
+        if (stopped || mine !== request) return
         fails = 0
         setActive(data)
         setFailed(false)
       } catch {
-        if (stopped || mine !== latest) return
+        if (stopped || mine !== request) return
         fails++
         setFailed(true)
+      } finally {
+        window.clearTimeout(deadline)
       }
       timer = window.setTimeout(load, Math.min(EVERY * 2 ** fails, SLOWEST))
     }
@@ -54,6 +58,7 @@ export function useNotifications(showResolved: boolean) {
     void load()
     return () => {
       stopped = true
+      request?.abort()
       window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisibility)
     }

@@ -38,7 +38,7 @@ const RESOLVED = [group('device.storage_low', 'warning', 60 * 48, { site, unread
 
 const state = { groups: GROUPS, fail: false, posts: [], alertQueries: [] };
 const OWNER = { id: 'a1', tenant_id: 't1', role: 'owner', email: 'owner@sinarlogam.example', display_name: 'Owner', instance_admin: true };
-const reset = () => { state.admin = OWNER; state.groups = GROUPS.map((g) => ({ ...g })); state.fail = false; state.expired = false; state.posts = []; };
+const reset = () => { state.admin = OWNER; state.groups = GROUPS.map((g) => ({ ...g })); state.fail = false; state.hang = false; state.expired = false; state.posts = []; };
 
 async function stub(route) {
   const req = route.request();
@@ -46,6 +46,7 @@ async function stub(route) {
   const p = url.pathname;
   if (p === '/v1/auth/me') return route.fulfill({ json: { admin: state.admin, expires_at: '2099-01-01T00:00:00Z' } });
   if (p === '/v1/notifications') {
+    if (state.hang) { state.hang = false; return; } // never answered: only an abort ends it
     if (state.fail) return route.fulfill({ status: 500, json: { status: 'error' } });
     const groups = url.searchParams.get('scope') === 'resolved' ? RESOLVED : state.groups;
     return route.fulfill({ json: { generated_at: ago(0), unread: groups.filter((g) => g.unread).length, truncated: false, groups } });
@@ -222,6 +223,17 @@ const DESTINATIONS = {
       await panel.locator('[data-type="backup.failed"][data-unread="false"]').waitFor();
       assert.match(page.url(), /#\/overview$/, 'no navigation');
       assert.equal(state.posts.length, 1, 'still marked read');
+
+      // A reload cancels the request still in flight.
+      reset();
+      state.hang = true;
+      const aborted = page.waitForEvent('requestfailed', { predicate: (r) => r.url().includes('/v1/notifications?'), timeout: 5000 });
+      await goto('/overview');
+      await bell.waitFor();
+      await page.waitForTimeout(500);
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await aborted;
+      await page.getByTestId('bell-badge').filter({ hasText: '6' }).waitFor();
 
       // Mark all covers what is on screen.
       reset();
