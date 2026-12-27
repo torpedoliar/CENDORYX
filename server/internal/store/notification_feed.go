@@ -15,6 +15,8 @@ type NotificationViewer struct {
 	AdminID         string
 	InstanceAdmin   bool // server events: backups, updates, approval tasks
 	EnrollmentIssue bool // refused enrollments
+	// InstallationID is the one whose approval tasks the approval panel lists; empty = none.
+	InstallationID string
 }
 
 // NotificationSubject names the handset of a group that holds exactly one.
@@ -80,7 +82,8 @@ var notificationKinds = map[string]struct{ category, severity string }{
 // maxNotificationGroups caps one answer; the feed says when there is more.
 const maxNotificationGroups = 100
 
-// The event sources of the bell. $1 = instance admin, $2 = enrollment.issue, $3 = now.
+// The event sources of the bell. $1 = instance admin, $2 = enrollment.issue, $3 = now,
+// $4 = installation id (approval tasks follow the panel, which lists only its own).
 // A refused enrollment has no recovery of its own: like a refused login it counts 24 hours.
 const (
 	activeEvents = `SELECT a.type, a.device_id, a.raised_at AS at, NULL::timestamptz AS expires_at
@@ -95,7 +98,8 @@ const (
 	UNION ALL
 	SELECT 'remote_task_execution', NULL, t.created_at, t.expires_at
 	  FROM remote_task_execution t
-	 WHERE $1 AND t.status = 'pending_customer_approval' AND t.expires_at > $3::timestamptz
+	 WHERE $1 AND t.installation_id = NULLIF($4, '')::uuid
+	   AND t.status = 'pending_customer_approval' AND t.expires_at > $3::timestamptz
 	UNION ALL
 	SELECT 'enrollment_rejection', NULL, r.occurred_at, NULL
 	  FROM enrollment_rejection r
@@ -121,7 +125,7 @@ const (
 	         WHEN t.approval_mode = '' AND t.status IN ('pending_customer_approval', 'expired')
 	              AND t.expires_at <= $3::timestamptz THEN t.expires_at
 	       END AS ended) d
-	 WHERE $1 AND d.ended > $3::timestamptz - interval '7 days'
+	 WHERE $1 AND t.installation_id = NULLIF($4, '')::uuid AND d.ended > $3::timestamptz - interval '7 days'
 	UNION ALL
 	SELECT 'enrollment_rejection', NULL, r.last_seen_at + interval '24 hours', NULL
 	  FROM enrollment_rejection r
@@ -149,7 +153,7 @@ func (p *PG) ListNotifications(ctx context.Context, tenantID string, v Notificat
 	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, notificationGroups(events)+`, u AS (
 		SELECT g.*, (`+unread+`) AS unread
-		  FROM g LEFT JOIN notification_read r ON r.admin_user_id = $4::uuid AND r.group_key = g.key)
+		  FROM g LEFT JOIN notification_read r ON r.admin_user_id = $5::uuid AND r.group_key = g.key)
 		SELECT u.key, u.type, u.count, u.latest_at, u.expires_at, u.unread, s.id::text, s.name,
 		       d.id::text, COALESCE(NULLIF(d.serial_number, ''), d.id::text), d.retired_at IS NOT NULL,
 		       (count(*) FILTER (WHERE u.unread) OVER ())::int
@@ -157,7 +161,7 @@ func (p *PG) ListNotifications(ctx context.Context, tenantID string, v Notificat
 		  LEFT JOIN site s ON s.id = u.site_id
 		  LEFT JOIN device d ON u.count = 1 AND d.id = u.one_device::uuid
 		 ORDER BY u.latest_at DESC, u.key
-		 LIMIT $5`, v.InstanceAdmin, v.EnrollmentIssue, now, v.AdminID, maxNotificationGroups+1)
+		 LIMIT $6`, v.InstanceAdmin, v.EnrollmentIssue, now, v.InstallationID, v.AdminID, maxNotificationGroups+1)
 		if err != nil {
 			return err
 		}
@@ -198,14 +202,14 @@ func (p *PG) MarkNotificationsRead(ctx context.Context, tenantID string, v Notif
 	for i, r := range reads {
 		keys[i], times[i] = r.Key, r.UpTo
 	}
-	return p.markRead(ctx, tenantID, v, now, `SELECT $4::uuid, $5::uuid, g.key, LEAST(i.up_to, $3::timestamptz)
-	  FROM g JOIN (SELECT key, max(up_to) AS up_to FROM unnest($6::text[], $7::timestamptz[]) AS x(key, up_to) GROUP BY key) i
+	return p.markRead(ctx, tenantID, v, now, `SELECT $5::uuid, $6::uuid, g.key, LEAST(i.up_to, $3::timestamptz)
+	  FROM g JOIN (SELECT key, max(up_to) AS up_to FROM unnest($7::text[], $8::timestamptz[]) AS x(key, up_to) GROUP BY key) i
 	    ON i.key = g.key`, keys, times)
 }
 
 // MarkAllNotificationsRead marks every active group up to the time of the data on screen.
 func (p *PG) MarkAllNotificationsRead(ctx context.Context, tenantID string, v NotificationViewer, upTo, now time.Time) error {
-	return p.markRead(ctx, tenantID, v, now, `SELECT $4::uuid, $5::uuid, g.key, LEAST($6::timestamptz, $3::timestamptz) FROM g`, upTo)
+	return p.markRead(ctx, tenantID, v, now, `SELECT $5::uuid, $6::uuid, g.key, LEAST($7::timestamptz, $3::timestamptz) FROM g`, upTo)
 }
 
 func (p *PG) markRead(ctx context.Context, tenantID string, v NotificationViewer, now time.Time, selection string, args ...any) error {
@@ -214,7 +218,7 @@ func (p *PG) markRead(ctx context.Context, tenantID string, v NotificationViewer
 			`INSERT INTO notification_read (tenant_id, admin_user_id, group_key, read_up_to) `+selection+`
 			ON CONFLICT (tenant_id, admin_user_id, group_key)
 			DO UPDATE SET read_up_to = GREATEST(notification_read.read_up_to, EXCLUDED.read_up_to)`,
-			append([]any{v.InstanceAdmin, v.EnrollmentIssue, now, ids.Normalize(tenantID), v.AdminID}, args...)...)
+			append([]any{v.InstanceAdmin, v.EnrollmentIssue, now, v.InstallationID, ids.Normalize(tenantID), v.AdminID}, args...)...)
 		return err
 	})
 	if err != nil {

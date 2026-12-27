@@ -581,6 +581,7 @@ func run(ctx context.Context) {
 					slog.Warn("central task reconciliation failed", "error", err)
 				}
 				opts.CentralTasks = centralTaskAPI{runner: runner}
+				opts.TaskInstallationID = runner.CurrentID // the bell counts what the panel lists
 				go runner.Run(ctx, channel.Poll, central.DefaultPollInterval)
 			}
 			go httpapi.StartUpdateScheduler(ctx, opts)

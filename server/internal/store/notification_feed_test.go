@@ -175,8 +175,12 @@ func TestNotificationFeed(t *testing.T) {
 	// Server events are for the instance admin, refused enrollments for enrollment.issue.
 	alert(tenantA, "backup.failed", now.Add(-time.Minute))
 	exec(`INSERT INTO update_run (product, trigger, status, started_at, finished_at) VALUES ('cendoryx', 'manual', 'failed', $1, $1)`, now.Add(-time.Hour))
+	const installation = "0f710000-0000-4000-8000-000000000001"
+	// The second task names another installation: the approval panel does not list it.
 	exec(`INSERT INTO remote_task_execution (task_id, installation_id, action_type, status, expires_at, created_at)
-		VALUES (gen_random_uuid(), gen_random_uuid(), 'backup_local', 'pending_customer_approval', $1, $2)`, now.Add(time.Hour), now.Add(-time.Minute))
+		VALUES (gen_random_uuid(), $3, 'backup_local', 'pending_customer_approval', $1, $2),
+		       (gen_random_uuid(), gen_random_uuid(), 'backup_local', 'pending_customer_approval', $1, $2)`,
+		now.Add(time.Hour), now.Add(-time.Minute), installation)
 	var token string
 	if err := pool.QueryRow(ctx, `INSERT INTO enrollment_token (id, tenant_id, group_id, token_hash, expires_at, max_uses, server_address)
 		VALUES (gen_random_uuid(), $1, $2, sha256('t'), $3, 1, 'https://x') RETURNING id::text`, tenantA, groupA, now.Add(time.Hour)).Scan(&token); err != nil {
@@ -193,13 +197,18 @@ func TestNotificationFeed(t *testing.T) {
 	}
 	instance, issuer := two, two
 	instance.InstanceAdmin, issuer.EnrollmentIssue = true, true
+	unidentified := instance
+	instance.InstallationID = installation
+	if find(list(tenantA, unidentified, false), "remote_task_execution") != nil {
+		t.Error("a server without an installation identity shows approval tasks")
+	}
 	feed = list(tenantA, instance, false)
 	for _, k := range server {
 		if find(feed, k) == nil {
 			t.Errorf("the instance admin does not see %s", k)
 		}
 	}
-	if task := find(feed, "remote_task_execution"); task == nil || task.ExpiresAt == nil || !task.ExpiresAt.Equal(now.Add(time.Hour)) {
+	if task := find(feed, "remote_task_execution"); task == nil || task.Count != 1 || task.ExpiresAt == nil || !task.ExpiresAt.Equal(now.Add(time.Hour)) {
 		t.Errorf("approval task = %+v", task)
 	}
 	if r := find(list(tenantA, issuer, false), "enrollment_rejection"); r == nil || r.Severity != "info" {

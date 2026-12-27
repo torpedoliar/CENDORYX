@@ -228,7 +228,9 @@ type Options struct {
 	CentralURL   string
 	// CentralTasks is the MDM side of the central console task queue (Item 258, Task 10).
 	CentralTasks CentralTasks
-	Notify       notify.Sender
+	// TaskInstallationID is the installation CentralTasks lists; nil when it is not mounted.
+	TaskInstallationID func() string
+	Notify             notify.Sender
 	// Remote view (pilot plan Task 22): session persistence + WebSocket relay hub.
 	Remote    store.RemoteSessionStore
 	RemoteHub *remote.Hub
