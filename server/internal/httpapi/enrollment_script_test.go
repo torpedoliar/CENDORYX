@@ -2090,7 +2090,44 @@ func runProvisionScript(t *testing.T, runner string, args []string, mockAdb, dev
 		"POWERSHELL_UPDATECHECK=Off",
 		"DOTNET_CLI_TELEMETRY_OPTOUT=1",
 	)
-	return cmd.CombinedOutput()
+	return outputOfScript(t, cmd)
+}
+
+// outputOfScript is cmd.CombinedOutput, except that it does not wait for a process that has
+// already exited but never goes away: antivirus hook DLLs (seen: Panda's PSNInj*.dll) can
+// spin inside ExitProcess after PowerShell has finished. The script's own exit code is used.
+func outputOfScript(t *testing.T, cmd *exec.Cmd) ([]byte, error) {
+	t.Helper()
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for lingering := 0; ; {
+		select {
+		case err := <-done:
+			return out.Bytes(), err
+		case <-tick.C:
+		}
+		code, exited := exitCodeSet(cmd.Process.Pid)
+		if !exited {
+			continue
+		}
+		if lingering++; lingering < 5 { // a normal exit is gone well within this
+			continue
+		}
+		_ = cmd.Process.Kill()
+		<-done
+		t.Logf("pid %d exited with code %d but never went away (hung in ExitProcess); killed it", cmd.Process.Pid, code)
+		if code != 0 {
+			return out.Bytes(), fmt.Errorf("exit status %d", code)
+		}
+		return out.Bytes(), nil
+	}
 }
 
 func checkPowerShellSyntax(t *testing.T, psBin, script string) {
