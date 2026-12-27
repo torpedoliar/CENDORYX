@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useSearch } from '@tanstack/react-router'
 import { BellRing, ChevronRight, Search, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { AssetTag, Badge, Button, Card, Led, MechLabel, Segmented } from '../../components/ui'
@@ -16,6 +16,8 @@ type Alert = { id: string; device: Device; type: AlertType; at: number }
 
 const TYPES: AlertType[] = ['offline', 'low_battery', 'storage_low', 'outdated_agent', 'v_devOptions', 'v_unapprovedApp', 'v_usbDebug']
 const PAGE_SIZE = 25
+// The bell links with server alert types; the sample rows use their own names.
+const SAMPLE_TYPE: Record<string, AlertType> = { 'device.offline': 'offline', 'device.battery_low': 'low_battery', 'device.storage_low': 'storage_low' }
 
 // Read-only derived alert examples for offline demo/sample inspection; live writes go through LiveAlertsPanel.
 const ALERTS: Alert[] = devices.flatMap((device) => {
@@ -55,11 +57,20 @@ function LiveAlertsOnlyPage() {
 function SampleAlertsPage() {
   const { t } = useTranslation()
   const [query, setQuery] = useState('')
-  const [site, setSite] = useState<SiteId | 'all'>('all')
-  const [type, setType] = useState<AlertType | 'all'>('all')
+  const search = useSearch({ from: '/alerts' })
+  const linkedSite = (search.site && search.site in siteById ? search.site : 'all') as SiteId | 'all'
+  const linkedType = (search.type && SAMPLE_TYPE[search.type]) || 'all'
+  const [site, setSite] = useState<SiteId | 'all'>(linkedSite)
+  const [type, setType] = useState<AlertType | 'all'>(linkedType)
   const [page, setPage] = useState(1)
   const apiBase = useMemo(resolveApiBase, [])
   const [source, setSource] = useState<'sample' | 'live'>(apiBase ? 'live' : 'sample')
+  const linked = search.type !== undefined || search.site !== undefined
+  // A notification link means the sample rows it was counted from.
+  useEffect(() => {
+    if (!linked) return
+    setSite(linkedSite); setType(linkedType); setSource('sample'); setPage(1)
+  }, [linked, linkedSite, linkedType])
   const headerActions = <Segmented label={t('live.toggle')} value={source} onChange={setSource} options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
 
   const filtered = useMemo(() => {
@@ -116,7 +127,7 @@ function SampleAlertsPage() {
         <span className="ml-auto font-mono text-[12px] text-ink-3">{t('alerts.showing', { shown: fmtNum(filtered.length), total: fmtNum(ALERTS.length) })}</span>
       </div>
 
-      <Card className="mx-4 overflow-hidden sm:mx-6">
+      <Card className="mx-4 overflow-hidden sm:mx-6" data-spot="alerts">
         <div className="flex flex-wrap items-center gap-3 border-b border-line bg-sunken px-4 py-2.5">
           <MechLabel>{t('alerts.queue')}</MechLabel>
           <span className="font-mono text-[11px] text-ink-3">{t('alerts.snapshot')}</span>

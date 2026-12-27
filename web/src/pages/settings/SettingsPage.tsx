@@ -96,7 +96,7 @@ export function SettingsPage() {
         )}
         <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
         <div className="mb-4"><SettingsTabs settingsTab={tab} /></div>
-        {tab === 'license' && <LicenseCard />}
+        {tab === 'license' && <div data-spot="license"><LicenseCard /></div>}
         {tab === 'server' && <>
           <InstanceSettingsCard initialTab={search.panel} />
           <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6">
@@ -112,7 +112,7 @@ export function SettingsPage() {
     <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
     <div className="mb-4"><SettingsTabs settingsTab={tab} /></div>
     {tab === 'license' && <>
-      <LicenseCard />
+      <div data-spot="license"><LicenseCard /></div>
       <div className="mx-auto max-w-[1180px] px-4 sm:px-6">
         <Card className="p-5 sm:p-6">
           <SectionTitle icon={<Cloud className="size-5" />} title={t('settings.licenseTitle')} detail={t('settings.licenseHint')} />

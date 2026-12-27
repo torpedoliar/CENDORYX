@@ -6,11 +6,12 @@ import { Badge, Button, LogoMark, MechLabel, cx } from '../components/ui'
 import { getFocusable } from '../components/Modal'
 import { devices, shiftAt, shifts, tenant } from '../mock/data'
 import { shortId } from '../lib/api'
-import { fmtNum, fmtTime } from '../lib/format'
+import { fmtNum } from '../lib/format'
 import { useMediaQuery } from '../lib/useMediaQuery'
 import { isNavActive, visibleNavSections } from './nav'
 import { CommandPalette } from './CommandPalette'
 import { PrefsMenu } from './PrefsMenu'
+import { NotificationBell } from './NotificationBell'
 import { useSession } from './AuthSession'
 import { useTaxonomy } from './Taxonomy'
 
@@ -212,15 +213,6 @@ function Sidebar({ className, mobile, onClose, onNavigate }: { className?: strin
   )
 }
 
-/** The browser's own zone abbreviation (WIB, WITA, GMT+7 …) instead of a hard-coded one. */
-function zoneLabel(at: number): string {
-  try {
-    return new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(at).find((p) => p.type === 'timeZoneName')?.value ?? ''
-  } catch {
-    return ''
-  }
-}
-
 function Topbar({
   onSearch,
   drawerOpen,
@@ -234,9 +226,7 @@ function Topbar({
 }) {
   const { t } = useTranslation()
   const { mode } = useSession()
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id) }, [])
-  const sh = mode !== 'api' ? shifts.find((s) => s.no === shiftAt(now))! : null
+  const sh = mode !== 'api' ? shifts.find((s) => s.no === shiftAt(Date.now()))! : null
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-paper px-3 sm:gap-4 sm:px-5">
       <button
@@ -265,7 +255,7 @@ function Topbar({
           </span>
           <span className="hidden h-5 w-px bg-line-strong md:block" />
         </>}
-        <span className="font-mono text-[13px] whitespace-nowrap text-ink tnum">{fmtTime(now, true)} <span className="hidden text-ink-3 sm:inline">{zoneLabel(now)}</span></span>
+        <NotificationBell />
         <PrefsMenu />
       </div>
     </header>

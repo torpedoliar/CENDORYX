@@ -118,7 +118,7 @@ export function CentralTasksPanel({ base }: { base: string }) {
   }
 
   return (
-    <Card className="overflow-hidden" data-testid="central-tasks-panel">
+    <Card className="overflow-hidden" data-testid="central-tasks-panel" data-spot="tasks">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
         <MechLabel>{t('instance.centralTasks.title')}</MechLabel>
         <Button type="button" disabled={busy} onClick={() => void run(() => pollCentralTasks(base), t('instance.centralTasks.polled'))}>

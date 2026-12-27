@@ -423,6 +423,8 @@ const ALERT_SUMMARY_MATCHERS: Array<[RegExp, (m: RegExpExecArray, t: TFunction) 
     /^Shift login refused:\s*unknown or inactive operator\s+(.+)$/i,
     (m, t) => t('alerts.summaries.operatorUnknown', { operator: m[1].trim() }),
   ],
+  // The server drops the employee number for roles without custody.read.
+  [/^Shift login refused:\s*unknown or inactive operator$/i, (_m, t) => t('alerts.summaries.operatorUnknownHidden')],
   [
     /^Shift login refused:\s*device is not in shared-login mode$/i,
     (_m, t) => t('alerts.summaries.shiftNotSharedMode'),

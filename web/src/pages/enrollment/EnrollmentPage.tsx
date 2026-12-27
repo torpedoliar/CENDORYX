@@ -36,7 +36,7 @@ function LiveEnrollmentOnlyPage() {
   const allowed = admin != null && ENROLLMENT_ISSUE_ROLES.has(admin.role)
   const apiBase = useMemo(resolveApiBase, [])
   return (
-    <div className="pb-8">
+    <div className="pb-8" data-spot="enrollment">
       <div className="px-4 pt-4 sm:px-6">
         <Link to="/devices" className="text-[13px] font-medium text-ink-3 hover:text-ink">← {t('nav.devices')}</Link>
       </div>
@@ -73,7 +73,7 @@ function SampleEnrollmentPage() {
   }
   if (source === 'live') {
     return (
-      <div className="pb-8">
+      <div className="pb-8" data-spot="enrollment">
         <div className="px-4 pt-4 sm:px-6">
           <Link to="/devices" className="text-[13px] font-medium text-ink-3 hover:text-ink">← {t('nav.devices')}</Link>
         </div>
@@ -85,7 +85,7 @@ function SampleEnrollmentPage() {
     )
   }
   return (
-    <div className="pb-8">
+    <div className="pb-8" data-spot="enrollment">
       <div className="px-4 pt-4 sm:px-6">
         <Link to="/devices" className="text-[13px] font-medium text-ink-3 hover:text-ink">← {t('nav.devices')}</Link>
       </div>

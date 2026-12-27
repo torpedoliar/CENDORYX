@@ -29,7 +29,7 @@ export function OperatorsPage() {
 
   if (mode === 'api') {
     return (
-      <div className="flex h-full flex-col pb-8">
+      <div className="flex h-full flex-col pb-8" data-spot="operators">
         <PageHeader title={t('ops.title')} subtitle={t('ops.subtitle')} />
         <div className="mb-3"><DevicesTabs /></div>
         {canManage
@@ -40,7 +40,7 @@ export function OperatorsPage() {
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col" data-spot="operators">
       <PageHeader title={t('ops.title')} subtitle={t('ops.subtitle')}
         actions={<Segmented size="md" label="Tab" value={tab} onChange={setTab} options={[{ value: 'operators', label: t('ops.tabs.operators') }, { value: 'shifts', label: t('ops.tabs.shifts') }]} />} />
       <div className="mb-3"><DevicesTabs /></div>
