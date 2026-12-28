@@ -75,7 +75,7 @@ export function KV({ rows }: { rows: [ReactNode, ReactNode][] }) {
   return (
     <dl className="divide-y divide-line">
       {rows.map(([k, v], i) => (
-        <div key={i} className="grid grid-cols-[150px_1fr] items-center gap-3 py-2.5 text-[14px]">
+        <div key={i} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-center gap-3 py-2.5 text-[14px]">
           <dt><MechLabel>{k}</MechLabel></dt>
           <dd className="min-w-0 truncate">{v}</dd>
         </div>
@@ -97,7 +97,7 @@ export function SignalBars({ rssi }: { rssi: number }) {
 /* ── Page header ────────────────────────────────────────────────────── */
 export function PageHeader({ title, subtitle, actions, eyebrow }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; eyebrow?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end gap-4 px-4 pt-5 pb-4 sm:px-7 sm:pt-7 sm:pb-5">
+    <div className="flex flex-wrap items-end gap-4 px-4 pt-5 pb-4 sm:px-6 sm:pt-7 sm:pb-5">
       <div className="min-w-0">
         {eyebrow}
         <h1 className="title-page">{title}</h1>

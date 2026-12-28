@@ -68,7 +68,7 @@ async function home(page) {
   assert.equal(await page.getByTestId('todo-clear').count(), 0);
 
   await on(page, '/v1/license', (r) => r.fulfill(json({ state: 'expired', configured: true, writes_blocked: true, devices_used: 5 })));
-  await on(page, '/v1/alerts', (r) => r.fulfill(json({ status: 'error', reason: SECRET }, 500)));
+  await on(page, '/v1/notifications', (r) => r.fulfill(json({ status: 'error', reason: SECRET }, 500)));
   await on(page, '/v1/instance/health', (r) => r.fulfill(json({ database: { ok: true, latency_ms: 1 }, disk: {}, certificates: {}, notifications: {}, devices: {}, agent_versions: [], checked_at: new Date().toISOString(), last_backup: { id: 'b', status: 'failed', trigger: 'schedule', started_at: new Date().toISOString(), destination: '/x', size_bytes: 0 } })));
   await goto(page, '/overview');
   await card.getByText('Lisensi sudah habis').waitFor({ timeout: 20000 });
@@ -84,7 +84,7 @@ async function home(page) {
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 
   await on(page, '/v1/license', (r) => r.fulfill(json({ state: 'valid', configured: true, devices_used: 1, seats: 10 })));
-  await on(page, '/v1/alerts', (r) => r.fulfill(json({ alerts: [], next_page_token: '' })));
+  await on(page, '/v1/notifications', (r) => r.fulfill(json({ generated_at: new Date().toISOString(), unread: 0, truncated: false, groups: [] })));
   await on(page, '/v1/devices', (r) => r.fulfill(json({ devices: [], next_page_token: '' })));
   await on(page, '/v1/policies', (r) => r.fulfill(json({ policies: [] })));
   await on(page, '/v1/overview', (r) => r.fulfill(json({ devices_total: 1, devices_online: 1, devices_offline: 0, alerts_open: 0, alerts_acknowledged: 0, shifts_active: 0, app_releases: 1 })));

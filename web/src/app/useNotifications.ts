@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { fetchNotifications, markNotificationsRead, resolveApiBase, type ApiNotificationGroup, type ApiNotifications } from '../lib/api'
 import { sampleNotifications } from '../mock/notifications'
 import { useSession } from './AuthSession'
@@ -7,10 +7,10 @@ const EVERY = 30_000
 const SLOWEST = 300_000
 
 /**
- * The bell's data: active groups refreshed every 30 s (up to 5 min while failing, not at all
- * while the tab is hidden), and the resolved list only when asked for.
+ * The data behind the bell and the home page rows: active groups refreshed every 30 s (up to
+ * 5 min while failing, not at all while the tab is hidden), the resolved list only when asked.
  */
-export function useNotifications(showResolved: boolean) {
+function useNotificationData() {
   const { mode } = useSession()
   const base = useMemo(resolveApiBase, [])
   const live = mode === 'api' && base != null
@@ -69,8 +69,6 @@ export function useNotifications(showResolved: boolean) {
     setResolvedFailed(false)
     fetchNotifications(base, 'resolved', AbortSignal.timeout(10_000)).then(setResolved, () => setResolvedFailed(true))
   }, [live, base])
-  useEffect(() => { if (showResolved) loadResolved() }, [showResolved, loadResolved])
-
   const send = useCallback((body: Parameters<typeof markNotificationsRead>[1]) => {
     if (!live || !base) return
     // Either way the next read tells the truth; a failed write simply shows as unread again.
@@ -102,3 +100,11 @@ export function useNotifications(showResolved: boolean) {
     markAllRead,
   }
 }
+
+const Ctx = createContext<ReturnType<typeof useNotificationData> | null>(null)
+
+/** One poll for the whole shell, so the bell and the home page never disagree. */
+export function NotificationsProvider({ children }: { children: ReactNode }) {
+  return createElement(Ctx.Provider, { value: useNotificationData() }, children)
+}
+export const useNotifications = () => useContext(Ctx)!

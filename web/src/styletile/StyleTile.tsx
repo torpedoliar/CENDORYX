@@ -152,7 +152,7 @@ function Palette() {
         <MechLabel>Signal — ISO 3864</MechLabel>
         <div className="mt-2.5 grid grid-cols-2 gap-3 md:grid-cols-5">
           <Swatch name="Safety · Accent / Warning" token="--safety" hex="#FFC20E" className="bg-safety" text="text-on-safety" />
-          <Swatch name="Safe · Online" token="--ok" hex="#2E7D32" className="bg-ok" text="text-white" />
+          <Swatch name="Safe · Online" token="--ok" hex="#27702B" className="bg-ok" text="text-white" />
           <Swatch name="Danger · Stop" token="--danger" hex="#C62828" className="bg-danger" text="text-white" />
           <Swatch name="Information" token="--info" hex="#1565C0" className="bg-info" text="text-white" />
           <Swatch name="Idle · Offline" token="--idle" hex="#9A9EA4" className="bg-idle" text="text-white" />

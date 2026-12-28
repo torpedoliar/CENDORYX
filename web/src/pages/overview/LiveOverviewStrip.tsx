@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button, Card, Led, MechLabel } from '../../components/ui'
+import { BellRing, CalendarClock, Package, Smartphone, Wifi, WifiOff, type LucideIcon } from 'lucide-react'
+import { Button, Card, IconTile, Led, MechLabel, type Tone } from '../../components/ui'
 import { fetchOverview, resolveApiBase, type ApiOverview } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
 import { formatUserError } from '../../lib/errors'
@@ -32,36 +33,37 @@ export function LiveOverviewStrip() {
     return () => c.abort()
   }, [load, base, signedIn])
   if (!base || !signedIn) return null
-  const items: [string, string, string?][] = counts ? [
-    [t('overview.live.devices'), String(counts.devices_total)],
-    [t('overview.live.online'), String(counts.devices_online), 'ok'],
-    [t('overview.live.offline'), String(counts.devices_offline), counts.devices_offline > 0 ? 'warn' : undefined],
-    [t('overview.live.alertsOpen'), String(counts.alerts_open), counts.alerts_open > 0 ? 'warn' : undefined],
-    [t('overview.live.activeShifts'), String(counts.shifts_active)],
-    [t('overview.live.appReleases'), String(counts.app_releases)],
+  const items: [label: string, value: number, icon: LucideIcon, tone: Tone][] = counts ? [
+    [t('overview.live.devices'), counts.devices_total, Smartphone, 'neutral'],
+    [t('overview.live.online'), counts.devices_online, Wifi, 'ok'],
+    [t('overview.live.offline'), counts.devices_offline, WifiOff, counts.devices_offline > 0 ? 'warn' : 'neutral'],
+    [t('overview.live.alertsOpen'), counts.alerts_open, BellRing, counts.alerts_open > 0 ? 'warn' : 'neutral'],
+    [t('overview.live.activeShifts'), counts.shifts_active, CalendarClock, 'neutral'],
+    [t('overview.live.appReleases'), counts.app_releases, Package, 'neutral'],
   ] : []
   return (
     <div className="px-4 sm:px-6">
-      <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2 sm:px-5">
-          <MechLabel>{t('overview.live.title')}</MechLabel>
-          <Button size="sm" onClick={() => void load()}>{t('live.reload')}</Button>
-        </div>
-        {failure && <p role="alert" className="px-4 py-2 text-[13px] text-danger sm:px-5">{failure}</p>}
-        {counts && (
-          <div className="grid grid-cols-2 divide-line sm:grid-cols-3 lg:grid-cols-6">
-            {items.map(([label, value, tone]) => (
-              <div key={label} className="border-b border-line px-4 py-3 last:border-0 sm:px-5 lg:border-b-0 lg:border-r lg:last:border-r-0">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <MechLabel>{t('overview.live.title')}</MechLabel>
+        <Button size="sm" onClick={() => void load()}>{t('live.reload')}</Button>
+      </div>
+      {failure && <p role="alert" className="mb-2 rounded-ctl bg-danger-soft px-3 py-2 text-[13px] text-danger">{failure}</p>}
+      {counts && (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
+          {items.map(([label, value, Icon, tone]) => (
+            <Card key={label} className="flex items-center gap-3 p-3 sm:p-4">
+              <IconTile tone={tone} className="max-sm:hidden"><Icon className="size-5" /></IconTile>
+              <div className="min-w-0">
                 <div className="label-mech">{label}</div>
-                <div className="mt-1 flex items-center gap-2 font-display text-[26px] leading-none font-semibold tnum">
-                  {tone === 'ok' ? <Led tone="online" size={7} /> : tone === 'warn' ? <Led tone="warning" size={7} /> : null}
+                <div className="mt-1 flex items-center gap-2 font-display text-[28px] leading-none font-semibold tnum">
+                  {tone === 'ok' ? <Led tone="online" size={8} /> : tone === 'warn' ? <Led tone="warning" size={8} /> : null}
                   {value}
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-      </Card>
+            </Card>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

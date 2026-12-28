@@ -2,29 +2,20 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 import { useNavigate, useRouterState, type NavigateOptions } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
 import {
-  ArrowLeft, ArrowRight, BatteryLow, Bell, BellRing, CalendarClock, CheckCheck, ClipboardCheck, CloudOff, DatabaseBackup,
-  HardDrive, KeyRound, MapPinOff, PackageX, Search, ShieldAlert, Smartphone, UserX, Users, WifiOff, X, type LucideIcon,
+  ArrowLeft, ArrowRight, Bell, CheckCheck, CloudOff, Search, X,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button, cx } from '../components/ui'
-import { shortId, type ApiNotificationGroup } from '../lib/api'
-import { fmtAgo, fmtDate, fmtDateTime, fmtNum, fmtTime } from '../lib/format'
+import type { ApiNotificationGroup } from '../lib/api'
+import { fmtAgo, fmtDate, fmtNum, fmtTime } from '../lib/format'
 import { dur, snap } from '../lib/motion'
 import {
-  TABS, categoryOf, destinationFor, groupByDay, inFilter, kindOf, tally, type Destination, type Filter, type Kind,
+  TABS, categoryOf, destinationFor, groupByDay, inFilter, kindOf, tally, type Destination, type Filter,
 } from '../lib/notifications'
 import { spotlight } from '../lib/spot'
 import { useSession } from './AuthSession'
 import { useNotifications } from './useNotifications'
-
-const ICONS: Record<Kind, LucideIcon> = {
-  wipeFailed: ShieldAlert, geofence: MapPinOff, offline: WifiOff, battery: BatteryLow, storage: HardDrive,
-  operatorUnknown: UserX, notShared: Users,
-  licenseUnreachable: CloudOff, licenseConflict: KeyRound, licenseForfeited: KeyRound,
-  packageExpiring: CalendarClock, packageExpired: CalendarClock, packageVoided: PackageX,
-  backupFailed: DatabaseBackup, updateFailed: PackageX, remoteTask: ClipboardCheck,
-  enrollment: Smartphone, unknown: BellRing,
-}
+import { noticeDeadline, noticeIcon, noticeTitle, noticeWhere } from './noticeText'
 
 const severityTile = {
   critical: 'border-danger/30 bg-danger-soft text-danger',
@@ -53,7 +44,8 @@ export function NotificationBell() {
   const [filter, setFilter] = useState<Filter>('all')
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
-  const { sample, active, failed, resolved, resolvedFailed, reload, loadResolved, markRead, markAllRead } = useNotifications(open && view === 'resolved')
+  const { sample, active, failed, resolved, resolvedFailed, reload, loadResolved, markRead, markAllRead } = useNotifications()
+  useEffect(() => { if (open && view === 'resolved') loadResolved() }, [open, view, loadResolved])
 
   const rootRef = useRef<HTMLDivElement>(null)
   const bellRef = useRef<HTMLButtonElement>(null)
@@ -92,15 +84,11 @@ export function NotificationBell() {
   // Nothing that is finished still needs action.
   const tabs = view === 'resolved' ? TABS.filter((tab) => tab !== 'action') : TABS
 
-  function title(g: ApiNotificationGroup) {
-    return t(`notifications.title.${kindOf(g.type)}.${g.count > 1 ? 'many' : 'one'}`, { n: fmtNum(g.count) })
-  }
+  const title = (g: ApiNotificationGroup) => noticeTitle(t, g)
   function detail(g: ApiNotificationGroup) {
     if (g.subject?.retired) return t('notifications.retired')
-    // A phone without a serial number is named by its id on the server: show the short form.
-    const phone = g.subject?.name && g.subject.name === g.subject.device_id ? shortId(g.subject.name) : g.subject?.name
-    const where = [g.count === 1 ? phone : null, g.site?.name].filter(Boolean).join(' · ')
-    if (g.expires_at) return [where, t('notifications.answerBy', { time: fmtDateTime(Date.parse(g.expires_at)) })].filter(Boolean).join(' · ')
+    const where = noticeWhere(g)
+    if (g.expires_at) return [where, noticeDeadline(t, g)].filter(Boolean).join(' · ')
     return where || t(`notifications.detail.${kindOf(g.type)}`)
   }
 
@@ -308,7 +296,7 @@ export function NotificationBell() {
                   </h3>
                   <ul className="space-y-2">
                     {section.items.map((g) => {
-                      const Icon = ICONS[kindOf(g.type)]
+                      const Icon = noticeIcon[kindOf(g.type)]
                       const category = categoryOf(g.type)
                       const dest = destinationFor(g, viewer)
                       const gone = g.subject?.retired === true

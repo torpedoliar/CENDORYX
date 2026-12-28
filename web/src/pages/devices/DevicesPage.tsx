@@ -4,7 +4,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowDown, ArrowUp, ChevronRight, Download, FolderInput, Lock, MessageSquare, PackagePlus, Plus, RotateCcw, Search, SearchX, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, BatteryGauge, Button, Led, MechLabel, Segmented, cx } from '../../components/ui'
+import { AssetTag, BatteryGauge, Button, IconTile, Led, MechLabel, Segmented, cx, type Tone } from '../../components/ui'
 import { Checkbox, FilterSelect, PageHeader } from '../../components/ui2'
 import { devices, groupById, groups, operatorById, siteById, sites, vendors, countBy, type Device, type DeviceStatus, type SiteId, type Vendor } from '../../mock/data'
 import { fmtAgo, fmtNum } from '../../lib/format'
@@ -20,7 +20,8 @@ import { LiveDevicesPanel } from './LiveDevicesPanel'
 type SortKey = 'device' | 'status' | 'battery' | 'seen'
 const STATUS_ORDER: Record<DeviceStatus, number> = { danger: 0, warning: 1, offline: 2, online: 3 }
 const STATUSES: DeviceStatus[] = ['online', 'warning', 'danger', 'offline']
-const COLS = 'grid-cols-[44px_minmax(250px,1.5fr)_minmax(140px,1fr)_minmax(170px,1.1fr)_minmax(170px,1.1fr)_140px_64px_96px_32px]'
+const STATUS_TONE: Record<DeviceStatus, Tone> = { online: 'ok', warning: 'warn', danger: 'danger', offline: 'neutral' }
+const COLS = 'grid-cols-[44px_minmax(230px,1.2fr)_minmax(140px,1fr)_minmax(170px,1.1fr)_minmax(170px,1.1fr)_140px_64px_96px_32px]'
 
 export function DevicesPage() {
   const { mode } = useSession()
@@ -89,7 +90,7 @@ function SampleDevicesPage() {
   }, [q, status, site, group, vendor, sort])
 
   const statusCounts = useMemo(() => countBy(devices, (d) => d.status), [])
-  const rowH = density === 'compact' ? 36 : 48
+  const rowH = density === 'compact' ? 40 : 56
   const scrollRef = useRef<HTMLDivElement>(null)
   const virt = useVirtualizer({ count: filtered.length, getScrollElement: () => scrollRef.current, estimateSize: () => rowH, overscan: 12 })
 
@@ -131,10 +132,10 @@ function SampleDevicesPage() {
           return (
             <button
               key={s} onClick={() => setStatus(on ? 'all' : s)} aria-pressed={on}
-              className={cx('flex items-center gap-3 rounded-card border bg-surface px-4 py-3 text-left transition-colors duration-[120ms]', on ? 'border-graphite ring-1 ring-graphite' : 'border-line hover:border-line-strong')}
+              className={cx('flex items-center gap-3 rounded-card border bg-surface p-3 text-left transition-colors duration-[120ms] sm:px-4', on ? 'border-graphite ring-1 ring-graphite' : 'border-line hover:border-line-strong')}
             >
-              <Led tone={s} live={s === 'online'} />
-              <span className="text-[13px] text-ink-2">{t('status.' + s)}</span>
+              <IconTile size="sm" tone={STATUS_TONE[s]} className="max-sm:hidden"><Led tone={s} live={s === 'online'} size={10} /></IconTile>
+              <span className="flex items-center gap-2 text-[13px] font-medium text-ink-2"><span className="sm:hidden"><Led tone={s} /></span>{t('status.' + s)}</span>
               <span className="ml-auto font-display text-[26px] leading-none font-semibold tnum">{fmtNum(statusCounts[s] ?? 0)}</span>
             </button>
           )
@@ -143,7 +144,7 @@ function SampleDevicesPage() {
 
       {/* filters */}
       <div className={cx('flex flex-wrap items-center gap-2 px-4 pt-4 pb-3 sm:px-6', source === 'live' && 'hidden')}>
-        <label className="flex h-9 w-full items-center gap-2 rounded-ctl border border-line-strong bg-surface px-3 focus-within:border-ink sm:w-[320px]">
+        <label className="flex h-10 w-full items-center gap-2 rounded-ctl border border-line-strong bg-surface px-3 focus-within:border-ink sm:w-[320px]">
           <Search className="size-4 text-ink-3" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('devices.filterSearch')} className="w-full bg-transparent text-[14px] outline-none placeholder:text-ink-3" />
           {q && <button onClick={() => setQ('')} aria-label={t('devices.clearInput')}><X className="size-3.5 text-ink-3" /></button>}
@@ -164,7 +165,7 @@ function SampleDevicesPage() {
       <div className={cx('relative mx-4 mb-6 flex min-h-0 flex-1 flex-col overflow-hidden rounded-card border border-line bg-surface sm:mx-6', source === 'live' && 'hidden')}>
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
           <div className="min-w-[1106px]">
-            <div className={cx('sticky top-0 z-10 grid h-9 items-center border-b border-line bg-sunken', COLS)} role="row">
+            <div className={cx('sticky top-0 z-10 grid h-11 items-center border-b border-line bg-paper', COLS)} role="row">
               <div className="pl-4"><Checkbox on={allSel} mixed={someSel} onClick={toggleAll} label="Select all" /></div>
               <SortHead label={t('devices.col.device')} k="device" sort={sort} onSort={sortBy} />
               <SortHead label={t('devices.col.status')} k="status" sort={sort} onSort={sortBy} />
@@ -242,16 +243,16 @@ function Row({ d, h, top, on, onToggle, onOpen, compact }: { d: Device; h: numbe
         {on && <span className="absolute inset-y-0 left-0 w-[3px] bg-safety" />}
         <Checkbox on={on} onClick={onToggle} label={'Select ' + d.id} />
       </div>
-      <div className="flex min-w-0 items-center gap-3 px-3">
+      <div className={cx('flex min-w-0 px-3', compact ? 'items-center gap-3' : 'flex-col items-start justify-center gap-1')}>
         <AssetTag id={d.id} />
-        <span className="truncate text-ink-2">{d.model}</span>
+        <span className="max-w-full truncate text-[13px] text-ink-2">{d.model}</span>
       </div>
       <div className="flex min-w-0 items-center gap-2 px-3">
         <Led tone={d.status} live={d.status === 'online'} />
         <span className={cx('truncate', d.status === 'danger' && 'font-medium text-danger')}>{note}</span>
       </div>
       <div className="flex min-w-0 items-center gap-2 px-3">
-        {holder ? (<><span className="truncate">{holder.name}</span>{!compact && <span className="font-mono text-[12px] text-ink-3">{holder.emp}</span>}</>)
+        {holder ? (<><span className="truncate">{holder.name}</span>{!compact && <span className="font-mono text-[12px] whitespace-nowrap text-ink-3">{holder.emp}</span>}</>)
           : d.mode === 'shared_anonymous' ? <span className="truncate text-ink-3">{t('devices.anonymous')}</span>
           : <span className="text-ink-3">{t('devices.unassigned')}</span>}
       </div>

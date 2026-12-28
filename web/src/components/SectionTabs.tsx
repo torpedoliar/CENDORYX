@@ -10,7 +10,7 @@ export type SectionTabItem = {
 
 export function SectionTabs({ label, items }: { label: string; items: SectionTabItem[] }) {
   return (
-    <div className="px-4 pt-4 sm:px-7">
+    <div className="px-4 pt-1 sm:px-6">
       <nav aria-label={label} className={tabListCls}>
         {items.map((item) => (
           <Link

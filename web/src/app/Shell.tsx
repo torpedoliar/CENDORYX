@@ -12,6 +12,7 @@ import { isNavActive, visibleNavSections } from './nav'
 import { CommandPalette } from './CommandPalette'
 import { PrefsMenu } from './PrefsMenu'
 import { NotificationBell } from './NotificationBell'
+import { NotificationsProvider } from './useNotifications'
 import { useSession } from './AuthSession'
 import { useTaxonomy } from './Taxonomy'
 
@@ -86,35 +87,37 @@ export function Shell() {
   }, [cmdk, drawerOpen, closeDrawer])
 
   return (
-    <div className="flex h-full">
-      <Sidebar className="hidden lg:flex" />
-      {drawerOpen && (
-        <div
-          id="mobile-nav-drawer"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('shell.navigation')}
-          className="fixed inset-0 z-40 flex lg:hidden"
-        >
-          <div className="fixed inset-0 bg-ink/40" aria-hidden="true" onClick={closeDrawer} />
-          <div ref={drawerRef} tabIndex={-1} className="relative z-10 flex h-full outline-none">
-            <Sidebar mobile onClose={closeDrawer} onNavigate={() => setDrawerOpen(false)} />
+    <NotificationsProvider>
+      <div className="flex h-full">
+        <Sidebar className="hidden lg:flex" />
+        {drawerOpen && (
+          <div
+            id="mobile-nav-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('shell.navigation')}
+            className="fixed inset-0 z-40 flex lg:hidden"
+          >
+            <div className="fixed inset-0 bg-ink/40" aria-hidden="true" onClick={closeDrawer} />
+            <div ref={drawerRef} tabIndex={-1} className="relative z-10 flex h-full outline-none">
+              <Sidebar mobile onClose={closeDrawer} onNavigate={() => setDrawerOpen(false)} />
+            </div>
           </div>
+        )}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <Topbar
+            onSearch={() => setCmdk(true)}
+            drawerOpen={drawerOpen}
+            onToggleDrawer={() => setDrawerOpen((v) => !v)}
+            menuBtnRef={menuBtnRef}
+          />
+          <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+            <Outlet />
+          </main>
         </div>
-      )}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar
-          onSearch={() => setCmdk(true)}
-          drawerOpen={drawerOpen}
-          onToggleDrawer={() => setDrawerOpen((v) => !v)}
-          menuBtnRef={menuBtnRef}
-        />
-        <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-          <Outlet />
-        </main>
+        <CommandPalette open={cmdk} onClose={() => setCmdk(false)} />
       </div>
-      <CommandPalette open={cmdk} onClose={() => setCmdk(false)} />
-    </div>
+    </NotificationsProvider>
   )
 }
 
@@ -229,7 +232,7 @@ function Topbar({
   const { mode } = useSession()
   const sh = mode !== 'api' ? shifts.find((s) => s.no === shiftAt(Date.now()))! : null
   return (
-    <header className="flex h-16 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 sm:gap-4 sm:px-7">
+    <header className="flex h-16 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 sm:gap-4 sm:px-6">
       <button
         ref={menuBtnRef}
         type="button"

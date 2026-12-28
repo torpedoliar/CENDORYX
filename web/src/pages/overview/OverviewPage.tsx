@@ -3,7 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowUpCircle, KeyRound, RefreshCw } from 'lucide-react'
 import { ArrowRight, BatteryWarning, ShieldAlert, WifiOff } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Badge, Button, Card, Led, MechLabel, RollingCounter, cx } from '../../components/ui'
+import { AssetTag, Badge, Button, Card, IconTile, Led, MechLabel, RollingCounter, cx } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { SiteMap, type MapSite } from '../../components/SiteMap'
 import { LATEST_AGENT, NOW, activity, deviceCustody, devices, groupById, operatorById, policyById, shiftAt, shiftStart, shifts, siteById, sites, tenant, type Device, type DeviceStatus } from '../../mock/data'
@@ -142,7 +142,8 @@ function Kpi({ tone, icon, label, value, sub, to }: { tone: 'danger' | 'warning'
   return (
     <Link to="/devices" search={{ status: to }} className="group block">
       <Card className="h-full p-5 transition-colors group-hover:border-line-strong">
-        <div className={cx('flex items-center gap-2', color)}>{icon}<MechLabel className={color}>{label}</MechLabel></div>
+        <IconTile size="sm" tone={tone === 'danger' ? 'danger' : tone === 'warning' ? 'warn' : 'neutral'}>{icon}</IconTile>
+        <MechLabel className={cx('mt-3 block', color)}>{label}</MechLabel>
         <div className="mt-2 font-display text-[40px] leading-none font-semibold tnum">{fmtNum(value)}</div>
         <div className="mt-1.5 flex items-center gap-1 text-[12px] text-ink-3">{sub ?? ''}<ArrowRight className="ml-auto size-3.5 opacity-0 transition-opacity group-hover:opacity-100" /></div>
       </Card>

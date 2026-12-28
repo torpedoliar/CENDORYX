@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, useParams } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
 import {
-  Archive, ArrowLeft, ArrowRightLeft, BellRing, Check, Copy, Eye, Loader2, Lock, MessageSquare, Play, RefreshCw, RotateCcw, Trash2, TriangleAlert, UserRound, X, Zap, Power,
+  Archive, ArrowLeft, ArrowRightLeft, BellRing, Check, Copy, Eye, Loader2, Lock, MessageSquare, Play, RefreshCw, RotateCcw, Trash2, TriangleAlert, UserRound, X, Zap, Power, Smartphone,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Badge, BatteryGauge, Button, Card, Led, MechLabel, Segmented, cx, tabCls, tabListCls } from '../../components/ui'
+import { AssetTag, Badge, BatteryGauge, Button, Card, Led, IconTile, MechLabel, Segmented, cx, tabCls, tabListCls } from '../../components/ui'
 import { KV, SignalBars } from '../../components/ui2'
 import {
   NOW, deviceApps, deviceById, deviceCommands, deviceCustody, groupById, operatorById, policyById, siteById,
@@ -58,7 +58,7 @@ export function DeviceDetail() {
   return (
     <div className="pb-10">
       <Header d={d} source={source} onSource={setSource} />
-      <div className="sticky top-0 z-10 bg-paper px-4 py-2 sm:px-7">
+      <div className="sticky top-0 z-10 bg-paper px-4 py-2 sm:px-6">
         <div role="tablist" className={cx(tabListCls, 'flex w-full')}>
           {TABS.map((k) => (
             <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
@@ -96,7 +96,7 @@ function Header({ d, source, onSource }: { d: Device; source: Source; onSource: 
         <div className="min-w-0">
           <div className="flex items-center gap-3">
             <AssetTag id={d.id} className="text-[15px]" />
-            <span className={cx('inline-flex items-center gap-2 rounded-[4px] border px-2 py-[3px] text-[13px] font-medium',
+            <span className={cx('inline-flex items-center gap-2 rounded-tile border px-2 py-1 text-[13px] font-semibold',
               d.status === 'online' ? 'border-ok/30 bg-ok-soft text-ok' : d.status === 'warning' ? 'border-safety/50 bg-safety-soft text-safety-ink' : d.status === 'danger' ? 'border-danger/30 bg-danger-soft text-danger' : 'border-line-strong bg-sunken text-ink-2')}>
               <Led tone={d.status} live={d.status === 'online'} size={7} />{statusNote}
             </span>
@@ -236,7 +236,10 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           </div>
         </div>
         {d && canRemote && d.retired_at == null && <EditionNotice feature="remote_view" className="mt-3" />}
-        <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Card className="mt-4 flex items-start gap-3 p-4 sm:gap-4 sm:p-5">
+          <IconTile tone={d?.connection_state === 'online' ? 'ok' : 'neutral'}><Smartphone className="size-5" /></IconTile>
+          <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
           <MechLabel>{t('device.liveDetailTitle')}</MechLabel>
           {release
             ? <span data-testid="release-state"><Badge tone={d?.release_state === 'pending' ? 'warn' : 'neutral'}>{release}</Badge></span>
@@ -248,10 +251,12 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         </div>
         <h1 className="mt-2 break-all font-mono text-[22px] leading-tight font-semibold">{d?.name ?? deviceId}</h1>
         {d && (
-          <p className="mt-1 text-[12px] text-ink-3" data-testid="live-device-placement">
+          <p className="mt-1 text-[14px] text-ink-3" data-testid="live-device-placement">
             {[d.site_id ? siteName(d.site_id) : null, groupName(d.group_id)].filter(Boolean).join(' · ')}
           </p>
         )}
+          </div>
+        </Card>
         {kioskPaused && (
           <div
             role="status"
@@ -287,7 +292,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
             <Link to="/devices" className="mt-1 inline-block font-semibold text-info hover:underline">{t('notifications.toList')}</Link>
           </div>
         )}
-        {d && <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-[12px] text-ink-2">
+        {d && <Card className="mt-4 grid grid-cols-1 gap-x-6 gap-y-4 p-4 text-[14px] min-[360px]:grid-cols-2 sm:p-5 lg:grid-cols-4 [&>span]:min-w-0 [&>span]:break-words [&>span]:text-[13px] [&>span]:text-ink-3 [&>span>span.font-mono]:mt-0.5 [&>span>span.font-mono]:block [&>span>span.font-mono]:text-[14px] [&>span>span.font-mono]:text-ink">
           <span>{t('device.serial')}: <span className="font-mono">{d.serial_number ?? '—'}</span></span>
           <span>{t('device.platform')}: <span className="font-mono">{d.platform}</span></span>
           {(d.manufacturer || d.model) && <span>{t('device.hardware')}: <span className="font-mono">{[d.manufacturer, d.model].filter(Boolean).join(' ')}</span></span>}
@@ -320,10 +325,10 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           ) : (
             <span>{t('device.noHolder')}</span>
           )}
-        </div>}
+        </Card>}
         {base && d?.platform === 'android' && <InstalledAppsPanel key={`${d.id}:${d.group_id}:${summaryRevision}`} base={base} device={d} />}
         {d && d.credential_kind === 'mtls-cert' &&
-          <div className="mt-3 rounded-lg border border-line bg-surface px-3 py-2 text-[12px] text-ink-2" aria-label={t('device.identityTitle')}>
+          <div className="mt-4 rounded-card border border-line bg-surface px-4 py-3 text-[13px] text-ink-2" aria-label={t('device.identityTitle')}>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <span className="font-medium text-ink">{t('device.identityTitle')}</span>
               <span>{t('device.identityKind')}: <span className="font-mono">mTLS</span></span>
@@ -484,10 +489,10 @@ function OverviewTab({ d }: { d: Device }) {
       <div className="space-y-4">
         <Card className="p-5">
           <SectionTitle>{t('device.health')}</SectionTitle>
-          <div className="mt-4 grid grid-cols-2 gap-5">
+          <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-5">
             <div>
               <MechLabel>{t('device.battery')}</MechLabel>
-              <div className="mt-1.5 flex items-center gap-2">
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
                 <span className="font-display text-[40px] leading-none font-semibold tnum">{d.battery}<span className="text-[22px] text-ink-3">%</span></span>
                 {d.charging && <Badge tone="warn"><Zap className="size-3" />{t('device.charging')}</Badge>}
               </div>
@@ -495,7 +500,7 @@ function OverviewTab({ d }: { d: Device }) {
             </div>
             <div>
               <MechLabel>{t('device.storage')}</MechLabel>
-              <div className="mt-1.5 font-display text-[40px] leading-none font-semibold tnum">{d.storageUsed}<span className="text-[22px] text-ink-3"> / {d.storageTotal} GB</span></div>
+              <div className="mt-1.5 font-display text-[40px] leading-none font-semibold whitespace-nowrap tnum">{d.storageUsed}<span className="text-[22px] text-ink-3"> / {d.storageTotal} GB</span></div>
               <div className="mt-3 h-2 overflow-hidden rounded-full bg-sunken">
                 <div className={cx('h-full', storagePct > 0.9 ? 'bg-danger' : storagePct > 0.75 ? 'bg-safety' : 'bg-ok')} style={{ width: storagePct * 100 + '%' }} />
               </div>

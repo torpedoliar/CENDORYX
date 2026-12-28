@@ -93,7 +93,7 @@ export function AssetTag({ id, className }: { id: string; className?: string }) 
   return (
     <span
       className={cx(
-        'inline-flex items-center gap-1.5 rounded-[3px] border border-line-strong px-1.5 py-[3px]',
+        'inline-flex shrink-0 items-center gap-1.5 rounded-[6px] border border-line-strong px-1.5 py-1 whitespace-nowrap',
         'bg-linear-to-b from-[var(--tag-from)] to-[var(--tag-to)] shadow-[inset_0_1px_0_rgba(255,255,255,.55)]',
         'font-mono text-[12px] leading-none font-medium tracking-[0.02em] text-ink',
         className,

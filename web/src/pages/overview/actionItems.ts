@@ -1,12 +1,11 @@
-import type { ApiAlert, ApiDevice, ApiGroup, ApiInstanceHealth, ApiLicense, ApiPolicy } from '../../lib/api'
+import type { ApiGroup, ApiInstanceHealth, ApiLicense, ApiNotificationGroup, ApiPolicy } from '../../lib/api'
 import { KNOWN_LICENSE_STATES } from '../../lib/licenseReadiness'
 
 /** A source that answered, failed (`failed`), or has not answered yet (`null`). */
 export type Source<T> = T | { failed: unknown } | null
 
 export type ActionTarget =
-  | { to: '/devices' | '/alerts' | '/groups' }
-  | { to: '/devices/$deviceId'; params: { deviceId: string } }
+  | { to: '/devices' | '/groups' }
   | { to: '/groups/$groupId'; params: { groupId: string } }
   | { to: '/settings'; search: { tab: 'license' | 'server' } }
 
@@ -22,12 +21,14 @@ export type ActionItem = {
   target?: ActionTarget
   error?: unknown
   testId?: string
+  /** A notification group: the page words it and links it the way the bell does. */
+  notice?: ApiNotificationGroup
 }
 
 export type ActionSources = {
   license: Source<ApiLicense>
-  devices: Source<{ list: ApiDevice[]; partial: boolean }>
-  alerts: Source<ApiAlert[]>
+  /** The bell's active groups; `failed` also when what is shown is from an older read. */
+  notices: Source<{ groups: ApiNotificationGroup[]; stale: boolean }>
   policies: Source<ApiPolicy[]>
   groups: ApiGroup[]
   /** `undefined` when the signed-in admin may not read backups. */
@@ -93,28 +94,14 @@ function licenseItems(license: Source<ApiLicense>, instanceAdmin: boolean): Acti
 export function buildActionItems(s: ActionSources): ActionItem[] {
   const out = licenseItems(s.license, s.instanceAdmin)
 
-  if (isFailed(s.devices)) out.push(unchecked('devices', s.devices.failed))
-  else if (s.devices) {
-    const off = s.devices.list.filter((d) => d.connection_state === 'offline')
-    if (off.length === 1 && !s.devices.partial) {
-      const d = off[0]
-      out.push({ id: 'offline', tone: 'warn', title: 'offlineOne', effect: 'offlineEffect', button: 'viewDevice', vars: { name: d.name || d.serial_number || d.id }, target: { to: '/devices/$deviceId', params: { deviceId: d.id } } })
-    } else if (off.length > 0) {
-      out.push({ id: 'offline', tone: 'warn', title: s.devices.partial ? 'offlineAtLeast' : 'offlineMany', effect: 'offlineEffect', button: 'viewDevices', vars: { n: off.length }, target: { to: '/devices' } })
-    } else if (s.devices.partial) {
-      // Only part of the fleet was read, so "nothing offline" is not proven.
-      out.push(unchecked('devices', undefined))
+  if (isFailed(s.notices)) out.push(unchecked('alerts', s.notices.failed))
+  else if (s.notices) {
+    // Licence and backup already have their own state rows here.
+    for (const g of s.notices.groups) {
+      if (g.type.startsWith('license.') || g.type === 'backup.failed') continue
+      out.push({ id: g.key, tone: g.severity === 'critical' ? 'danger' : 'warn', title: '', effect: '', button: '', notice: g })
     }
-  }
-
-  if (isFailed(s.alerts)) out.push(unchecked('alerts', s.alerts.failed))
-  else if (s.alerts && s.alerts.length > 0) {
-    out.push({
-      id: 'alerts',
-      tone: s.alerts.some((a) => a.severity === 'critical') ? 'danger' : 'warn',
-      title: s.alerts.length >= 100 ? 'alertsAtLeast' : 'alerts', effect: 'alertsEffect', button: 'viewAlerts',
-      vars: { n: s.alerts.length }, target: { to: '/alerts' },
-    })
+    if (s.notices.stale) out.push(unchecked('alerts', undefined))
   }
 
   if (isFailed(s.health)) out.push(unchecked('backup', s.health.failed))
@@ -139,5 +126,5 @@ export function buildActionItems(s: ActionSources): ActionItem[] {
 
 /** True while any source has not answered, so the card must not claim that all is well. */
 export function actionsPending(s: ActionSources): boolean {
-  return s.license === null || s.devices === null || s.alerts === null || s.policies === null || s.health === null
+  return s.license === null || s.notices === null || s.policies === null || s.health === null
 }

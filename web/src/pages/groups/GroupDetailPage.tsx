@@ -371,7 +371,7 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
         )}
       </div>
 
-      <div className="sticky top-0 z-10 bg-paper px-4 py-2 sm:px-7">
+      <div className="sticky top-0 z-10 bg-paper px-4 py-2 sm:px-6">
         <div role="tablist" className={tabListCls}>
           {tabs.map((tab) => {
             const on = activeTab === tab.id
