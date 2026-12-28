@@ -11,16 +11,23 @@ import android.os.Build
 import id.cendoryx.agent.R
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
+import id.cendoryx.agent.core.DnsFilterLoop
 import id.cendoryx.agent.core.DnsReply
 import id.cendoryx.agent.core.WebFilterPlan
 import id.cendoryx.agent.core.WebFilterRule
 import id.cendoryx.agent.store.AgentStore
-import java.io.FileInputStream
+import java.io.FileDescriptor
 import java.io.FileOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * T12 web-filter transport: a Device Owner VPN that routes ONLY a reserved DNS-server
@@ -34,10 +41,39 @@ import java.util.concurrent.atomic.AtomicBoolean
 class DnsFilterVpnService : VpnService() {
 
     private val running = AtomicBoolean(false)
-    private var tun: ParcelFileDescriptor? = null
+    private val generation = AtomicInteger(0)
+    private val filterThread = AtomicReference<Thread?>()
+    private var activeSession: TunnelSession? = null
     @Volatile private var rules = WebFilterRule("off", emptyList())
     @Volatile private var upstreamAddr: InetAddress = InetAddress.getLoopbackAddress()
-    private val failuresInARow = java.util.concurrent.atomic.AtomicInteger(0)
+    private val failuresInARow = AtomicInteger(0)
+
+    private class TunnelSession(
+        val tun: ParcelFileDescriptor,
+        val wakeRead: FileDescriptor,
+        val wakeWrite: FileDescriptor,
+    ) {
+        private val wakeSignaled = AtomicBoolean(false)
+        private val closed = AtomicBoolean(false)
+
+        @Synchronized
+        fun signalStop() {
+            if (closed.get() || !wakeSignaled.compareAndSet(false, true)) return
+            try {
+                Os.write(wakeWrite, byteArrayOf(1), 0, 1)
+            } catch (_: Exception) {
+                // Pipe may already be closing; the loop also checks running.
+            }
+        }
+
+        @Synchronized
+        fun closeAll() {
+            if (!closed.compareAndSet(false, true)) return
+            runCatching { Os.close(wakeRead) }
+            runCatching { Os.close(wakeWrite) }
+            runCatching { tun.close() }
+        }
+    }
 
     companion object {
         const val ACTION_START = "id.cendoryx.agent.DNS_FILTER_START"
@@ -52,6 +88,7 @@ class DnsFilterVpnService : VpnService() {
         const val UPSTREAM_PORT = 53
         private const val FORWARD_THREADS = 4
         private const val FORWARD_QUEUE = 64
+        private const val STOP_JOIN_TIMEOUT_MS = 1_000L
         // The device's own address on the tunnel. It must NOT be the DNS server address:
         // a query to an address assigned to the interface is delivered locally by the
         // kernel and never appears on the tun, so the filter would see zero queries and
@@ -92,7 +129,12 @@ class DnsFilterVpnService : VpnService() {
                 val next = currentWebFilter(AgentStore(this))
                 if (next.mode == "off") { teardown(); return START_NOT_STICKY }
                 rules = next
-                if (running.compareAndSet(false, true)) Thread { runFilter() }.start()
+                if (running.compareAndSet(false, true)) {
+                    val gen = generation.incrementAndGet()
+                    val thread = Thread({ runFilter(gen) }, "cendoryx-dns-filter")
+                    filterThread.set(thread)
+                    thread.start()
+                }
                 return START_STICKY
             }
         }
@@ -109,20 +151,35 @@ class DnsFilterVpnService : VpnService() {
         super.onDestroy()
     }
 
-    private fun teardown() {
-        releaseTunnel()
+    private fun teardown(expectedGen: Int? = null) {
+        if (!releaseTunnel(expectedGen)) return
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    @Synchronized
-    private fun releaseTunnel() {
-        liveService.compareAndSet(this, null)
-        running.set(false)
-        AgentStore(this).setWebFilterActive(false)
-        val fd = tun
-        tun = null
-        fd?.close()
+    private fun releaseTunnel(expectedGen: Int? = null): Boolean {
+        val session: TunnelSession?
+        val thread: Thread?
+        synchronized(this) {
+            if (expectedGen != null && generation.get() != expectedGen) return false
+            generation.incrementAndGet()
+            liveService.compareAndSet(this, null)
+            running.set(false)
+            AgentStore(this).setWebFilterActive(false)
+            session = activeSession
+            activeSession = null
+            thread = filterThread.getAndSet(null)
+        }
+        session?.signalStop()
+        if (thread != null && thread !== Thread.currentThread()) {
+            try {
+                thread.join(STOP_JOIN_TIMEOUT_MS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        session?.closeAll()
+        return true
     }
 
     private fun goForeground() {
@@ -149,9 +206,9 @@ class DnsFilterVpnService : VpnService() {
         }
     }
 
-    private fun runFilter() {
+    private fun runFilter(gen: Int) {
         val store = AgentStore(this)
-        if (rules.mode == "off") { teardown(); return }
+        if (rules.mode == "off") { teardown(gen); return }
         // Capture the REAL network DNS BEFORE the VPN re-points the active network at the
         // tunnel — reading it after establish would hand us our own 10.255.255.1 and loop.
         val upstreamHost = systemDns()
@@ -164,28 +221,39 @@ class DnsFilterVpnService : VpnService() {
                 .addRoute(DNS_SERVER, 32)
                 .addDnsServer(DNS_SERVER)
                 .setSession("cendoryx-web-filter")
+                // Keep the tun fd non-blocking; Os.poll handles waiting with a wake pipe so
+                // idle tunnels sleep at 0% CPU and shutdown wakes immediately.
+                .setBlocking(false)
             for (resolver in WebFilterPlan.PUBLIC_RESOLVERS_V4) {
                 try { builder.addRoute(resolver, 32) } catch (e: IllegalArgumentException) { /* skip */ }
             }
             val fd = builder.establish() ?: throw IllegalStateException("VPN establish returned null")
+            val pipe = try {
+                Os.pipe()
+            } catch (e: Exception) {
+                runCatching { fd.close() }
+                throw e
+            }
+            val session = TunnelSession(fd, pipe[0], pipe[1])
             synchronized(this) {
-                if (!running.get()) { fd.close(); return }
-                tun = fd
+                if (!running.get() || generation.get() != gen) {
+                    session.closeAll()
+                    return
+                }
+                activeSession = session
                 liveService.set(this)
                 store.setWebFilterActive(true)
             }
-            interceptDns(upstreamHost)
+            interceptDns(session, upstreamHost, gen)
         } catch (e: Exception) {
             android.util.Log.w("CendoryxVpn", "filter loop failed", e)
         } finally {
-            teardown()
+            teardown(gen)
         }
     }
 
-    private fun interceptDns(upstreamHost: String) {
-        val fd = tun ?: return
-        val input = FileInputStream(fd.fileDescriptor)
-        val output = FileOutputStream(fd.fileDescriptor)
+    private fun interceptDns(session: TunnelSession, upstreamHost: String, gen: Int) {
+        val output = FileOutputStream(session.tun.fileDescriptor)
         upstreamAddr = InetAddress.getByName(upstreamHost)
         // Forwarding runs on a small pool: one slow or lost upstream answer (5 s timeout)
         // used to stall every other lookup on the device behind it. Each query gets its own
@@ -195,40 +263,89 @@ class DnsFilterVpnService : VpnService() {
             java.util.concurrent.ArrayBlockingQueue(FORWARD_QUEUE),
             java.util.concurrent.ThreadPoolExecutor.DiscardPolicy(), // overload: drop, the client retries
         )
+        val pollFds = arrayOf(
+            StructPollfd().apply {
+                fd = session.tun.fileDescriptor
+                events = OsConstants.POLLIN.toShort()
+            },
+            StructPollfd().apply {
+                fd = session.wakeRead
+                events = OsConstants.POLLIN.toShort()
+            },
+        )
+        val fatalTunEvents = OsConstants.POLLERR or OsConstants.POLLHUP or OsConstants.POLLNVAL
         val pkt = ByteArray(65535)
         try {
-            while (running.get()) {
-                val n = try { input.read(pkt) } catch (e: Exception) {
-                    if (!running.get()) break
-                    continue
-                }
-                if (n < DnsReply.HEADER_BYTES) continue
-                val version = (pkt[0].toInt() shr 4) and 0xF
-                val ihl = (pkt[0].toInt() and 0xF) * 4
-                val protocol = pkt[9].toInt() and 0xFF
-                if (version != 4 || ihl < 20 || protocol != 17 || n < ihl + 8) continue
-                // Only port 53 is DNS. Other UDP that reaches the tunnel is traffic to a routed
-                // public resolver (DoH over QUIC; DoT is TCP and never answered): drop it.
-                val dstPort = ((pkt[ihl + 2].toInt() and 0xFF) shl 8) or (pkt[ihl + 3].toInt() and 0xFF)
-                if (!WebFilterPlan.isDnsDatagram(dstPort)) continue
-                val dns = ihl + 8
-                val dnsLen = n - dns
-                if (dnsLen < 12) continue
-                val qname = QName.parse(pkt, dns, n) ?: continue
-                // Read the volatile rule set per query: a policy update swaps it in place.
-                // Query names are never logged: they are the operator's browsing history.
-                val current = rules
-                if (WebFilterPlan.blocked(qname, current.mode, current.domains)) {
-                    writeNxDomainBack(pkt, dns, output)
-                    continue
-                }
-                // The read buffer is reused for the next packet: the task owns a copy.
-                val request = pkt.copyOf(n)
-                forwarders.execute { forward(request, dns, dnsLen, output) }
+            val exitReason = DnsFilterLoop.run(
+                isRunning = { running.get() && generation.get() == gen },
+                poll = {
+                    pollFds[0].revents = 0
+                    pollFds[1].revents = 0
+                    try {
+                        Os.poll(pollFds, -1)
+                        when {
+                            pollFds[1].revents.toInt() != 0 -> DnsFilterLoop.PollOutcome.STOP
+                            (pollFds[0].revents.toInt() and fatalTunEvents) != 0 -> DnsFilterLoop.PollOutcome.STOP
+                            (pollFds[0].revents.toInt() and OsConstants.POLLIN) != 0 -> DnsFilterLoop.PollOutcome.READABLE
+                            else -> DnsFilterLoop.PollOutcome.IDLE
+                        }
+                    } catch (e: ErrnoException) {
+                        if (e.errno == OsConstants.EINTR) DnsFilterLoop.PollOutcome.IDLE else DnsFilterLoop.PollOutcome.ERROR
+                    } catch (_: Exception) {
+                        DnsFilterLoop.PollOutcome.ERROR
+                    }
+                },
+                read = {
+                    try {
+                        val n = Os.read(session.tun.fileDescriptor, pkt, 0, pkt.size)
+                        if (n <= 0) -1 else n
+                    } catch (e: ErrnoException) {
+                        when (e.errno) {
+                            OsConstants.EAGAIN, OsConstants.EINTR -> 0
+                            else -> throw e
+                        }
+                    }
+                },
+                onPacket = { n -> handlePacket(pkt, n, output, forwarders) },
+            )
+            if (exitReason != DnsFilterLoop.ExitReason.STOPPED) {
+                android.util.Log.w("CendoryxVpn", "filter loop stopped: " + exitReason)
             }
         } finally {
             forwarders.shutdownNow()
+            session.closeAll()
         }
+    }
+
+    private fun handlePacket(
+        pkt: ByteArray,
+        n: Int,
+        output: FileOutputStream,
+        forwarders: java.util.concurrent.ThreadPoolExecutor,
+    ) {
+        if (n < DnsReply.HEADER_BYTES) return
+        val version = (pkt[0].toInt() shr 4) and 0xF
+        val ihl = (pkt[0].toInt() and 0xF) * 4
+        val protocol = pkt[9].toInt() and 0xFF
+        if (version != 4 || ihl < 20 || protocol != 17 || n < ihl + 8) return
+        // Only port 53 is DNS. Other UDP that reaches the tunnel is traffic to a routed
+        // public resolver (DoH over QUIC; DoT is TCP and never answered): drop it.
+        val dstPort = ((pkt[ihl + 2].toInt() and 0xFF) shl 8) or (pkt[ihl + 3].toInt() and 0xFF)
+        if (!WebFilterPlan.isDnsDatagram(dstPort)) return
+        val dns = ihl + 8
+        val dnsLen = n - dns
+        if (dnsLen < 12) return
+        val qname = QName.parse(pkt, dns, n) ?: return
+        // Read the volatile rule set per query: a policy update swaps it in place.
+        // Query names are never logged: they are the operator's browsing history.
+        val current = rules
+        if (WebFilterPlan.blocked(qname, current.mode, current.domains)) {
+            writeNxDomainBack(pkt, dns, output)
+            return
+        }
+        // The read buffer is reused for the next packet: the task owns a copy.
+        val request = pkt.copyOf(n)
+        forwarders.execute { forward(request, dns, dnsLen, output) }
     }
 
     private fun forward(request: ByteArray, dns: Int, dnsLen: Int, output: FileOutputStream) {
