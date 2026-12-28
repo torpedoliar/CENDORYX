@@ -59,11 +59,11 @@ Get-ChildItem "$rel\01-INSTALLER" -Recurse -File | Where-Object { $_.Extension -
 Remove-Item -Recurse -Force $tmp
 ```
 
-Keluaran yang diharapkan (`MENUNGGU-UJI-050` — verifikasi belum dijalankan terhadap paket akhir 0.5.0):
+Keluaran yang diharapkan (paket akhir 0.5.0 sudah dirakit; `MENUNGGU-UJI-050` untuk hasil verifikasi pada paket akhir):
 
 ```text
-VERIFIED product=cendoryx version=0.5.0 artifacts=MENUNGGU-UJI-050 key_id=r1
-VERIFIED product=cendoryx-license-server version=0.5.0 artifacts=MENUNGGU-UJI-050 key_id=r1
+VERIFIED product=cendoryx version=0.5.0 artifacts=15 key_id=r1
+VERIFIED product=cendoryx-license-server version=0.5.0 artifacts=9 key_id=r1
 ```
 
 Penjelasan lengkap mengenai tiga kunci dan format manifest tersedia di `../50-Manifest/70-Memahami-Manifest-dan-Tanda-Tangan.md`. Manifest bertanda tangan adalah acuan utama; `SHA256SUMS.txt` hanya pemeriksaan cepat salinan media.

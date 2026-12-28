@@ -35,6 +35,8 @@ Untuk daftar perubahan letak tombol dan tampilan, buka [Menu lama ke menu baru](
 - **HP ber-PIN yang di-restart.** Sesudah restart, HP yang memakai PIN atau sandi baru menerima perintah kunci atau hapus data setelah PIN diketik. Jangan me-restart HP yang hilang.
 - **Unduhan besar dengan layar mati.** Di jaringan yang sangat lambat dengan layar mati, unduhan besar bisa berhenti sesudah 30 menit. Kirim ulang perintahnya untuk melanjutkan dari bagian yang sudah masuk.
 - **Situs yang baru diblokir.** Situs yang baru saja diakses sebelum diblokir masih bisa terbuka selama beberapa menit sampai ingatan alamat di HP diperbarui atau jaringan berganti.
+- **Linux native (pembaruan 0.4.0 ke 0.5.0 lewat dashboard gagal).** Backup di 0.4.0 bisa berhenti bekerja (`permission denied` karena folder milik `root`). Jalan keluarnya: jalankan `sudo chown -R cendoryx:cendoryx /var/lib/cendoryx`, lalu tekan **Backup sekarang** untuk memastikan berhasil. Server 0.4.0 yang pernah memakai pembaruan lewat dashboard sebaiknya diperiksa backup terakhirnya. Klaim bahwa 0.5.0 memulihkannya sendiri sesudah pembaruan berhasil: `MENUNGGU-UJI-050`.
+- **Windows (pembaruan 0.4.0 ke 0.5.0 lewat dashboard gagal).** Pesan gagal bisa menyebut cadangan gagal padahal cadangan berhasil; periksa **Pesan pemasang**, `setup.log`, dan folder `backups` (rincian di [63-Update-dari-Web.md](63-Update-dari-Web.md)). Selain itu, tombol **Rollback** tidak muncul bila versi lama dulu dipasang lewat MSI (gunakan langkah manual di [60-Update-Windows-MSI.md](60-Update-Windows-MSI.md) bagian 7).
 
 ## Hasil uji dan yang belum diuji
 
@@ -53,7 +55,7 @@ Untuk daftar perubahan letak tombol dan tampilan, buka [Menu lama ke menu baru](
 - **HP fisik:** belum pernah diuji.
 - **Kapasitas 10.000 HP:** belum diuji di 0.5.0. Pada simulasi 0.4.0, satu server 4 vCPU dan 8 GB tidak mampu menampung 10.000 HP.
 - **Uji kestabilan memori selama 24 jam:** masih berjalan.
-- **Paket installer akhir 0.5.0:** `MENUNGGU-UJI-050`. Uji installer lintas platform, pemulihan cadangan paket akhir, hash SHA-256, tanda tangan manifest, dan pengiriman email serta Telegram ke penerima sungguhan akan diperbarui setelah paket akhir dirakit dan diuji.
+- **Paket installer akhir 0.5.0:** **Docker** (Ubuntu 24.04, Docker 29.1.3) dan **Linux** (Ubuntu 22.04, Ubuntu 24.04, Debian 12) **diuji pada paket 0.5.0** dalam container offline (bukan server fisik): pasang baru, pembaruan dari 0.4.0 dan 0.3.0, backup/restore, serta rollback ke 0.4.0 lulus. Tidak diuji: dashboard update di Docker (compose standar tanpa updater), `arm64`, paket Linux `online`, peta saat pembaruan, reboot server, serta lisensi aktif dengan biner resmi (hanya diuji dengan build uji). **Windows, APK rilis, uji memori 24 jam, dan pengiriman email serta Telegram ke penerima sungguhan:** `MENUNGGU-UJI-050`.
 
 ## Perbaikan kecil lain
 

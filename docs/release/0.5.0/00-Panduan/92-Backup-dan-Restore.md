@@ -75,7 +75,7 @@ sudo bash restore.sh "<nama-arsip>" --use-local-env
 
 ## 4. Memulihkan di server Linux atau Windows
 
-Salin arsip ke server, lalu ikuti `91-Rollback-dan-Pemulihan.md` bagian 3 dengan jalur lengkap arsip Anda. Arsip yang dibuat dari layar di server itu sendiri ada di `C:\ProgramData\Cendoryx\data\backups\` (Windows) atau `/var/lib/cendoryx/backups/` (Linux), kecuali folder backup diubah di layar; layar Backup menampilkan perintah restore lengkap dengan jalurnya. Di Linux, jalankan `install.sh` dari paket 0.5.0; installer menanyakan kata sandi backup bila arsipnya terkunci. Paket peta perlu dipasang lagi di server baru.
+Salin arsip ke server, lalu ikuti `91-Rollback-dan-Pemulihan.md` bagian 3 dengan jalur lengkap arsip Anda. Arsip yang dibuat dari layar di server itu sendiri ada di `C:\ProgramData\Cendoryx\data\backups\` (Windows) atau `/var/lib/cendoryx/backups/` (Linux), kecuali folder backup diubah di layar; layar Backup menampilkan perintah restore lengkap dengan jalurnya. Di Linux, jalankan `install.sh` dari paket 0.5.0 (bila sedang mundur ke `0.4.0`, pasang program `0.4.0` dulu mengikuti `91-Rollback-dan-Pemulihan.md` bagian 7); installer menanyakan kata sandi backup bila arsipnya terkunci. Paket peta perlu dipasang lagi di server baru.
 
 Di Windows, perintah dari layar selalu memuat bagian `-Passphrase <kata sandi backup>`. Ganti `<kata sandi backup>` dengan sandi yang Anda setel di layar. Bila Anda tidak menyetelnya, hapus seluruh bagian itu, karena PowerShell menolak tanda `<`.
 
@@ -98,7 +98,13 @@ Untuk memulihkannya di **host yang sama**, pasang alat `unzip` bila belum ada (`
 sudo bash restore-license-server.sh "<nama-arsip>.zip" --use-local-env
 ```
 
-Berhasil bila muncul `License Server restore completed and verified`. Untuk pindah ke host lain, pakai arsip dari `backup-license-server.sh`, yang juga memuat pengaturan terkunci dan data.
+Berhasil bila muncul `License Server restore completed and verified`.
+
+**Memindahkan License Server Docker ke server baru:** pakai arsip dari `backup-license-server.sh`, yang juga memuat pengaturan terkunci dan data. Di server baru, muat image dan salin folder skrip. **Jangan** buat `.env.license-server` dan **jangan** jalankan `docker compose up` (volume harus tetap kosong). Lalu jalankan:
+
+```bash
+sudo bash restore-license-server.sh <arsip>.tar.gz --passphrase-file /root/cdx-passphrase --image <cendoryx-license-server@sha256:...>
+```
 
 ## 6. Memulihkan backup layar License Server di Windows
 
@@ -134,4 +140,4 @@ Berhasil bila muncul `restore complete`. Sesudahnya masuk ke License Server dan 
 | `a dashboard .zip backup carries no env file` | Tambahkan `--use-local-env`. |
 | `Backup gagal: alat pg_dump tidak ada di server ini.` | License Server masih memakai image lama. Perbarui ke 0.5.0. |
 
-Status uji 0.5.0: `MENUNGGU-UJI-050`. Pemulihan cadangan paket akhir 0.5.0 di Windows, Docker, dan Linux belum diuji. Uji pemulihan Anda di server cadangan sebelum benar-benar membutuhkannya.
+Status uji: **Docker** (Ubuntu 24.04, Docker 29.1.3) dan **Linux** (Ubuntu 22.04, Ubuntu 24.04, Debian 12) **diuji pada paket 0.5.0** dalam container offline (bukan server fisik). Di Linux native, bila pembaruan 0.4.0 ke 0.5.0 lewat dashboard gagal, backup berhenti bekerja (`permission denied`); pulihkan izin dengan `sudo chown -R cendoryx:cendoryx /var/lib/cendoryx` lalu tekan **Backup sekarang**. Klaim bahwa 0.5.0 memulihkannya sendiri sesudah pembaruan berhasil: `MENUNGGU-UJI-050`. Pemulihan cadangan **Windows**: `MENUNGGU-UJI-050`. Uji pemulihan Anda di server cadangan sebelum benar-benar membutuhkannya.

@@ -54,7 +54,32 @@ MSI agen 0.3.0 (dan terbitan pertama 0.4.0) adalah paket 32-bit; MSI 0.5.0 adala
 
 ## 5. Rollback
 
-Untuk kembali ke versi `0.3.0` pada suatu PC (bila versi asalnya `0.2.9`, ganti nama berkas MSI lama), **uninstall** agen `0.5.0` terlebih dahulu (karena installer menolak *downgrade* langsung dan opsi `/qn` akan gagal diam tanpa pesan), lalu pasang MSI lama:
+**Pastikan versi asal agen pada PC terlebih dahulu** (`0.4.0`, `0.3.0`, atau `0.2.9`). Untuk kembali ke versi sebelumnya, **uninstall** agen `0.5.0` terlebih dahulu (karena installer menolak *downgrade* langsung dan opsi `/qn` akan gagal diam tanpa pesan), lalu pasang MSI lama.
+
+### Jalur utama: kembali ke 0.4.0
+
+```powershell
+& {
+  # 0. Pastikan kedua berkas MSI ada sebelum mengubah apa pun
+  $msiBaru = "cendoryx-agent-0.5.0-x64.msi"
+  $msiLama = "cendoryx-agent-0.4.0-x64.msi"
+  foreach ($f in $msiBaru, $msiLama) { if (-not (Test-Path -LiteralPath $f)) { throw "Berkas $f tidak ada di folder ini. Belum ada yang diubah." } }
+  $msiBaru = (Resolve-Path -LiteralPath $msiBaru).ProviderPath
+  $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
+  # 1. Uninstall Cendoryx Agent 0.5.0 (agent-state.json tetap utuh)
+  $p = Start-Process msiexec -ArgumentList "/x `"$msiBaru`" /qn" -Wait -PassThru
+  $p.ExitCode
+  if ($p.ExitCode -notin 0, 3010) { throw "Uninstall agen 0.5.0 gagal: $($p.ExitCode)" }
+  # 2. Pasang MSI agen 0.4.0
+  $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn" -Wait -PassThru
+  $p.ExitCode
+  if ($p.ExitCode -notin 0, 3010) { throw "Pasang agen 0.4.0 gagal: $($p.ExitCode)" }
+}
+```
+
+### Kembali ke 0.3.0 atau 0.2.9
+
+Ganti `0.3.0` pada `$msiLama` dengan `0.2.9` bila versi asal Anda `0.2.9`:
 
 ```powershell
 & {
@@ -68,10 +93,10 @@ Untuk kembali ke versi `0.3.0` pada suatu PC (bila versi asalnya `0.2.9`, ganti 
   $p = Start-Process msiexec -ArgumentList "/x `"$msiBaru`" /qn" -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Uninstall agen 0.5.0 gagal: $($p.ExitCode)" }
-  # 2. Pasang MSI agen 0.3.0
+  # 2. Pasang MSI agen versi lama
   $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn" -Wait -PassThru
   $p.ExitCode
-  if ($p.ExitCode -notin 0, 3010) { throw "Pasang agen 0.3.0 gagal: $($p.ExitCode)" }
+  if ($p.ExitCode -notin 0, 3010) { throw "Pasang agen lama gagal: $($p.ExitCode)" }
 }
 ```
 

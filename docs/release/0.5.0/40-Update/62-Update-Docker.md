@@ -9,7 +9,7 @@
 
 > **Perbarui License Server dulu, baru MDM.** Dari 0.2.9, baca [Migrasi-Lisensi-0.5.0.md](Migrasi-Lisensi-0.5.0.md) dulu: sisa masa tenggang lisensi lama hangus saat konversi.
 
-Catatan status uji 0.5.0: `MENUNGGU-UJI-050`. Pembaruan dan rollback paket akhir 0.5.0 belum diuji di Docker maupun server produksi.
+Catatan status uji 0.5.0: **diuji pada paket 0.5.0** dalam container Ubuntu 24.04 dengan Docker 29.1.3 offline (bukan server fisik): pasang baru MDM dan License Server, pembaruan dari 0.4.0 dan 0.3.0, backup/restore, serta rollback ke 0.4.0 lulus. Tidak diuji: dashboard update di Docker (compose standar tanpa updater), `arm64`, peta saat pembaruan, dan reboot server. Lisensi aktif melewati pembaruan hanya diuji dengan build uji, bukan image resmi.
 
 ## 1. Prasyarat
 
@@ -41,7 +41,7 @@ docker compose --env-file .env.license-server -f compose.license-server.yml logs
 MDM:
 
 ```bash
-cd /opt/cendoryx/deploy
+cd /opt/cendoryx
 docker compose --env-file .env -f compose.prod.yml ps
 curl -fsS http://127.0.0.1:8080/readyz
 curl -fsS http://127.0.0.1:8080/v1/version
@@ -77,7 +77,7 @@ mkdir -p backups
 sudo bash backup-license-server.sh --passphrase-file /root/cdx-passphrase
 
 # MDM (volume peta cendoryx_maps tidak ikut backup)
-cd /opt/cendoryx/deploy
+cd /opt/cendoryx
 mkdir -p backups
 sudo bash backup.sh --passphrase-file /root/cdx-passphrase
 ```
@@ -129,10 +129,10 @@ Pastikan log menampilkan `version=0.5.0` dan `active_key_id=k1`. Masuk ke Licens
 
 ### 5b. Langkah 2 — Perbarui MDM (hanya setelah License Server sehat)
 
-Salin arsip `cendoryx-docker-api-0.5.0-linux-amd64.tar.gz`, `cendoryx-docker-web-0.5.0-linux-amd64.tar.gz`, dan `cendoryx-docker-migrate-0.5.0-linux-amd64.tar.gz` ke `/opt/cendoryx/deploy/`, muat, lalu ambil *digest*:
+Salin arsip `cendoryx-docker-api-0.5.0-linux-amd64.tar.gz`, `cendoryx-docker-web-0.5.0-linux-amd64.tar.gz`, dan `cendoryx-docker-migrate-0.5.0-linux-amd64.tar.gz` ke `/opt/cendoryx/`, muat, lalu ambil *digest*:
 
 ```bash
-cd /opt/cendoryx/deploy
+cd /opt/cendoryx
 docker load -i cendoryx-docker-api-0.5.0-linux-amd64.tar.gz
 docker load -i cendoryx-docker-web-0.5.0-linux-amd64.tar.gz
 docker load -i cendoryx-docker-migrate-0.5.0-linux-amd64.tar.gz
@@ -189,13 +189,15 @@ Berkas `compose.prod.yml` standar tidak menyertakan layanan `updater` (dashboard
 
 ## 6. Rollback
 
+**Pastikan versi asal Anda terlebih dahulu** (`0.4.0`, `0.3.0`, atau `0.2.9`) sebelum memilih digest image yang dikembalikan.
+
 - **Otomatis:** `docker-update.sh` dan `docker-update-license-server.sh` mengembalikan image, database, dan volume bila pemeriksaan kesehatan gagal.
-- **Manual:** pasang image versi lama **dulu**, baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Pakai nama persis yang Anda catat; **jangan** memilih berkas "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang. Jangan memakai `docker compose down -v`.
+- **Manual:** kembalikan image versi asal **dulu**, baru pulihkan cadangan yang dibuat **sebelum** pembaruan (`backups/cendoryx-license-docker-<ts>.tar.gz` dan `backups/cendoryx-docker-<ts>.tar.gz`, sesuai `backup-license-server.sh` dan `backup.sh`). Pakai nama persis yang Anda catat; **jangan** memilih berkas "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang. Jangan memakai `docker compose down -v`.
 
-Langkah di bawah untuk kembali ke **0.3.0** (atau 0.2.9 bila itu versi asal Anda; pulihkan kedua sisi).
+### Jalur utama: kembali ke 0.4.0 (asal 0.4.0)
 
-1. Buka `.env.license-server` (dengan `nano .env.license-server`) dan `.env`, lalu kembalikan baris image ke nilai versi lama. Nilai lama tersimpan di salinan `.env` yang Anda buat saat cadangan. Bila image lama sudah tidak ada di server, muat lagi dengan `docker load` dari paket versi lama.
-2. Jalankan:
+1. Buka `.env.license-server` (`nano .env.license-server`) dan `.env` (`nano .env`), lalu kembalikan baris image ke digest versi **0.4.0** (tersimpan di salinan `.env` saat cadangan dibuat). Jika image 0.4.0 sudah tidak ada di server, muat lagi dengan `docker load` dari paket 0.4.0.
+2. Jalankan pemulihan dari cadangan pra-upgrade:
 
 ```bash
 # License Server: nama persis cadangan SEBELUM update ke 0.5.0
@@ -204,14 +206,19 @@ cd /opt/cendoryx-license/deploy \
   && sudo chown "$USER" .env.license-server
 
 # MDM: nama persis cadangan SEBELUM update ke 0.5.0
-cd /opt/cendoryx/deploy \
+cd /opt/cendoryx \
   && sudo bash restore.sh backups/cendoryx-docker-<ts-pra-050>.tar.gz --passphrase-file /root/cdx-passphrase \
   && sudo chown "$USER" .env
 ```
 
+### Kembali ke 0.3.0 atau 0.2.9
+
+1. Kembalikan baris image di `.env.license-server` dan `.env` ke digest versi asal (**0.3.0** atau **0.2.9**). Bila image lama tidak ada di server, muat lagi dengan `docker load` dari paket versi asal.
+2. Jalankan perintah pemulihan yang sama seperti di atas dengan nama persis cadangan sebelum update ke 0.5.0. Untuk asal **0.2.9**, **kedua sisi wajib dipulihkan** karena konversi lisensi v2 ke v3 terjadi di kedua sisi.
+
 *(Perintah `sudo chown "$USER"` mengembalikan kepemilikan berkas `.env` / `.env.license-server` agar `docker compose` tanpa `sudo` tetap dapat membacanya; izin berkas tetap ketat `0600`.)*
 
-Status uji rollback 0.5.0: `MENUNGGU-UJI-050` (belum diuji pada paket akhir 0.5.0 maupun server produksi). Lihat juga `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.5.0.md](Migrasi-Lisensi-0.5.0.md). Bila peta hilang setelah pemulihan, pasang ulang (`../30-Peta-Indonesia/52-Peta-Docker.md`).
+Status uji rollback Docker: **diuji pada paket 0.5.0** dalam container Ubuntu 24.04 dengan Docker 29.1.3 offline (bukan server fisik): rollback ke 0.4.0 lulus. Server produksi fisik dan pembaruan dashboard Docker (tanpa updater) tidak diuji. Lihat juga `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.5.0.md](Migrasi-Lisensi-0.5.0.md). Bila peta hilang setelah pemulihan, pasang ulang (`../30-Peta-Indonesia/52-Peta-Docker.md`).
 
 ## 7. Masalah umum
 

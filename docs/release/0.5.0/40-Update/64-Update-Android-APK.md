@@ -1,17 +1,17 @@
-# Update APK agent Android ke Cendoryx 0.5.0 (versionCode MENUNGGU-UJI-050)
+# Update APK agent Android ke Cendoryx 0.5.0 (versionCode 29)
 
-- **Apakah saya perlu dokumen ini?** Ya, jika Anda ingin memperbarui aplikasi agen Android (`id.cendoryx.agent`) pada perangkat yang sudah terdaftar dari versi `0.4.0`, `0.3.0`, atau `0.2.9` ke **`0.5.0`** (`versionCode MENUNGGU-UJI-050`). Perbarui server MDM lebih dulu, lalu aplikasi HP, baru terbitkan kiosk satu aplikasi. Dibanding 0.3.0, agen ini membuat kiosk satu aplikasi benar-benar mengunci, mempercepat perintah, serta memperbaiki status perintah perbarui aplikasi dan restart yang bisa tertahan, serta menolak menurunkan versinya sendiri.
+- **Apakah saya perlu dokumen ini?** Ya, jika Anda ingin memperbarui aplikasi agen Android (`id.cendoryx.agent`) pada perangkat yang sudah terdaftar dari versi `0.4.0`, `0.3.0`, atau `0.2.9` ke **`0.5.0`** (`versionCode 29`). Perbarui server MDM lebih dulu, lalu aplikasi HP, baru terbitkan kiosk satu aplikasi. Dibanding 0.3.0, agen ini membuat kiosk satu aplikasi benar-benar mengunci, mempercepat perintah, serta memperbaiki status perintah perbarui aplikasi dan restart yang bisa tertahan, serta menolak menurunkan versinya sendiri.
 - **Cadangan wajib:** Cadangkan server MDM (mencakup katalog APK dan sertifikat CA) sebelum mengunggah APK baru. Data konfigurasi pada perangkat (server dan kredensial) tetap utuh selama tanda tangan sertifikat APK sama.
 - **Berapa layanan yang berhenti:** **0 layanan server** yang berhenti. Pada tiap perangkat Android, hanya proses aplikasi agen yang berhenti beberapa detik saat Android memasang versi baru.
-- **Titik di mana masih bisa mundur:** Sebelum rollout dinaikkan (atau saat persentase rollout masih kecil), Anda dapat menurunkan rollout ke `0%`. Perangkat yang **sudah** terpasang versi `MENUNGGU-UJI-050` tidak dapat diturunkan *in-place* karena Android menolak penurunan `versionCode`; pengembalian membutuhkan reset perangkat atau build baru dengan `versionCode` lebih tinggi.
+- **Titik di mana masih bisa mundur:** Sebelum rollout dinaikkan (atau saat persentase rollout masih kecil), Anda dapat menurunkan rollout ke `0%`. Perangkat yang **sudah** terpasang versi `29` tidak dapat diturunkan *in-place* karena Android menolak penurunan `versionCode`; pengembalian membutuhkan reset perangkat atau build baru dengan `versionCode` lebih tinggi.
 
 Catatan status uji 0.5.0: `MENUNGGU-UJI-050`. **HP fisik belum pernah diuji.** Pembaruan APK 0.5.0 yang sudah ditandatangani rilis belum diuji pada emulator maupun HP fisik. Perbaikan utama di aplikasi HP: perintah kunci, hapus data, dan ganti sandi tidak lagi menunggu unduhan; unduhan bertahan saat jaringan putus sebentar (sampai sekitar 2 menit) dan dilanjutkan bila dikirim ulang (di jaringan sangat lambat dengan layar mati bisa berhenti sesudah 30 menit, kirim ulang untuk melanjutkan); filter web tidak lagi menguras baterai (masalah ini ada di 0.4.0, jadi disarankan memperbarui aplikasi HP); situs yang baru diblokir bisa masih terbuka beberapa menit bila baru saja diakses; lokasi menampilkan jam titik sebenarnya. Sesudah restart, HP yang memakai PIN atau sandi baru menerima perintah kunci atau hapus data setelah PIN diketik.
 
 ## 1. Prasyarat
 
-- Berkas `01-INSTALLER/Agent/Android/cendoryx-agent-0.5.0.apk` (`versionCode = MENUNGGU-UJI-050`, `versionName = "0.5.0"`).
+- Berkas `01-INSTALLER/Agent/Android/cendoryx-agent-0.5.0.apk` (`versionCode = 29`, `versionName = "0.5.0"`).
 - Ditandatangani dengan sertifikat rilis yang **sama persis** dengan 0.2.9 dan 0.3.0 (`CN=Cendoryx Release, OU=Mobile Device Management, O=Cendoryx, C=ID`, sidik jari SHA-256 diawali `5a239e5e...`). Perbedaan sertifikat akan memicu `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, sedangkan perangkat *Device Owner* tidak dapat di-uninstall biasa.
-- `versionCode` baru harus lebih tinggi (`MENUNGGU-UJI-050` lebih tinggi dari `28` di 0.4.0, `21` di 0.3.0, dan `20` di 0.2.9).
+- `versionCode` baru harus lebih tinggi (`29` lebih tinggi dari `28` di 0.4.0, `21` di 0.3.0, dan `20` di 0.2.9).
 - Perangkat sudah terdaftar, kredensial valid, dan terhubung ke server MDM.
 - Anda masuk ke dashboard MDM sebagai **admin instansi**. Server hanya menerima APK bertanda tangan skema v2 atau v3 (ukuran maksimal 100 MiB).
 
@@ -63,14 +63,14 @@ adb shell dumpsys package id.cendoryx.agent | Select-String 'versionCode'
 
 ## 5. Verifikasi keberhasilan
 
-- Perangkat melaporkan `versionCode=MENUNGGU-UJI-050` dan `versionName=0.5.0`.
+- Perangkat melaporkan `versionCode=29` dan `versionName=0.5.0`.
 - Di dashboard **Perangkat**, versi agen berubah menjadi `0.5.0` dengan waktu *heartbeat* kurang dari 20 menit.
 - Riwayat rilis APK menampilkan `0.5.0` pada kanal yang Anda pilih.
 
 ## 6. Rollback dan pemulihan
 
 - **Hentikan distribusi:** turunkan persentase rollout ke `0%` atau pindahkan kanal di dashboard.
-- **Perangkat yang sudah ter-update:** tidak bisa turun otomatis. Jika wajib kembali ke versi lama, lakukan reset pabrik lalu daftarkan ulang dengan APK lama, atau terbitkan APK perbaikan dengan `versionCode` lebih tinggi.
+- **Perangkat yang sudah ter-update:** tidak bisa turun otomatis. Jika wajib kembali ke `0.4.0` (`versionCode 28`), `0.3.0` (`21`), atau `0.2.9` (`20`), lakukan reset pabrik lalu daftarkan ulang dengan APK versi asal tersebut, atau terbitkan APK perbaikan dengan `versionCode` lebih tinggi dari `29`.
 - Jika perangkat macet di status `401/403`, kredensial sudah tidak berlaku dan perangkat perlu didaftarkan ulang.
 
 ## 7. Masalah umum
