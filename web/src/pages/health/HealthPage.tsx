@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Activity, AlertTriangle, Bell, Check, CheckCircle2, Copy, Database, HardDrive, HardDriveDownload, KeyRound, RefreshCw, ServerCog, ShieldCheck, Smartphone, Wrench } from 'lucide-react'
-import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import { Badge, Button, Card, MechLabel, IconTile } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { fetchCertificates, fetchInstanceHealth, resolveApiBase, type ApiCertificates, type ApiInstanceHealth } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
@@ -142,7 +142,7 @@ export function HealthPage() {
           {health.provisioning && (
             <Card className="p-5 space-y-3" data-testid="health-card-provisioning">
               <div className="flex flex-wrap items-center gap-2">
-                <Wrench className="size-4 text-ink-3" aria-hidden />
+                <IconTile size="sm"><Wrench className="size-4" /></IconTile>
                 <h2 className="title-card">{t('health.provisioning.title')}</h2>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
                   <Badge tone={health.provisioning.ready_for_adb_script ? 'ok' : 'warn'}>
@@ -208,13 +208,13 @@ export function HealthPage() {
             {/* Build version */}
             <Card className="p-5 space-y-3" data-testid="health-card-build">
               <div className="flex items-center gap-2">
-                <ServerCog className="size-4 text-ink-3" aria-hidden />
+                <IconTile size="sm"><ServerCog className="size-4" /></IconTile>
                 <h2 className="title-card">{t('health.build.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone="neutral">{t('health.build.version')}</Badge>
                 </div>
               </div>
-              <p className="font-mono text-[20px] font-semibold" data-testid="health-build-version">
+              <p className="text-[20px] font-semibold" data-testid="health-build-version">
                 {health.build?.version || 'dev'}
               </p>
               <dl className="space-y-1 text-[12px]">
@@ -232,7 +232,7 @@ export function HealthPage() {
             {/* Installation identity */}
             <Card className="p-5 space-y-3" data-testid="health-card-identity">
               <div className="flex items-center gap-2">
-                <KeyRound className="size-4 text-ink-3" aria-hidden />
+                <IconTile size="sm"><KeyRound className="size-4" /></IconTile>
                 <h2 className="title-card">{t('health.identity.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone={health.identity?.instance_id ? 'ok' : 'warn'}>
@@ -290,7 +290,7 @@ export function HealthPage() {
             {/* Database */}
             <Card className="p-5 space-y-3" data-testid="health-card-db">
               <div className="flex items-center gap-2">
-                <Database className="size-4 text-ink-3" aria-hidden />
+                <IconTile size="sm"><Database className="size-4" /></IconTile>
                 <h2 className="title-card">{t('health.db.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone={health.database.ok ? 'ok' : 'danger'}>
@@ -298,7 +298,7 @@ export function HealthPage() {
                   </Badge>
                 </div>
               </div>
-              <p className="font-mono text-[20px] font-semibold">
+              <p className="text-[20px] font-semibold">
                 {health.database.ok ? `${health.database.latency_ms} ms` : (health.database.error || t('health.down'))}
               </p>
               <p className="text-[12px] text-ink-3">{t('health.checkedAt', { time: fmtDateTime(Date.parse(health.checked_at)) })}</p>
@@ -307,7 +307,7 @@ export function HealthPage() {
             {/* Disk */}
             <Card className="p-5 space-y-3" data-testid="health-card-disk">
               <div className="flex items-center gap-2">
-                <HardDrive className="size-4 text-ink-3" aria-hidden />
+                <IconTile size="sm"><HardDrive className="size-4" /></IconTile>
                 <h2 className="title-card">{t('health.disk.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone={health.disk.error ? 'danger' : diskPct >= 90 ? 'danger' : diskPct >= 75 ? 'warn' : 'ok'}>
@@ -319,7 +319,7 @@ export function HealthPage() {
                 <p className="text-[13px] text-danger">{t('health.error')}</p>
               ) : (
                 <>
-                  <p className="font-mono text-[20px] font-semibold">
+                  <p className="text-[20px] font-semibold">
                     {fmtBytes(health.disk.free_bytes)} <span className="text-[13px] font-normal text-ink-3">/ {fmtBytes(health.disk.total_bytes)}</span>
                   </p>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-sunken">
@@ -333,7 +333,7 @@ export function HealthPage() {
             {/* Last Backup */}
             <Card className="p-5 space-y-3" data-testid="health-card-backup">
               <div className="flex items-center gap-2">
-                <HardDriveDownload className="size-4 text-ink-3" aria-hidden />
+                <IconTile size="sm"><HardDriveDownload className="size-4" /></IconTile>
                 <h2 className="title-card">{t('health.backup.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone={health.last_backup?.status === 'succeeded' ? 'ok' : health.last_backup?.status === 'failed' ? 'danger' : 'warn'}>
@@ -363,7 +363,7 @@ export function HealthPage() {
             {/* Certificates */}
             <Card className="p-5 space-y-3" data-testid="health-card-certs">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="size-4 text-ink-3" aria-hidden />
+                <IconTile size="sm"><ShieldCheck className="size-4" /></IconTile>
                 <h2 className="title-card">{t('health.certs.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone="neutral">{health.certificates.managed_pki ? t('health.certs.managed') : t('health.certs.files')}</Badge>
@@ -393,7 +393,7 @@ export function HealthPage() {
             {/* Notification queue */}
             <Card className="p-5 space-y-3" data-testid="health-card-notifications">
               <div className="flex items-center gap-2">
-                <Bell className="size-4 text-ink-3" aria-hidden />
+                <IconTile size="sm"><Bell className="size-4" /></IconTile>
                 <h2 className="title-card">{t('health.notifications.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone={health.notifications.failed > 0 ? 'danger' : health.notifications.queued > 0 ? 'warn' : 'ok'}>
@@ -402,17 +402,17 @@ export function HealthPage() {
                 </div>
               </div>
               <dl className="grid grid-cols-2 gap-2 text-[13px]">
-                <div><dt className="text-[11px] text-ink-3">{t('health.notifications.queued')}</dt><dd className="font-mono font-semibold">{health.notifications.queued}</dd></div>
-                <div><dt className="text-[11px] text-ink-3">{t('health.notifications.sending')}</dt><dd className="font-mono font-semibold">{health.notifications.sending}</dd></div>
-                <div><dt className="text-[11px] text-ink-3">{t('health.notifications.failed')}</dt><dd className="font-mono font-semibold">{health.notifications.failed}</dd></div>
-                <div><dt className="text-[11px] text-ink-3">{t('health.notifications.sent24h')}</dt><dd className="font-mono font-semibold">{health.notifications.sent_24h}</dd></div>
+                <div><dt className="text-[11px] text-ink-3">{t('health.notifications.queued')}</dt><dd className="tnum font-semibold">{health.notifications.queued}</dd></div>
+                <div><dt className="text-[11px] text-ink-3">{t('health.notifications.sending')}</dt><dd className="tnum font-semibold">{health.notifications.sending}</dd></div>
+                <div><dt className="text-[11px] text-ink-3">{t('health.notifications.failed')}</dt><dd className="tnum font-semibold">{health.notifications.failed}</dd></div>
+                <div><dt className="text-[11px] text-ink-3">{t('health.notifications.sent24h')}</dt><dd className="tnum font-semibold">{health.notifications.sent_24h}</dd></div>
               </dl>
             </Card>
 
             {/* Devices offline/online */}
             <Card className="p-5 space-y-3" data-testid="health-card-devices">
               <div className="flex items-center gap-2">
-                <Smartphone className="size-4 text-ink-3" aria-hidden />
+                <IconTile size="sm"><Smartphone className="size-4" /></IconTile>
                 <h2 className="title-card">{t('health.devices.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone={health.devices.offline > 0 ? 'warn' : 'ok'}>
@@ -421,10 +421,10 @@ export function HealthPage() {
                 </div>
               </div>
               <dl className="grid grid-cols-2 gap-2 text-[13px]">
-                <div><dt className="text-[11px] text-ink-3">{t('health.devices.total')}</dt><dd className="font-mono font-semibold">{health.devices.total}</dd></div>
-                <div><dt className="text-[11px] text-ink-3">{t('health.devices.online')}</dt><dd className="font-mono font-semibold">{health.devices.online}</dd></div>
-                <div><dt className="text-[11px] text-ink-3">{t('health.devices.offline')}</dt><dd className="font-mono font-semibold">{health.devices.offline}</dd></div>
-                <div><dt className="text-[11px] text-ink-3">{t('health.devices.neverSeen')}</dt><dd className="font-mono font-semibold">{health.devices.never_seen}</dd></div>
+                <div><dt className="text-[11px] text-ink-3">{t('health.devices.total')}</dt><dd className="tnum font-semibold">{health.devices.total}</dd></div>
+                <div><dt className="text-[11px] text-ink-3">{t('health.devices.online')}</dt><dd className="tnum font-semibold">{health.devices.online}</dd></div>
+                <div><dt className="text-[11px] text-ink-3">{t('health.devices.offline')}</dt><dd className="tnum font-semibold">{health.devices.offline}</dd></div>
+                <div><dt className="text-[11px] text-ink-3">{t('health.devices.neverSeen')}</dt><dd className="tnum font-semibold">{health.devices.never_seen}</dd></div>
               </dl>
             </Card>
           </div>
@@ -432,7 +432,7 @@ export function HealthPage() {
           {/* Agent versions */}
           <Card className="p-5 space-y-3" data-testid="health-card-versions">
             <div className="flex items-center gap-2">
-              <Activity className="size-4 text-ink-3" aria-hidden />
+              <IconTile size="sm"><Activity className="size-4" /></IconTile>
               <h2 className="title-card">{t('health.versions.title')}</h2>
             </div>
             {health.agent_versions.length === 0 ? (
@@ -450,9 +450,9 @@ export function HealthPage() {
                   <tbody className="divide-y divide-line">
                     {health.agent_versions.map((v, idx) => (
                       <tr key={`${v.version}-${v.version_code ?? 'none'}-${idx}`}>
-                        <td className="px-3 py-2 font-mono">{v.version}</td>
-                        <td className="px-3 py-2 font-mono">{v.version_code ?? '—'}</td>
-                        <td className="px-3 py-2 text-right font-mono font-semibold">{v.count}</td>
+                        <td className="px-3 py-2 tnum">{v.version}</td>
+                        <td className="px-3 py-2 tnum">{v.version_code ?? '—'}</td>
+                        <td className="px-3 py-2 text-right tnum font-semibold">{v.count}</td>
                       </tr>
                     ))}
                   </tbody>

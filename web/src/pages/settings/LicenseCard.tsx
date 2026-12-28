@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Ban, Check, Clock, Copy, KeyRound, Link2, RefreshCw } from 'lucide-react'
-import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
+import { Badge, Button, Card, MechLabel, cx, IconTile } from '../../components/ui'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { LicenseReminderBanners } from '../../components/LicenseReminderBanners'
 import {
@@ -328,8 +328,8 @@ export function LicenseCard() {
     <div className="mx-auto max-w-[1180px] px-4 pt-5 sm:px-6">
       <LicenseReminderBanners license={license} />
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
-          <KeyRound className="size-4 text-ink-2" />
+        <div className="card-head">
+          <IconTile size="sm" tone="warn"><KeyRound className="size-4" /></IconTile>
           <h2 className="title-card">{t('settings.license.ui.title')}</h2>
           {view === 'none' && <Badge>{t('settings.license.ui.pill.none')}</Badge>}
           {serverUrl && <span className="ml-auto break-all text-[13px] text-ink-3">{t('settings.license.ui.server')}: <span className="font-mono text-ink-2">{serverUrl}</span></span>}

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
-import { KeyRound, Plus, ShieldOff, Trash2 } from 'lucide-react'
-import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import { KeyRound, Plus, ShieldOff, Trash2, Building2, Layers, Users } from 'lucide-react'
+import { Badge, Button, Card, IconTile } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { inputCls } from '../../components/Modal'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
@@ -96,7 +96,7 @@ function SitesAndGroups({ base }: { base: string }) {
   return (
     <div className="grid gap-4 px-6 lg:grid-cols-2">
       <Card className="overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-line px-5 py-3"><MechLabel>{t('org.sites')}</MechLabel></div>
+        <div className="card-head"><IconTile size="sm"><Building2 className="size-4" /></IconTile><h2>{t('org.sites')}</h2></div>
         <ul className="max-h-[420px] divide-y divide-line overflow-auto">
           {sites.map((s) => {
             const hasFence = s.latitude != null && s.longitude != null && s.radius_m != null
@@ -105,7 +105,7 @@ function SitesAndGroups({ base }: { base: string }) {
               <li key={s.id} className="px-5 py-2 text-[13px]">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{s.name}</span>
-                  <span className="font-mono text-[12px] text-ink-3">{s.time_zone}</span>
+                  <span className="text-[12px] text-ink-3">{s.time_zone}</span>
                   {hasFence && <span className="font-mono text-[11px] text-ink-3">{s.latitude!.toFixed(4)}, {s.longitude!.toFixed(4)} · {s.radius_m} m</span>}
                   <span className="ml-auto flex gap-1">
                     <Button size="sm" disabled={busy} onClick={() => {
@@ -180,7 +180,7 @@ function SitesAndGroups({ base }: { base: string }) {
         </form>
       </Card>
       <Card className="overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-line px-5 py-3"><MechLabel>{t('org.groups')}</MechLabel></div>
+        <div className="card-head"><IconTile size="sm"><Layers className="size-4" /></IconTile><h2>{t('org.groups')}</h2></div>
         <ul className="max-h-[420px] divide-y divide-line overflow-auto">
           {groups.map((g) => (
             <li key={g.id} className="flex flex-wrap items-center gap-2 px-5 py-2 text-[13px]">
@@ -257,7 +257,7 @@ function Admins({ base, selfId }: { base: string; selfId: string }) {
   return (
     <div className="px-6 pt-4">
       <Card className="overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-line px-5 py-3"><MechLabel>{t('org.admins')}</MechLabel></div>
+        <div className="card-head"><IconTile size="sm" tone="warn"><Users className="size-4" /></IconTile><h2>{t('org.admins')}</h2></div>
         {linkBox}
         <ul className="max-h-[420px] divide-y divide-line overflow-auto">
           {(list ?? []).map((a) => (

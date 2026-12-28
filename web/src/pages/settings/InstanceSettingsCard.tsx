@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Mail, Send, Server } from 'lucide-react'
-import { Button, Card, Segmented } from '../../components/ui'
+import { Mail, Send, Server as ServerIcon } from 'lucide-react'
+import { Button, Card, Segmented, IconTile } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
 import {
   fetchInstanceNetwork, fetchInstanceSettings, resolveApiBase, saveInstanceSettings, testInstanceNotification,
@@ -189,7 +189,7 @@ export function InstanceSettingsCard({ initialTab }: { initialTab?: 'network' | 
     <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6">
       <Card className="p-5 sm:p-6" data-spot={initialTab ? 'instance' : undefined}>
         <div className="flex flex-wrap items-center gap-2">
-          <Server className="size-4 text-ink-3" aria-hidden />
+          <IconTile size="sm"><ServerIcon className="size-4" /></IconTile>
           <h2 className="title-card">{t('instance.title')}</h2>
           <div className="ml-auto max-w-full overflow-x-auto">
             <Segmented label={t('instance.title')} value={tab} onChange={setTab} options={[

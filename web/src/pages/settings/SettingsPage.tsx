@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Link, useSearch } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Bell, Building2, Check, Cloud, HardDrive, Plus, ShieldCheck, Trash2 } from 'lucide-react'
-import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
+import { Badge, Button, Card, MechLabel, Segmented, IconTile } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { FormRow, inputCls } from '../../components/Modal'
 import { tenant } from '../../mock/data'
@@ -210,5 +210,5 @@ export function SettingsPage() {
 }
 
 function SectionTitle({ icon, title, detail }: { icon: React.ReactNode; title: string; detail: string }) {
-  return <div className="flex items-start gap-3"><span className="mt-0.5 text-ink-2" aria-hidden>{icon}</span><div><h2 className="text-[17px] font-semibold">{title}</h2><p className="mt-1 text-[13px] text-ink-3">{detail}</p></div></div>
+  return <div className="flex items-start gap-3"><IconTile size="sm">{icon}</IconTile><div><h2 className="title-card">{title}</h2><p className="mt-1 text-[13px] text-ink-3">{detail}</p></div></div>
 }

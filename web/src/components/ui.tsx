@@ -179,7 +179,7 @@ export function Segmented<T extends string>({
             disabled={disabled}
             onClick={() => { if (!disabled) onChange(o.value) }}
             className={cx(
-              'relative inline-flex items-center gap-1.5 rounded-tile font-medium transition-colors duration-[120ms]',
+              'relative inline-flex shrink-0 items-center gap-1.5 rounded-tile whitespace-nowrap font-medium transition-colors duration-[120ms]',
               size === 'sm' ? 'h-7 px-2.5 text-[13px]' : 'h-9 px-3.5 text-[14px]',
               disabled && 'cursor-not-allowed',
               on ? 'text-ink' : 'text-ink-3 hover:text-ink',
