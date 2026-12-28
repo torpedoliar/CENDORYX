@@ -141,7 +141,7 @@ Di Linux atau Docker (terminal SSH):
 
 ```bash
 # Linux
-sudo bash install-license-server.sh restore /var/lib/cendoryx-license-server/snapshots/<snapshot-pra-040>.local.tar.gz --use-local-conf
+sudo bash install-license-server.sh restore /var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-<ts-pra-050>.local.tar.gz --use-local-conf
 # Docker (pakai sudo karena membaca berkas di /root; chown menjaga akses tanpa sudo dengan izin tetap 0600)
 sudo bash restore-license-server.sh backups/cendoryx-license-docker-<ts-pra-050>.tar.gz --passphrase-file /root/cdx-passphrase \
   && sudo chown "$USER" .env.license-server
