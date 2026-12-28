@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearch } from '@tanstack/react-router'
 import { BellRing, ChevronRight, Search, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Badge, Button, Card, Led, MechLabel, Segmented } from '../../components/ui'
+import { AssetTag, Badge, Button, Card, Led, Segmented, IconTile } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { devices, siteById, sites, type Device, type Issue, type SiteId } from '../../mock/data'
 import { fmtAgo, fmtDateTime, fmtNum } from '../../lib/format'
@@ -128,8 +128,9 @@ function SampleAlertsPage() {
       </div>
 
       <Card className="mx-4 overflow-hidden sm:mx-6" data-spot="alerts">
-        <div className="flex flex-wrap items-center gap-3 border-b border-line bg-sunken px-4 py-2.5">
-          <MechLabel>{t('alerts.queue')}</MechLabel>
+        <div className="card-head">
+          <IconTile size="sm" tone="warn"><BellRing className="size-4" /></IconTile>
+          <h2>{t('alerts.queue')}</h2>
           <span className="tnum text-[11px] text-ink-3">{t('alerts.snapshot')}</span>
         </div>
         {visible.length === 0 ? (

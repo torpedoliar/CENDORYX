@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { BellRing, Check, RefreshCw, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
+import { Badge, Button, Card, Led, IconTile, tabCls, tabListCls } from '../../components/ui'
 import { acknowledgeAlert, ApiError, fetchAlertsPage, shortId, type ApiAlert } from '../../lib/api'
 import { formatAlertSummary, formatAlertType, formatUserError } from '../../lib/errors'
 import { fmtAgo, fmtDateTime, fmtNum } from '../../lib/format'
@@ -101,18 +101,21 @@ export function LiveAlertsPanel({ base }: { base: string }) {
 
   return (
     <Card className="mx-4 mb-4 overflow-hidden sm:mx-6">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
-        <MechLabel>{t('alerts.queue')}</MechLabel>
+      <div className="card-head">
+        <IconTile size="sm" tone="warn"><BellRing className="size-4" /></IconTile>
+        <h2>{t('alerts.queue')}</h2>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <div className={tabListCls}>
           {STATUSES.map((s) => {
             const on = status === s
             return (
               <button key={s} onClick={() => setStatus(on ? 'all' : s)} aria-pressed={on}
-                className={cx('rounded-ctl px-2.5 py-1 text-[12px] font-semibold transition-colors', on ? 'bg-graphite text-on-graphite' : 'bg-surface text-ink-2 hover:text-ink')}>
+                className={tabCls(on)}>
                 {t('alerts.status.' + s)}
               </button>
             )
           })}
+          </div>
           <Button size="sm" onClick={() => void load(status)} aria-label={t('live.reload')}><RefreshCw className="size-3.5" /></Button>
         </div>
       </div>
@@ -128,10 +131,12 @@ export function LiveAlertsPanel({ base }: { base: string }) {
 
       <div className="grid gap-3 p-5 sm:grid-cols-3">
         {STATUSES.map((s) => (
-          <div key={s} className="rounded-ctl border border-line bg-surface px-4 py-3">
-            <Led tone={s === 'open' ? 'danger' : s === 'acknowledged' ? 'info' : 'offline'} size={8} label={t('alerts.status.' + s)} />
-            <span className="mt-1 block text-[13px] text-ink-2">{t('alerts.status.' + s)}</span>
-            <span className="font-display text-[26px] font-semibold tnum">{fmtNum(all.filter((a) => a.status === s).length)}</span>
+          <div key={s} className="flex items-center gap-3 rounded-card border border-line bg-surface p-4">
+            <IconTile tone={s === 'open' ? 'danger' : s === 'acknowledged' ? 'info' : 'neutral'}><Led tone={s === 'open' ? 'danger' : s === 'acknowledged' ? 'info' : 'offline'} size={10} label={t('alerts.status.' + s)} /></IconTile>
+            <div>
+              <span className="label-mech block">{t('alerts.status.' + s)}</span>
+              <span className="font-display text-[28px] leading-none font-semibold tnum">{fmtNum(all.filter((a) => a.status === s).length)}</span>
+            </div>
           </div>
         ))}
       </div>

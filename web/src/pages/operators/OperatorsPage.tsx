@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { AlertTriangle, Check, Download, FileSpreadsheet, Moon, Search, Sun, Sunset, Trash2, Upload, UserPlus, X } from 'lucide-react'
+import { AlertTriangle, Check, Download, FileSpreadsheet, Moon, Search, Sun, Sunset, Trash2, Upload, UserPlus, X, CalendarClock, ShieldCheck, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
+import { AssetTag, Badge, Button, Card, Led, MechLabel, Segmented, cx, IconTile } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { FormRow, Modal, inputCls } from '../../components/Modal'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
@@ -148,7 +148,8 @@ function LiveOperatorsPanel() {
     <div className="px-6 pt-4">
       {confirmDialog}
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+        <div className="card-head">
+          <IconTile size="sm"><Users className="size-4" /></IconTile>
           <h2 className="title-card">{t('ops.live.title')}</h2>
           <Button size="sm" className="ml-auto" onClick={() => void load()}>{t('live.reload')}</Button>
         </div>
@@ -246,7 +247,7 @@ function OperatorsTab() {
         <FilterSelect label={t('ops.dept')} value={dept} onChange={setDept} allLabel={t('devices.all')} options={DEPTS.map((d) => ({ value: d, label: d }))} />
         <FilterSelect label={t('ops.holding')} value={hold} onChange={(v) => setHold(v as 'all' | 'yes' | 'no')} allLabel={t('devices.all')} options={[{ value: 'yes' as const, label: t('ops.holdingNow'), count: holding.size }, { value: 'no' as const, label: t('ops.notHolding') }]} />
         <span className="tnum text-[12px] text-ink-3">{t('ops.showing', { shown: fmtNum(list.length), total: fmtNum(ops.length) })}</span>
-        <div className="ml-auto flex gap-2">
+        <div className="ml-auto flex flex-wrap justify-end gap-2">
           <Button onClick={exportCsv}><Download className="size-4" />{t('ops.export')}</Button>
           <Button onClick={() => setImporting(true)}><Upload className="size-4" />{t('ops.import')}</Button>
           <Button variant="primary" onClick={() => setAdding(true)}><UserPlus className="size-4" />{t('ops.add')}</Button>
@@ -421,10 +422,11 @@ function ShiftsTab() {
   return (
     <div className="grid gap-4 px-6 pb-8 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
+        <div className="card-head">
+          <IconTile size="sm"><CalendarClock className="size-4" /></IconTile>
           <h2 className="text-[15px] font-semibold">{t('ops.shifts.perSite')}</h2>
           <Segmented label={t('ops.site')} value={site} onChange={setSite} options={sites.map((s) => ({ value: s.id, label: s.name }))} />
-          <span className="ml-auto font-mono text-[12px] text-ink-3">{t('ops.shifts.tz')}: Asia/Jakarta (WIB)</span>
+          <span className="ml-auto text-[13px] text-ink-3">{t('ops.shifts.tz')}: Asia/Jakarta (WIB)</span>
         </div>
         <div className="p-5">
           {/* 24h bar */}
@@ -461,7 +463,7 @@ function ShiftsTab() {
         </div>
       </Card>
       <Card className="overflow-hidden">
-        <div className="border-b border-line px-5 py-3"><h2 className="text-[15px] font-semibold">{t('ops.shifts.rules')}</h2></div>
+        <div className="card-head"><IconTile size="sm"><ShieldCheck className="size-4" /></IconTile><h2 className="text-[15px] font-semibold">{t('ops.shifts.rules')}</h2></div>
         <div className="divide-y divide-line px-5">
           <RuleRow label={t('ops.shifts.idle')}><Segmented label="idle" value={String(rules.idle)} onChange={(v) => setRules({ ...rules, idle: Number(v) })} options={['0', '15', '30', '60'].map((v) => ({ value: v, label: v === '0' ? t('common.off') : v + 'm' }))} /></RuleRow>
           <RuleRow label={t('ops.shifts.reminder')}><Segmented label="reminder" value={String(rules.reminder)} onChange={(v) => setRules({ ...rules, reminder: Number(v) })} options={['0', '15', '30'].map((v) => ({ value: v, label: v === '0' ? t('common.off') : v + 'm' }))} /></RuleRow>

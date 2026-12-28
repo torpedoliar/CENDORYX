@@ -84,7 +84,7 @@ function WhoHeld() {
   const minInput = toLocalInput(NOW - 3 * DAY)
   return (
     <Card className="overflow-hidden">
-      <div className="grid gap-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+      <div className="grid grid-cols-1 gap-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <div className="border-b border-line p-6 lg:border-r lg:border-b-0">
           <div className="flex items-center gap-2 text-safety-ink"><History className="size-4" /><MechLabel className="text-safety-ink">{t('custody.ask')}</MechLabel></div>
           <p className="mt-1.5 text-[14px] text-ink-2">{t('custody.askHint')}</p>
@@ -94,11 +94,11 @@ function WhoHeld() {
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('custody.placeholder')} spellCheck={false} className="w-full bg-transparent text-[15px] outline-none placeholder:text-ink-3" />
               {q && <button type="button" aria-label={t('common.clear')} onClick={() => { setQ(''); setAnswer(null) }}><X className="size-4 text-ink-3" /></button>}
             </label>
-            <div className="flex gap-2">
-              <label className="flex h-11 flex-1 items-center gap-2.5 rounded-ctl border border-line-strong bg-surface px-3 focus-within:border-ink">
+            <div className="flex flex-wrap gap-2">
+              <label className="flex h-11 min-w-[230px] flex-1 items-center gap-2.5 rounded-ctl border border-line-strong bg-surface px-3 focus-within:border-ink">
                 <Clock className="size-4 text-ink-3" />
                 <span className="label-mech">{t('custody.at')}</span>
-                <input type="datetime-local" value={at} min={minInput} max={toLocalInput(NOW)} onChange={(e) => setAt(e.target.value)} className="w-full bg-transparent font-mono text-[14px] outline-none" />
+                <input type="datetime-local" value={at} min={minInput} max={toLocalInput(NOW)} onChange={(e) => setAt(e.target.value)} className="w-full min-w-0 bg-transparent text-[14px] outline-none" />
               </label>
               <Button type="submit" variant="primary" size="lg" disabled={!q.trim()}>{t('custody.find')}<ArrowRight className="size-4" /></Button>
             </div>
@@ -287,7 +287,7 @@ function Explorer() {
         <Button className="ml-auto" onClick={exportCsv}><Download className="size-4" />{t('custody.exportCsv')}</Button>
       </div>
 
-      <div className="grid grid-cols-5 divide-x divide-line border-b border-line">
+      <div className="grid grid-cols-2 divide-x divide-line border-b border-line sm:grid-cols-5">
         {([['sessions', fmtNum(stats.sessions)], ['operators', fmtNum(stats.operators)], ['avg', stats.avg], ['notLoggedOut', fmtNum(stats.notLoggedOut)], ['idle', fmtNum(stats.idle)]] as const).map(([k, v]) => (
           <div key={k} className="px-5 py-3">
             <div className="label-mech">{t('custody.stats.' + k)}</div>
