@@ -93,19 +93,25 @@ function licenseItems(license: Source<ApiLicense>, instanceAdmin: boolean): Acti
 /** Turns what the API reports today into "one problem, one consequence, one button" rows. */
 export function buildActionItems(s: ActionSources): ActionItem[] {
   const out = licenseItems(s.license, s.instanceAdmin)
+  // A notice is dropped only while a state row already says the same thing; every other one must show.
+  const has = (id: string) => out.some((i) => i.id === id)
+  const backupFailed = s.health !== undefined && s.health !== null && !isFailed(s.health) && s.health.last_backup?.status === 'failed'
+  const repeats = (type: string) =>
+    (type === 'license.package_expiring' && has('expiring'))
+    || (type === 'license.package_expired' && has('expired'))
+    || (type === 'backup.failed' && backupFailed)
 
   if (isFailed(s.notices)) out.push(unchecked('alerts', s.notices.failed))
   else if (s.notices) {
-    // Licence and backup already have their own state rows here.
     for (const g of s.notices.groups) {
-      if (g.type.startsWith('license.') || g.type === 'backup.failed') continue
+      if (repeats(g.type)) continue
       out.push({ id: g.key, tone: g.severity === 'critical' ? 'danger' : 'warn', title: '', effect: '', button: '', notice: g })
     }
     if (s.notices.stale) out.push(unchecked('alerts', undefined))
   }
 
   if (isFailed(s.health)) out.push(unchecked('backup', s.health.failed))
-  else if (s.health?.last_backup?.status === 'failed') {
+  else if (backupFailed) {
     out.push({ id: 'backup', tone: 'danger', title: 'backup', effect: 'backupEffect', button: 'openBackup', target: { to: '/settings', search: { tab: 'server' } } })
   }
 

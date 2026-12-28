@@ -41,8 +41,20 @@ assert.deepEqual(ids({ license: { ...license, reminders: [{ kind: 'expiring', da
 assert.deepEqual(ids({ license: { ...license, state: 'none' } }), [], 'licensing not configured is not a problem');
 
 const group = (type, severity = 'warning') => ({ key: type, type, severity, count: 1 });
-const rows = buildActionItems({ ...calm, notices: notices(group('device.offline'), group('device.wipe_failed', 'critical'), group('license.package_expired'), group('backup.failed', 'critical')) });
-assert.deepEqual(rows.map((r) => [r.id, r.tone]), [['device.wipe_failed', 'danger'], ['device.offline', 'warn']], 'one row per group, urgent first, licence and backup keep their own rows');
+// Licence notices with no state row of their own must not vanish while the licence reads "valid".
+for (const type of ['set_conflict', 'v2_grace_forfeited', 'server_unreachable', 'package_expired', 'package_voided', 'package_expiring'].map((t) => 'license.' + t)) {
+  assert.deepEqual(buildActionItems({ ...calm, notices: notices(group(type)) }).map((i) => i.id), [type], type + ' must reach the home page');
+}
+// ...and are left out only while a state row already says the same thing.
+const rowIds = (s) => buildActionItems({ ...calm, ...s }).map((i) => i.id);
+const expiring = { ...license, reminders: [{ kind: 'expiring', days_left: 3 }] };
+assert.deepEqual(rowIds({ license: expiring, notices: notices(group('license.package_expiring')) }), ['expiring']);
+assert.deepEqual(rowIds({ license: { ...license, state: 'expired', writes_blocked: true }, notices: notices(group('license.package_expired'), group('license.set_conflict', 'critical')) }), ['expired', 'license.set_conflict']);
+assert.deepEqual(rowIds({ health: { last_backup: { status: 'failed' } }, notices: notices(group('backup.failed', 'critical')) }), ['backup']);
+assert.deepEqual(rowIds({ notices: notices(group('backup.failed', 'critical')) }), ['backup.failed'], 'no backup row, so the notice stays');
+
+const rows = buildActionItems({ ...calm, notices: notices(group('device.offline'), group('device.wipe_failed', 'critical')) });
+assert.deepEqual(rows.map((r) => [r.id, r.tone]), [['device.wipe_failed', 'danger'], ['device.offline', 'warn']], 'one row per group, urgent first');
 assert.deepEqual(ids({ notices: { groups: [], stale: true } }), ['unchecked.alerts'], 'an old answer is never all clear');
 
 assert.deepEqual(ids({ health: { last_backup: { status: 'failed' } } }), ['backup']);
