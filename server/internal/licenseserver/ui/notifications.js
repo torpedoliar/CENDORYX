@@ -65,9 +65,12 @@
   // code lists, so groups of several go to the customer list.
   function destination(g, role) {
     const viewer = role === 'viewer';
+    const home = { path: 'overview', spot: '#tab-overview', label: 'Buka Beranda' };
+    if (!Object.prototype.hasOwnProperty.call(KINDS, g.type)) return home;
+    // Backup and updates are the Owner's pages.
+    if (category(g.type) === 'server' && role !== 'owner') return home;
     if (g.type === 'backup_failed') return { path: 'backup', spot: '#tab-settings [data-sub="backup"]', label: 'Buka Backup' };
     if (g.type === 'update_failed') return { path: 'updates', spot: '#tab-settings [data-sub="updates"]', label: 'Buka Pembaruan' };
-    if (!KINDS[g.type]) return { path: 'overview', spot: '#tab-overview', label: 'Buka Beranda' };
     const s = g.subject;
     if (g.count === 1 && s && s.customer_id) {
       return {
@@ -153,7 +156,7 @@
   }
 
   /** go(dest) opens the page; start(role) is called for the signed-in operator. */
-  function createNotificationBell({ host, go }) {
+  function createNotificationBell({ host, go, onStatus }) {
     let role = '';
     let open = false;
     let view = 'active';
@@ -405,6 +408,7 @@
       try {
         const data = await fetchList('active', mine.signal);
         if (!running || mine !== request) return;
+        if (fails) onStatus?.(null);
         fails = 0;
         failed = false;
         active = data;
@@ -417,6 +421,7 @@
         if (e.status === 401) { stop(); return; }
         fails++;
         failed = true;
+        onStatus?.(false);
       } finally {
         clearTimeout(deadline);
       }
@@ -432,6 +437,7 @@
         if (!running) return;
         resolved = data;
       } catch {
+        if (!running) return;
         resolvedFailed = true;
       }
       render();
@@ -540,5 +546,6 @@
     return { start, stop, reload: () => void load() };
   }
 
-  window.CendoryxNotifications = { create: createNotificationBell, destination, inFilter, title, byDay, category };
+  const iconFor = (type) => icon(kind(type)[1], 20);
+  window.CendoryxNotifications = { create: createNotificationBell, destination, inFilter, title, byDay, category, iconFor };
 })();
