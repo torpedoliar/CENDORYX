@@ -374,12 +374,12 @@ func (r *TaskRunner) ReconcileStartup(ctx context.Context) error {
 			switch final {
 			case StatusManualRecovery:
 				x.ResultSummary = "official upgrade needs manual recovery"
-				x.ErrorMessage = "update did not complete cleanly after migrations ran; restore from the pre-upgrade backup with the runbook"
 			case StatusManualCheck:
 				x.ResultSummary = "official upgrade needs a manual check"
 			default:
 				x.ResultSummary = "official upgrade failed"
 			}
+			x.ErrorMessage = upgradeAdvice(final, out)
 			if recovery {
 				name := baseName(out.BackupRef)
 				x.BackupRef = name
@@ -429,10 +429,10 @@ func (r *TaskRunner) updateOutcome(ctx context.Context, t Task) (UpdateRunOutcom
 			// migrated and died. Treat it as migrated so recovery, not a downgrade, wins.
 			migrated = true
 		}
-		if run.DBRestored {
-			migrated = true
-		}
-		return UpdateRunOutcome{Status: run.Status, DatabaseMigrated: migrated, BackupRef: run.BackupPath}, nil
+		return UpdateRunOutcome{
+			Status: run.Status, DatabaseMigrated: migrated, DatabaseRestored: run.DBRestored,
+			Reason: run.RollbackReason + " " + run.ErrorMessage, BackupRef: run.BackupPath,
+		}, nil
 	}
 	return UpdateRunOutcome{}, ErrUpgradeOutcomeUnknown
 }
@@ -797,9 +797,13 @@ func (r *TaskRunner) execute(ctx context.Context, taskID string, now time.Time) 
 type UpdateRunOutcome struct {
 	// Status is the update_run status: running, succeeded, rolled_back or failed.
 	Status string
-	// DatabaseMigrated reports that the run applied migrations (or the updater restored the
-	// database, or the row was left ambiguous), which makes an automatic MSI downgrade unsafe.
+	// DatabaseMigrated reports that the run applied migrations (or the row was left ambiguous).
+	// The Windows installer records neither this nor DatabaseRestored: false means unknown there.
 	DatabaseMigrated bool
+	// DatabaseRestored reports that the updater put the pre-update database back.
+	DatabaseRestored bool
+	// Reason is the run's own failure text.
+	Reason string
 	// BackupRef is the basename of the pre-upgrade backup, if the updater recorded one.
 	BackupRef string
 }
@@ -808,26 +812,47 @@ type UpdateRunOutcome struct {
 // be concluded about whether the upgrade ran.
 var ErrUpgradeOutcomeUnknown = errors.New("no update run is recorded for this upgrade task")
 
-// upgradeOutcome classifies one update_run row. Anything short of a clean success on a
-// non-migrating run is treated as needing a human: a rollback or failure after migrations is
-// manual recovery (the database may already be ahead of the old binaries), and an unreadable
-// state is manual check.
+// upgradeOutcome classifies one update_run row the way the update history does
+// (web/src/lib/updateAdvice.ts). Manual recovery is only for a database that moved and was not
+// put back; an outcome nothing proves, a Windows installer failure included, is a manual check.
 func upgradeOutcome(o UpdateRunOutcome) (status string, recovery bool) {
 	switch o.Status {
 	case "succeeded":
 		return StatusSucceeded, false
 	case "rolled_back", "failed":
-		if o.DatabaseMigrated {
+		reason := strings.ToLower(o.Reason)
+		switch {
+		case backupFailed(o):
+			return StatusFailed, false
+		case !o.DatabaseRestored && (o.DatabaseMigrated || strings.Contains(reason, "db restore failed")):
 			return StatusManualRecovery, true
+		case strings.Contains(reason, "msi installation failed"), strings.Contains(reason, "update verification failed"),
+			strings.Contains(reason, "rolled back to "), o.Status == "failed" && o.DatabaseRestored:
+			return StatusManualCheck, false
 		}
 		return StatusFailed, false
-	case "running":
-		// The row never finished: the updater may have migrated and died. That is an
-		// ambiguous outcome a human must resolve, with the backup at hand.
-		return StatusManualCheck, false
 	default:
+		// "running" included: the updater may have migrated and died before it finished the row.
 		return StatusManualCheck, false
 	}
+}
+
+// backupFailed: nothing was replaced because the backup before the update failed.
+func backupFailed(o UpdateRunOutcome) bool {
+	return strings.Contains(strings.ToLower(o.Reason), "pre-update backup failed")
+}
+
+// upgradeAdvice is what the task's error message tells the admin to do.
+func upgradeAdvice(status string, o UpdateRunOutcome) string {
+	switch {
+	case status == StatusManualRecovery:
+		return "update did not complete cleanly after migrations ran; check the data, then restore from the pre-upgrade backup with the runbook"
+	case status == StatusManualCheck:
+		return "check the update history and the data before restoring anything"
+	case status == StatusFailed && o.Status == "rolled_back" && !backupFailed(o):
+		return "program and data are back on the previous version; no action needed"
+	}
+	return ""
 }
 
 // FinalizeAsyncUpgrade resolves a task left 'executing' for an async upgrade once the updater
@@ -861,6 +886,9 @@ func (r *TaskRunner) FinalizeAsyncUpgrade(ctx context.Context, taskID, updaterRu
 	done, err := r.Store.TransitionTask(ctx, taskID, StatusExecuting, final, func(t *Task) {
 		t.ResultSummary = summary
 		t.ErrorMessage = errMessage
+		if advice := upgradeAdvice(final, out); advice != "" {
+			t.ErrorMessage = strings.TrimPrefix(errMessage+"; "+advice, "; ")
+		}
 		t.FinishedAt = &now
 		// The stored meta already carries update_run_id from the apply step; only add what
 		// the updater's terminal record contributes, never overwrite the recorded run id.

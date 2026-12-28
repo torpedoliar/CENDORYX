@@ -507,7 +507,7 @@ func TestReconcileUpdateRunsCarriesMigrationEvidence(t *testing.T) {
 		t.Fatalf("finalizer calls = %v", fin.calls)
 	}
 	out := fin.calls[0].outcome
-	if out.Status != "rolled_back" || !out.DatabaseMigrated || out.BackupRef != "pre-update-20261215T100000Z.dump" {
+	if out.Status != "rolled_back" || !out.DatabaseMigrated || out.DatabaseRestored || out.Reason != "health check failed" || out.BackupRef != "pre-update-20261215T100000Z.dump" {
 		t.Fatalf("outcome = %+v, want rolled_back with migrations and the backup", out)
 	}
 }

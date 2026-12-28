@@ -107,11 +107,27 @@ func TestFinalizeAsyncUpgradeFromUpdaterRecord(t *testing.T) {
 		t.Fatalf("rollback finalize = %v, %v", ok, err)
 	}
 	stored2, _ := st.GetTask(ctx, id2)
-	if stored2.Status != StatusManualRecovery || stored2.ErrorMessage != "health check failed" {
+	if stored2.Status != StatusManualRecovery || !strings.HasPrefix(stored2.ErrorMessage, "health check failed; ") || !strings.Contains(stored2.ErrorMessage, "check the data") {
 		t.Fatalf("rolled back task = %+v, want manual_recovery_required with the updater's reason", stored2)
 	}
 	if stored2.BackupRef != "pre-update-20261215T100000Z.dump" {
 		t.Fatalf("backup_ref = %q, want the pre-upgrade dump name", stored2.BackupRef)
+	}
+
+	// A restored database needs nothing from the admin, and the task says so.
+	id4 := "99999999-9999-4999-8999-999999999999"
+	task4 := task
+	task4.TaskID, task4.UpdaterRunID = id4, "upd-async-4"
+	if _, _, err := st.UpsertPolledTask(ctx, task4, now); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := r.FinalizeAsyncUpgrade(ctx, id4, "upd-async-4", UpdateRunOutcome{
+		Status: "rolled_back", DatabaseMigrated: true, DatabaseRestored: true,
+	}, "0.2.0", "health check failed"); err != nil || !ok {
+		t.Fatalf("restored finalize = %v, %v", ok, err)
+	}
+	if got, _ := st.GetTask(ctx, id4); got.Status != StatusFailed || got.ErrorMessage != "health check failed; program and data are back on the previous version; no action needed" {
+		t.Fatalf("restored task = %+v", got)
 	}
 
 	// A rollback that never migrated is a plain failure: the old binaries and schema still match.

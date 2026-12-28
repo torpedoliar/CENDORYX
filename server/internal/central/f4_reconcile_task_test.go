@@ -90,7 +90,7 @@ func TestReconcileUpgradeTaskPostRestart(t *testing.T) {
 		}
 	})
 
-	t.Run("failed after a database restore is manual recovery", func(t *testing.T) {
+	t.Run("failed after a database restore is a manual check", func(t *testing.T) {
 		st := NewMemStore()
 		executingUpgrade(t, st, "33333333-3333-4333-8333-333333333333", runID, now)
 		r, _ := reconcileRunner(st, &stubUpdateRuns{runs: []store.UpdateRun{{
@@ -99,8 +99,8 @@ func TestReconcileUpgradeTaskPostRestart(t *testing.T) {
 		if err := r.ReconcileStartup(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := st.GetTask(ctx, "33333333-3333-4333-8333-333333333333"); got.Status != StatusManualRecovery {
-			t.Fatalf("status = %s, want manual_recovery_required", got.Status)
+		if got, _ := st.GetTask(ctx, "33333333-3333-4333-8333-333333333333"); got.Status != StatusManualCheck {
+			t.Fatalf("status = %s, want manual_check_required", got.Status)
 		}
 	})
 

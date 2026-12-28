@@ -114,6 +114,8 @@ func mergeMDMUpdateRuns(dbRuns []store.UpdateRun, diskRuns []updater.RunRecord) 
 					// The updater may have learned the cause after the row was finished.
 					d := diskUpdateRun(dr)
 					r.ErrorMessage, r.RollbackReason = d.ErrorMessage, d.RollbackReason
+					r.MigrationsApplied = r.MigrationsApplied || d.MigrationsApplied
+					r.DBRestored = r.DBRestored || d.DBRestored
 				}
 			}
 		}
@@ -148,6 +150,9 @@ func diskUpdateRun(dr updater.RunRecord) store.UpdateRun {
 		ErrorMessage:   dr.ErrorMessage,
 		StartedAt:      dr.StartedAt,
 		FinishedAt:     dr.FinishedAt,
+
+		MigrationsApplied: dr.MigrationsApplied,
+		DBRestored:        dr.DBRestored,
 	}
 }
 
@@ -637,7 +642,9 @@ func finalizeCentralUpgrade(ctx context.Context, opts Options, dbRun store.Updat
 	}
 	out := central.UpdateRunOutcome{
 		Status:           hr.Status,
-		DatabaseMigrated: hr.MigrationsApplied || hr.DBRestored || dbRun.MigrationsApplied || dbRun.DBRestored,
+		DatabaseMigrated: hr.MigrationsApplied || dbRun.MigrationsApplied,
+		DatabaseRestored: hr.DBRestored || dbRun.DBRestored,
+		Reason:           hr.ErrorMessage,
 		BackupRef:        firstNonEmpty(hr.BackupFile, dbRun.BackupPath),
 	}
 	if _, err := fin.FinalizeAsyncUpgrade(ctx, ids.Normalize(taskID), updaterRunID, out, hr.ToVersion, hr.ErrorMessage); err != nil {
