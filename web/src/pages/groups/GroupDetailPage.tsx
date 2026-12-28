@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { ArrowLeft, Check, Globe, Layers, LayoutGrid, Loader2, Package, Pencil, RefreshCw, ShieldCheck, Smartphone, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, cx } from '../../components/ui'
+import { Badge, Button, Card, cx, tabCls, tabListCls } from '../../components/ui'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { Modal, inputCls } from '../../components/Modal'
 import {
@@ -325,7 +325,7 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
               </Button>
             </form>
           ) : (
-            <h1 className="font-display text-[28px] leading-none font-semibold uppercase sm:text-[34px]">{group.name}</h1>
+            <h1 className="title-page">{group.name}</h1>
           )}
 
           {canManage ? (
@@ -371,8 +371,8 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
         )}
       </div>
 
-      <div className="sticky top-0 z-10 border-b border-line bg-paper px-4 sm:px-6">
-        <div role="tablist" className="flex gap-1 overflow-x-auto whitespace-nowrap">
+      <div className="sticky top-0 z-10 bg-paper px-4 py-2 sm:px-7">
+        <div role="tablist" className={tabListCls}>
           {tabs.map((tab) => {
             const on = activeTab === tab.id
             const Icon = tab.icon
@@ -383,14 +383,10 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
                 type="button"
                 aria-selected={on}
                 onClick={() => setTab(tab.id)}
-                className={cx(
-                  'relative inline-flex h-11 shrink-0 items-center gap-2 px-3 text-[14px] transition-colors',
-                  on ? 'font-semibold text-ink' : 'text-ink-3 hover:text-ink',
-                )}
+                className={cx(tabCls(on), 'gap-2')}
               >
                 <Icon className="size-4" aria-hidden />
                 <span>{tab.label}</span>
-                {on && <span className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-full bg-safety" />}
               </button>
             )
           })}
@@ -491,7 +487,7 @@ function DemoGroupDetailPage({ groupId }: { groupId: string }) {
         <>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-display text-[28px] leading-none font-semibold uppercase sm:text-[34px]">{g.name}</h1>
+              <h1 className="title-page">{g.name}</h1>
               <Badge>{t('mode.' + g.mode)}</Badge>
               <Badge tone="neutral">{t('shell.sample')}</Badge>
             </div>

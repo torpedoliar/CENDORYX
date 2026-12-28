@@ -5,7 +5,7 @@ import {
   Archive, ArrowLeft, ArrowRightLeft, BellRing, Check, Copy, Eye, Loader2, Lock, MessageSquare, Play, RefreshCw, RotateCcw, Trash2, TriangleAlert, UserRound, X, Zap, Power,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Badge, BatteryGauge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
+import { AssetTag, Badge, BatteryGauge, Button, Card, Led, MechLabel, Segmented, cx, tabCls, tabListCls } from '../../components/ui'
 import { KV, SignalBars } from '../../components/ui2'
 import {
   NOW, deviceApps, deviceById, deviceCommands, deviceCustody, groupById, operatorById, policyById, siteById,
@@ -58,13 +58,12 @@ export function DeviceDetail() {
   return (
     <div className="pb-10">
       <Header d={d} source={source} onSource={setSource} />
-      <div className="sticky top-0 z-10 border-b border-line bg-paper px-4 sm:px-6">
-        <div role="tablist" className="flex gap-1 overflow-x-auto whitespace-nowrap">
+      <div className="sticky top-0 z-10 bg-paper px-4 py-2 sm:px-7">
+        <div role="tablist" className={cx(tabListCls, 'flex w-full')}>
           {TABS.map((k) => (
             <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-              className={cx('relative h-11 shrink-0 px-3 text-[14px] transition-colors', tab === k ? 'font-semibold text-ink' : 'text-ink-3 hover:text-ink', k === 'danger' && 'ml-auto')}>
+              className={cx(tabCls(tab === k), k === 'danger' && 'ml-auto')}>
               <span className={cx(k === 'danger' && 'text-danger')}>{t('device.tabs.' + k)}</span>
-              {tab === k && <motion.span layoutId="dev-tab" className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-full bg-safety" transition={{ duration: dur.quick, ease: snap }} />}
             </button>
           ))}
         </div>
@@ -102,7 +101,7 @@ function Header({ d, source, onSource }: { d: Device; source: Source; onSource: 
               <Led tone={d.status} live={d.status === 'online'} size={7} />{statusNote}
             </span>
           </div>
-          <h1 className="mt-2.5 font-display text-[34px] leading-none font-semibold uppercase">{d.model}</h1>
+          <h1 className="title-page mt-2.5">{d.model}</h1>
           <p className="mt-1.5 text-[14px] text-ink-3">
             {siteById[d.siteId].name} · {g.name} · <span className="font-mono text-[13px]">Android {d.android}</span> · {t('mode.' + d.mode)}
           </p>

@@ -26,7 +26,7 @@ const WINDOWS_TTL_OPTIONS = [
 const statusTone = (status: string): 'ok' | 'warn' | 'danger' | 'neutral' =>
   status === 'active' ? 'ok' : status === 'exhausted' ? 'warn' : status === 'revoked' ? 'danger' : 'neutral'
 
-const selectCls = 'h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink disabled:opacity-60'
+const selectCls = 'h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink disabled:opacity-60'
 
 export function WindowsEnrollmentTab({
   base,

@@ -41,7 +41,7 @@ const USE_OPTIONS = [1, 10, 50, 100] as const
 
 type WifiSecurity = 'WPA' | 'WEP' | 'NONE'
 
-const inputCls = 'h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink disabled:opacity-60'
+const inputCls = 'h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink disabled:opacity-60'
 
 /**
  * Issues and lists real enrollment tokens (ADR 0029). The raw bearer token is returned by

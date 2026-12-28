@@ -162,7 +162,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             initial={{ opacity: 0, y: -8, scale: 0.99 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8 }}
             transition={{ duration: dur.quick, ease: snap }}
             onMouseDown={(e) => e.stopPropagation()}
-            className="w-[640px] max-w-[calc(100vw-32px)] overflow-hidden rounded-card border border-line bg-surface shadow-[0_24px_60px_rgba(0,0,0,.25)]"
+            className="w-[640px] max-w-[calc(100vw-32px)] overflow-hidden rounded-dialog border border-line bg-surface shadow-pop"
           >
             <div className="flex items-center gap-3 border-b border-line px-4">
               <Search className="size-[18px] text-ink-3" />
@@ -173,7 +173,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                 role="combobox" aria-expanded="true" aria-controls="cmdk-list"
                 aria-activedescendant={results[active] ? `cmdk-opt-${active}` : undefined}
               />
-              <kbd className="rounded-[3px] border border-line px-1.5 font-mono text-[11px] text-ink-3">Esc</kbd>
+              <kbd className="rounded-[6px] border border-line px-1.5 font-mono text-[11px] text-ink-3">Esc</kbd>
             </div>
             <div ref={listRef} id="cmdk-list" role="listbox" className="max-h-[420px] overflow-y-auto p-2">
               {results.length === 0 && <div className="px-3 py-10 text-center text-[14px] text-ink-3">{t('cmdk.noResults', { q })}</div>}

@@ -25,7 +25,7 @@ export function PrefsMenu() {
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-label={t('shell.preferences')}
-        className="flex h-9 items-center gap-2 rounded-ctl border border-line-strong bg-surface px-3 text-[13px] font-medium text-ink-2 hover:text-ink"
+        className="flex h-10 items-center gap-2 rounded-ctl border border-line-strong bg-surface px-3 text-[13px] font-medium text-ink-2 hover:text-ink"
       >
         <SlidersHorizontal className="size-4" />
         <span className="font-mono text-[12px] uppercase">{i18n.language}</span>
@@ -37,7 +37,7 @@ export function PrefsMenu() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: dur.quick, ease: snap }}
-            className="absolute top-11 right-0 z-40 w-[300px] space-y-4 rounded-card border border-line bg-surface p-4 shadow-[0_12px_32px_rgba(0,0,0,.14)]"
+            className="absolute top-12 right-0 z-40 w-[300px] space-y-4 rounded-dialog border border-line bg-surface p-4 shadow-pop"
           >
             <Row label={t('shell.language')}>
               <Segmented label={t('shell.language')} value={i18n.language as 'en' | 'id'} onChange={(l) => i18n.changeLanguage(l)}

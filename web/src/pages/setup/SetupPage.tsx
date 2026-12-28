@@ -221,7 +221,7 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
       </div>
       <Card className="overflow-hidden"><div className="h-1 bg-safety" aria-hidden="true" /><div className="p-7 sm:p-8">
         <MechLabel>{t('setup.kicker')}</MechLabel>
-        <h1 className="mt-1 font-display text-[34px] leading-none font-semibold uppercase">{t('setup.title.' + step)}</h1>
+        <h1 className="title-page mt-1">{t('setup.title.' + step)}</h1>
         {step !== 'done' && (
           <div className="mt-5 flex items-center gap-2 text-[12px] text-ink-2">
             {STEPS.map((s, i) => <span key={s} className={i < idx ? 'h-1.5 flex-1 bg-ok' : i === idx ? 'h-1.5 flex-1 bg-safety' : 'h-1.5 flex-1 bg-sunken'} />)}

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { dur, snap } from '../lib/motion'
+import { dur, rise } from '../lib/motion'
 import { cx } from './ui'
 
 const FOCUSABLE_SELECTOR = [
@@ -103,14 +103,14 @@ export function Modal({ open, onClose, closeDisabled = false, title, children, f
       {open && (
         <motion.div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick }} onMouseDown={() => { if (!closeDisabled) onClose() }}>
           <motion.div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} onMouseDown={(e) => e.stopPropagation()}
-            initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ duration: dur.quick, ease: snap }}
-            className={cx('flex max-h-[calc(100vh-32px)] w-full flex-col overflow-hidden rounded-card border border-line bg-surface shadow-[0_24px_60px_rgba(0,0,0,.25)] outline-none')} style={{ maxWidth: width }}>
-            <div className="flex items-center border-b border-line px-5 py-3.5">
-              <h2 id={titleId} className="text-[16px] font-semibold">{title}</h2>
+            {...rise}
+            className={cx('flex max-h-[calc(100vh-32px)] w-full flex-col overflow-hidden rounded-dialog border border-line bg-surface shadow-pop outline-none')} style={{ maxWidth: width }}>
+            <div className="flex items-center gap-3 border-b border-line px-6 py-4">
+              <h2 id={titleId} className="min-w-0 text-[17px] leading-snug font-bold">{title}</h2>
               <button type="button" aria-label={t('common.close')} disabled={closeDisabled} onClick={() => { if (!closeDisabled) onClose() }} className="ml-auto flex size-8 items-center justify-center rounded-ctl text-ink-3 hover:bg-sunken hover:text-ink disabled:pointer-events-none disabled:opacity-40"><X className="size-4" /></button>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
-            {footer && <div className="flex items-center justify-end gap-2 border-t border-line bg-sunken px-5 py-3">{footer}</div>}
+            <div className="min-h-0 flex-1 overflow-y-auto p-6">{children}</div>
+            {footer && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-paper px-6 py-4">{footer}</div>}
           </motion.div>
         </motion.div>
       )}
@@ -127,4 +127,4 @@ export function FormRow({ label, hint, children }: { label: string; hint?: React
     </label>
   )
 }
-export const inputCls = 'h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink'
+export const inputCls = 'h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink'

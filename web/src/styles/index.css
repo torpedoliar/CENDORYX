@@ -5,8 +5,8 @@
 /* ── Design tokens: Cendoryx "Clean Industrial" ─────────────────────────── */
 :root {
   --paper: #F6F5F2;  --surface: #FFFFFF;  --sunken: #EFEEEA;
-  --line: #E3E1DB;   --line-strong: #CBC8BF;
-  --ink: #1A1C1E;    --ink-2: #4D5156;    --ink-3: #6B6F75;
+  --line: #E8E6E0;   --line-strong: #D3D0C7;
+  --ink: #1A1C1E;    --ink-2: #4D5156;    --ink-3: #62666C;
   --graphite: #1F2328; --on-graphite: #FFFFFF; --accent-on-graphite: #FFC20E; --on-danger: #FFFFFF;
   --safety: #FFC20E; --on-safety: #1A1C1E; --safety-ink: #8A5A00; --safety-soft: #FFF4CC;
   --ok: #2E7D32;     --ok-soft: #E6F2E6;
@@ -67,11 +67,18 @@
   --font-display: "Barlow Condensed", "Barlow", ui-sans-serif, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace;
 
-  --radius-ctl: 5px;
-  --radius-card: 6px;
+  --radius-tile: 8px;
+  --radius-ctl: 10px;
+  --radius-card: 14px;
+  --radius-dialog: 18px;
+
+  --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.1);
+  --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.16);
 
   --ease-snap: cubic-bezier(0.2, 0, 0, 1);
 }
+
+:root { --dur-quick: 160ms; --dur-base: 200ms; }
 
 @layer base {
   html, body, #root { height: 100%; }
@@ -90,17 +97,25 @@
     box-shadow: 0 0 0 2px var(--safety);
   }
   button { cursor: pointer; }
+  input, select, textarea { transition: border-color var(--dur-quick) var(--ease-snap); }
   /* Error messages arrive as "what happened / what to do / Detail" lines (lib/errors.ts). */
   [role='alert'], [role='status'] { white-space: pre-line; }
 }
 
+/* Field labels, column headers and stat captions: normal case, readable size. */
 @utility label-mech {
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  line-height: 1.35;
   color: var(--ink-3);
+}
+@utility title-page {
+  font-family: var(--font-sans);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
 }
 @utility tnum { font-variant-numeric: tabular-nums; }
 @utility hazard {
@@ -114,6 +129,9 @@
   background-position: -1px -1px;
 }
 
+/* Column header rows sit on a soft band in every table. */
+thead tr { background: var(--paper); }
+
 /* ── Motion primitives ────────────────────────────────────────────────── */
 @keyframes led-on {
   0% { opacity: 0.15; } 30% { opacity: 1; } 50% { opacity: 0.35; } 100% { opacity: 1; }
@@ -125,6 +143,9 @@
 }
 @keyframes grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes scan-sweep { from { transform: translateY(0); } to { transform: translateY(100%); } }
+@keyframes page-in { from { opacity: 0; translate: 0 6px; } }
+/* A page fades up when its route mounts. No fill mode, so nothing stays transformed afterwards. */
+main > * { animation: page-in var(--dur-base) var(--ease-snap); }
 /* What a notification pointed at: the outline stays for reduced motion, the pulse does not. */
 @keyframes spot-pulse { 0% { background-color: var(--safety-soft); } 100% { background-color: transparent; } }
 .spot { outline: 2px solid var(--safety) !important; outline-offset: -2px; border-radius: var(--radius-card); animation: spot-pulse 1.6s var(--ease-snap) 1; }

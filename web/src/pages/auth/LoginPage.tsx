@@ -83,7 +83,7 @@ export function LoginPage({ initialEmail = '' }: { initialEmail?: string } = {})
       </div>
       <Card className="overflow-hidden"><div className="h-1 bg-safety" aria-hidden="true"/><div className="p-7 sm:p-8">
         <MechLabel>{t('auth.secure')}</MechLabel>
-        <h1 className="mt-1 font-display text-[34px] leading-none font-semibold uppercase">{t('auth.title')}</h1>
+        <h1 className="title-page mt-1">{t('auth.title')}</h1>
         <p className="mt-2 text-[14px] text-ink-2">{t('auth.subtitle')}</p>
         <div className="mt-5 flex items-center gap-2 text-[12px] text-ink-2"><span className={step==='credentials'?'h-1.5 flex-1 bg-safety':'h-1.5 flex-1 bg-ok'}/><span className={step==='code'?'h-1.5 flex-1 bg-safety':'h-1.5 flex-1 bg-sunken'}/><span className="font-mono">{step==='credentials'?'01 / 02':'02 / 02'}</span></div>
         <form onSubmit={submit} className="mt-6 space-y-4" noValidate>

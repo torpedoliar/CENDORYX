@@ -43,7 +43,7 @@ export function ResetPasswordPage({ base, token, onDone }: { base: string; token
       </div>
       <Card className="overflow-hidden"><div className="h-1 bg-safety" aria-hidden="true" /><div className="p-7 sm:p-8">
         <MechLabel>{t('reset.kicker')}</MechLabel>
-        <h1 className="mt-1 font-display text-[34px] leading-none font-semibold uppercase">{t('reset.title')}</h1>
+        <h1 className="title-page mt-1">{t('reset.title')}</h1>
         {done ? <div className="mt-6 space-y-4">
           <p className="flex items-start gap-2 text-[14px] text-ink-2"><CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />{t('reset.done', { email: done })}</p>
           <Button variant="primary" className="w-full" onClick={() => onDone(done)}>{t('reset.signIn')}</Button>

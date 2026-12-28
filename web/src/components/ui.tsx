@@ -18,8 +18,8 @@ const variants: Record<Variant, string> = {
 }
 const sizes: Record<Size, string> = {
   sm: 'h-8 px-3 text-[13px] gap-1.5',
-  md: 'h-9 px-3.5 text-[14px] gap-2',
-  lg: 'h-11 px-5 text-[15px] gap-2',
+  md: 'h-10 px-4 text-[14px] gap-2',
+  lg: 'h-12 px-5 text-[15px] gap-2',
 }
 export function Button({
   variant = 'secondary', size = 'md', className, ...rest
@@ -46,6 +46,22 @@ export function MechLabel({ children, className }: { children: ReactNode; classN
 export function Card({ children, className, ...rest }: HTMLAttributes<HTMLDivElement>) {
   return <div className={cx('rounded-card border border-line bg-surface', className)} {...rest}>{children}</div>
 }
+
+/* ── Boxed icon ─────────────────────────────────────────────────────── */
+export function IconTile({ tone = 'neutral', size = 'md', className, children }: { tone?: Tone; size?: 'sm' | 'md'; className?: string; children: ReactNode }) {
+  return (
+    <span aria-hidden className={cx('flex shrink-0 items-center justify-center', size === 'sm' ? 'size-8 rounded-tile' : 'size-10 rounded-ctl', badgeTone[tone], className)}>
+      {children}
+    </span>
+  )
+}
+
+/* ── Segmented tabs (classes shared by link tabs and button tabs) ───── */
+export const tabListCls = 'inline-flex max-w-full gap-1 overflow-x-auto rounded-card border border-line bg-sunken p-1'
+export const tabCls = (on: boolean) => cx(
+  'relative flex h-9 shrink-0 items-center rounded-ctl px-3.5 text-[14px] whitespace-nowrap transition-colors duration-[120ms] focus-visible:-outline-offset-2',
+  on ? 'bg-surface font-semibold text-ink shadow-raised' : 'font-medium text-ink-3 hover:text-ink',
+)
 
 /* ── LED status indicator ───────────────────────────────────────────── */
 export type LedTone = 'online' | 'warning' | 'danger' | 'info' | 'offline' | 'busy'
@@ -151,7 +167,7 @@ export function Segmented<T extends string>({
 }) {
   const id = useId()
   return (
-    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} className={cx('inline-flex rounded-ctl border border-line bg-sunken p-[2px]', disabled && 'opacity-60')}>
+    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} className={cx('inline-flex rounded-ctl border border-line bg-sunken p-[3px]', disabled && 'opacity-60')}>
       {options.map((o) => {
         const on = o.value === value
         return (
@@ -163,7 +179,7 @@ export function Segmented<T extends string>({
             disabled={disabled}
             onClick={() => { if (!disabled) onChange(o.value) }}
             className={cx(
-              'relative inline-flex items-center gap-1.5 rounded-[4px] font-medium transition-colors duration-[120ms]',
+              'relative inline-flex items-center gap-1.5 rounded-tile font-medium transition-colors duration-[120ms]',
               size === 'sm' ? 'h-7 px-2.5 text-[13px]' : 'h-9 px-3.5 text-[14px]',
               disabled && 'cursor-not-allowed',
               on ? 'text-ink' : 'text-ink-3 hover:text-ink',
@@ -172,7 +188,7 @@ export function Segmented<T extends string>({
             {on && (
               <motion.span
                 layoutId={`seg-${id}`}
-                className="absolute inset-0 rounded-[4px] border border-line-strong bg-surface"
+                className="absolute inset-0 rounded-tile bg-surface shadow-raised"
                 transition={{ duration: dur.quick, ease: snap }}
               />
             )}
@@ -185,7 +201,7 @@ export function Segmented<T extends string>({
 }
 
 /* ── Badge ──────────────────────────────────────────────────────────── */
-type Tone = 'ok' | 'danger' | 'warn' | 'info' | 'neutral'
+export type Tone = 'ok' | 'danger' | 'warn' | 'info' | 'neutral'
 const badgeTone: Record<Tone, string> = {
   ok: 'bg-ok-soft text-ok',
   danger: 'bg-danger-soft text-danger',
@@ -195,7 +211,7 @@ const badgeTone: Record<Tone, string> = {
 }
 export function Badge({ tone = 'neutral', className, children, ...rest }: HTMLAttributes<HTMLSpanElement> & { tone?: Tone; children: ReactNode }) {
   return (
-    <span className={cx('inline-flex h-[22px] items-center gap-1.5 rounded-[4px] px-2 text-[12px] font-semibold', badgeTone[tone], className)} {...rest}>
+    <span className={cx('inline-flex h-6 items-center gap-1.5 rounded-tile border border-current/15 px-2 text-[12px] font-semibold whitespace-nowrap', badgeTone[tone], className)} {...rest}>
       {children}
     </span>
   )

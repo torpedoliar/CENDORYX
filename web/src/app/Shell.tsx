@@ -139,7 +139,7 @@ function Sidebar({ className, mobile, onClose, onNavigate }: { className?: strin
   const sections = visibleNavSections(mode)
   return (
     <aside className={cx('flex w-[244px] shrink-0 flex-col border-r border-line bg-surface', className)}>
-      <div className="flex h-14 items-center gap-2.5 border-b border-line px-4">
+      <div className="flex h-16 shrink-0 items-center gap-2.5 border-b border-line px-5">
         <LogoMark size={24} />
         <span className="font-display text-[19px] leading-none font-semibold tracking-[0.12em]">CENDORYX</span>
         {mobile && onClose && (
@@ -153,8 +153,8 @@ function Sidebar({ className, mobile, onClose, onNavigate }: { className?: strin
           </button>
         )}
       </div>
-      <button className="mx-3 mt-3 flex items-center gap-2.5 rounded-ctl border border-line px-2.5 py-2 text-left hover:bg-sunken">
-        <span className="flex size-7 items-center justify-center rounded-[4px] bg-graphite font-display text-[13px] font-semibold text-on-graphite">{tenantBadge}</span>
+      <button className="mx-3 mt-4 flex items-center gap-2.5 rounded-card border border-line px-2.5 py-2.5 text-left hover:bg-sunken">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-tile bg-graphite font-display text-[13px] font-semibold text-on-graphite">{tenantBadge}</span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-semibold">{tenantLabel}</span>
           <span className="block text-[11px] text-ink-3">{liveSession ? t('auth.tenantFromSession') : tenant.edition}</span>
@@ -163,8 +163,8 @@ function Sidebar({ className, mobile, onClose, onNavigate }: { className?: strin
       </button>
       <nav className="mt-2 flex-1 overflow-y-auto px-3 pb-3">
         {sections.map((s) => (
-          <div key={s.key} className="mt-3">
-            {s.key !== 'menu' && <MechLabel className="block px-2.5 pb-1">{t('nav.' + s.key)}</MechLabel>}
+          <div key={s.key} className="mt-3 space-y-0.5">
+            {s.key !== 'menu' && <MechLabel className="block px-2.5 pt-1 pb-1">{t('nav.' + s.key)}</MechLabel>}
             {s.items.map((it) => {
               const on = isNavActive(path, it)
               return (
@@ -173,13 +173,14 @@ function Sidebar({ className, mobile, onClose, onNavigate }: { className?: strin
                   to={it.to}
                   onClick={onNavigate}
                   className={cx(
-                    'relative flex items-center gap-2.5 rounded-ctl px-2.5 text-[14px] transition-colors duration-[120ms]',
-                    mobile ? 'min-h-11 py-2' : 'h-9',
-                    on ? 'bg-sunken font-semibold text-ink' : 'text-ink-2 hover:bg-sunken/60 hover:text-ink',
+                    'flex items-center gap-2.5 rounded-ctl px-1.5 text-[14px] transition-colors duration-[120ms]',
+                    mobile ? 'min-h-11 py-1.5' : 'h-10',
+                    on ? 'bg-sunken font-semibold text-ink' : 'font-medium text-ink-2 hover:bg-sunken/60 hover:text-ink',
                   )}
                 >
-                  {on && <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-safety" />}
-                  <it.icon className={cx('size-[18px]', on ? 'text-ink' : 'text-ink-3')} />
+                  <span aria-hidden className={cx('flex size-7 shrink-0 items-center justify-center rounded-tile', on ? 'bg-safety text-on-safety' : 'bg-sunken text-ink-3')}>
+                    <it.icon className="size-4" />
+                  </span>
                   <span className="flex-1 truncate">{t('nav.' + it.key, { defaultValue: it.key })}</span>
                   {!it.ready && <span className="size-1.5 rounded-full bg-line-strong" title={t('shell.notDesignedYet')} />}
                 </Link>
@@ -228,7 +229,7 @@ function Topbar({
   const { mode } = useSession()
   const sh = mode !== 'api' ? shifts.find((s) => s.no === shiftAt(Date.now()))! : null
   return (
-    <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-paper px-3 sm:gap-4 sm:px-5">
+    <header className="flex h-16 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 sm:gap-4 sm:px-7">
       <button
         ref={menuBtnRef}
         type="button"
@@ -240,10 +241,10 @@ function Topbar({
       >
         <Menu className="size-5" />
       </button>
-      <button onClick={onSearch} className="flex h-9 min-w-0 flex-1 max-w-[420px] items-center gap-2.5 rounded-ctl border border-line-strong bg-surface px-3 text-left text-[14px] text-ink-3 hover:border-ink-3">
+      <button onClick={onSearch} className="flex h-10 min-w-0 flex-1 max-w-[420px] items-center gap-2.5 rounded-ctl border border-line-strong bg-paper px-3 text-left text-[14px] text-ink-3 transition-colors duration-[120ms] hover:border-ink-3">
         <Search className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{t('shell.search')}</span>
-        <kbd className="hidden rounded-[3px] border border-line px-1.5 font-mono text-[11px] sm:inline-block">Ctrl K</kbd>
+        <kbd className="hidden rounded-[6px] border border-line bg-surface px-1.5 font-mono text-[11px] sm:inline-block">Ctrl K</kbd>
       </button>
       <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-4">
         {/* The shift schedule is sample data (no shift-schedule API yet): demo mode only, labelled. */}

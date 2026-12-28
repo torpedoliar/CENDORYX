@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { Check, Info, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { dur, snap } from '../lib/motion'
-import { cx } from '../components/ui'
+import { IconTile } from '../components/ui'
 
 type Toast = { id: number; title: string; body?: string; tone: 'ok' | 'info' }
 const Ctx = createContext<(t: Omit<Toast, 'id'>) => void>(() => {})
@@ -22,7 +22,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={push}>
       {children}
-      <div className="pointer-events-none fixed right-5 bottom-5 z-[60] flex w-[380px] flex-col gap-2" aria-live="polite">
+      <div className="pointer-events-none fixed right-5 bottom-5 z-[60] flex w-[380px] max-w-[calc(100vw-40px)] flex-col gap-2" aria-live="polite">
         <AnimatePresence initial={false}>
           {items.map((t) => (
             <motion.div
@@ -32,11 +32,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: 24 }}
               transition={{ duration: dur.quick, ease: snap }}
-              className="pointer-events-auto flex gap-3 rounded-card border border-line bg-surface p-3.5 shadow-[0_8px_24px_rgba(0,0,0,.12)]"
+              className="pointer-events-auto flex gap-3 rounded-card border border-line bg-surface p-3.5 shadow-pop"
             >
-              <span className={cx('mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full', t.tone === 'ok' ? 'bg-ok text-white' : 'bg-info text-white')}>
-                {t.tone === 'ok' ? <Check className="size-3" strokeWidth={3.5} /> : <Info className="size-3" strokeWidth={3} />}
-              </span>
+              <IconTile size="sm" tone={t.tone}>
+                {t.tone === 'ok' ? <Check className="size-4" strokeWidth={3} /> : <Info className="size-4" strokeWidth={2.5} />}
+              </IconTile>
               <div className="min-w-0 flex-1">
                 <div className="text-[14px] font-semibold break-words whitespace-pre-line">{t.title}</div>
                 {t.body && <div className="mt-0.5 text-[13px] text-ink-3">{t.body}</div>}

@@ -145,7 +145,7 @@ export function NotificationBell() {
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => (open ? close() : setOpen(true))}
-        className={cx('relative flex size-11 items-center justify-center rounded-[10px] border text-ink-2 transition-colors duration-[120ms] hover:text-ink sm:size-9',
+        className={cx('relative flex size-11 items-center justify-center rounded-[10px] border text-ink-2 transition-colors duration-[120ms] hover:text-ink sm:size-10',
           open ? 'border-safety/50 bg-safety-soft text-safety-ink' : 'border-line-strong bg-surface hover:bg-sunken')}
       >
         <Bell className="size-[18px]" aria-hidden />
@@ -173,7 +173,7 @@ export function NotificationBell() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8, scale: 0.97 }}
             transition={{ duration: dur.base, ease: snap }}
-            className="fixed inset-x-3 top-[62px] z-40 flex max-h-[min(680px,calc(100dvh-74px))] origin-top-right flex-col overflow-hidden rounded-[18px] border border-line bg-surface text-left shadow-[0_16px_40px_rgba(0,0,0,.16)] outline-none sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-[440px]"
+            className="fixed inset-x-3 top-[62px] z-40 flex max-h-[min(680px,calc(100dvh-74px))] origin-top-right flex-col overflow-hidden rounded-dialog border border-line bg-surface text-left shadow-pop outline-none sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-[440px]"
           >
             <div className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-3.5">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-[12px] border border-safety/50 bg-safety-soft text-safety-ink">
@@ -263,7 +263,7 @@ export function NotificationBell() {
                     onClick={() => setFilter(tab)}
                     onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })}
                     className={cx('flex h-9 shrink-0 grow items-center justify-center gap-1.5 rounded-[9px] px-3 text-[13px] sm:px-2 whitespace-nowrap focus-visible:-outline-offset-2',
-                      on ? 'bg-surface font-bold text-ink shadow-[0_1px_3px_rgba(0,0,0,.1)]' : 'font-semibold text-ink-3 hover:text-ink')}
+                      on ? 'bg-surface font-bold text-ink shadow-raised' : 'font-semibold text-ink-3 hover:text-ink')}
                   >
                     {t('notifications.tab.' + tab)}
                     {data && <span className={cx('text-[12px] tnum', on ? 'text-safety-ink' : 'text-ink-3')}>{fmtNum(counts[tab])}</span>}
