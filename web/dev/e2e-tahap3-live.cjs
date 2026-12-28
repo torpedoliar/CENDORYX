@@ -64,7 +64,7 @@ async function home(page) {
 
   // Real data first: the seeded fleet has never sent a heartbeat, so phones are disconnected.
   await goto(page, '/overview');
-  await card.getByText(/HP tidak terhubung|tidak terhubung/).first().waitFor({ timeout: 20000 });
+  await card.getByText(/HP tidak tersambung/).first().waitFor({ timeout: 20000 });
   assert.equal(await page.getByTestId('todo-clear').count(), 0);
 
   await on(page, '/v1/license', (r) => r.fulfill(json({ state: 'expired', configured: true, writes_blocked: true, devices_used: 5 })));
@@ -107,7 +107,9 @@ async function search(page, { owner, serial }) {
   await box.waitFor();
   for (const term of ['seat', 'retire', 'enrollment', 'kebijakan', 'kiosk', 'spki']) {
     await box.fill(term);
-    assert.ok(await options.count() > 0, `old term "${term}" finds nothing`);
+    // "Tambah HP" follows the role since #60: view-only must not be offered it.
+    if (term === 'enrollment' && !owner) assert.equal(await options.filter({ hasText: 'Tambah HP' }).count(), 0, 'view-only is not offered to add phones');
+    else assert.ok(await options.count() > 0, `old term "${term}" finds nothing`);
   }
   await box.fill(serial);
   await options.filter({ hasText: serial }).first().waitFor({ timeout: 10000 });
