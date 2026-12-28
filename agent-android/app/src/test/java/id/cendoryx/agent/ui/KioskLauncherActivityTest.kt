@@ -466,8 +466,8 @@ class KioskLauncherActivityTest {
         shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5))
         assertEquals(info.packageName, shadowOf(activity).nextStartedActivity?.`package` ?: shadowOf(activity).nextStartedActivity?.component?.packageName)
         val jobs = androidx.work.WorkManager.getInstance(activity)
-            .getWorkInfosForUniqueWork(id.cendoryx.agent.work.AgentScheduler.ONE_SHOT_WORK).get()
-        assertTrue("expected one-shot recovery sync scheduled after relaunch", jobs.any { it.state == androidx.work.WorkInfo.State.ENQUEUED })
+            .getWorkInfosForUniqueWork(id.cendoryx.agent.work.AgentScheduler.RETRY_WORK).get()
+        assertTrue("expected delayed recovery sync scheduled after relaunch", jobs.any { it.state == androidx.work.WorkInfo.State.ENQUEUED })
     }
 
     private fun descendants(view: View): Sequence<View> = sequence {

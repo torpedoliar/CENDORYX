@@ -12,7 +12,7 @@ package id.cendoryx.agent.core
  * Bounded FIFO: the oldest id is dropped once [capacity] is reached — a re-delivered
  * command that old is already expired server-side (24 h TTL).
  *
- * Not thread-safe on purpose: one sync pass runs on one WorkManager thread.
+ * Thread-safe: the background command lane marks and records while a sync pass reads.
  */
 class AckLedger(
     capacity: Int = 512,
@@ -40,14 +40,17 @@ class AckLedger(
         pendingAckIds.forEach { if (seen.containsKey(it)) pendingAcks.add(it) }
     }
 
-    val size: Int get() = order.size
+    val size: Int @Synchronized get() = order.size
 
+    @Synchronized
     fun contains(id: String): Boolean = seen.containsKey(id) || started.contains(id)
 
     /** True when this id was begun but its outcome was never recorded (a crash window). */
+    @Synchronized
     fun isStartedUnresolved(id: String): Boolean = started.contains(id) && !seen.containsKey(id)
 
     /** Persist BEFORE a platform effect; cleared by [record] once the outcome is known. */
+    @Synchronized
     fun markStarted(id: String) {
         if (id.isEmpty() || seen.containsKey(id)) return
         if (started.add(id)) {
@@ -57,6 +60,7 @@ class AckLedger(
     }
 
     /** Persist BEFORE a self-update install_app so restart confirms [targetVersionCode]. */
+    @Synchronized
     fun markSelfUpdateStarted(id: String, targetVersionCode: Long) {
         if (id.isEmpty() || seen.containsKey(id)) return
         selfUpdates[id] = targetVersionCode
@@ -66,14 +70,17 @@ class AckLedger(
         }
     }
 
+    @Synchronized
     fun pendingSelfUpdateVersionOf(id: String): Long? = selfUpdates[id]
 
     /** Marks a recorded outcome as still needing delivery to the server without redelivery. */
+    @Synchronized
     fun markAckPending(id: String) {
         if (id.isEmpty() || !seen.containsKey(id)) return
         pendingAcks.add(id)
     }
 
+    @Synchronized
     fun clearAckPending(id: String) {
         pendingAcks.remove(id)
     }
@@ -89,15 +96,19 @@ class AckLedger(
     }
 
     /** The recorded outcome of an already-executed command, or null when unknown. */
+    @Synchronized
     fun outcomeOf(id: String): String? = seen[id]?.result
+    @Synchronized
     fun ackOf(id: String): AckOutcome? = seen[id]
 
+    @Synchronized
     fun record(id: String, outcome: String) = record(id, AckOutcome(outcome, null))
 
     /**
      * Drops a started marker that never became durable (the store refused the write), so the
      * next pass begins the command again instead of treating it as an interrupted effect.
      */
+    @Synchronized
     fun clearStarted(id: String) {
         if (seen.containsKey(id)) return
         started.remove(id)
@@ -106,6 +117,7 @@ class AckLedger(
     }
 
     /** Records id -> outcome; the newest outcome for an id wins. */
+    @Synchronized
     fun record(id: String, outcome: AckOutcome) {
         if (id.isEmpty()) return
         val wasStarted = started.remove(id)
@@ -119,14 +131,18 @@ class AckLedger(
     }
 
     /** Oldest first; persist this and restore it with the constructor. */
+    @Synchronized
     fun snapshot(): Map<String, AckOutcome> = LinkedHashMap(seen)
 
     /** Ids whose effect was begun without a recorded outcome; persisted alongside. */
+    @Synchronized
     fun startedSnapshot(): Set<String> = LinkedHashSet(started)
 
     /** Recorded ids whose server ack has not been confirmed yet. */
+    @Synchronized
     fun pendingAckIdsSnapshot(): Set<String> = LinkedHashSet(pendingAcks)
 
     /** Unresolved self-update ids mapped to their target versionCode. */
+    @Synchronized
     fun pendingSelfUpdatesSnapshot(): Map<String, Long> = LinkedHashMap(selfUpdates)
 }

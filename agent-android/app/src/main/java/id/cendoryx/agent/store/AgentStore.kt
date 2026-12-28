@@ -786,12 +786,16 @@ class AgentStore(context: Context) {
         pendingSelfUpdates = parseSelfUpdates(prefs.getString(KEY_ACK_SELF_UPDATES, null)),
     )
 
-    fun saveAckLedger(ledger: AckLedger): Boolean = prefs.edit()
-        .putString(KEY_ACK_IDS, Json.encode(ledger.snapshot().mapValues { (_, ack) -> mapOf("result" to ack.result, "reason" to ack.reason) }))
-        .putString(KEY_ACK_STARTED, Json.encode(ledger.startedSnapshot().toList()))
-        .putString(KEY_ACK_PENDING, Json.encode(ledger.pendingAckIdsSnapshot().toList()))
-        .putString(KEY_ACK_SELF_UPDATES, Json.encode(ledger.pendingSelfUpdatesSnapshot()))
-        .commit()
+    // Snapshot and commit under the ledger's monitor: an older snapshot from the other thread
+    // must never land after a newer one and erase a started marker.
+    fun saveAckLedger(ledger: AckLedger): Boolean = synchronized(ledger) {
+        prefs.edit()
+            .putString(KEY_ACK_IDS, Json.encode(ledger.snapshot().mapValues { (_, ack) -> mapOf("result" to ack.result, "reason" to ack.reason) }))
+            .putString(KEY_ACK_STARTED, Json.encode(ledger.startedSnapshot().toList()))
+            .putString(KEY_ACK_PENDING, Json.encode(ledger.pendingAckIdsSnapshot().toList()))
+            .putString(KEY_ACK_SELF_UPDATES, Json.encode(ledger.pendingSelfUpdatesSnapshot()))
+            .commit()
+    }
 
     private fun parseSelfUpdates(raw: String?): Map<String, Long> {
         if (raw.isNullOrBlank()) return emptyMap()

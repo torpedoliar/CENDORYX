@@ -43,15 +43,13 @@ data class SyncReport(
 
 /**
  * Single-threaded background lane for slow download commands (and any normal commands
- * queued behind an active download) so urgent commands (lock, wipe, reset_password)
- * never wait behind a network transfer.
+ * queued behind one) so lock, wipe and reset_password never wait behind a network transfer.
+ * A queued command has no marker yet; [SyncEngine] writes it on the lane right before the run.
  */
 interface CommandLane {
-    fun drainCompleted(): List<Pair<String, AckOutcome>>
-    fun acknowledgeDrained(commandIds: Collection<String>)
     fun contains(commandId: String): Boolean
     fun isBusy(): Boolean
-    fun enqueue(commandId: String, run: () -> AckOutcome): Boolean
+    fun enqueue(commandId: String, run: () -> Unit): Boolean
 }
 
 class BackgroundCommandLane(
@@ -59,69 +57,40 @@ class BackgroundCommandLane(
         Thread(r, "cendoryx-download").apply { isDaemon = true }
     },
     private val onCompleted: () -> Unit = {},
+    // Wraps every task; Android holds its wake lock here.
+    private val around: (task: () -> Unit) -> Unit = { it() },
+    private val onError: (Exception) -> Unit = {},
 ) : CommandLane {
-    private val lock = Any()
     private val inFlightIds = LinkedHashSet<String>()
-    private val completed = ArrayList<Pair<String, AckOutcome>>()
-    private var activeOrQueuedCount = 0
 
-    override fun drainCompleted(): List<Pair<String, AckOutcome>> = synchronized(lock) {
-        completed.toList()
-    }
+    override fun contains(commandId: String): Boolean = synchronized(inFlightIds) { commandId in inFlightIds }
 
-    override fun acknowledgeDrained(commandIds: Collection<String>) {
-        if (commandIds.isEmpty()) return
-        val idSet = commandIds.toSet()
-        synchronized(lock) {
-            completed.removeAll { it.first in idSet }
-            inFlightIds.removeAll(idSet)
-        }
-    }
+    override fun isBusy(): Boolean = synchronized(inFlightIds) { inFlightIds.isNotEmpty() }
 
-    override fun contains(commandId: String): Boolean = synchronized(lock) {
-        inFlightIds.contains(commandId)
-    }
-
-    override fun isBusy(): Boolean = synchronized(lock) {
-        activeOrQueuedCount > 0
-    }
-
-    fun pendingCompletedCount(): Int = synchronized(lock) {
-        completed.size
-    }
-
-    override fun enqueue(commandId: String, run: () -> AckOutcome): Boolean {
-        synchronized(lock) {
-            if (inFlightIds.contains(commandId)) return false
-            inFlightIds += commandId
-            activeOrQueuedCount++
-        }
-        return try {
-            executor.execute {
-                val outcome = try {
-                    run()
-                } catch (e: RuntimeException) {
-                    AckOutcome.failed("execution failed: " + e.javaClass.simpleName)
-                }
-                synchronized(lock) {
-                    completed.removeAll { it.first == commandId }
-                    completed += commandId to outcome
-                    activeOrQueuedCount--
-                }
+    override fun enqueue(commandId: String, run: () -> Unit): Boolean {
+        if (!synchronized(inFlightIds) { inFlightIds.add(commandId) }) return false
+        val submitted = submitMaintenance {
+            try {
+                run()
+            } finally {
+                // Only after run() recorded the outcome, so a sync never sees neither.
+                synchronized(inFlightIds) { inFlightIds.remove(commandId) }
                 onCompleted()
             }
-            true
-        } catch (_: java.util.concurrent.RejectedExecutionException) {
-            synchronized(lock) {
-                inFlightIds.remove(commandId)
-                activeOrQueuedCount--
-            }
-            false
         }
+        if (!submitted) synchronized(inFlightIds) { inFlightIds.remove(commandId) }
+        return submitted
     }
 
+    /** An exception escaping a pool thread would kill the whole app process. */
     fun submitMaintenance(task: () -> Unit): Boolean = try {
-        executor.execute(task)
+        executor.execute {
+            try {
+                around(task)
+            } catch (e: Exception) {
+                onError(e)
+            }
+        }
         true
     } catch (_: java.util.concurrent.RejectedExecutionException) {
         false
@@ -323,16 +292,6 @@ class SyncEngine(
             is AgentResponse.Rejected -> return SyncReport(SyncOutcome.PERMANENT_FAILURE, detail = heartbeat.reason)
         }
 
-        val drained = commandLane?.drainCompleted().orEmpty()
-        if (drained.isNotEmpty()) {
-            for ((cmdId, outcome) in drained) {
-                ledger.record(cmdId, outcome)
-                ledger.markAckPending(cmdId)
-            }
-            if (!onLedgerChanged()) return ledgerWriteFailure(0, 0, 0, 0)
-            commandLane?.acknowledgeDrained(drained.map { it.first })
-        }
-
         val (flushedAcked, flushFailure) = flushPendingAcks(credential, applyResult)
         if (flushFailure != null) return flushFailure
 
@@ -355,7 +314,7 @@ class SyncEngine(
         val lane = commandLane
         val mappedActions = commands.map { it to CommandMapping.actionFor(it) }
         val ordered = mappedActions.filter { isUrgentCommand(it.second) } + mappedActions.filterNot { isUrgentCommand(it.second) }
-        var enqueueRemainingNormal = lane?.isBusy() == true
+        var behindDownload = lane?.isBusy() == true
 
         for ((command, action) in ordered) {
             if (lane != null && lane.contains(command.id)) {
@@ -405,56 +364,9 @@ class SyncEngine(
                 continue
             }
             if (lane != null && !isUrgentCommand(action)) {
-                if (isDownloadCommand(action)) enqueueRemainingNormal = true
-                if (enqueueRemainingNormal) {
-                    val expiresAt = command.expiresAtEpochMs
-                    if (expiresAt != null && expiresAt <= now()) {
-                        skipped++
-                        continue
-                    }
-                    if (action is CommandAction.Unsupported) {
-                        val ackOutcome = AckOutcome.failed(action.reason)
-                        ledger.record(command.id, ackOutcome)
-                        if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
-                        when (val ack = retrier.run({ api.ack(credential.secret, command.id, ackOutcome) }, ::isRetryable)) {
-                            is AgentResponse.Success -> acked++
-                            is AgentResponse.Unauthorized -> {
-                                session.onUnauthorized("ack refused (HTTP " + ack.status + ")")
-                                return SyncReport(
-                                    SyncOutcome.REENROLL_REQUIRED,
-                                    heartbeat = true, claimed = commands.size, executed = executed,
-                                    acked = acked, skipped = skipped,
-                                    detail = "credential rejected",
-                                )
-                            }
-                            is AgentResponse.Retryable -> return SyncReport(
-                                SyncOutcome.RETRY_LATER,
-                                heartbeat = true, claimed = commands.size, executed = executed,
-                                acked = acked, skipped = skipped,
-                                detail = ack.reason,
-                            )
-                            is AgentResponse.Rejected -> detail = "ack rejected: " + ack.reason
-                        }
-                        continue
-                    }
-                    val currentVersion = if (isSelfUpdate(action)) installedVersionCode() else null
-                    val trackSelfUpdate = action is CommandAction.InstallApp &&
-                        isSelfUpdate(action) &&
-                        currentVersion != null &&
-                        action.versionCode > currentVersion
-                    if (action is CommandAction.InstallApp && trackSelfUpdate) {
-                        ledger.markSelfUpdateStarted(command.id, action.versionCode)
-                        if (!onLedgerChanged()) {
-                            ledger.clearStarted(command.id)
-                            return ledgerWriteFailure(commands.size, executed, acked, skipped)
-                        }
-                    }
-                    lane.enqueue(command.id) {
-                        when (val result = safeExecute(action)) {
-                            is ExecutionResult.Succeeded -> AckOutcome.Succeeded
-                            is ExecutionResult.Failed -> AckOutcome.failed(result.reason)
-                        }
-                    }
+                if (isDownloadCommand(action)) behindDownload = true
+                if (behindDownload) {
+                    lane.enqueue(command.id) { runQueued(command, credential.deviceId) }
                     continue
                 }
             }
@@ -820,12 +732,12 @@ class SyncEngine(
 
     /**
      * An executor that throws must not leave the command un-acked (it would be redelivered
-     * and fail again every pass until it expires): any runtime failure becomes a failed ack
+     * and fail again every pass until it expires): any exception becomes a failed ack
      * naming the exception class, never its message.
      */
     private fun safeExecute(action: CommandAction): ExecutionResult = try {
         executor.execute(action)
-    } catch (e: RuntimeException) {
+    } catch (e: Exception) {
         ExecutionResult.Failed("execution failed: " + e.javaClass.simpleName)
     }
 
@@ -882,6 +794,8 @@ class SyncEngine(
         val pendingIds = (ledger.pendingAckIdsSnapshot() + ledger.pendingSelfUpdatesSnapshot().keys).toList()
         var acked = 0
         for (id in pendingIds) {
+            // Still downloading or about to reboot on the lane: its outcome is not known yet.
+            if (commandLane?.contains(id) == true) continue
             val isUnresolvedSelfUpdate = ledger.pendingSelfUpdateVersionOf(id) != null
             val outcome = if (isUnresolvedSelfUpdate) {
                 resolveUnresolvedOutcome(id)
@@ -918,6 +832,15 @@ class SyncEngine(
             }
         }
         return acked to null
+    }
+
+    /** The inline path's markers and expiry check, on the lane thread; the next sync sends the ack. */
+    private fun runQueued(command: AgentCommand, deviceId: String) {
+        val outcome = executeAndMap(command, deviceId, now())
+        if (outcome?.storageFailed == true) return // nothing ran; redelivered after the claim lease
+        ledger.record(command.id, outcome?.ack ?: AckOutcome.failed("command expired before execution"))
+        ledger.markAckPending(command.id)
+        onLedgerChanged()
     }
 
     private fun executeAndMap(

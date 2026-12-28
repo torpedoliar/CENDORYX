@@ -107,8 +107,7 @@ class UrgentCommandSyncTest {
             assertEquals(1, executed.count { it == "install" })
 
             releaseDownload.countDown()
-            val deadline = System.currentTimeMillis() + 2_000L
-            while (lane.pendingCompletedCount() == 0 && System.currentTimeMillis() < deadline) Thread.sleep(10)
+            pool.submit {}.get(2, TimeUnit.SECONDS)
             assertEquals(SyncOutcome.SYNCED, engine.sync(facts).outcome)
             assertEquals(1, api.acked.count { it.first == "dl-1" })
             assertEquals(1, executed.count { it == "install" })
@@ -163,8 +162,7 @@ class UrgentCommandSyncTest {
             assertEquals(SyncOutcome.SYNCED, engine.sync(facts).outcome)
             assertTrue(downloadStarted.await(2, TimeUnit.SECONDS))
             releaseDownload.countDown()
-            val deadline = System.currentTimeMillis() + 2_000L
-            while (lane.pendingCompletedCount() < 2 && System.currentTimeMillis() < deadline) Thread.sleep(10)
+            pool.submit {}.get(2, TimeUnit.SECONDS)
             assertEquals(listOf("install", "clear"), order)
             assertEquals(SyncOutcome.SYNCED, engine.sync(facts).outcome)
             assertEquals(listOf("dl-1", "clr-1"), api.acked.map { it.first })

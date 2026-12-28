@@ -75,13 +75,30 @@ object AgentSync {
 
     private fun backgroundLane(context: Context): BackgroundCommandLane {
         commandLane?.let { return it }
-        val appContext = context.applicationContext
         return synchronized(this) {
-            commandLane ?: BackgroundCommandLane(
-                onCompleted = { AgentScheduler.syncNow(appContext) },
-            ).also { commandLane = it }
+            commandLane ?: newBackgroundLane(context.applicationContext).also { commandLane = it }
         }
     }
+
+    internal fun newBackgroundLane(
+        appContext: Context,
+        executor: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "cendoryx-download").apply { isDaemon = true }
+        },
+    ): BackgroundCommandLane = BackgroundCommandLane(
+        executor = executor,
+        onCompleted = { AgentScheduler.syncNow(appContext) },
+        // The sync pass's wake lock is gone once it returns; a screen-off download needs its own.
+        around = { task -> runWithWakeLock(appContext, DOWNLOAD_WAKELOCK_TAG, DOWNLOAD_WAKELOCK_TIMEOUT_MS, task) },
+        onError = { e -> Log.w(TAG, "background task failed: " + e.javaClass.simpleName) },
+    )
+
+    private var processLedger: AckLedger? = null
+
+    /** One ledger per process: a second instance would save over the lane's markers. */
+    @Synchronized
+    internal fun sharedLedger(store: AgentStore): AckLedger =
+        processLedger ?: store.ackLedger().also { processLedger = it }
 
     enum class RunKind { OK, NO_CONFIG, NO_CREDENTIAL, RETRY_LATER, REENROLL_REQUIRED, PERMANENT_FAILURE }
 
@@ -108,7 +125,7 @@ object AgentSync {
         var transport = transportFor(store, serverUrl)
             ?: return RunReport(RunKind.NO_CONFIG, "https server without pinned Cendoryx CA anchors")
         var api = HttpAgentApi(transport, serverUrl, BuildConfig.VERSION_NAME)
-        val ledger: AckLedger = store.ackLedger()
+        val ledger: AckLedger = sharedLedger(store)
         val session = AgentSession(store.state()) { store.saveState(it) }
         val admin = CendoryxAdminReceiver.component(context)
 
@@ -353,7 +370,7 @@ object AgentSync {
 
         var sync = engine.sync(heartbeatFacts(context, store.policyVersionSeen()))
         if (sync.wipeRejectedAfterAck) {
-            AgentScheduler.scheduleRetryAfter(appContext, WIPE_REJECTED_HEARTBEAT_DELAY_MS)
+            AgentScheduler.scheduleRetryAfter(appContext, WIPE_REJECTED_HEARTBEAT_DELAY_MS, AgentScheduler.WIPE_REPORT_WORK)
         }
         if (sync.outcome == SyncOutcome.SYNCED) {
             armResetPasswordToken(context, store)
@@ -874,12 +891,19 @@ object AgentSync {
     internal const val LOCATION_WAKELOCK_TAG = "cendoryx:location-fix"
     internal const val LOCATION_WAKELOCK_TIMEOUT_MS = 60_000L
 
-    internal fun <T> runWithLocationWakeLock(context: Context, block: () -> T): T {
+    internal const val DOWNLOAD_WAKELOCK_TAG = "cendoryx:download"
+    // Ceiling for one lane task (a 100 MiB build on a slow link); released as soon as it ends.
+    internal const val DOWNLOAD_WAKELOCK_TIMEOUT_MS = 30 * 60_000L
+
+    internal fun <T> runWithLocationWakeLock(context: Context, block: () -> T): T =
+        runWithWakeLock(context, LOCATION_WAKELOCK_TAG, LOCATION_WAKELOCK_TIMEOUT_MS, block)
+
+    private fun <T> runWithWakeLock(context: Context, tag: String, timeoutMs: Long, block: () -> T): T {
         val pm = context.applicationContext.getSystemService(android.os.PowerManager::class.java)
         val wl = runCatching {
-            pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, LOCATION_WAKELOCK_TAG)?.apply {
+            pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, tag)?.apply {
                 setReferenceCounted(false)
-                acquire(LOCATION_WAKELOCK_TIMEOUT_MS)
+                acquire(timeoutMs)
             }
         }.getOrNull()
         return try {

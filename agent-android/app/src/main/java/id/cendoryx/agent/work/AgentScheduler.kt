@@ -21,6 +21,9 @@ import java.util.concurrent.TimeUnit
 object AgentScheduler {
     const val PERIODIC_WORK = "cendoryx-agent-periodic"
     const val ONE_SHOT_WORK = "cendoryx-agent-one-shot"
+    // Delayed follow-ups have their own names so syncNow's REPLACE cannot cancel them.
+    const val RETRY_WORK = "cendoryx-agent-retry"
+    const val WIPE_REPORT_WORK = "cendoryx-agent-wipe-report"
     const val PERIOD_MINUTES = 15L
     private const val RETRY_BACKOFF_SECONDS = 30L
 
@@ -44,7 +47,7 @@ object AgentScheduler {
     }
 
     /** Schedules a retry sync pass after [delayMs] (used by Kiosk Stage 3 prerequisite backoff). */
-    fun scheduleRetryAfter(context: Context, delayMs: Long) {
+    fun scheduleRetryAfter(context: Context, delayMs: Long, name: String = RETRY_WORK) {
         val safeDelayMs = delayMs.coerceAtLeast(1_000L)
         val request = OneTimeWorkRequestBuilder<AgentSyncWorker>()
             .setInitialDelay(safeDelayMs, TimeUnit.MILLISECONDS)
@@ -52,12 +55,14 @@ object AgentScheduler {
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, RETRY_BACKOFF_SECONDS, TimeUnit.SECONDS)
             .setInputData(workDataOf(AgentSyncWorker.KEY_RETRY_ON_FAILURE to true))
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(ONE_SHOT_WORK, ExistingWorkPolicy.REPLACE, request)
+        WorkManager.getInstance(context).enqueueUniqueWork(name, ExistingWorkPolicy.REPLACE, request)
     }
 
     fun cancelAll(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK)
         WorkManager.getInstance(context).cancelUniqueWork(ONE_SHOT_WORK)
+        WorkManager.getInstance(context).cancelUniqueWork(RETRY_WORK)
+        WorkManager.getInstance(context).cancelUniqueWork(WIPE_REPORT_WORK)
     }
 
     private fun networkOnly(): Constraints = Constraints.Builder()
