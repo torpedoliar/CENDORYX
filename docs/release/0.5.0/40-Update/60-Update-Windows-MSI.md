@@ -119,7 +119,7 @@ Jalankan MSI License Server 0.5.0 sebagai Administrator (klik dua kali, atau mod
   $msi = "..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.5.0-x64.msi"
   if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas $msi tidak ditemukan. Pindah dulu ke folder 40-Update dengan cd, lalu ulangi." }
   $msi = (Resolve-Path -LiteralPath $msi).ProviderPath
-  $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v `"C:\Temp\ls-upgrade-040.log`"" -Wait -PassThru
+  $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v `"C:\Temp\ls-upgrade-050.log`"" -Wait -PassThru
   $p.ExitCode
 }
 ```
@@ -251,7 +251,7 @@ Untuk setiap perintah `msiexec` di bawah: kode keluar **`0`** berarti berhasil, 
   $msiBaru = (Resolve-Path -LiteralPath $msiBaru).ProviderPath
   $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
   # 1. Uninstall 0.5.0 TANPA PURGE=1 (database dan kunci k1 tetap ada)
-  $p = Start-Process msiexec -ArgumentList "/x `"$msiBaru`" /qn /l*v `"C:\Temp\ls-uninstall-040.log`"" -Wait -PassThru
+  $p = Start-Process msiexec -ArgumentList "/x `"$msiBaru`" /qn /l*v `"C:\Temp\ls-uninstall-050.log`"" -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Uninstall gagal: $($p.ExitCode)" }
   # 2. Pasang MSI License Server 0.3.0 TANPA PURGE=1
