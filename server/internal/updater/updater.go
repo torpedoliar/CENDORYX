@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -1712,7 +1713,7 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 	}
 
 	// The dashboard turns this prefix into a sentence the admin can act on.
-	if rec.Status != "succeeded" && msiLogContains(pending.LogPath, "the backup before it did not succeed") {
+	if rec.Status != "succeeded" && msiLogMatches(pending.LogPath, backupFailedLine) {
 		rec.ErrorMessage = "pre-update backup failed, nothing was replaced (see logs\\setup.log): " + rec.ErrorMessage
 	}
 
@@ -1736,9 +1737,13 @@ func msiStatus(logPath string, exitCode int) int {
 	return code
 }
 
-func msiLogContains(logPath, text string) bool {
+// backupFailedLine is what RunPreUpgrade prints. Only the installer's own output counts: a verbose
+// log also quotes the command that would print it.
+var backupFailedLine = regexp.MustCompile(`(?m)^WixQuietExec:\s+ERROR the update was stopped: the backup before it did not succeed`)
+
+func msiLogMatches(logPath string, re *regexp.Regexp) bool {
 	raw, err := readLogTail(logPath)
-	return err == nil && strings.Contains(decodeMSILogBytes(raw), text)
+	return err == nil && re.MatchString(decodeMSILogBytes(raw))
 }
 
 // ParseMSILogStatus extracts the numeric code from "Installation success or error status: N"

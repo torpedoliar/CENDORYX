@@ -1042,6 +1042,17 @@ function DoRestore {
     Log 'restore complete (map packages are not part of a backup: reinstall the map package on a new server)'
 }
 
+# An updater older than 0.5.0 takes the words of a failed backup anywhere in the last 4 MB of the
+# msiexec log for a failed backup, and removing that old version quotes its command there. When an
+# updater is waiting for this install, push the quote out of those 4 MB before the real reason.
+# shortcut: adds about 5 MB to the log of a failed dashboard update; drop it once no install
+# older than 0.5.0 remains.
+function PadUpdaterLog {
+    if (-not (Test-Path -LiteralPath (Join-Path $DataDir 'updater-pending.json'))) { return }
+    $pad = 'setup.ps1: log padding, ignore ' + ('.' * 200)
+    foreach ($i in 1..11000) { [Console]::Out.WriteLine($pad) }
+}
+
 # Dot-sourcing (deploy/windows/test/check-unelevated.ps1) loads the functions only.
 if ($MyInvocation.InvocationName -eq '.') { return }
 
@@ -1074,6 +1085,7 @@ try {
     }
     exit 0
 } catch {
+    if ($Mode -eq 'install') { PadUpdaterLog }
     Log ('FAILED: ' + $_.Exception.Message)
     exit 1
 }

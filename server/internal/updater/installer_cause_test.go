@@ -81,7 +81,7 @@ func TestMSILogIsReadFromItsEnd(t *testing.T) {
 	if code, ok := ParseMSILogStatus(path); !ok || code != 1603 {
 		t.Fatalf("status = %d %v", code, ok)
 	}
-	if msiLogContains(path, "MARKER-AT-START") {
+	if strings.Contains(decodeMSILogBytes(raw), "MARKER-AT-START") {
 		t.Fatal("read the start of an oversized log")
 	}
 	rec := RunRecord{ID: "run-1", Status: "failed"}
