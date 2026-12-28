@@ -642,6 +642,7 @@ func finalizeCentralUpgrade(ctx context.Context, opts Options, dbRun store.Updat
 	}
 	out := central.UpdateRunOutcome{
 		Status:           hr.Status,
+		Trigger:          firstNonEmpty(hr.Trigger, dbRun.Trigger),
 		DatabaseMigrated: hr.MigrationsApplied || dbRun.MigrationsApplied,
 		DatabaseRestored: hr.DBRestored || dbRun.DBRestored,
 		Reason:           hr.ErrorMessage,

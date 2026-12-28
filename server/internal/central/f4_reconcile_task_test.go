@@ -192,7 +192,7 @@ func TestUpgradeOutcomeClassification(t *testing.T) {
 		{UpdateRunOutcome{Status: "succeeded"}, StatusSucceeded, false},
 		{UpdateRunOutcome{Status: "rolled_back", DatabaseMigrated: true}, StatusManualRecovery, true},
 		{UpdateRunOutcome{Status: "failed", DatabaseMigrated: true}, StatusManualRecovery, true},
-		{UpdateRunOutcome{Status: "rolled_back"}, StatusFailed, false},
+		{UpdateRunOutcome{Status: "rolled_back"}, StatusManualCheck, false},
 		{UpdateRunOutcome{Status: "running"}, StatusManualCheck, false},
 		{UpdateRunOutcome{Status: ""}, StatusManualCheck, false},
 	}
