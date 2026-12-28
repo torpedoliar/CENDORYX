@@ -18,6 +18,7 @@ import id.cendoryx.agent.core.CommandExecutor
 import id.cendoryx.agent.core.ExecutionResult
 import id.cendoryx.agent.core.ResumableDownloads
 import id.cendoryx.agent.store.AgentStore
+import id.cendoryx.agent.work.AgentScheduler
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -77,6 +78,13 @@ class AndroidCommandExecutor(
     private fun wipe(): ExecutionResult {
         val dpm = devicePolicy() ?: return ExecutionResult.Failed("device policy service unavailable")
         if (!isDeviceOwner(dpm)) return ExecutionResult.Failed("device owner required")
+        // A refusal can also happen inside system_server after wipeData returned normally (7-40):
+        // the only tell is that the handset is still here. Stored before the call, past the
+        // server's 1-minute wipeContactMargin; a reset that works erases it with everything else.
+        runCatching {
+            AgentScheduler.scheduleRetryAfter(context, WIPE_SURVIVED_CHECK_MS, AgentScheduler.WIPE_REPORT_WORK)
+                .result.get(5, TimeUnit.SECONDS)
+        }.onFailure { android.util.Log.w("CendoryxWipe", "could not schedule the follow-up: " + it.javaClass.simpleName) }
         return try {
             resetRunner(dpm)
             ExecutionResult.Succeeded
@@ -409,6 +417,9 @@ class AndroidCommandExecutor(
     }
 
     companion object {
+        /** Late enough that a handset really resetting is gone, not contacting the server. */
+        const val WIPE_SURVIVED_CHECK_MS = 90_000L
+
         /**
          * Factory reset as Device Owner. Android 14 (API 34) refuses wipeData on the system
          * user for apps targeting 34+ (IllegalStateException); wipeDevice is the replacement.

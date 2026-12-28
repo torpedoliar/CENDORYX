@@ -3,10 +3,14 @@ package id.cendoryx.agent.sync
 import android.app.Application
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.testing.WorkManagerTestInitHelper
 import id.cendoryx.agent.admin.CendoryxAdminReceiver
 import id.cendoryx.agent.core.CommandAction
 import id.cendoryx.agent.core.ExecutionResult
 import id.cendoryx.agent.store.AgentStore
+import id.cendoryx.agent.work.AgentScheduler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,6 +46,25 @@ class AndroidCommandExecutorWipeTest {
         assertTrue("factoryReset must be invoked", resetCalled)
         assertEquals(ExecutionResult.Succeeded, result)
         assertTrue("wipe must not sleep waiting for reset (took ${elapsedMs}ms)", elapsedMs < 1_000L)
+    }
+
+    // 7-40: wipeData can return normally and still be refused inside system_server.
+    @Test fun aLaterSyncIsStoredBeforeTheResetIsAsked() {
+        val app = appAsDeviceOwner()
+        WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        fun followUps() = WorkManager.getInstance(app).getWorkInfosForUniqueWork(AgentScheduler.WIPE_REPORT_WORK).get()
+        var atReset = emptyList<WorkInfo>()
+        val executor = AndroidCommandExecutor(
+            context = app,
+            store = AgentStore(app),
+            resetRunner = { atReset = followUps() },
+        )
+
+        assertEquals(ExecutionResult.Succeeded, executor.execute(CommandAction.Wipe))
+
+        assertEquals(listOf(WorkInfo.State.ENQUEUED), atReset.map { it.state })
+        assertEquals(90_000L, atReset.single().initialDelayMillis)
+        assertEquals(listOf(WorkInfo.State.ENQUEUED), followUps().map { it.state })
     }
 
     @Test fun wipeInterruptedExceptionIsNotReportedAsFailed() {

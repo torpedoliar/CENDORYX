@@ -7,6 +7,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.Operation
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
@@ -47,7 +48,7 @@ object AgentScheduler {
     }
 
     /** Schedules a retry sync pass after [delayMs] (used by Kiosk Stage 3 prerequisite backoff). */
-    fun scheduleRetryAfter(context: Context, delayMs: Long, name: String = RETRY_WORK) {
+    fun scheduleRetryAfter(context: Context, delayMs: Long, name: String = RETRY_WORK): Operation {
         val safeDelayMs = delayMs.coerceAtLeast(1_000L)
         val request = OneTimeWorkRequestBuilder<AgentSyncWorker>()
             .setInitialDelay(safeDelayMs, TimeUnit.MILLISECONDS)
@@ -55,7 +56,7 @@ object AgentScheduler {
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, RETRY_BACKOFF_SECONDS, TimeUnit.SECONDS)
             .setInputData(workDataOf(AgentSyncWorker.KEY_RETRY_ON_FAILURE to true))
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(name, ExistingWorkPolicy.REPLACE, request)
+        return WorkManager.getInstance(context).enqueueUniqueWork(name, ExistingWorkPolicy.REPLACE, request)
     }
 
     fun cancelAll(context: Context) {
