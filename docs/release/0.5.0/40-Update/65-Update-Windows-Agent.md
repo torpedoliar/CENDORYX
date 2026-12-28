@@ -5,7 +5,7 @@
 - **Berapa layanan yang berhenti:** **1 layanan** berhenti sementara di masing-masing PC (`CendoryxAgent`) selama beberapa detik ketika MSI dijalankan, lalu menyala kembali otomatis.
 - **Titik di mana masih bisa mundur:** Kapan saja pada masing-masing PC dengan melakukan **uninstall** agen `0.5.0` terlebih dahulu (MSI menolak *downgrade* langsung), lalu memasang ulang MSI agen versi lama. Data pendaftaran di `C:\ProgramData\Cendoryx\agent-state.json` tetap utuh selama *uninstall* biasa.
 
-Catatan status uji 0.5.0: `MENUNGGU-UJI-050`. Pemasangan baru dan pembaruan agen Windows 0.5.0 belum diuji di VM Windows maupun PC fisik.
+Catatan status uji 0.5.0: pasang baru, pembaruan 0.4.0 ke 0.5.0, rollback ke 0.4.0 (lalu naik lagi), dan pencopotan lulus pada **VM Windows 11 (bukan Windows Server atau PC fisik)**. Asal 0.3.0/0.2.9 dan PC fisik belum diuji.
 
 ## 1. Prasyarat
 
@@ -100,7 +100,7 @@ Ganti `0.3.0` pada `$msiLama` dengan `0.2.9` bila versi asal Anda `0.2.9`:
 }
 ```
 
-Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**. Status uji downgrade agen 0.5.0: `MENUNGGU-UJI-050` (belum diuji di VM Windows maupun PC fisik). Jika MSI lama tidak tersedia, daftarkan ulang PC tersebut menggunakan token pendaftaran baru. *Uninstall* biasa tidak menghapus `C:\ProgramData\Cendoryx\agent-state.json`; hapus berkas itu hanya jika Anda memang ingin mendaftarkan ulang PC dari nol.
+Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**. Status uji rollback agen: 0.5.0 ke 0.4.0 (lalu naik lagi) lulus pada **VM Windows 11 (bukan Windows Server atau PC fisik)**. Asal 0.3.0/0.2.9 dan PC fisik belum diuji. Jika MSI lama tidak tersedia, daftarkan ulang PC tersebut menggunakan token pendaftaran baru. *Uninstall* biasa tidak menghapus `C:\ProgramData\Cendoryx\agent-state.json`; hapus berkas itu hanya jika Anda memang ingin mendaftarkan ulang PC dari nol.
 
 ## 6. Masalah umum
 

@@ -20,7 +20,7 @@ Salin kode yang tampil di layar. Berkas kode ini otomatis dihapus setelah wizard
 3. **Admin pertama:** isi nama lengkap, email (dipakai untuk masuk dashboard), kata sandi (**minimal 12 karakter**), lalu ulangi kata sandi.
 4. **2FA (opsional, bisa dinyalakan sekarang):** centang **Nyalakan login dua faktor sekarang**. Kode QR akan tampil di layar (lihat bagian 3).
 5. **Alamat:** (bisa diubah nanti di **Pengaturan**, **Server**, lalu **Jaringan**, walau layar wizard masih menyebut "Pengaturan → Jaringan") isi URL dashboard (misalnya `https://mdm.perusahaan.com`) dan alamat perangkat dalam format `host:port` (misalnya `mdm-agent.perusahaan.com:8443`). Alamat perangkat **tidak boleh** memakai `localhost`. Alamat perangkat boleh dikosongkan dan diisi nanti, tetapi HP baru bisa ditambahkan sesudah alamat itu terisi.
-6. **Periksa** ringkasan isian Anda, lalu klik **Selesaikan setup**.
+6. **Periksa** ringkasan isian Anda, lalu klik **Selesaikan setup**. Kode 6 digit 2FA baru diperiksa pada langkah terakhir ini; bila muncul "Kode 6 digit tidak cocok" karena lewat sekitar 30 detik, kembali ke langkah 2FA, ketik kode terbaru, lalu ulangi.
 7. Masuk menggunakan akun administrator baru tersebut. Jika 2FA sudah dinyalakan, sistem akan meminta kode 6 digit setelah kata sandi.
 
 ## 3. Menyiapkan 2FA dengan kode QR

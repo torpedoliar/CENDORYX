@@ -2,7 +2,7 @@
 
 Sebelumnya beberapa fitur Professional masih bisa dipakai dengan lisensi Essential. Sekarang server menolaknya, dan layar menuliskan **Tersedia di edisi Professional**. Pelanggan Professional, Enterprise, masa coba, dan pemasangan tanpa lisensi tidak terpengaruh.
 
-Status uji 0.5.0: `MENUNGGU-UJI-050` (uji terakhir dilakukan pada rilis sebelumnya dengan build uji, belum diulang pada paket akhir 0.5.0).
+Status uji: batas edisi diuji lewat tes otomatis dengan build uji (bukan pada paket resmi 0.5.0).
 
 ## Yang tetap jalan
 
