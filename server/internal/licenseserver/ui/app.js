@@ -2221,7 +2221,8 @@
   }
 
   function instExpired(i) {
-    if (i.latest_set_format >= 3 && i.aggregate) return i.aggregate.state === 'expired' && Boolean(i.aggregate.expires_at) && new Date(i.aggregate.expires_at) < new Date();
+    // An expired set carries no expires_at; lapsed_at is absent for a cancelled one.
+    if (i.latest_set_format >= 3 && i.aggregate) return Boolean(i.aggregate.lapsed_at);
     const l = i.latest_license;
     return Boolean(l) && !l.revoked_at && licExpired(l);
   }
