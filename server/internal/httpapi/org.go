@@ -424,7 +424,14 @@ func issueResetLink(r *http.Request, opts Options, s store.Session, adminID stri
 		if invite {
 			subject, intro = "[Cendoryx] Your administrator account", s.Email+" created a Cendoryx administrator account for you."
 		}
-		body := intro + "\n\nChoose your password here (the link works once and expires " + opts.Now().Add(ttl).UTC().Format("2006-01-02 15:04 UTC") + "):\n\n" + link + "\n"
+		// The expiry reads on the organisation's clock, like its other messages.
+		zone := time.FixedZone("WIB", 7*3600)
+		if z, ok := opts.Org.(interface {
+			NoticeLocation(context.Context, string) *time.Location
+		}); ok {
+			zone = z.NoticeLocation(ctx, s.TenantID)
+		}
+		body := intro + "\n\nChoose your password here (the link works once and expires " + opts.Now().Add(ttl).In(zone).Format("2006-01-02 15:04 MST") + "):\n\n" + link + "\n"
 		mctx, mcancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer mcancel()
 		if err := sender.Send(mctx, notify.Message{Channel: "email", Destination: email, Subject: subject, Body: body}); err != nil {

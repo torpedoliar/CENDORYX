@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -400,6 +401,13 @@ func TestFaseCMissedReminderThresholdsAndTrialSuperseded(t *testing.T) {
 	EvaluateLicenseSetReminders(ctx, db, nil, &set, nil, exp.Add(time.Nanosecond))
 	if len(db.alerts) != 3 || db.alerts[2].Kind != "license.package_expired" {
 		t.Fatalf("at exp+1ns (T2), expected license.package_expired, got %+v", db.alerts)
+	}
+	// Summaries carry the same clock as the messages (WIB), never UTC.
+	for _, a := range db.alerts {
+		at := exp.In(time.FixedZone("WIB", 7*3600))
+		if strings.Contains(a.Summary, "UTC") || !strings.Contains(a.Summary, at.Format("2006-01-02 15:04")+" WIB") {
+			t.Fatalf("summary is not on WIB: %q", a.Summary)
+		}
 	}
 	EvaluateLicenseSetReminders(ctx, db, nil, &set, nil, exp.Add(time.Hour))
 	if len(db.alerts) != 3 {

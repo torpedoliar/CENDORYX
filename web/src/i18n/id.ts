@@ -1094,7 +1094,7 @@ export const id: Shape<typeof en> = {
     "v_usbDebug": "USB debugging aktif"
   },
   "mode": {
-    "dedicated": "Dedicated",
+    "dedicated": "Khusus",
     "shared_login": "Bergantian · Login",
     "shared_anonymous": "Bergantian · Anonim"
   },
@@ -1627,7 +1627,7 @@ export const id: Shape<typeof en> = {
     "until": "sampai {{time}}",
     "anonInUse": "Sedang dipakai — operator tidak dicatat (Bergantian · Anonim)",
     "anonIdle": "Tidak dipakai pada waktu itu",
-    "dedicated": "Perangkat dedicated · ditetapkan permanen",
+    "dedicated": "HP khusus · ditetapkan permanen",
     "wasHolding": "Sedang memegang",
     "notHolding": "Tidak memegang perangkat pada waktu itu",
     "recent": "Sesi terakhir",
@@ -2070,6 +2070,7 @@ export const id: Shape<typeof en> = {
       "writeRequired": "Anda memerlukan izin untuk mengubah kebijakan agar dapat menggunakan editor ini.",
       "rawPreserved": "Aturan memuat kunci yang tidak dikenal editor ini ({{keys}}); kunci itu dipertahankan saat menyimpan.",
       "kioskDeviceStatusTitle": "Status kiosk perangkat",
+      "quality": {"none": "Tidak diwajibkan", "something": "PIN, pola, atau kata sandi apa saja", "numeric": "PIN angka", "alphabetic": "Kata sandi huruf", "alphanumeric": "Huruf dan angka", "complex": "Rumit (huruf, angka, dan simbol)"},
       "rule": {
         "default": "Default perangkat",
         "passwordOn": "Wajibkan kata sandi",
@@ -3474,8 +3475,8 @@ export const id: Shape<typeof en> = {
       "uploadTitle": "Unggah build baru",
       "file": "File APK agent",
       "channel": "Tawarkan juga ke perangkat terdaftar",
-      "channelStable": "Ya, di kanal stable (perangkat memperbarui diri)",
-      "channelPilot": "Hanya kanal pilot",
+      "channelStable": "Ya, di kanal Stabil (perangkat memperbarui diri)",
+      "channelPilot": "Hanya kanal Pilot",
       "channelNone": "Tidak, hanya untuk QR baru",
       "note": "Unggah build rilis yang sudah ditandatangani. Server membaca versi dan sertifikat tanda tangan dari file.",
       "upload": "Unggah",
@@ -3615,7 +3616,7 @@ export const id: Shape<typeof en> = {
       "central_maintenance_window_start": "Waktu 24 jam pada zona waktu di bawah, misalnya 01:00.",
       "central_maintenance_window_end": "Waktu 24 jam; boleh melewati tengah malam (misalnya 01:00 sampai 04:00).",
       "central_maintenance_window_timezone": "Nama IANA seperti UTC atau Asia/Jakarta; wajib, tanpa asumsi default.",
-      "updates_channel": "stable mengikuti rilis umum; pilot menerima build awal.",
+      "updates_channel": "Stabil mengikuti rilis umum; Pilot menerima build awal.",
       "agent_update_channel": "Jalur APK yang diikuti perangkat setiap kali tersambung.",
       "agent_update_rollout_percent": "Persentase deterministik per perangkat (0–100%)."
     }

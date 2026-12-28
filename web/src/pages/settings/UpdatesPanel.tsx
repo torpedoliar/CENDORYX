@@ -248,8 +248,8 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
                 aria-label={t('instance.field.updates_channel')}
                 onChange={(e) => onUpdate({ updates_channel: e.target.value })}
               >
-                <option value="stable">stable</option>
-                <option value="pilot">pilot</option>
+                <option value="stable">{t('releases.live.channelStable')}</option>
+                <option value="pilot">{t('releases.live.channelPilot')}</option>
               </select>
             </FormRow>
           </div>
@@ -332,8 +332,8 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
                   aria-label={t('instance.field.agent_update_channel')}
                   onChange={(e) => onUpdate({ agent_update_channel: e.target.value })}
                 >
-                  <option value="stable">stable</option>
-                  <option value="pilot">pilot</option>
+                  <option value="stable">{t('releases.live.channelStable')}</option>
+                  <option value="pilot">{t('releases.live.channelPilot')}</option>
                 </select>
               </FormRow>
               <FormRow label={t('instance.field.agent_update_rollout_percent')} hint={t('instance.fieldHint.agent_update_rollout_percent')}>
@@ -416,7 +416,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
                       )}
                     </td>
                     <td className="px-3 py-2">
-                      <Badge tone={rel.channel === 'stable' ? 'ok' : 'warn'}>{rel.channel}</Badge>
+                      <Badge tone={rel.channel === 'stable' ? 'ok' : 'warn'}>{t(rel.channel === 'stable' ? 'releases.live.channelStable' : 'releases.live.channelPilot')}</Badge>
                     </td>
                     <td className="px-3 py-2 whitespace-nowrap text-ink-2">{fmtIso(rel.released_at)}</td>
                     <td className="px-3 py-2 text-ink-2">

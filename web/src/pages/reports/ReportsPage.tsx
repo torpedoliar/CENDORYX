@@ -11,7 +11,7 @@ import { CUSTODY_READ_ROLES, PEOPLE_MANAGE_ROLES, ENROLLMENT_ISSUE_ROLES } from 
 import { useSession } from '../../app/AuthSession'
 import { ReportsTabs } from '../../app/AppTabs'
 import { PilotResetsPanel } from './PilotResetsPanel'
-import { fmtDate, fmtDateTime, fmtNum, fmtTime } from '../../lib/format'
+import { fmtDate, fmtDateTime, fmtNum, fmtTime, csvSeconds } from '../../lib/format'
 import {
   COMPLIANCE_TARGET, RANGES, reportFor, scheduledReports,
   type DayPoint, type IssueRow, type RangeDays, type ScheduledReport, type SiteScope,
@@ -483,7 +483,7 @@ function LiveUsagePanel() {
   const exportCsv = () => {
     if (!days) return
     const head = ['date', 'sessions', 'totalSeconds', 'avgSeconds'].map((k) => t('reports.usage.csv.' + k))
-    const lines = days.map((d) => csvLine([d.date, d.sessions, d.total_seconds, Math.round(d.avg_seconds * 10) / 10]))
+    const lines = days.map((d) => csvLine([d.date, d.sessions, d.total_seconds, csvSeconds(d.avg_seconds)]))
     const blob = new Blob([csvLine(head) + '\n' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
@@ -767,8 +767,8 @@ function LivePilotPanel() {
     ].map((k) => t('reports.pilot.csv.' + k))
     const row = csvLine([
       data.from, data.to, data.time_zone ?? 'UTC', data.active_devices, data.online_devices,
-      data.online_pct ?? '', data.command_samples, data.command_p95_seconds ?? '',
-      data.checkin_samples, data.checkin_avg_seconds ?? '', data.checkin_p95_seconds ?? '',
+      data.online_pct ?? '', data.command_samples, csvSeconds(data.command_p95_seconds),
+      data.checkin_samples, csvSeconds(data.checkin_avg_seconds), csvSeconds(data.checkin_p95_seconds),
       data.manual_resets, statusLabel(resetSt), data.unclassified_resets ?? '', data.remote_total, data.remote_connected, data.remote_success_pct ?? '',
       t(restoreVerified ? 'reports.pilot.csv.yes' : 'reports.pilot.csv.no'),
     ])

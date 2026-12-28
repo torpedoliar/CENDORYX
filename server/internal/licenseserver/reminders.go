@@ -14,6 +14,9 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
+// Alert summaries read on the same clock as the messages: WIB (no daylight saving).
+var wib = time.FixedZone("WIB", 7*3600)
+
 // LifecycleSetDB is the optional store extension implemented by *store.PG for v3 set
 // persistence, notice ack bookkeeping, and deduplicated package expiry reminders. Keeping
 // it separate from LifecycleDB preserves compatibility with legacy in-memory test fakes.
@@ -105,14 +108,14 @@ func EvaluateLicenseSetReminders(
 			ref := "expired@" + exp.Format(time.RFC3339)
 			alertKind := "license.package_expired"
 			summary := fmt.Sprintf(
-				"Paket lisensi %s (%s, %d seat, edisi %s) berakhir pada %s UTC. Tidak ada masa tenggang pada format v3; perpanjang paket melalui License Server agar kuota/fitur kembali aktif.",
-				license.ShortPackageRef(pid), pkg.Kind, pkg.Seats, pkg.Edition, exp.Format("2006-01-02 15:04"),
+				"Paket lisensi %s (%s, %d seat, edisi %s) berakhir pada %s WIB. Tidak ada masa tenggang pada format v3; perpanjang paket melalui License Server agar kuota/fitur kembali aktif.",
+				license.ShortPackageRef(pid), pkg.Kind, pkg.Seats, pkg.Edition, exp.In(wib).Format("2006-01-02 15:04"),
 			)
 			if pkg.Kind == license.PackageKindBase && graceForfeitedUntil != nil {
 				alertKind = "license.v2_grace_forfeited"
 				summary = fmt.Sprintf(
-					"Lisensi v2 (%s, %d seat, edisi %s) berakhir %s UTC dan masa tenggang 14 hari (hingga %s UTC) hangus setelah konversi ke format v3. Status menjadi kedaluwarsa dan dashboard masuk mode baca-saja sampai paket base diperpanjang.",
-					license.ShortPackageRef(pid), pkg.Seats, pkg.Edition, exp.Format("2006-01-02"), graceForfeitedUntil.UTC().Format("2006-01-02"),
+					"Lisensi v2 (%s, %d seat, edisi %s) berakhir %s dan masa tenggang 14 hari (hingga %s) hangus setelah konversi ke format v3. Status menjadi kedaluwarsa dan dashboard masuk mode baca-saja sampai paket base diperpanjang.",
+					license.ShortPackageRef(pid), pkg.Seats, pkg.Edition, exp.In(wib).Format("2006-01-02"), graceForfeitedUntil.In(wib).Format("2006-01-02"),
 				)
 			}
 			entry := store.LicenseReminderEntry{
@@ -174,8 +177,8 @@ func EvaluateLicenseSetReminders(
 				daysLeft = 0
 			}
 			summary := fmt.Sprintf(
-				"Paket lisensi %s (%s, %d seat, edisi %s) akan berakhir dalam <=%d hari (sisa %d hari, berakhir %s UTC). Perpanjang sebelum tanggal berakhir agar kapasitas/edisi tidak berkurang seketika.",
-				license.ShortPackageRef(pid), pkg.Kind, pkg.Seats, pkg.Edition, urgent, daysLeft, exp.Format("2006-01-02 15:04"),
+				"Paket lisensi %s (%s, %d seat, edisi %s) akan berakhir dalam <=%d hari (sisa %d hari, berakhir %s WIB). Perpanjang sebelum tanggal berakhir agar kapasitas/edisi tidak berkurang seketika.",
+				license.ShortPackageRef(pid), pkg.Kind, pkg.Seats, pkg.Edition, urgent, daysLeft, exp.In(wib).Format("2006-01-02 15:04"),
 			)
 			if err := db.RaiseLicenseAlert(ctx, "license.package_expiring", "warning", summary, t); err != nil {
 				slog.Warn("raise package expiring alert failed", "package_id", pid, "error", err)

@@ -39,7 +39,7 @@ export function AgentApkPanel({ base }: { base: string }) {
       setApk(a)
       setFile(null)
       if (input.current) input.current.value = ''
-      setMessage(a.catalog_release_id ? t('instance.agent.uploadedPublished', { channel })
+      setMessage(a.catalog_release_id ? t('instance.agent.uploadedPublished', { channel: t(channel === 'pilot' ? 'releases.live.channelPilot' : 'releases.live.channelStable') })
         : a.catalog_note ? t('instance.agent.uploadedNote', { note: a.catalog_note }) : t('instance.agent.uploaded'))
     } catch (e) {
       setFailure(formatUserError(e, t, 'instance.agent.uploadError'))

@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import type { ApiDeviceDetail } from './api'
+import type { ApiDevice, ApiDeviceDetail } from './api'
 
 /** Sentinel the agent reports for "no policy": the server stores it as 0 (ADR 0067). */
 export const NO_POLICY_VERSION = 2147483647
@@ -25,4 +25,16 @@ export function releaseView(d: Pick<ApiDeviceDetail, 'retired_at' | 'release_sta
 export function policyVersionLabel(v: number | undefined): string | null {
   if (v == null || v === 0 || v === NO_POLICY_VERSION) return null
   return 'v' + v
+}
+
+type Build = { package: string; version_name?: string; version_code: number }
+
+/**
+ * Phones running this agent build. A phone that reports no build number is counted by version
+ * name, and only while that name belongs to a single build.
+ */
+export function agentsOnBuild(release: Build, releases: Build[], devices: Pick<ApiDevice, 'platform' | 'agent_version' | 'agent_version_code'>[]): number {
+  const nameIsUnique = !!release.version_name && releases.every((r) => r.package !== release.package || r.version_name !== release.version_name || r.version_code === release.version_code)
+  return devices.filter((d) => d.platform !== 'windows'
+    && (d.agent_version_code != null ? d.agent_version_code === release.version_code : nameIsUnique && d.agent_version === release.version_name)).length
 }

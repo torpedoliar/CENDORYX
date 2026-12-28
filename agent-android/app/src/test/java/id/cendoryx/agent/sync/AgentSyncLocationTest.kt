@@ -129,4 +129,15 @@ class AgentSyncLocationTest {
         assertNotNull(wl)
         assertFalse("wake lock must always be released on failure", wl.isHeld)
     }
+
+    @Test fun locationEventCarriesTheTimeOfTheFixNotOfTheSend() {
+        val now = 1_800_000_000_000L
+        val elapsed = 10_000_000_000_000L
+        // A last-known point taken 50 minutes ago is stamped 50 minutes ago.
+        assertEquals(now - 50 * 60_000L, AgentSync.fixTimeMillis(now, elapsed, elapsed - 50 * 60_000_000_000L))
+        assertEquals(now, AgentSync.fixTimeMillis(now, elapsed, elapsed))
+        // A provider that gives no monotonic stamp, or one from the future, falls back to now.
+        assertEquals(now, AgentSync.fixTimeMillis(now, elapsed, 0L))
+        assertEquals(now, AgentSync.fixTimeMillis(now, elapsed, elapsed + 5_000_000_000L))
+    }
 }

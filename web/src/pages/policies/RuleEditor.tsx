@@ -133,7 +133,7 @@ export function PasswordEditor({ rules, onChange, readOnly = false }: { rules: R
   return (
     <span className="flex flex-wrap items-center gap-2">
       <select disabled={readOnly} aria-label={t('pol.live.rule.passwordQuality')} value={quality} onChange={(e) => put(e.target.value, len)} className="h-10 rounded-ctl border border-line-strong bg-surface px-3 text-[14px] disabled:opacity-60">
-        {QUALITIES.map((q) => <option key={q} value={q}>{q}</option>)}
+        {QUALITIES.map((q) => <option key={q} value={q}>{t('pol.live.quality.' + q)}</option>)}
       </select>
       <input aria-label={t('pol.live.rule.passwordLength')} type="number" min={1} max={64} value={len ?? ''} disabled={readOnly || quality === 'none'}
         onChange={(e) => { const n = e.target.value === '' ? undefined : Number(e.target.value); put(quality, n) }}

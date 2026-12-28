@@ -300,7 +300,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           {d.ip_address && <span>{t('device.ip')}: <span className="fact font-mono">{d.ip_address}</span></span>}
           {(d.carrier || d.signal_dbm != null) && <span>{t('device.carrier')}: <span className="fact">{[d.carrier, d.signal_dbm != null ? `${d.signal_dbm} dBm` : null].filter(Boolean).join(' · ')}</span></span>}
           <span>{t('device.battery')}: <span className="fact">{d.battery_percent == null ? '—' : d.battery_percent + '%'}{d.battery_cycle_count != null ? ` · ${t('device.cycles', { n: d.battery_cycle_count })}` : ''}</span></span>
-          <span>{t('device.agent')}: <span className="fact">{d.agent_version ?? '—'}</span></span>
+          <span>{t('device.agent')}: <span className="fact">{d.agent_version ?? '—'}{d.agent_version_code != null ? ` (${d.agent_version_code})` : ''}</span></span>
           <span>{t('device.policySeen')}: <span className="fact">{policyVersionLabel(d.policy_version_seen) ?? t('device.noPolicy')}</span></span>
           <span>{t('device.policyApplied')}: <span className="fact">{policyVersionLabel(d.applied_policy_version) ?? (policyVersionLabel(d.policy_version_seen) ? t('device.policyNotApplied') : t('device.noPolicy'))}</span>
             {kioskPaused && d.policy_apply_state === 'applied'
@@ -351,7 +351,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
               return (
                 <li key={i} className={`flex flex-wrap items-center gap-2 text-[12px] ${textCls}`}>
                   <Led tone={ledTone} size={6} />
-                  <span className="font-semibold">{r.rule}</span>
+                  <span className="font-semibold">{r.rule === 'kiosk' ? t('groupHub.tabs.kiosk') : t('pol.live.rule.r_' + r.rule, { defaultValue: r.rule })}</span>
                   <Badge tone={badgeTone}>{label}</Badge>
                   {r.reason && <span className="text-[11px]" title={r.reason}>{formatRuleApplyReason(r.reason, t)}</span>}
                 </li>

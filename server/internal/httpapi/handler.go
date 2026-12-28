@@ -283,6 +283,7 @@ type deviceDTO struct {
 	SerialNumber     *string  `json:"serial_number,omitempty"`
 	BatteryPercent   *int     `json:"battery_percent,omitempty"`
 	AgentVersion     *string  `json:"agent_version,omitempty"`
+	AgentVersionCode *int64   `json:"agent_version_code,omitempty"`
 	// Hardware facts (roadmap Fase 1): what the handset reported at enrollment and the
 	// newest heartbeat. Omitted while unknown, never invented.
 	Manufacturer      *string `json:"manufacturer,omitempty"`
@@ -714,7 +715,7 @@ func toDeviceDTO(d store.Device, published store.PublishedPolicy, view deviceVie
 		ID: d.ID, TenantID: d.TenantID, SiteID: d.SiteID, GroupID: d.GroupID, Name: d.Name,
 		Platform: d.Platform, ConnectionState: d.ConnectionState, ComplianceState: d.ComplianceState,
 		AttentionReasons: d.AttentionReasons, SerialNumber: d.SerialNumber, BatteryPercent: d.BatteryPercent,
-		AgentVersion: d.AgentVersion, PolicyVersionSeen: d.PolicyVersionSeen,
+		AgentVersion: d.AgentVersion, AgentVersionCode: d.AgentVersionCode, PolicyVersionSeen: d.PolicyVersionSeen,
 		Manufacturer: d.Manufacturer, Model: d.Model, OsVersion: d.OsVersion, SdkInt: d.SdkInt,
 		SecurityPatch: d.SecurityPatch, BatteryCycleCount: d.BatteryCycleCount,
 		AppliedPolicyVersion: d.AppliedPolicyVersion,

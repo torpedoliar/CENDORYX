@@ -39,6 +39,7 @@ export type ApiDevice = {
   serial_number?: string
   battery_percent?: number
   agent_version?: string
+  agent_version_code?: number
   /** Hardware facts (roadmap Fase 1): reported by the device, omitted while unknown. */
   manufacturer?: string
   model?: string
