@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw, ScrollText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card } from '../../components/ui'
+import { Badge, Button, Card, IconTile } from '../../components/ui'
 import { fetchAdmins, fetchAuditEvents, shortId, type ApiAuditEvent, type ApiAuditFilter } from '../../lib/api'
 import { formatAlertType, formatUserError } from '../../lib/errors'
 import { locale } from '../../lib/format'
@@ -105,8 +105,8 @@ export function LiveAuditPanel({ base }: { base: string }) {
 
   return (
     <Card className="mx-4 mb-4 overflow-hidden sm:mx-6">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
-        <ScrollText className="size-4 text-ink-3" aria-hidden />
+      <div className="card-head">
+        <IconTile size="sm"><ScrollText className="size-4" /></IconTile>
         <h2 className="title-card">{t('audit.title')}</h2>
         <Badge tone="neutral">{t('audit.liveAppendOnly')}</Badge>
         <div className="ml-auto">
@@ -150,7 +150,7 @@ export function LiveAuditPanel({ base }: { base: string }) {
         <div className="divide-y divide-line">
           {state.events.map((e) => (
             <div key={e.id} data-testid="audit-row" className="flex flex-wrap items-start gap-3 px-5 py-3">
-              <time className="w-[180px] shrink-0 font-mono text-[12px] text-ink-3" dateTime={e.occurred_at}>{when(e.occurred_at)}</time>
+              <time className="w-[180px] shrink-0 tnum text-[13px] text-ink-3" dateTime={e.occurred_at}>{when(e.occurred_at)}</time>
               <div className="min-w-0 flex-1">
                 {e.action === 'enrollment.refused' ? (
                   <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-2" data-testid="audit-enrollment-refused">
@@ -168,7 +168,7 @@ export function LiveAuditPanel({ base }: { base: string }) {
                       </Badge>
                     )}
                     {Boolean(e.details.serial_hint) && (
-                      <span className="font-mono text-[11px] text-ink-3">
+                      <span className="text-[12px] text-ink-3">
                         {t('audit.enrollmentRefused.serialLabel')}: {String(e.details.serial_hint)}
                       </span>
                     )}

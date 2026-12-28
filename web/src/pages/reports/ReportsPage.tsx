@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
-  AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarClock, CheckCircle2, Clock3, Download, Info, Mail, Minus, Pause, Play, Send,
+  AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarClock, CheckCircle2, Clock3, Download, Info, Mail, Minus, Pause, Play, Send, BarChart3, Clock, ListOrdered, ShieldCheck,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
+import { Badge, Button, Card, Led, MechLabel, Segmented, cx, IconTile } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { NOW, devices, siteById, sites } from '../../mock/data'
 import { fetchDevices, fetchPilotReport, fetchUsageReport, resolveApiBase, type ApiDevice, type ApiPilotReport, type ApiUsageDay } from '../../lib/api'
@@ -103,15 +103,15 @@ function SampleReportsPage() {
           options={RANGES.map((d) => ({ value: String(d), label: t('reports.rangeDays', { n: d }) }))} />
         <FilterSelect label={t('reports.site')} value={site} onChange={setSite} allLabel={t('reports.allSites')}
           options={sites.map((s) => ({ value: s.id, label: s.name, count: devices.filter((d) => d.siteId === s.id).length }))} />
-        <span className="font-mono text-[12px] text-ink-3">
+        <span className="tnum text-[12px] text-ink-3">
           {fmtDate(first.day)} – {fmtDate(last.day)} · {t('reports.scope', { devices: fmtNum(report.total), days: range })}
         </span>
-        <span className="ml-auto flex items-center gap-1.5 font-mono text-[12px] text-ink-3">
+        <span className="ml-auto flex items-center gap-1.5 tnum text-[12px] text-ink-3">
           <Clock3 aria-hidden className="size-3.5" />{t('reports.asOf', { time: fmtTime(NOW) })}
         </span>
       </div>
 
-      <div className="grid gap-4 px-6 pb-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 px-4 pb-4 sm:px-6 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard label={t('reports.kpi.availability')} value={fmtNum(report.kpi.availability.value) + '%'} good="up"
           diff={report.kpi.availability.diff} unit={t('reports.unit.pp')} days={range}
           hint={t('reports.kpiHint.availability', { online: fmtNum(report.reachable), total: fmtNum(report.total) })} />
@@ -126,7 +126,7 @@ function SampleReportsPage() {
           hint={t('reports.kpiHint.offline')} />
       </div>
 
-      <div className="grid gap-4 px-6 pb-4 xl:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 px-4 pb-4 sm:px-6 xl:grid-cols-12">
         <div className="xl:col-span-7"><AvailabilityChart series={report.series} total={report.total} /></div>
         <div className="xl:col-span-5"><ComplianceChart series={report.series} target={COMPLIANCE_TARGET} /></div>
       </div>
@@ -153,7 +153,7 @@ function KpiCard({ label, value, hint, diff, unit, good, days }: {
       <MechLabel>{label}</MechLabel>
       <div className="mt-2 font-display text-[36px] leading-none font-semibold tnum">{value}</div>
       <div className="mt-3 flex flex-wrap items-center gap-x-1.5 text-[12px]">
-        <span className={cx('inline-flex items-center gap-0.5 font-mono font-semibold tnum', tone)}>
+        <span className={cx('inline-flex items-center gap-0.5 tnum font-semibold tnum', tone)}>
           <Icon aria-hidden className="size-3.5" strokeWidth={3} />
           <span>{sign}{fmtNum(Math.abs(diff))}{unit ? ' ' + unit : ''}</span>
           <span className="sr-only">{t('reports.delta.' + dir)}</span>
@@ -173,9 +173,10 @@ function AvailabilityChart({ series, total }: { series: DayPoint[]; total: numbe
   const h = (n: number, all: number) => px((n / Math.max(1, all)) * 100)
   return (
     <Card className="flex h-full flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
+      <div className="card-head">
+        <IconTile size="sm"><BarChart3 className="size-4" /></IconTile>
         <h2 className="text-[15px] font-semibold">{t('reports.chart.availabilityTitle')}</h2>
-        <span className="font-mono text-[12px] text-ink-3">{t('reports.chart.availabilityHint')}</span>
+        <span className="tnum text-[12px] text-ink-3">{t('reports.chart.availabilityHint')}</span>
         <span className="ml-auto tnum text-[12px] text-ink-2">{t('reports.chart.fleet', { n: fmtNum(total) })}</span>
       </div>
       <div className="px-5 pt-5">
@@ -193,7 +194,7 @@ function AvailabilityChart({ series, total }: { series: DayPoint[]; total: numbe
         </div>
         <div className="relative mt-1.5 h-4">
           {series.map((p, i) => i % 5 === 0 ? (
-            <span key={p.day} className={cx('absolute font-mono text-[10px] whitespace-nowrap text-ink-3', i === 0 ? '' : '-translate-x-1/2')}
+            <span key={p.day} className={cx('absolute tnum text-[10px] whitespace-nowrap text-ink-3', i === 0 ? '' : '-translate-x-1/2')}
               style={{ left: px(((i + 0.5) / series.length) * 100) }}>{axisDate(p.day, i18n.language)}</span>
           ) : null)}
         </div>
@@ -228,7 +229,8 @@ function ComplianceChart({ series, target }: { series: DayPoint[]; target: numbe
   const targetTop = ((target - yMin) / span) * 100
   return (
     <Card className="flex h-full flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
+      <div className="card-head">
+        <IconTile size="sm"><ShieldCheck className="size-4" /></IconTile>
         <h2 className="text-[15px] font-semibold">{t('reports.chart.complianceTitle')}</h2>
         <span className="ml-auto flex items-center gap-1.5 text-[12px] text-ink-2">
           <Led tone={avg >= target ? 'online' : 'warning'} size={6} label={t('reports.chart.complianceLine')} />
@@ -238,9 +240,9 @@ function ComplianceChart({ series, target }: { series: DayPoint[]; target: numbe
       <div className="px-5 pt-5">
         <div className="flex gap-2">
           <div className="relative w-9 shrink-0" style={{ height: H }}>
-            <span className="absolute top-0 right-0 font-mono text-[10px] text-ink-3">{yMax}%</span>
-            <span className="absolute right-0 -translate-y-1/2 font-mono text-[10px] text-ink-3" style={{ top: px(targetTop) }}>{target}%</span>
-            <span className="absolute right-0 bottom-0 font-mono text-[10px] text-ink-3">{yMin}%</span>
+            <span className="absolute top-0 right-0 tnum text-[10px] text-ink-3">{yMax}%</span>
+            <span className="absolute right-0 -translate-y-1/2 tnum text-[10px] text-ink-3" style={{ top: px(targetTop) }}>{target}%</span>
+            <span className="absolute right-0 bottom-0 tnum text-[10px] text-ink-3">{yMin}%</span>
           </div>
           <div className="relative h-[160px] flex-1">
             <svg viewBox={'0 0 ' + W + ' ' + H} preserveAspectRatio="none" className="h-full w-full" role="img" aria-label={t('reports.chart.complianceHint')}>
@@ -252,7 +254,7 @@ function ComplianceChart({ series, target }: { series: DayPoint[]; target: numbe
             </svg>
           </div>
         </div>
-        <div className="mt-2 flex justify-between pr-0 pl-11 font-mono text-[10px] text-ink-3">
+        <div className="mt-2 flex justify-between pr-0 pl-11 tnum text-[10px] text-ink-3">
           <span>{axisDate(series[0].day, i18n.language)}</span>
           <span>{axisDate(series[Math.floor(series.length / 2)].day, i18n.language)}</span>
           <span>{axisDate(series[series.length - 1].day, i18n.language)}</span>
@@ -274,11 +276,12 @@ function TopIssues({ rows, total }: { rows: IssueRow[]; total: number }) {
   const max = Math.max(...rows.map((r) => r.share), 1)
   return (
     <Card className="flex flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
+      <div className="card-head">
+        <IconTile size="sm"><ListOrdered className="size-4" /></IconTile>
         <h2 className="text-[15px] font-semibold">{t('reports.top.title')}</h2>
-        <span className="font-mono text-[12px] text-ink-3">{t('reports.top.hint')}</span>
+        <span className="tnum text-[12px] text-ink-3">{t('reports.top.hint')}</span>
       </div>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[520px] text-[13px]">
           <caption className="sr-only">{t('reports.top.title')}</caption>
           <thead>
@@ -305,7 +308,7 @@ function TopIssues({ rows, total }: { rows: IssueRow[]; total: number }) {
                     <span aria-hidden className="h-1.5 w-24 overflow-hidden rounded-full bg-sunken">
                       <span className="block h-full rounded-full bg-ink-3" style={{ width: px((row.share / max) * 100) }} />
                     </span>
-                    <span className="font-mono text-[12px] tnum text-ink-2">{fmtNum(row.share)}%</span>
+                    <span className="tnum text-[12px] tnum text-ink-2">{fmtNum(row.share)}%</span>
                   </span>
                 </td>
                 <td className="px-3 py-2.5 text-right tnum text-[12px] tnum text-ink-2">{fmtNum(row.sites)}</td>
@@ -341,12 +344,13 @@ function ReportLibrary({ state, onToggle }: { state: Record<string, boolean>; on
   const { t } = useTranslation()
   return (
     <Card className="flex flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
+      <div className="card-head">
+        <IconTile size="sm"><CalendarClock className="size-4" /></IconTile>
         <h2 className="text-[15px] font-semibold">{t('reports.lib.title')}</h2>
-        <span className="font-mono text-[12px] text-ink-3">{t('reports.lib.hint')}</span>
-        <span className="ml-auto font-mono text-[12px] text-ink-3">{t('reports.lib.count', { n: scheduledReports.length })}</span>
+        <span className="tnum text-[12px] text-ink-3">{t('reports.lib.hint')}</span>
+        <span className="ml-auto tnum text-[12px] text-ink-3">{t('reports.lib.count', { n: scheduledReports.length })}</span>
       </div>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[820px] table-fixed text-[13px]">
           <caption className="sr-only">{t('reports.lib.title')}</caption>
           <colgroup>
@@ -375,14 +379,14 @@ function ReportLibrary({ state, onToggle }: { state: Record<string, boolean>; on
                 <tr key={r.id} className="hover:bg-sunken/40">
                   <td className="px-5 py-3">
                     <div className="font-semibold">{name}</div>
-                    <div className="mt-0.5 font-mono text-[11px] text-ink-3">{r.site === 'all' ? t('reports.allSites') : siteById[r.site].name}</div>
+                    <div className="mt-0.5 tnum text-[11px] text-ink-3">{r.site === 'all' ? t('reports.allSites') : siteById[r.site].name}</div>
                   </td>
                   <td className="px-3 py-3">
                     <Badge tone="neutral">{r.cadence === 'weekly' ? t('reports.cadence.weekly') : t('reports.cadence.monthly')}</Badge>
-                    <div className="mt-1 font-mono text-[11px] whitespace-nowrap text-ink-3">{t('reports.cadence.time', { time: r.time })}</div>
+                    <div className="mt-1 tnum text-[11px] whitespace-nowrap text-ink-3">{t('reports.cadence.time', { time: r.time })}</div>
                   </td>
                   <td className="px-3 py-3"><Recipients email={r.email} telegram={r.telegram} /></td>
-                  <td className="px-3 py-3 font-mono text-[12px] whitespace-nowrap text-ink-2">
+                  <td className="px-3 py-3 tnum text-[12px] whitespace-nowrap text-ink-2">
                     {r.lastSent
                       ? <time dateTime={new Date(r.lastSent).toISOString()} title={fmtDateTime(r.lastSent)}>{fmtDate(r.lastSent)}</time>
                       : <span className="text-ink-3">{t('reports.lib.never')}</span>}
@@ -416,8 +420,8 @@ function ChannelRow({ icon, label, list }: { icon: ReactNode; label: string; lis
     <div className="flex min-w-0 items-center gap-1.5">
       {icon}
       <span className="sr-only">{label}</span>
-      <span className="min-w-0 truncate font-mono text-[11px] text-ink-2" title={list.join(', ')}>{list.slice(0, 2).join(', ')}</span>
-      {list.length > 2 && <span className="shrink-0 font-mono text-[11px] text-ink-3">{'+' + (list.length - 2)}</span>}
+      <span className="min-w-0 truncate tnum text-[11px] text-ink-2" title={list.join(', ')}>{list.slice(0, 2).join(', ')}</span>
+      {list.length > 2 && <span className="shrink-0 tnum text-[11px] text-ink-3">{'+' + (list.length - 2)}</span>}
     </div>
   )
 }
@@ -491,15 +495,16 @@ function LiveUsagePanel() {
   return (
     <div className="px-6 pt-5">
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+        <div className="card-head">
+          <IconTile size="sm"><Clock className="size-4" /></IconTile>
           <h2 className="title-card">{t('reports.usage.title')}</h2>
           <label className="ml-2 flex items-center gap-1.5 text-[12px] text-ink-3">
             {t('reports.usage.from')}
-            <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
+            <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="h-10 rounded-ctl border border-line-strong bg-surface px-2 tnum text-[12px] outline-none focus:border-ink" />
           </label>
           <label className="flex items-center gap-1.5 text-[12px] text-ink-3">
             {t('reports.usage.to')}
-            <input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
+            <input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} className="h-10 rounded-ctl border border-line-strong bg-surface px-2 tnum text-[12px] outline-none focus:border-ink" />
           </label>
           <Button size="sm" onClick={() => void load()}>{t('live.reload')}</Button>
           <Button size="sm" className="ml-auto" onClick={exportCsv} disabled={exportLocked || !days || days.length === 0}><Download className="size-4" />{t('reports.usage.exportCsv')}</Button>
@@ -520,10 +525,10 @@ function LiveUsagePanel() {
             <tbody>
               {days.map((d) => (
                 <tr key={d.date} className="border-b border-line last:border-0">
-                  <td className="px-5 py-2 font-mono text-[12px]">{d.date}</td>
+                  <td className="px-5 py-2 tnum text-[12px]">{d.date}</td>
                   <td className="px-5 py-2">{d.sessions}</td>
-                  <td className="px-5 py-2 font-mono text-[12px]">{Math.round(d.total_seconds / 60)} {t('reports.unit.min')}</td>
-                  <td className="px-5 py-2 font-mono text-[12px]">{Math.round(d.avg_seconds / 60)} {t('reports.unit.min')}</td>
+                  <td className="px-5 py-2 tnum text-[12px]">{Math.round(d.total_seconds / 60)} {t('reports.unit.min')}</td>
+                  <td className="px-5 py-2 tnum text-[12px]">{Math.round(d.avg_seconds / 60)} {t('reports.unit.min')}</td>
                 </tr>
               ))}
             </tbody>
@@ -621,7 +626,7 @@ function LiveFleetPanel() {
         {!failure && devices == null && <p className="mt-3 text-[13px] text-ink-3">{t('reports.fleet.loading')}</p>}
         {!failure && devices != null && total === 0 && <EmptyState kind="fleet" to="/enrollment" allowed={admin != null && ENROLLMENT_ISSUE_ROLES.has(admin.role)} />}
         {!failure && devices != null && total > 0 &&
-          <div className="mt-4 grid gap-5 lg:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-2">
             <div className="space-y-2.5">
               <div className="flex items-baseline gap-2">
                 <span className="font-display text-[28px] leading-none font-semibold tnum">{fmtNum(total)}</span>
@@ -785,11 +790,11 @@ function LivePilotPanel() {
           <h2 className="title-card">{t('reports.pilot.title')}</h2>
           <label className="ml-2 flex items-center gap-1.5 text-[12px] text-ink-3">
             {t('reports.usage.from')}
-            <input type="date" value={from} max={to} onChange={(e) => { setFrom(e.target.value); load() }} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
+            <input type="date" value={from} max={to} onChange={(e) => { setFrom(e.target.value); load() }} className="h-10 rounded-ctl border border-line-strong bg-surface px-2 tnum text-[12px] outline-none focus:border-ink" />
           </label>
           <label className="flex items-center gap-1.5 text-[12px] text-ink-3">
             {t('reports.usage.to')}
-            <input type="date" value={to} min={from} onChange={(e) => { setTo(e.target.value); load() }} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
+            <input type="date" value={to} min={from} onChange={(e) => { setTo(e.target.value); load() }} className="h-10 rounded-ctl border border-line-strong bg-surface px-2 tnum text-[12px] outline-none focus:border-ink" />
           </label>
           <Button size="sm" onClick={load} disabled={busy}>{t('live.reload')}</Button>
           <Button size="sm" className="ml-auto" onClick={exportCsv} disabled={exportLocked || !data}><Download className="size-4" />{t('reports.pilot.exportCsv')}</Button>
@@ -805,7 +810,7 @@ function LivePilotPanel() {
 
         {!failure && data != null && (
           <>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
               {cards.map((c) => (
                 <div key={c.testId} data-testid={c.testId} className="flex flex-col rounded-card border border-line bg-surface p-3.5">
                   <div className="flex items-center justify-between gap-2">
@@ -813,7 +818,7 @@ function LivePilotPanel() {
                     <Badge tone={statusTone(c.status)}>{statusLabel(c.status)}</Badge>
                   </div>
                   <div className="mt-2 font-display text-[28px] leading-none font-semibold tnum">{c.value}</div>
-                  <div className="mt-1 font-mono text-[11px] text-ink-3">{c.target}</div>
+                  <div className="mt-1 tnum text-[11px] text-ink-3">{c.target}</div>
                   <div className="mt-auto border-t border-line pt-2 text-[11px] text-ink-3">{c.hint}</div>
                 </div>
               ))}
@@ -834,7 +839,7 @@ function LivePilotPanel() {
                           : <AlertTriangle aria-hidden className={cx('size-3.5', c.status === 'warn' ? 'text-safety-ink' : 'text-ink-3')} />}
                         {c.title} ({c.target})
                       </span>
-                      <span className="font-mono font-semibold tnum">{c.value}</span>
+                      <span className="tnum font-semibold tnum">{c.value}</span>
                     </li>
                   ))}
                   <li className="flex items-center justify-between gap-2 rounded border border-line/70 px-2.5 py-1.5">
@@ -842,7 +847,7 @@ function LivePilotPanel() {
                       <input type="checkbox" checked={restoreVerified} onChange={(e) => setRestoreVerified(e.target.checked)} />
                       <span>{t('reports.pilot.gate.restoreConfirm')}</span>
                     </label>
-                    <span className="font-mono text-[11px] text-ink-3">
+                    <span className="tnum text-[11px] text-ink-3">
                       {t('reports.pilot.gate.restoreInstanceOnly')}
                     </span>
                   </li>

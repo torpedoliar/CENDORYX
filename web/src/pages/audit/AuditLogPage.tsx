@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Archive, Bot, ChevronRight, Copy, Download, Info, Link2, Lock, ScrollText, Search, ServerCog, ShieldCheck, User, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
+import { Button, Card, Led, MechLabel, Segmented, cx, IconTile } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { AUDIT_ACTIONS, AUDIT_ACTORS, AUDIT_RANGE_START, AUDIT_RETENTION_YEARS, auditChainHead, auditEntries, auditFirstAt, auditLastAt, auditTotal, type ActorKind, type AuditAction, type AuditEntry, type AuditRange, type AuditResult, type RoleKey, type ServiceKey } from '../../mock/audit'
 import { deviceById, groupById, operatorById, policyById, siteById, sites, type SiteId } from '../../mock/data'
@@ -248,8 +248,9 @@ function SampleAuditLogPage() {
       {/* 3 + 4 · virtualised log and detail panel */}
       <div className="flex min-h-0 flex-1 flex-col gap-3 px-6 pb-6 xl:flex-row">
         <Card className="flex min-h-[320px] min-w-0 flex-1 flex-col overflow-hidden xl:min-h-0">
-          <div className="flex flex-wrap items-center gap-3 border-b border-line bg-sunken px-4 py-2">
-            <MechLabel>{t('audit.table')}</MechLabel>
+          <div className="card-head">
+            <IconTile size="sm"><ScrollText className="size-4" /></IconTile>
+            <h2>{t('audit.table')}</h2>
             <span className="tnum text-[11px] text-ink-3">{t('audit.newestFirst')}</span>
             <span className="hidden tnum text-[11px] text-ink-3 tnum md:inline">{fmtDate(auditFirstAt)} → {fmtDate(auditLastAt)}</span>
             <span className="ml-auto tnum text-[11px] text-ink-3">{t('audit.kbd')}</span>
@@ -335,7 +336,7 @@ function Row({ entry, top, height, compact, selected, onSelect }: {
         </span>
         <div className="min-w-0">
           <div className="truncate text-[13px] font-medium">{labels.actorName(entry)}</div>
-          {!compact && <div className="truncate font-mono text-[11px] text-ink-3">{labels.actorSub(entry)}</div>}
+          {!compact && <div className="truncate text-[12px] text-ink-3">{labels.actorSub(entry)}</div>}
         </div>
       </div>
       <div role="gridcell" className="min-w-0 px-3">
