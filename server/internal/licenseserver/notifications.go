@@ -227,12 +227,12 @@ const attentionTaskSQL = `WITH t AS (
 		CASE WHEN status NOT IN ('succeeded','failed','rejected','expired','cancelled','manual_check_required','manual_recovery_required')
 			AND expires_at <= $1 THEN 'expired' ELSE status END AS effective,
 		CASE WHEN status NOT IN ('succeeded','failed','rejected','manual_check_required','manual_recovery_required')
-			THEN expires_at ELSE COALESCE(finished_at, decided_at, updated_at) END AS ended_at
+			THEN expires_at ELSE COALESCE(finished_at, decided_at, proposed_at) END AS ended_at
 	FROM license_remote_task
 )
 SELECT t.installation_id::text, t.effective, t.ended_at, r.resolved_at
 FROM t LEFT JOIN LATERAL (
-	SELECT MIN(COALESCE(s.finished_at, s.updated_at)) AS resolved_at FROM license_remote_task s
+	SELECT MIN(COALESCE(s.finished_at, s.decided_at, s.proposed_at)) AS resolved_at FROM license_remote_task s
 	WHERE s.installation_id = t.installation_id AND s.action_type = t.action_type
 		AND s.status = 'succeeded' AND s.proposed_at > t.proposed_at
 ) r ON true
