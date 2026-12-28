@@ -84,3 +84,81 @@ object DnsFilterLoop {
         false
     }
 }
+
+/**
+ * Pure-JVM lifecycle and restart guard for [id.cendoryx.agent.sync.DnsFilterVpnService].
+ * Callers hold their own lock around state transitions so start, teardown, late establish(),
+ * and delayed error-retry attempts are serialized by generation number.
+ */
+class DnsFilterSupervisor {
+    sealed class FinishAction {
+        object Ignored : FinishAction()
+        object Stopped : FinishAction()
+        data class Retry(val retryGen: Int, val delayMs: Long) : FinishAction()
+    }
+
+    private var running = false
+    private var generation = 0
+    private var scheduledRetryGen: Int? = null
+    private var restartAttempts = 0
+
+    fun isRunning(): Boolean = running
+
+    fun currentGeneration(): Int = generation
+
+    fun beginStart(): Int? {
+        if (running) return null
+        scheduledRetryGen = null
+        running = true
+        generation++
+        return generation
+    }
+
+    fun beginRetry(expectedRetryGen: Int): Int? {
+        if (running || generation != expectedRetryGen || scheduledRetryGen != expectedRetryGen) {
+            return null
+        }
+        scheduledRetryGen = null
+        running = true
+        return generation
+    }
+
+    fun canAttach(gen: Int): Boolean = running && generation == gen
+
+    fun finish(gen: Int, failed: Boolean, ruleActive: Boolean, elapsedMs: Long): FinishAction {
+        if (generation != gen) return FinishAction.Ignored
+        running = false
+        scheduledRetryGen = null
+        if (!failed || !ruleActive) {
+            restartAttempts = 0
+            return FinishAction.Stopped
+        }
+        if (elapsedMs >= STABLE_RUN_MS) {
+            restartAttempts = 0
+        }
+        restartAttempts++
+        val delayMs = restartDelayMs(restartAttempts)
+        generation++
+        scheduledRetryGen = generation
+        return FinishAction.Retry(retryGen = generation, delayMs = delayMs)
+    }
+
+    fun cancel(): Boolean {
+        val hadWork = running || scheduledRetryGen != null
+        generation++
+        running = false
+        scheduledRetryGen = null
+        restartAttempts = 0
+        return hadWork
+    }
+
+    companion object {
+        const val STABLE_RUN_MS = 60_000L
+        val RESTART_DELAYS_MS = longArrayOf(5_000L, 30_000L, 300_000L)
+
+        fun restartDelayMs(attempt: Int): Long {
+            val idx = (attempt - 1).coerceIn(0, RESTART_DELAYS_MS.lastIndex)
+            return RESTART_DELAYS_MS[idx]
+        }
+    }
+}

@@ -8,6 +8,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import id.cendoryx.agent.R
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
@@ -16,6 +19,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
 import id.cendoryx.agent.core.DnsFilterLoop
+import id.cendoryx.agent.core.DnsFilterSupervisor
 import id.cendoryx.agent.core.DnsReply
 import id.cendoryx.agent.core.WebFilterPlan
 import id.cendoryx.agent.core.WebFilterRule
@@ -40,8 +44,9 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class DnsFilterVpnService : VpnService() {
 
-    private val running = AtomicBoolean(false)
-    private val generation = AtomicInteger(0)
+    private val supervisor = DnsFilterSupervisor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingRetry: Runnable? = null
     private val filterThread = AtomicReference<Thread?>()
     private var activeSession: TunnelSession? = null
     @Volatile private var rules = WebFilterRule("off", emptyList())
@@ -129,11 +134,12 @@ class DnsFilterVpnService : VpnService() {
                 val next = currentWebFilter(AgentStore(this))
                 if (next.mode == "off") { teardown(); return START_NOT_STICKY }
                 rules = next
-                if (running.compareAndSet(false, true)) {
-                    val gen = generation.incrementAndGet()
-                    val thread = Thread({ runFilter(gen) }, "cendoryx-dns-filter")
-                    filterThread.set(thread)
-                    thread.start()
+                synchronized(this) {
+                    val gen = supervisor.beginStart()
+                    if (gen != null) {
+                        cancelPendingRetryLocked()
+                        startFilterThreadLocked(gen)
+                    }
                 }
                 return START_STICKY
             }
@@ -151,20 +157,57 @@ class DnsFilterVpnService : VpnService() {
         super.onDestroy()
     }
 
-    private fun teardown(expectedGen: Int? = null) {
-        if (!releaseTunnel(expectedGen)) return
+    private fun startFilterThreadLocked(gen: Int) {
+        val thread = Thread({ runFilter(gen) }, "cendoryx-dns-filter")
+        filterThread.set(thread)
+        thread.start()
+    }
+
+    private fun cancelPendingRetryLocked() {
+        val r = pendingRetry ?: return
+        pendingRetry = null
+        mainHandler.removeCallbacks(r)
+    }
+
+    private fun scheduleRetryLocked(retryGen: Int, delayMs: Long) {
+        cancelPendingRetryLocked()
+        val runnable = object : Runnable {
+            override fun run() {
+                val next = currentWebFilter(AgentStore(this@DnsFilterVpnService))
+                var stopForOffRule = false
+                synchronized(this@DnsFilterVpnService) {
+                    if (pendingRetry !== this) return
+                    pendingRetry = null
+                    if (next.mode == "off") {
+                        if (supervisor.currentGeneration() != retryGen) return
+                        stopForOffRule = true
+                    } else {
+                        rules = next
+                        val gen = supervisor.beginRetry(retryGen) ?: return
+                        startFilterThreadLocked(gen)
+                    }
+                }
+                if (stopForOffRule) teardown()
+            }
+        }
+        pendingRetry = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+        android.util.Log.w("CendoryxVpn", "scheduling filter restart in " + delayMs + "ms")
+    }
+
+    private fun teardown() {
+        releaseTunnel()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun releaseTunnel(expectedGen: Int? = null): Boolean {
+    private fun releaseTunnel() {
         val session: TunnelSession?
         val thread: Thread?
         synchronized(this) {
-            if (expectedGen != null && generation.get() != expectedGen) return false
-            generation.incrementAndGet()
+            cancelPendingRetryLocked()
+            supervisor.cancel()
             liveService.compareAndSet(this, null)
-            running.set(false)
             AgentStore(this).setWebFilterActive(false)
             session = activeSession
             activeSession = null
@@ -179,7 +222,30 @@ class DnsFilterVpnService : VpnService() {
             }
         }
         session?.closeAll()
-        return true
+    }
+
+    private fun finishRun(gen: Int, failed: Boolean, elapsedMs: Long) {
+        val action: DnsFilterSupervisor.FinishAction
+        val session: TunnelSession?
+        synchronized(this) {
+            action = supervisor.finish(gen, failed, ruleActive = rules.mode != "off", elapsedMs = elapsedMs)
+            if (action is DnsFilterSupervisor.FinishAction.Ignored) return
+            liveService.compareAndSet(this, null)
+            AgentStore(this).setWebFilterActive(false)
+            session = activeSession
+            activeSession = null
+            filterThread.set(null)
+            if (action is DnsFilterSupervisor.FinishAction.Retry) {
+                scheduleRetryLocked(action.retryGen, action.delayMs)
+            } else {
+                cancelPendingRetryLocked()
+            }
+        }
+        session?.closeAll()
+        if (action is DnsFilterSupervisor.FinishAction.Stopped) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
 
     private fun goForeground() {
@@ -208,7 +274,12 @@ class DnsFilterVpnService : VpnService() {
 
     private fun runFilter(gen: Int) {
         val store = AgentStore(this)
-        if (rules.mode == "off") { teardown(gen); return }
+        val startedAtMs = SystemClock.elapsedRealtime()
+        var failed = false
+        if (rules.mode == "off") {
+            finishRun(gen, failed = false, elapsedMs = 0L)
+            return
+        }
         // Capture the REAL network DNS BEFORE the VPN re-points the active network at the
         // tunnel — reading it after establish would hand us our own 10.255.255.1 and loop.
         val upstreamHost = systemDns()
@@ -236,7 +307,7 @@ class DnsFilterVpnService : VpnService() {
             }
             val session = TunnelSession(fd, pipe[0], pipe[1])
             synchronized(this) {
-                if (!running.get() || generation.get() != gen) {
+                if (!supervisor.canAttach(gen)) {
                     session.closeAll()
                     return
                 }
@@ -244,15 +315,19 @@ class DnsFilterVpnService : VpnService() {
                 liveService.set(this)
                 store.setWebFilterActive(true)
             }
-            interceptDns(session, upstreamHost, gen)
+            val exitReason = interceptDns(session, upstreamHost, gen)
+            if (exitReason != DnsFilterLoop.ExitReason.STOPPED) {
+                failed = true
+            }
         } catch (e: Exception) {
+            failed = true
             android.util.Log.w("CendoryxVpn", "filter loop failed", e)
         } finally {
-            teardown(gen)
+            finishRun(gen, failed = failed, elapsedMs = SystemClock.elapsedRealtime() - startedAtMs)
         }
     }
 
-    private fun interceptDns(session: TunnelSession, upstreamHost: String, gen: Int) {
+    private fun interceptDns(session: TunnelSession, upstreamHost: String, gen: Int): DnsFilterLoop.ExitReason {
         val output = FileOutputStream(session.tun.fileDescriptor)
         upstreamAddr = InetAddress.getByName(upstreamHost)
         // Forwarding runs on a small pool: one slow or lost upstream answer (5 s timeout)
@@ -277,7 +352,7 @@ class DnsFilterVpnService : VpnService() {
         val pkt = ByteArray(65535)
         try {
             val exitReason = DnsFilterLoop.run(
-                isRunning = { running.get() && generation.get() == gen },
+                isRunning = { synchronized(this) { supervisor.canAttach(gen) } },
                 poll = {
                     pollFds[0].revents = 0
                     pollFds[1].revents = 0
@@ -311,6 +386,7 @@ class DnsFilterVpnService : VpnService() {
             if (exitReason != DnsFilterLoop.ExitReason.STOPPED) {
                 android.util.Log.w("CendoryxVpn", "filter loop stopped: " + exitReason)
             }
+            return exitReason
         } finally {
             forwarders.shutdownNow()
             session.closeAll()

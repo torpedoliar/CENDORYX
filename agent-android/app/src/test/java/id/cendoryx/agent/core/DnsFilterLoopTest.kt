@@ -148,4 +148,66 @@ class DnsFilterLoopTest {
         assertEquals(DnsFilterLoop.MAX_CONSECUTIVE_ERRORS, pollAttempts)
         assertEquals(DnsFilterLoop.MAX_CONSECUTIVE_ERRORS - 1, sleeps.size)
     }
+
+    @Test fun supervisorRetriesWithSteppedBackoffAndResetsAfterStableRun() {
+        val sup = DnsFilterSupervisor()
+        val g1 = sup.beginStart()!!
+        val r1 = sup.finish(g1, failed = true, ruleActive = true, elapsedMs = 200L) as DnsFilterSupervisor.FinishAction.Retry
+        assertEquals(5_000L, r1.delayMs)
+
+        val g2 = sup.beginRetry(r1.retryGen)!!
+        val r2 = sup.finish(g2, failed = true, ruleActive = true, elapsedMs = 200L) as DnsFilterSupervisor.FinishAction.Retry
+        assertEquals(30_000L, r2.delayMs)
+
+        val g3 = sup.beginRetry(r2.retryGen)!!
+        val r3 = sup.finish(g3, failed = true, ruleActive = true, elapsedMs = 200L) as DnsFilterSupervisor.FinishAction.Retry
+        assertEquals(300_000L, r3.delayMs)
+
+        val g4 = sup.beginRetry(r3.retryGen)!!
+        val r4 = sup.finish(g4, failed = true, ruleActive = true, elapsedMs = 200L) as DnsFilterSupervisor.FinishAction.Retry
+        assertEquals(300_000L, r4.delayMs)
+
+        val g5 = sup.beginRetry(r4.retryGen)!!
+        val r5 = sup.finish(g5, failed = true, ruleActive = true, elapsedMs = DnsFilterSupervisor.STABLE_RUN_MS) as DnsFilterSupervisor.FinishAction.Retry
+        assertEquals(5_000L, r5.delayMs)
+    }
+
+    @Test fun cancelAndRuleOffStopPendingRetryAndPreventRestart() {
+        val sup = DnsFilterSupervisor()
+        val g1 = sup.beginStart()!!
+        val r1 = sup.finish(g1, failed = true, ruleActive = true, elapsedMs = 100L) as DnsFilterSupervisor.FinishAction.Retry
+
+        // Explicit cancel (ACTION_STOP, onRevoke, onDestroy, device release) invalidates pending retry.
+        assertTrue(sup.cancel())
+        assertEquals(null, sup.beginRetry(r1.retryGen))
+
+        // Failure when rule is off stops cleanly without scheduling a retry.
+        val g2 = sup.beginStart()!!
+        assertEquals(DnsFilterSupervisor.FinishAction.Stopped, sup.finish(g2, failed = true, ruleActive = false, elapsedMs = 100L))
+    }
+
+    @Test fun staleGenerationCannotAttachOrStopNewerGeneration() {
+        val sup = DnsFilterSupervisor()
+        val oldGen = sup.beginStart()!!
+        sup.cancel()
+        val newGen = sup.beginStart()!!
+
+        // Old thread returning slowly from establish() cannot attach or tear down newGen.
+        assertTrue(!sup.canAttach(oldGen))
+        assertTrue(sup.canAttach(newGen))
+        assertEquals(DnsFilterSupervisor.FinishAction.Ignored, sup.finish(oldGen, failed = true, ruleActive = true, elapsedMs = 1_000L))
+        assertTrue(sup.isRunning())
+        assertTrue(sup.canAttach(newGen))
+    }
+
+    @Test fun explicitStartDuringBackoffCancelsPendingRetry() {
+        val sup = DnsFilterSupervisor()
+        val g1 = sup.beginStart()!!
+        val r1 = sup.finish(g1, failed = true, ruleActive = true, elapsedMs = 100L) as DnsFilterSupervisor.FinishAction.Retry
+
+        val manualGen = sup.beginStart()!!
+        assertTrue(manualGen != r1.retryGen)
+        assertEquals(null, sup.beginRetry(r1.retryGen))
+        assertTrue(sup.canAttach(manualGen))
+    }
 }
