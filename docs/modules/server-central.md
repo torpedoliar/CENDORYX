@@ -36,7 +36,8 @@ Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-serve
 - `GET /v1/registration-codes` (peran Hanya lihat ke atas) menyertakan `public_url` hanya-baca; `/v1/settings` tetap khusus Pemilik.
 
 ## UI operator (`ui/app.js`)
-- "Perlu tindakan" di Beranda: `GET /v1/overview` (segera habis, belum diambil, terputus, kode kedaluwarsa) ditambah baris yang dihitung di browser (sudah habis, identitas ganda, pelanggan tanpa server). Gagal dimuat = "belum bisa diperiksa".
+- "Perlu tindakan" di Beranda: `GET /v1/overview` (segera habis, belum diambil, terputus, kode kedaluwarsa) ditambah baris yang dihitung di browser (sudah habis, identitas ganda, pelanggan tanpa server). Gagal dimuat = "belum bisa diperiksa". Beberapa masalah sejenis jadi satu baris yang bisa dibuka; tiap isinya tetap punya tombolnya.
+- Lampu kepala halaman menulis jam data terakhir dimuat atau "Belum bisa diperiksa" (`setDataStatus`). Gaya `ui/style.css` mengikuti `DESIGN.md` v1.1 (token sama dengan `web/src/styles/index.css`).
 - Pencarian kepala halaman: pelanggan, server, nomor lisensi (`GET /v1/licenses?q=`, Operator ke atas), dan `MENU_INDEX` per peran.
 - Pesan gagal lewat `showFail`: apa yang terjadi, apa yang harus dilakukan, "Detail" berisi kode dan status HTTP saja.
 - Setelan email/Telegram disimpan tetapi belum dipakai mengirim apa pun.

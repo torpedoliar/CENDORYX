@@ -20,7 +20,10 @@
               </svg>
               <span class="logo-wordmark">CENDORYX</span>
             </span>
-            <h1>Setup awal License Server</h1>
+            <div class="auth-title mt-md">
+              <span class="icon-tile" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+              <h1>Setup awal License Server</h1>
+            </div>
             <p class="muted">Hanya yang wajib: akun, kode 6 angka dari aplikasi pengaman, dan paket pemulihan. Jadwal backup bisa diisi nanti dari Beranda.</p>
           </div>
         </div>
@@ -141,17 +144,22 @@
 
     <!-- LOGIN -->
     <section id="login-view" class="auth-shell blueprint-bg hidden">
+      <div class="auth-brand">
+        <span class="logo-lockup">
+          <svg class="logo-mark" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M3 11V3h8M21 3h8v8M29 21v8h-8M11 29H3v-8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square" />
+            <rect x="11" y="11" width="10" height="10" fill="#FFC20E" />
+          </svg>
+          <span class="logo-wordmark">CENDORYX</span>
+        </span>
+      </div>
       <div class="card auth-card">
         <div class="auth-head">
           <div>
-            <span class="logo-lockup">
-              <svg class="logo-mark" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
-                <path d="M3 11V3h8M21 3h8v8M29 21v8h-8M11 29H3v-8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square" />
-                <rect x="11" y="11" width="10" height="10" fill="#FFC20E" />
-              </svg>
-              <span class="logo-wordmark">CENDORYX</span>
-            </span>
-            <h1>License Server</h1>
+            <div class="auth-title">
+              <span class="icon-tile" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+              <h1>License Server</h1>
+            </div>
             <p class="muted">Masuk untuk mengelola lisensi pelanggan.</p>
           </div>
         </div>
@@ -234,9 +242,9 @@
       <div class="workspace">
         <header class="topbar">
           <div class="topbar-left">
-            <span class="topbar-status">
+            <span class="topbar-status wait" id="data-status">
               <span class="led" aria-hidden="true"></span>
-              <span>Server lisensi aktif</span>
+              <span id="data-status-text">Memuat data…</span>
             </span>
           </div>
           <div class="topbar-right">
@@ -333,7 +341,11 @@
             </div>
             <div id="overview-data">
                 <div class="card hidden" id="attention-card">
-                  <h2>Perlu tindakan <span id="attention-count" class="muted"></span></h2>
+                  <div class="card-title">
+                    <span class="icon-tile" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg></span>
+                    <h2>Perlu tindakan</h2>
+                    <span id="attention-count" class="pill bad"></span>
+                  </div>
                   <ul id="attention-list" class="attention-list"></ul>
                 </div>
               <div class="card hidden" id="later-card">

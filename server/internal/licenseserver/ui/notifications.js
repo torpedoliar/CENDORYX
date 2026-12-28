@@ -156,7 +156,7 @@
   }
 
   /** go(dest) opens the page; start(role) is called for the signed-in operator. */
-  function createNotificationBell({ host, go }) {
+  function createNotificationBell({ host, go, onStatus }) {
     let role = '';
     let open = false;
     let view = 'active';
@@ -408,6 +408,7 @@
       try {
         const data = await fetchList('active', mine.signal);
         if (!running || mine !== request) return;
+        if (fails) onStatus?.(null);
         fails = 0;
         failed = false;
         active = data;
@@ -420,6 +421,7 @@
         if (e.status === 401) { stop(); return; }
         fails++;
         failed = true;
+        onStatus?.(false);
       } finally {
         clearTimeout(deadline);
       }
@@ -544,5 +546,6 @@
     return { start, stop, reload: () => void load() };
   }
 
-  window.CendoryxNotifications = { create: createNotificationBell, destination, inFilter, title, byDay, category };
+  const iconFor = (type) => icon(kind(type)[1], 20);
+  window.CendoryxNotifications = { create: createNotificationBell, destination, inFilter, title, byDay, category, iconFor };
 })();

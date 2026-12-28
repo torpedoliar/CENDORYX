@@ -1744,8 +1744,8 @@
     const list = $('later-list');
     clearEl(list);
     for (const [title, why, route] of rows) {
-      const li = el('li', 'row-between');
-      const text = el('div');
+      const li = el('li', 'attention-row');
+      const text = el('div', 'attn-body');
       text.append(el('strong', '', title), el('div', 'muted', why));
       li.append(text, actionButton('Atur', 'small', () => navigate(route)));
       list.appendChild(li);
@@ -1756,13 +1756,19 @@
     const op = state.operator;
     try {
       await fetchConsoleData(op);
-      if (state.operator === op) consoleStatus = 'ready';
+      if (state.operator === op) {
+        consoleStatus = 'ready';
+        setDataStatus(Boolean(state.overview));
+      }
     } catch (e) {
       if (state.operator === op && e && e.status === 401) {
         signOutToLogin('Sesi Anda telah berakhir; silakan masuk kembali.');
         return;
       }
-      if (state.operator === op) consoleStatus = 'error';
+      if (state.operator === op) {
+        consoleStatus = 'error';
+        setDataStatus(false);
+      }
       throw e;
     } finally {
       if (state.operator === op) renderOverview();
@@ -1843,8 +1849,12 @@
       api('GET', '/v1/activation-codes'),
       api('GET', '/v1/registration-codes'),
       api('GET', '/v1/overview').catch(() => null)
-    ]);
+    ]).catch((e) => {
+      if (state.operator === op) setDataStatus(false);
+      throw e;
+    });
     if (state.operator !== op || seq !== liveRefreshSeq) return false;
+    setDataStatus(Boolean(ov));
     state.customers = cust.data.customers || [];
     state.installations = inst.data.installations || [];
     state.codes = codes.data.activation_codes || [];
@@ -1895,6 +1905,19 @@
     return true;
   }
 
+  // The lamp says what is really known: when the data last loaded, or that it cannot be checked.
+  // true = new data just arrived, false = could not check, null = reachable again.
+  let dataLoadedAt = null;
+  function setDataStatus(ok) {
+    if (ok === true) dataLoadedAt = new Date();
+    const box = $('data-status');
+    if (!box) return;
+    box.classList.toggle('fail', ok === false);
+    box.classList.toggle('wait', ok !== false && !dataLoadedAt);
+    $('data-status-text').textContent = ok === false ? 'Belum bisa diperiksa'
+      : dataLoadedAt ? `Data dimuat ${dataLoadedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : 'Memuat data…';
+  }
+
   // The bell lives in notifications.js; here it only opens the page a card points at.
   let bell = null;
   function openNotification(dest) {
@@ -1904,7 +1927,7 @@
 
   async function enterConsole(op) {
     state.operator = op;
-    if (!bell) bell = window.CendoryxNotifications?.create({ host: $('bell-root'), go: openNotification });
+    if (!bell) bell = window.CendoryxNotifications?.create({ host: $('bell-root'), go: openNotification, onStatus: setDataStatus });
     // Not before a mandatory 2FA enrolment: the console is closed until then.
     if (mustEnroll(op)) bell?.stop();
     else bell?.start(op.role);
@@ -2036,6 +2059,8 @@
 
   function signOutToLogin(notice) {
     bell?.stop();
+    dataLoadedAt = null;
+    setDataStatus(null);
     const prevEmail = state.operator && state.operator.email;
     state.operator = null;
     state.wiz = null;
@@ -2225,7 +2250,6 @@
   // Satu baris: satu masalah, satu akibat, satu tombol menuju perbaikannya. Server mengirim
   // segera habis, belum diambil, terputus, dan kode kedaluwarsa; sisanya (sudah habis, identitas
   // ganda, pelanggan tanpa server) dihitung dari daftar yang sudah dimuat.
-  const ATTENTION_MAX = 20;
   const BLOCKED = 'dashboard MDM pelanggan hanya bisa dibaca dan HP baru tidak bisa ditambah.';
 
   function openServer(customerId, instId) {
@@ -2247,7 +2271,7 @@
     const renew = (cid, instId) => (write ? ['Perpanjang', () => openWizard({ customerId: cid, instId, kind: 'renew' })] : see(cid));
     const koneksi = (cid) => (write ? ['Buat Kode Koneksi', () => openKoneksi(cid)] : see(cid));
     const server = (cid, instId, label) => [label, () => openServer(cid, instId)];
-    const row = (tone, title, why, [label, run]) => ({ tone, title, why, label, run });
+    const row = (kind, tone, title, why, [label, run]) => ({ kind, tone, title, why, label, run });
     const urgent = [];
     const rows = [];
     const later = [];
@@ -2258,51 +2282,106 @@
       const tone = a.severity === 'danger' ? 'bad' : 'warn';
       if (a.kind === 'expiring') {
         const grace = inst && inst.latest_set_format >= 3 ? '' : ' dan masa tenggang 14 hari lewat';
-        rows.push(row(tone, a.days < 0 ? `Lisensi ${a.customer_name} dalam masa tenggang` : `Lisensi ${a.customer_name} habis ${a.days === 0 ? 'hari ini' : 'dalam ' + a.days + ' hari'} (${fmtDay(a.at)})`,
+        rows.push(row(a.kind, tone, a.days < 0 ? `Lisensi ${a.customer_name} dalam masa tenggang` : `Lisensi ${a.customer_name} habis ${a.days === 0 ? 'hari ini' : 'dalam ' + a.days + ' hari'} (${fmtDay(a.at)})`,
           `${iname}: setelah habis${grace}, ${BLOCKED}`, renew(a.customer_id, a.installation_id)));
       } else if (a.kind === 'pending_pickup') {
-        rows.push(row(tone, `Lisensi ${a.customer_name} belum diambil`, `${iname}: perubahan sejak ${fmtDay(a.at)} belum berlaku di pelanggan.`, server(a.customer_id, a.installation_id, 'Periksa server')));
+        rows.push(row(a.kind, tone, `Lisensi ${a.customer_name} belum diambil`, `${iname}: perubahan sejak ${fmtDay(a.at)} belum berlaku di pelanggan.`, server(a.customer_id, a.installation_id, 'Periksa server')));
       } else if (a.kind === 'silent') {
-        rows.push(row(tone, `Server ${iname} (${a.customer_name}) terputus ${a.days} hari`, 'Perubahan lisensi tidak sampai ke server ini.', server(a.customer_id, a.installation_id, 'Periksa server')));
+        rows.push(row(a.kind, tone, `Server ${iname} (${a.customer_name}) terputus ${a.days} hari`, 'Perubahan lisensi tidak sampai ke server ini.', server(a.customer_id, a.installation_id, 'Periksa server')));
       } else {
-        rows.push(row(tone, `Kode Koneksi ${a.customer_name} kedaluwarsa tanpa dipakai`, 'Server pelanggan belum tersambung.', koneksi(a.customer_id)));
+        rows.push(row('registration_expired', tone, `Kode Koneksi ${a.customer_name} kedaluwarsa tanpa dipakai`, 'Server pelanggan belum tersambung.', koneksi(a.customer_id)));
       }
     }
     for (const i of state.installations) {
       const cust = state.customers.find((c) => c.id === i.customer_id);
       const iname = instLabel(i.name, i.id);
       const cname = (cust && cust.name) || i.customer_name || '';
-      if (i.duplicate_warning) urgent.push(row('bad', `Identitas ganda di server ${iname} (${cname})`, 'Dua mesin memakai identitas yang sama; lisensi bisa terpakai di salinan yang tidak sah.', server(i.customer_id, i.id, 'Periksa identitas')));
-      if (cust && cust.active && instExpired(i)) urgent.push(row('bad', `Lisensi ${cname} sudah habis`, `${iname}: ${BLOCKED}`, renew(i.customer_id, i.id)));
+      if (i.duplicate_warning) urgent.push(row('duplicate_identity', 'bad', `Identitas ganda di server ${iname} (${cname})`, 'Dua mesin memakai identitas yang sama; lisensi bisa terpakai di salinan yang tidak sah.', server(i.customer_id, i.id, 'Periksa identitas')));
+      if (cust && cust.active && instExpired(i)) urgent.push(row('expired', 'bad', `Lisensi ${cname} sudah habis`, `${iname}: ${BLOCKED}`, renew(i.customer_id, i.id)));
     }
     for (const c of state.customers) {
       if (!c.active || state.installations.some((i) => i.customer_id === c.id)) continue;
       if (ov.attention.some((a) => a.customer_id === c.id && a.kind === 'registration_expired')) continue;
-      later.push(row('idle', `${c.name} belum punya server MDM`, 'Pelanggan belum bisa memakai produk.', koneksi(c.id)));
+      later.push(row('no_server', 'idle', `${c.name} belum punya server MDM`, 'Pelanggan belum bisa memakai produk.', koneksi(c.id)));
     }
     const all = urgent.concat(rows, later);
     const total = all.length + Math.max(0, (ov.attention_total || 0) - ov.attention.length);
-    return { list: all.slice(0, ATTENTION_MAX), total };
+    return { list: all, total };
+  }
+
+  // Several of one kind become one row, as in the notification panel. Opening it keeps every
+  // item with its own action.
+  const GROUP_WHY = {
+    expired: 'Dashboard MDM pelanggan hanya bisa dibaca dan HP baru tidak bisa ditambah.',
+    expiring: `Setelah habis, ${BLOCKED}`,
+    pending_pickup: 'Perubahan belum berlaku di pelanggan.',
+    silent: 'Perubahan lisensi tidak sampai ke server-server ini.',
+    duplicate_identity: 'Lisensi bisa terpakai di salinan yang tidak sah.',
+    registration_expired: 'Server pelanggan belum tersambung.',
+    no_server: 'Pelanggan belum bisa memakai produk.',
+  };
+  const TONES = { bad: ['Penting', 'bad'], warn: ['Perlu dicek', 'warn'], idle: ['Belum lengkap', ''] };
+  const attentionOpen = new Set();
+
+  function attentionItem(kind, tone, title, why) {
+    const li = el('li', 'attention-row ' + tone);
+    const glyph = window.CendoryxNotifications?.iconFor(kind);
+    if (glyph) {
+      const tile = el('span', 'icon-tile ' + (tone === 'warn' ? '' : tone));
+      tile.appendChild(glyph);
+      li.appendChild(tile);
+    }
+    const body = el('div', 'attn-body');
+    body.appendChild(el('strong', '', title));
+    body.appendChild(el('div', 'muted', why));
+    li.appendChild(body);
+    const end = el('div', 'attn-end');
+    end.appendChild(el('span', 'pill ' + TONES[tone][1], TONES[tone][0]));
+    li.appendChild(end);
+    return { li, end };
+  }
+
+  function singleAttention(a) {
+    const { li, end } = attentionItem(a.kind, a.tone, a.title, a.why);
+    end.appendChild(actionButton(a.label, 'small', a.run));
+    return li;
+  }
+
+  function groupAttention(kind, items) {
+    const tone = ['bad', 'warn'].find((t) => items.some((a) => a.tone === t)) || 'idle';
+    const { li, end } = attentionItem(kind, tone, window.CendoryxNotifications.title({ type: kind, count: items.length }), GROUP_WHY[kind]);
+    const sub = el('ul', 'attn-group');
+    for (const a of items) sub.appendChild(singleAttention(a));
+    const toggle = actionButton('', 'small', () => {
+      if (!attentionOpen.delete(kind)) attentionOpen.add(kind);
+      show();
+    });
+    function show() {
+      const open = attentionOpen.has(kind);
+      toggle.textContent = open ? 'Tutup daftar' : `Lihat ${items.length}`;
+      toggle.setAttribute('aria-expanded', String(open));
+      sub.classList.toggle('hidden', !open);
+    }
+    show();
+    end.appendChild(toggle);
+    li.appendChild(sub);
+    return li;
   }
 
   function renderAttention(ov) {
     const list = $('attention-list');
     clearEl(list);
     const { list: rows, total } = attentionRows(ov);
-    $('attention-count').textContent = total ? `(${total})` : '';
+    $('attention-count').textContent = total ? String(total) : '';
     if (!rows.length) {
       list.appendChild(el('li', 'empty-state', 'Aman: tidak ada yang perlu ditindak sekarang.'));
       return;
     }
-    for (const a of rows) {
-      const li = el('li', 'attention-row');
-      li.appendChild(el('span', 'attn-dot ' + a.tone));
-      const body = el('div', 'attn-body');
-      body.appendChild(el('strong', '', a.title));
-      body.appendChild(el('div', 'muted', a.why));
-      li.appendChild(body);
-      li.appendChild(actionButton(a.label, 'small', a.run));
-      list.appendChild(li);
+    const kinds = new Map();
+    for (const a of rows) kinds.set(a.kind, (kinds.get(a.kind) || []).concat(a));
+    for (const [kind, items] of kinds) {
+      if (items.length > 1 && window.CendoryxNotifications) list.appendChild(groupAttention(kind, items));
+      else for (const a of items) list.appendChild(singleAttention(a));
     }
     if (total > rows.length) list.appendChild(el('li', 'muted', `${total - rows.length} hal lain muncul setelah yang di atas beres.`));
   }
