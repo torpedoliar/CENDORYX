@@ -5,12 +5,16 @@ const { chromium } = require('playwright-core')
 
 const { T14_A: a, T14_B: b, T14_MDM: mdm, T14_DASHBOARD: dashboard, T14_OPERATOR_PASSWORD: password, T14_TOTP_SECRET: secret } = process.env
 
-function otp() {
+// The License Server accepts each 30 s code once (a restored database remembers it too).
+let usedStep = 0
+async function otp() {
+  while (Math.floor(Date.now() / 30000) <= usedStep) await new Promise(r => setTimeout(r, 500))
+  usedStep = Math.floor(Date.now() / 30000)
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
   const bits = [...secret.replace(/=+$/, '')].map(c => alphabet.indexOf(c).toString(2).padStart(5, '0')).join('')
   const key = Buffer.from(bits.match(/.{8}/g).map(s => parseInt(s, 2)))
   const counter = Buffer.alloc(8)
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)))
+  counter.writeBigUInt64BE(BigInt(usedStep))
   const hash = crypto.createHmac('sha1', key).update(counter).digest()
   return String((hash.readUInt32BE(hash[19] & 15) & 0x7fffffff) % 1000000).padStart(6, '0')
 }
@@ -30,14 +34,18 @@ async function main() {
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
-    const login = base => central(context.request, base, 'POST', '/v1/auth/login', { email: 'operator@example.invalid', password, totp_code: otp() }, 200)
+    const login = async base => central(context.request, base, 'POST', '/v1/auth/login', { email: 'operator@example.invalid', password, totp_code: await otp() }, 200)
+    // Issuing a license asks for the operator's password and a fresh code again.
+    const stepUp = async () => ({ password, totp_code: await otp() })
     await login(a)
     const customer = await central(context.request,a,'POST','/v1/customers',{ name:'Task 14 Demo' },201)
     const activation = await central(context.request,a,'POST','/v1/activation-codes',{ customer_id:customer.id, seats:50, edition:'enterprise', term:'monthly',duration_months:1,valid_hours:24 },201)
     await page.goto(`${dashboard}/?api=${mdm}#/settings`)
     await page.locator('input[autocomplete="username"]').fill('owner@sinarlogam.example')
     await page.locator('input[autocomplete="current-password"]').fill('dev-password-change-me')
+    const signedIn = page.waitForResponse(r => r.url() === `${mdm}/v1/auth/login` && r.request().method() === 'POST')
     await page.getByRole('button',{ name:'Continue', exact:true }).click()
+    assert.equal((await signedIn).status(), 200, 'MDM sign-in')
     // The card's connect dialog only offers fingerprint-confirmed registration; the legacy
     // activate/switch actions stay on the API, so drive them with the signed-in browser session.
     const change = async (action, url, code) => {
@@ -82,15 +90,16 @@ async function main() {
     assert.equal((await context.request.get(mdm+'/v1/devices')).status(),200)
     console.log('ok: A stopped; MDM still serves devices and retains valid 50 seats')
     await login(b)
-    const renewal = await central(context.request,b,'POST',`/v1/installations/${initial.instance_id}/licenses`,{ seats:80, edition:'enterprise',term:'monthly',months:2 },201)
-    assert.equal(renewal.seats,80)
+    const renewal = await central(context.request,b,'POST',`/v1/installations/${initial.instance_id}/licenses`,{ action:'renew', seats:80, edition:'enterprise',term:'monthly',add_months:2, ...await stepUp() },201)
+    assert.equal(renewal.plan.after.seats_total,80)
+    assert.deepEqual(renewal.packages.filter(p => p.counted).map(p => [p.kind,p.seats,p.edition]), [['base',80,'enterprise']])
     await change('switch', b)
     const switched = await state()
     assert.equal(switched.seats,80)
     assert.equal(switched.server_url,b)
     assert.ok(switched.last_check_in)
     console.log('ok: switched via Chrome; renewal 80 seats and verified check-in')
-    const offline = await central(context.request,b,'POST','/v1/offline/sign',{ customer_id:customer.id,seats:90,edition:'enterprise',term:'monthly',months:3,request },201)
+    const offline = await central(context.request,b,'POST','/v1/offline/sign',{ customer_id:customer.id,seats:90,edition:'enterprise',term:'monthly',months:3,request, ...await stepUp() },201)
     await openOffline()
     const filePayload = { name:'license.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(offline.license)) }
     await page.getByLabel('Upload signed license').setInputFiles(filePayload)
