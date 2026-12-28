@@ -57,7 +57,9 @@ assert.deepStrictEqual(n.byDay([at(9, 23), at(10, 1), at(1, 5), at(10, 8)], now)
   [['Hari ini', 2], ['Kemarin', 1], ['date', 1]]);
 console.log('notifications-ok');
 `
-	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	cmd := exec.Command(node)
+	cmd.Stdin = strings.NewReader(script)
+	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "notifications-ok") {
 		t.Fatalf("node: %v\n%s", err, out)
 	}

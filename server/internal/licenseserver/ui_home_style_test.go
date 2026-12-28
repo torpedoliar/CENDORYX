@@ -47,7 +47,8 @@ let ran = [];
 const row = (kind, tone, title) => ({ kind, tone, title, why: 'w', label: 'Periksa', run: () => ran.push(title) });
 const attentionRows = () => ({ total: 4, list: [row('pending_pickup', 'warn', 'a'), row('silent', 'warn', 'solo'), row('pending_pickup', 'bad', 'b'), row('pending_pickup', 'warn', 'c')] });
 ` + uiSlice(t, appJS, "  const GROUP_WHY = {", "  function renderDelivery(ov) {") +
-		uiSlice(t, appJS, "  let dataLoadedAt = null;", "  // The bell lives") + `
+		uiSlice(t, appJS, "  let dataLoadedAt = null;", "  // The bell lives") +
+		uiSlice(t, appJS, "  function emptyTable(", "  // Offline QR") + `
 const find = (e, test) => (test(e) ? [e] : []).concat(...(e.children || []).map((c) => find(c, test)));
 const strong = (li) => find(li, (e) => e.tag === 'strong')[0].textContent;
 
@@ -71,10 +72,17 @@ setDataStatus(null); assert.strictEqual(text(), 'Memuat data…');
 setDataStatus(false); assert.strictEqual(text(), 'Belum bisa diperiksa'); assert.ok($('data-status').classList.contains('fail'));
 setDataStatus(true); assert.match(text(), /^Data dimuat \d\d:\d\d$/);
 const loaded = text();
+assert.strictEqual($('data-status-text-m').textContent, loaded, 'the narrow-screen copy says the same');
 setDataStatus(false); setDataStatus(null); assert.strictEqual(text(), loaded); assert.ok(!$('data-status').classList.contains('fail'));
+const wrap = fake('div'); wrap.dataset = {};
+const body = { closest: () => wrap, firstChild: null };
+emptyTable(body, 'Belum ada backup.'); assert.strictEqual(wrap.dataset.empty, 'Belum ada backup.');
+body.firstChild = {}; emptyTable(body, 'Belum ada backup.'); assert.strictEqual(wrap.dataset.empty, '');
 console.log('home-ok');
 `
-	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	cmd := exec.Command(node)
+	cmd.Stdin = strings.NewReader(script)
+	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "home-ok") {
 		t.Fatalf("node: %v\n%s", err, out)
 	}

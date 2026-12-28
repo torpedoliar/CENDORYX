@@ -275,6 +275,13 @@
     while (el.firstChild) el.removeChild(el.firstChild);
   }
 
+  // A list with nothing in it says why instead of showing column headings over nothing.
+  // Call only after the data arrived; '' leaves the table as it is.
+  function emptyTable(tbody, why) {
+    const wrap = tbody.closest?.('.table-wrap');
+    if (wrap) wrap.dataset.empty = tbody.firstChild ? '' : why;
+  }
+
   // Offline QR for authenticator enrollment. qrcode.js is vendored under ui/vendor and
   // embedded in the binary, so nothing is fetched from the network (on-prem servers may
   // have no internet). typeNumber 0 auto-fits; 'M' tolerates a dirty screen or print.
@@ -359,7 +366,10 @@
       tr.appendChild(tdSt);
       tbody.appendChild(tr);
     }
-    $('customers-nomatch').classList.toggle('hidden', !(q && state.customers.length && !shown));
+    const nomatch = Boolean(q && state.customers.length && !shown);
+    $('customers-nomatch').classList.toggle('hidden', !nomatch);
+    tbody.closest?.('.table-wrap')?.classList.toggle('hidden', nomatch);
+    emptyTable(tbody, state.customers.length ? '' : 'Belum ada pelanggan. Tambahkan pelanggan dulu, lalu beri lisensi.');
 
     for (const selId of ['code-customer', 'offline-customer', 'rekey-customer', 'reg-code-customer']) {
       const sel = $(selId);
@@ -1088,6 +1098,7 @@
       tr.appendChild(tdAct);
       tbody.appendChild(tr);
     }
+    emptyTable(tbody, tableId === 'codes-table' ? 'Belum ada kode aktivasi.' : '');
   }
 
   function registrationCodeStatus(rc) {
@@ -1143,6 +1154,7 @@
       tr.appendChild(tdAct);
       tbody.appendChild(tr);
     }
+    emptyTable(tbody, !customerId ? '' : 'Belum ada Kode Koneksi untuk pelanggan ini. Kode Koneksi dipakai untuk menyambungkan server MDM mereka.');
   }
 
   function renderAuthorityFingerprint() {
@@ -1613,7 +1625,9 @@
         tr.appendChild(tdAct);
         tokBody.appendChild(tr);
       }
+      emptyTable(tokBody, 'Belum ada kunci unggah otomatis. Dibuat hanya bila rilis dikirim oleh skrip.');
     }
+    emptyTable(tbody, state.releases.length ? 'Tidak ada rilis untuk produk ini.' : '');
   }
 
   function renderSettingsAndBackups() {
@@ -1665,6 +1679,7 @@
       tr.appendChild(cell(r.file_name || r.error_message || '—'));
       tbody.appendChild(tr);
     }
+    emptyTable(tbody, 'Belum ada backup. Salinan data muncul di sini setelah backup dijalankan.');
 
     const su = state.selfUpdates;
     const updPill = $('ls-updater-pill');
@@ -1701,6 +1716,8 @@
       tr.appendChild(tdAct);
       relBody.appendChild(tr);
     }
+    // su is null when the updater could not be read: claim nothing then.
+    emptyTable(relBody, su ? 'Belum ada versi baru yang bisa dipasang dari sini.' : '');
 
     const histBody = $('ls-updates-history-table').querySelector('tbody');
     clearEl(histBody);
@@ -1715,6 +1732,7 @@
       tr.appendChild(cell(r.rollback_reason || r.error_message || r.backup_path || '—'));
       histBody.appendChild(tr);
     }
+    emptyTable(histBody, su ? 'Server lisensi ini belum pernah diperbarui.' : '');
   }
 
   function renderAudit() {
@@ -1732,6 +1750,7 @@
       tr.appendChild(tdDetail);
       tbody.appendChild(tr);
     }
+    emptyTable(tbody, 'Belum ada kegiatan yang tercatat.');
   }
 
   // Baris hilang hanya bila server menyatakan sudah terisi. Setelan hanya terbaca oleh Pemilik.
@@ -1910,12 +1929,16 @@
   let dataLoadedAt = null;
   function setDataStatus(ok) {
     if (ok === true) dataLoadedAt = new Date();
-    const box = $('data-status');
-    if (!box) return;
-    box.classList.toggle('fail', ok === false);
-    box.classList.toggle('wait', ok !== false && !dataLoadedAt);
-    $('data-status-text').textContent = ok === false ? 'Belum bisa diperiksa'
+    const text = ok === false ? 'Belum bisa diperiksa'
       : dataLoadedAt ? `Data dimuat ${dataLoadedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : 'Memuat data…';
+    // The top bar, and the account row that replaces it on narrow screens.
+    for (const copy of ['', '-m']) {
+      const box = $('data-status' + copy);
+      if (!box) continue;
+      box.classList.toggle('fail', ok === false);
+      box.classList.toggle('wait', ok !== false && !dataLoadedAt);
+      $('data-status-text' + copy).textContent = text;
+    }
   }
 
   // The bell lives in notifications.js; here it only opens the page a card points at.
@@ -4700,13 +4723,13 @@
     if ($('set-tg-token').value) payload.telegram_bot_token = $('set-tg-token').value;
     if ($('set-backup-pass').value) {
       if ($('set-backup-pass').value.trim().length < 12) {
-        showAlert('Frasa sandi backup minimal 12 karakter.', true);
+        showAlert('Kata sandi backup minimal 12 karakter.', true);
         return;
       }
       payload.backup_passphrase = $('set-backup-pass').value;
     }
     if (payload.backup_enabled && !(state.settings && (state.settings.backup_enabled || state.settings.backup_passphrase_set)) && !$('set-backup-pass').value) {
-      showAlert('Frasa sandi backup minimal 12 karakter wajib diisi sebelum mengaktifkan backup otomatis.', true);
+      showAlert('Kata sandi backup minimal 12 karakter wajib diisi sebelum mengaktifkan backup otomatis.', true);
       return;
     }
     try {

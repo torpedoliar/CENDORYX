@@ -230,6 +230,10 @@
             <div class="operator-meta">
               <span id="operator-badge" class="operator-badge-text"></span>
               <span class="operator-sub">Sedang masuk</span>
+              <span class="topbar-status operator-status wait" id="data-status-m">
+                <span class="led" aria-hidden="true"></span>
+                <span id="data-status-text-m">Memuat data…</span>
+              </span>
             </div>
           </div>
           <button id="logout-btn" type="button" class="btn logout-btn">
@@ -265,7 +269,7 @@
             </div>
             <div class="page-actions">
               <button type="button" id="header-koneksi" class="btn hidden">Buat Kode Koneksi</button>
-              <button type="button" id="header-issue" class="btn safety hidden" data-go="issue">Beri lisensi</button>
+              <button type="button" id="header-issue" class="btn primary hidden" data-go="issue">Beri lisensi</button>
             </div>
           </div>
 
@@ -774,7 +778,7 @@
                   <span class="void-banner-ico" aria-hidden="true">⚠</span>
                   <div id="void-banner-text"></div>
                 </div>
-                <button type="button" id="void-banner-issue" class="btn safety">+ Beri lisensi baru untuk server ini</button>
+                <button type="button" id="void-banner-issue" class="btn primary">+ Beri lisensi baru untuk server ini</button>
               </div>
               <div class="card">
                 <div class="row-between">
@@ -1308,7 +1312,8 @@
           <!-- TAB: PENGATURAN -->
           <section id="tab-settings" class="tab-panel hidden">
             <div class="card" data-sub="settings backup updates">
-              <h2>Pengaturan</h2>
+              <h2 data-sub="settings updates">Pengaturan</h2>
+              <h2 data-sub="backup">Jadwal backup</h2>
               <form id="settings-form">
                 <div class="settings-group" data-sub="settings">
                   <div class="settings-group-head">
@@ -1376,9 +1381,9 @@
 
                 <div class="settings-group" data-sub="backup">
                   <div class="settings-group-head">
-                    <span class="label-mech">Pemulihan Bencana</span>
-                    <h3>Jadwal Backup Otomatis</h3>
-                    <p>Snapshot database terenkripsi beserta file bootstrap secara berkala.</p>
+                    <span class="label-mech">Cadangan data</span>
+                    <h3>Backup otomatis</h3>
+                    <p>Data server dan berkas pengaturannya disalin secara berkala, dalam keadaan terkunci (terenkripsi).</p>
                   </div>
                   <div class="form-grid-2">
                     <div class="field">
@@ -1395,8 +1400,9 @@
                       <input id="set-backup-dir" class="input-mono" type="text" />
                     </div>
                     <div class="field span-2">
-                      <label for="set-backup-pass">Frasa Sandi Enkripsi Bootstrap Backup (wajib min 12 karakter)</label>
+                      <label for="set-backup-pass">Kata sandi backup (wajib, minimal 12 karakter)</label>
                       <input id="set-backup-pass" type="password" placeholder="Min 12 karakter (kosongkan jika tetap)" />
+                      <p class="notice mt-sm"><strong>Simpan kata sandi ini</strong> di tempat aman di luar server. Kata sandi ini bisa diminta saat memulihkan server dari backup.</p>
                     </div>
                   </div>
                   <label class="checkbox-row">
@@ -1492,7 +1498,7 @@
                   <h2>Backup</h2>
                   <button type="button" id="backup-run-now-btn" class="btn primary small">Backup Sekarang</button>
                 </div>
-                <p id="backup-passphrase-hint" class="muted mb-sm hidden">Atur frasa sandi backup (min 12 karakter) di Pengaturan terlebih dahulu sebelum menjalankan backup.</p>
+                <p id="backup-passphrase-hint" class="muted mb-sm hidden">Atur kata sandi backup (min 12 karakter) di Jadwal backup dulu sebelum menjalankan backup.</p>
                 <div class="table-wrap">
                   <table id="backups-table">
                     <thead><tr><th>Waktu</th><th>Pemicu</th><th>Status</th><th>File</th></tr></thead>

@@ -414,17 +414,10 @@ details[open] summary { margin-bottom: 10px; }
   color: var(--on-graphite);
 }
 .btn.primary:hover:not(:disabled) { background: var(--graphite-hover); border-color: var(--graphite-hover); }
-.btn.safety {
-  background: var(--safety);
-  border-color: var(--safety);
-  color: var(--on-safety);
-}
-.btn.danger {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: #FFFFFF;
-}
-.btn.danger:hover:not(:disabled) { background: var(--danger-hover); border-color: var(--danger-hover); }
+.btn.danger { background: var(--surface); border-color: var(--danger); color: var(--danger); }
+.btn.danger:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger-hover); }
+.modal-card .btn.danger, dialog .btn.danger, #op-stepup-form .btn.danger, #rekey-submit-btn { background: var(--danger); border-color: var(--danger); color: #FFFFFF; }
+.modal-card .btn.danger:hover:not(:disabled), dialog .btn.danger:hover:not(:disabled), #op-stepup-form .btn.danger:hover:not(:disabled), #rekey-submit-btn:hover:not(:disabled) { background: var(--danger-hover); border-color: var(--danger-hover); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* ── Tables & Empty States ────────────────────────────────────────────── */
@@ -1018,3 +1011,13 @@ td.row-actions.end { text-align: right; }
 #tab-settings .settings-group:not(.sub-off) ~ .settings-group:not(.sub-off) { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 20px; }
 td details { border: 0; background: none; padding: 0; }
 .empty-state:not(.hidden) + .table-wrap:has(tbody:empty) { display: none; }
+/* An empty list says why (emptyTable in app.js). */
+.table-wrap[data-empty]:not([data-empty=""]) { border-style: dashed; border-color: var(--line-strong); background: var(--paper); }
+#console-view .table-wrap[data-empty]:not([data-empty=""]) table { display: none; }
+.table-wrap[data-empty]:not([data-empty=""])::after { content: attr(data-empty); display: block; padding: 16px; color: var(--ink-2); font-size: 14px; }
+/* Narrow screens: who is signed in and the data status share one row. */
+.operator-status { display: none; }
+@media (max-width: 820px) {
+  .topbar-left { display: none; }
+  .operator-status { display: inline-flex; white-space: normal; }
+}
