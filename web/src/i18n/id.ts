@@ -2733,8 +2733,7 @@ export const id: Shape<typeof en> = {
     "outcome": {
       "created": "Dibuat — perintah baru sudah diantrekan.",
       "replay": "Pemutaran ulang — permintaan yang sama persis sudah diterima; tidak ada perintah baru.",
-      "commandId": "Perintah {{id}}",
-      "keyUsed": "Idempotency-Key {{key}}"
+      "commandId": "Perintah {{id}}"
     },
     "error": {
       "title": "Perintah tidak diantrekan.",

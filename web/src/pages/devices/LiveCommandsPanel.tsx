@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, BellRing, Eraser, FileUp, KeyRound, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, ScanBarcode, Send, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
+import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
 import { ApiError, MAX_PUSH_FILE_BYTES, cancelDeviceCommand, dispatchDeviceCommand, fetchDeviceApps, fetchDeviceCommands, shortId, uploadPushFile, type ApiCommand, type ApiCommandInput, type ApiCommandType, type ApiDeviceApp } from '../../lib/api'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { EditionNotice, useLocked } from '../../components/EditionNotice'
@@ -478,13 +478,10 @@ export function LiveCommandsPanel({
               className={cx('mt-3 rounded-ctl border px-3 py-2.5 text-[12px]', outcome.replayed ? 'border-safety/50 bg-safety-soft text-safety-ink' : 'border-ok/30 bg-ok-soft text-ok')}
             >
               <div className="flex items-center gap-2 font-semibold">
-                <Badge tone={outcome.replayed ? 'warn' : 'ok'}>{outcome.replayed ? '200' : '201'}</Badge>
+                <Led tone={outcome.replayed ? 'warning' : 'online'} />
                 {outcome.replayed ? t('commands.outcome.replay') : t('commands.outcome.created')}
               </div>
-              <div className="mt-1.5 font-mono text-[11px]">{t('commands.outcome.commandId', { id: shortId(outcome.command.id) })}</div>
-              <div className="font-mono text-[11px] break-all opacity-80" title={outcome.command.idempotency_key}>
-                {t('commands.outcome.keyUsed', { key: outcome.command.idempotency_key })}
-              </div>
+              <div className="mt-1.5 text-[12px]">{t('commands.outcome.commandId', { id: shortId(outcome.command.id) })}</div>
             </div>
           )}
 

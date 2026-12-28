@@ -2730,8 +2730,7 @@ export const en = {
     "outcome": {
       "created": "Created — a new command was queued.",
       "replay": "Replay — this exact request was already accepted; no new command was written.",
-      "commandId": "Command {{id}}",
-      "keyUsed": "Idempotency-Key {{key}}"
+      "commandId": "Command {{id}}"
     },
     "error": {
       "title": "The command was not queued.",
