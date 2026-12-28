@@ -491,7 +491,7 @@ func within(root, p string) bool {
 }
 
 // packDataDir archives dataDir without regenerable data (backups, map packages and their
-// snapshots, updater downloads) and without the skip directories that lie below it.
+// snapshots, the updater's downloads and pre-update dumps) and without the skip directories that lie below it.
 func packDataDir(dataDir, destPath string, useZip bool, skip ...string) error {
 	var files []string
 	if strings.TrimSpace(dataDir) != "" {
@@ -505,7 +505,7 @@ func packDataDir(dataDir, destPath string, useZip bool, skip ...string) error {
 					return err
 				}
 				slash := filepath.ToSlash(rel)
-				excluded := slices.Contains([]string{"backups", "_backups", "maps-cache", "updater-cache", "updater-logs", "setup-code.txt"}, slash) ||
+				excluded := slices.Contains([]string{"backups", "_backups", "maps-cache", "updater-backups", "updater-cache", "updater-logs", "setup-code.txt"}, slash) ||
 					(d.IsDir() && (strings.HasPrefix(d.Name(), ".cdx-bk-") || slices.ContainsFunc(skip, func(s string) bool { return s != "" && filepath.Clean(s) == path })))
 				if excluded {
 					if d.IsDir() {
