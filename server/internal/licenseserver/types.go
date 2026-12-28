@@ -323,7 +323,7 @@ type InstallationAggregateView struct {
 	// IssuedAt is the set's issue time; LapsedAt is when the last seat package of a set
 	// with no seats left ran out (nil for a cancelled set). Both feed the notifications.
 	IssuedAt time.Time  `json:"-"`
-	LapsedAt *time.Time `json:"-"`
+	LapsedAt *time.Time `json:"lapsed_at,omitempty"`
 }
 
 type ActivationCode struct {

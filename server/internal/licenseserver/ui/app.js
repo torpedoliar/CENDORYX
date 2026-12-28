@@ -1890,11 +1890,24 @@
     if (opts && opts.reloadCustomerLicenses && state.customerFilter) {
       await loadCustomerLicenses();
     }
+    // Something may just have been fixed here; do not leave its card up for a minute.
+    bell?.reload();
     return true;
+  }
+
+  // The bell lives in notifications.js; here it only opens the page a card points at.
+  let bell = null;
+  function openNotification(dest) {
+    if (dest.installationId) openServer(dest.customerId, dest.installationId);
+    else navigate(dest.path);
   }
 
   async function enterConsole(op) {
     state.operator = op;
+    if (!bell) bell = window.CendoryxNotifications?.create({ host: $('bell-root'), go: openNotification });
+    // Not before a mandatory 2FA enrolment: the console is closed until then.
+    if (mustEnroll(op)) bell?.stop();
+    else bell?.start(op.role);
     $('setup-view').classList.add('hidden');
     $('login-view').classList.add('hidden');
     $('console-view').classList.remove('hidden');
@@ -2022,6 +2035,7 @@
   }
 
   function signOutToLogin(notice) {
+    bell?.stop();
     const prevEmail = state.operator && state.operator.email;
     state.operator = null;
     state.wiz = null;
@@ -2221,7 +2235,8 @@
   }
 
   function instExpired(i) {
-    if (i.latest_set_format >= 3 && i.aggregate) return i.aggregate.state === 'expired' && Boolean(i.aggregate.expires_at) && new Date(i.aggregate.expires_at) < new Date();
+    // An expired set carries no expires_at; lapsed_at is absent for a cancelled one.
+    if (i.latest_set_format >= 3 && i.aggregate) return Boolean(i.aggregate.lapsed_at);
     const l = i.latest_license;
     return Boolean(l) && !l.revoked_at && licExpired(l);
   }
