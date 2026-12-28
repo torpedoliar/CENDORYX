@@ -407,6 +407,8 @@ function startStaticServer(dir) {
       await open(page);
       await page.getByTestId('map-webgl-fallback').waitFor({ timeout: 20000 });
       check('a map without WebGL renders the site list fallback', await page.getByTestId('map-webgl-fallback').count(), 1);
+      // The fallback renders before /v1/sites answers; wait for the list before reading it.
+      await page.getByTestId('map-webgl-fallback').getByText('Kantor Jayapura').waitFor({ timeout: 20000 });
       const text = await page.getByTestId('map-webgl-fallback').innerText();
       assert.ok(text.includes('Gudang Medan') && text.includes('Kantor Jayapura'), `fallback lists sites: ${text}`);
       check('no unhandled page errors with WebGL off', errors.length, 0);
