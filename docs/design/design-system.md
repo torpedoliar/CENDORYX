@@ -34,12 +34,12 @@ durasi animasi, atau font langsung di layar. Perubahan pada patokan = naikkan ve
 | paper | #F6F5F2 | #111315 | Latar aplikasi (putih hangat) |
 | surface | #FFFFFF | #181B1E | Kartu, tabel, panel |
 | sunken | #EFEEEA | #1F2327 | Header tabel, input, segmented |
-| line / line-strong | #E3E1DB / #CBC8BF | #2A2E33 / #3A3F45 | Pembatas |
-| ink / ink-2 / ink-3 | #1A1C1E / #4D5156 / #80848A | #ECEAE5 / #B4B8BD / #8A8F95 | Teks |
+| line / line-strong | #E8E6E0 / #D3D0C7 | #2A2E33 / #3A3F45 | Pembatas |
+| ink / ink-2 / ink-3 | #1A1C1E / #4D5156 / #62666C | #ECEAE5 / #B4B8BD / #8A8F95 | Teks |
 | graphite | #1F2328 | #ECEAE5 | **Tombol utama** |
 | safety | #FFC20E | #FFC20E | Aksen: nav aktif, seleksi, tombol aksi pabrik, LED peringatan |
 | safety-ink | #8A5A00 | #FFC20E | Teks amber / peringatan |
-| ok | #2E7D32 | #5CBF61 | Aman, online, patuh |
+| ok | #27702B | #5CBF61 | Aman, online, patuh |
 | danger | #C62828 | #F0605D | Bahaya, wipe, hilang |
 | info | #1565C0 | #6AAEF0 | Informasi |
 | idle | #9A9EA4 | #6B7076 | Offline / tidak aktif |
@@ -50,20 +50,24 @@ Semua pasangan teks lolos **WCAG AA (≥ 4.5:1)**. Aksen dapat di-override per T
 | Peran | Font | Ukuran |
 |---|---|---|
 | Display / angka besar | **Barlow Condensed** 600 | 48 / 40 / 32 |
-| Heading | Barlow 600 | 22 / 18 |
+| Judul halaman (huruf biasa, `title-page`) | Barlow 700 | 24 |
+| Judul kartu / dialog | Barlow 700 | 16 / 17 |
 | Body | Barlow 400–500 | 15 (default), 13 kecil |
-| Label mesin | Barlow 600, UPPERCASE, tracking 0.08em | 11 |
+| Label & kepala kolom (`label-mech`, huruf biasa) | Barlow 600 | 13 |
 | Data (serial, IMEI, log, waktu) | **JetBrains Mono** 400–500 | 13 |
 
 Angka memakai `tabular-nums`.
 
 ## 5. Bentuk & ruang
-- Radius **5 px** (kontrol), **6 px** (kartu), 10 px (tombol besar agent).
-- Bayangan nyaris tidak ada; hierarki dari garis & latar.
-- Grid 4 px. Tinggi baris tabel: **44 px** (Comfortable) / **34 px** (Compact).
+- Radius lewat token: **8 px** (ubin ikon, lencana), **10 px** (kontrol), **14 px** (kartu), **18 px** (dialog, panel); 10 px (tombol besar agent).
+- Bayangan hanya untuk tab aktif (`--shadow-raised`) dan lapisan melayang (`--shadow-pop`); selebihnya garis halus & latar.
+- Grid 4 px. Tombol dan isian 40 px. Tinggi baris tabel: **56–64 px** (Comfortable) / **40 px** (Compact).
 - Focus ring: 2 px ink + 2 px safety (terlihat di semua latar).
 
 ## 6. Komponen khas
+- **Ubin ikon** (`IconTile`) — ikon di kotak membulat berwarna lembut sesuai nada.
+- **Lencana** (`Badge`) — chip bergaris; status tetap lampu + kata.
+- **Tab segmen** (`tabListCls`/`tabCls`) — pil putih di atas latar sunken; dipakai tab halaman, detail HP, dan grup.
 - **LED** — titik status; berkedip sekali saat berubah lalu stabil. LED "live" punya cincin halus.
 - **Asset Tag** — plat logam dengan rivet, mono: `ZBR-TC52-00417`.
 - **Battery Gauge** — 10 segmen; merah ≤ 15%, kuning ≤ 35%.
@@ -144,6 +148,7 @@ Aturan: **tanpa bounce, tanpa parallax, tanpa animasi dekoratif berulang.** Horm
 ## 13. Changelog
 | Versi | Tanggal | Perubahan |
 |---|---|---|
+| v1.1 | 2026-12-28 | Gaya membulat mengikuti panel notifikasi: token radius/bayangan baru, ubin ikon, lencana bergaris, tab segmen, judul halaman huruf biasa, label 13 px, tombol/isian 40 px, halaman muncul 200 ms. Beranda memakai baris kelompok notifikasi. |
 | v1.0.13 | 2026-10-31 | Pola “sumber data”: sakelar Sample/Live di header, panel Live read API dengan badge mode, skeleton loading, error state, pagination, dan catatan kolom yang belum tersedia di backend. Sampel ditandai eksplisit agar tidak disangka produksi. |
 | v1.0.12 | 2026-10-31 | Layar Reports (KPI + delta, grafik batang ketersediaan, tren kepatuhan SVG, tabel masalah, pustaka laporan terjadwal, ekspor CSV) dan Audit log (banner integritas + rantai hash contoh, filter, tabel virtual, panel detail dengan request id, idempotency key, dan diff sebelum/sesudah). |
 | v1.0.11 | 2026-10-31 | Layar Web filter: strip KPI, tabel aturan domain (mode + cakupan tenant/grup) dengan baris dua tingkat, panel kategori + perlindungan bypass, daftar domain paling sering diblokir. Aturan contoh ditandai jelas tidak ditegakkan. |

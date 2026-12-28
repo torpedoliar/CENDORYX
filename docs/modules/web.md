@@ -29,7 +29,7 @@ Lima menu di samping (`app/nav.ts`), tab di dalamnya (`app/AppTabs.tsx`). Alamat
 `/policies` dan `/kiosk` tidak tampil di menu mode live.
 
 ## Lonceng notifikasi
-- Bilah atas: `app/NotificationBell.tsx` (menggantikan jam), data `app/useNotifications.ts`: muat ulang 30 detik, melambat sampai 5 menit saat gagal, berhenti saat tab tersembunyi. Gagal = "Belum bisa diperiksa", bukan 0.
+- Bilah atas: `app/NotificationBell.tsx` (menggantikan jam). Data `app/useNotifications.ts`, satu `NotificationsProvider` di `Shell` untuk lonceng dan Beranda; kalimat dan ikon kelompok di `app/noticeText.ts`. Muat ulang 30 detik, melambat sampai 5 menit saat gagal, berhenti saat tab tersembunyi. Gagal = "Belum bisa diperiksa", bukan 0.
 - Kontrak: `GET /v1/notifications?scope=active|resolved`, `POST /v1/notifications/read` (`{groups:[{key,up_to}]}` atau `{all_up_to}`); waktu dikirim balik persis seperti diterima.
 - Jenis, kategori, tujuan, hitungan, kelompok hari: `lib/notifications.ts`. Server tidak mengirim URL atau kalimat. Kartu tanpa tujuan bila halamannya tidak menampilkan apa pun bagi pengguna: server hanya `instance_admin`, pendaftaran hanya owner/admin. Jenis sumber non-`alert` dicocokkan per awalan (`update*`, `*remote_task*`, `enrollment*`); jenis tak dikenal menuju `/alerts`.
 - Tujuan klik disorot lewat `lib/spot.ts` pada elemen `data-spot`.
@@ -37,7 +37,8 @@ Lima menu di samping (`app/nav.ts`), tab di dalamnya (`app/AppTabs.tsx`). Alamat
 - Mode demo: `mock/notifications.ts`, diberi label "data contoh".
 
 ## Pola bersama
-- Beranda "Perlu tindakan": baris dibuat di `pages/overview/actionItems.ts` hanya dari data API. Sumber yang gagal dibaca menjadi baris "belum bisa diperiksa"; "tidak ada" hanya bila semua sumber menjawab.
+- Gaya (DESIGN.md v1.1): token di `styles/index.css`; `Card`, `Button`, `Badge`, `IconTile`, `Segmented`, `tabListCls`/`tabCls` di `components/ui.tsx`; `PageHeader` di `ui2.tsx`; `inputCls` di `Modal.tsx`; gerak di `lib/motion.ts`. Ubah di sana, jangan menyalin gaya per halaman.
+- Beranda "Perlu tindakan": baris dibuat di `pages/overview/actionItems.ts` hanya dari data API. Satu baris per kelompok notifikasi aktif (ganti baris HP terputus dan peringatan); lisensi dan backup tetap punya baris keadaan sendiri; menandai dibaca tidak menghapus baris. Sumber yang gagal dibaca menjadi baris "belum bisa diperiksa"; "tidak ada" hanya bila semua sumber menjawab.
 - Pesan gagal: selalu lewat `formatUserError` (`lib/errors.ts`), tiga baris: apa yang terjadi, langkahnya, `Detail: <kode>`. Jangan tampilkan `err.message`/`reason` server. Baris baru tampil karena `white-space: pre-line` pada `role=alert|status`.
 - Halaman kosong: `components/EmptyState.tsx` + kunci `empty.<jenis>.*`; tanpa hak akses tampil `ask`, bukan tombol.
 - Pencarian (Ctrl+K, `app/CommandPalette.tsx`): istilah lama ditaruh di `keywords` item `nav.ts`; halaman tersaring lewat `requiresRoles`/`requiresInstanceAdmin`.
