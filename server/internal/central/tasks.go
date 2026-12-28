@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -379,7 +380,7 @@ func (r *TaskRunner) ReconcileStartup(ctx context.Context) error {
 			default:
 				x.ResultSummary = "official upgrade failed"
 			}
-			x.ErrorMessage = upgradeAdvice(final, out)
+			x.ErrorMessage = upgradeAdvice(out)
 			if recovery {
 				name := baseName(out.BackupRef)
 				x.BackupRef = name
@@ -430,7 +431,7 @@ func (r *TaskRunner) updateOutcome(ctx context.Context, t Task) (UpdateRunOutcom
 			migrated = true
 		}
 		return UpdateRunOutcome{
-			Status: run.Status, DatabaseMigrated: migrated, DatabaseRestored: run.DBRestored,
+			Status: run.Status, Trigger: run.Trigger, DatabaseMigrated: migrated, DatabaseRestored: run.DBRestored,
 			Reason: run.RollbackReason + " " + run.ErrorMessage, BackupRef: run.BackupPath,
 		}, nil
 	}
@@ -797,8 +798,11 @@ func (r *TaskRunner) execute(ctx context.Context, taskID string, now time.Time) 
 type UpdateRunOutcome struct {
 	// Status is the update_run status: running, succeeded, rolled_back or failed.
 	Status string
+	// Trigger is what started the run; a rolled back "rollback" never left its version.
+	Trigger string
 	// DatabaseMigrated reports that the run applied migrations (or the row was left ambiguous).
-	// The Windows installer records neither this nor DatabaseRestored: false means unknown there.
+	// A false flag is unknown, not "no": old history, old updaters and the Windows installer
+	// record neither this nor DatabaseRestored.
 	DatabaseMigrated bool
 	// DatabaseRestored reports that the updater put the pre-update database back.
 	DatabaseRestored bool
@@ -812,45 +816,72 @@ type UpdateRunOutcome struct {
 // be concluded about whether the upgrade ran.
 var ErrUpgradeOutcomeUnknown = errors.New("no update run is recorded for this upgrade task")
 
-// upgradeOutcome classifies one update_run row the way the update history does
-// (web/src/lib/updateAdvice.ts). Manual recovery is only for a database that moved and was not
-// put back; an outcome nothing proves, a Windows installer failure included, is a manual check.
-func upgradeOutcome(o UpdateRunOutcome) (status string, recovery bool) {
-	switch o.Status {
-	case "succeeded":
-		return StatusSucceeded, false
-	case "rolled_back", "failed":
-		reason := strings.ToLower(o.Reason)
-		switch {
-		case backupFailed(o):
-			return StatusFailed, false
-		case !o.DatabaseRestored && (o.DatabaseMigrated || strings.Contains(reason, "db restore failed")):
-			return StatusManualRecovery, true
-		case strings.Contains(reason, "msi installation failed"), strings.Contains(reason, "update verification failed"),
-			strings.Contains(reason, "rolled back to "), o.Status == "failed" && o.DatabaseRestored:
-			return StatusManualCheck, false
-		}
-		return StatusFailed, false
-	default:
-		// "running" included: the updater may have migrated and died before it finished the row.
-		return StatusManualCheck, false
+// adviceRestored and adviceRollbackCancelled are the two meanings that are not task statuses.
+const (
+	adviceRestored          = "restored"
+	adviceRollbackCancelled = "rollback_cancelled"
+)
+
+// stoppedBeforeMigrating matches the updater steps that run before the database is touched.
+var stoppedBeforeMigrating = regexp.MustCompile(`^(swap binaries|backup migrations|install migrations): `)
+
+// updateAdvice is what a run that did not succeed leaves for the admin to do. It mirrors ownAdvice
+// in web/src/lib/updateAdvice.ts; web/dev/update-advice-cases.json pins both.
+func updateAdvice(o UpdateRunOutcome) string {
+	// "running" included: the updater may have migrated and died before it finished the row.
+	if o.Status != "rolled_back" && o.Status != "failed" {
+		return StatusManualCheck
 	}
+	reason := strings.TrimSpace(o.Reason)
+	lower := strings.ToLower(reason)
+	switch {
+	case strings.Contains(lower, "pre-update backup failed"):
+		return "" // nothing was replaced
+	case !o.DatabaseRestored && (o.DatabaseMigrated || strings.Contains(lower, "db restore failed")):
+		return StatusManualRecovery
+	case o.Status == "failed":
+		// The Windows installer migrates by itself and leaves no flags.
+		if o.DatabaseRestored || strings.Contains(lower, "msi installation failed") ||
+			strings.Contains(lower, "update verification failed") || strings.Contains(lower, "rolled back to ") {
+			return StatusManualCheck
+		}
+		return ""
+	case o.Trigger == "rollback":
+		return adviceRollbackCancelled
+	case o.DatabaseRestored || stoppedBeforeMigrating.MatchString(reason):
+		return adviceRestored
+	}
+	return StatusManualCheck
 }
 
-// backupFailed: nothing was replaced because the backup before the update failed.
-func backupFailed(o UpdateRunOutcome) bool {
-	return strings.Contains(strings.ToLower(o.Reason), "pre-update backup failed")
+// upgradeOutcome classifies one update_run row into a task status.
+func upgradeOutcome(o UpdateRunOutcome) (status string, recovery bool) {
+	if o.Status == "succeeded" {
+		return StatusSucceeded, false
+	}
+	switch updateAdvice(o) {
+	case StatusManualRecovery:
+		return StatusManualRecovery, true
+	case StatusManualCheck:
+		return StatusManualCheck, false
+	}
+	return StatusFailed, false
 }
 
 // upgradeAdvice is what the task's error message tells the admin to do.
-func upgradeAdvice(status string, o UpdateRunOutcome) string {
-	switch {
-	case status == StatusManualRecovery:
+func upgradeAdvice(o UpdateRunOutcome) string {
+	if o.Status == "succeeded" {
+		return ""
+	}
+	switch updateAdvice(o) {
+	case StatusManualRecovery:
 		return "update did not complete cleanly after migrations ran; check the data, then restore from the pre-upgrade backup with the runbook"
-	case status == StatusManualCheck:
+	case StatusManualCheck:
 		return "check the update history and the data before restoring anything"
-	case status == StatusFailed && o.Status == "rolled_back" && !backupFailed(o):
+	case adviceRestored:
 		return "program and data are back on the previous version; no action needed"
+	case adviceRollbackCancelled:
+		return "the rollback did not happen; the server stays on its current version; do not restore a backup"
 	}
 	return ""
 }
@@ -886,7 +917,7 @@ func (r *TaskRunner) FinalizeAsyncUpgrade(ctx context.Context, taskID, updaterRu
 	done, err := r.Store.TransitionTask(ctx, taskID, StatusExecuting, final, func(t *Task) {
 		t.ResultSummary = summary
 		t.ErrorMessage = errMessage
-		if advice := upgradeAdvice(final, out); advice != "" {
+		if advice := upgradeAdvice(out); advice != "" {
 			t.ErrorMessage = strings.TrimPrefix(errMessage+"; "+advice, "; ")
 		}
 		t.FinishedAt = &now
