@@ -110,6 +110,17 @@ export function LicenseCard() {
     return () => { clearInterval(id); c.abort() }
   }, [view, reload])
 
+  // Connecting starts a check-in in the background, so the first answer still says "never".
+  // Look again for a short while instead of leaving that on screen until a reload.
+  const awaitingFirstCheckIn = connected && license?.checkin_never === true
+  useEffect(() => {
+    if (!awaitingFirstCheckIn) return
+    const c = new AbortController()
+    let left = 10
+    const id = setInterval(() => { if (--left <= 0) clearInterval(id); void reload(c.signal) }, 2000)
+    return () => { clearInterval(id); c.abort() }
+  }, [awaitingFirstCheckIn, reload])
+
   // The installation ID is what the operator needs; the license record only has it once issued.
   const licenseInstanceId = license?.instance_id ?? ''
   useEffect(() => {

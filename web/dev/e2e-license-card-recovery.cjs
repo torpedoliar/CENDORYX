@@ -192,6 +192,53 @@ async function mount(browser, dashboard, lang, state) {
       await context.close();
     }
 
+    // Just connected: the first answer still says "never checked in"; the card looks again by
+    // itself until the background check-in lands, and gives up if it never does.
+    {
+      const fresh = lic('valid', { ...full, checkin_never: true, last_check_in: undefined, last_check_in_at: undefined });
+      const state = { body: fresh };
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      await context.addInitScript(() => localStorage.setItem('cendoryx.lang', 'id'));
+      const page = await context.newPage();
+      await page.clock.install();
+      let licenseGets = 0;
+      await page.route('**/v1/**', (route) => {
+        const p = new URL(route.request().url()).pathname;
+        if (p === '/v1/auth/me') return route.fulfill({ json: { admin: { id: 'a', tenant_id: 't', role: 'owner', email: 'o@x.example', display_name: 'O', instance_admin: true }, expires_at: '2026-12-30T00:00:00Z' } });
+        if (p === '/v1/license') { licenseGets++; return route.fulfill({ json: state.body }); }
+        if (p === '/v1/instance/health') return route.fulfill({ json: { identity: { instance_id: INSTALL_ID } } });
+        return route.fulfill({ status: 404, json: { status: 'not_found', reason: 'stubbed' } });
+      });
+      await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/settings`, { waitUntil: 'domcontentloaded' });
+      const never = page.getByTestId('license-never-checkin');
+      await never.waitFor();
+      const settle = () => new Promise((r) => setTimeout(r, 100));
+      for (let i = 0; i < 20; i++) { await page.clock.fastForward(2000); await settle(); }
+      const gaveUp = licenseGets;
+      assert.ok(gaveUp >= 10 && gaveUp <= 13, `bounded retries, got ${gaveUp}`);
+      await context.close();
+
+      const second = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      await second.addInitScript(() => localStorage.setItem('cendoryx.lang', 'id'));
+      const p2 = await second.newPage();
+      await p2.clock.install();
+      state.body = fresh;
+      await p2.route('**/v1/**', (route) => {
+        const p = new URL(route.request().url()).pathname;
+        if (p === '/v1/auth/me') return route.fulfill({ json: { admin: { id: 'a', tenant_id: 't', role: 'owner', email: 'o@x.example', display_name: 'O', instance_admin: true }, expires_at: '2026-12-30T00:00:00Z' } });
+        if (p === '/v1/license') return route.fulfill({ json: state.body });
+        if (p === '/v1/instance/health') return route.fulfill({ json: { identity: { instance_id: INSTALL_ID } } });
+        return route.fulfill({ status: 404, json: { status: 'not_found', reason: 'stubbed' } });
+      });
+      await p2.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/settings`, { waitUntil: 'domcontentloaded' });
+      await p2.getByTestId('license-never-checkin').waitFor();
+      state.body = lic('valid', { ...full });
+      await p2.clock.fastForward(2500);
+      await p2.getByTestId('license-never-checkin').waitFor({ state: 'detached' });
+      console.log('ok: a fresh connection refreshes itself once the first check-in lands');
+      await second.close();
+    }
+
     // Connect wizard: opens from "not connected", keeps the fingerprint/consent contract.
     {
       const state = { body: cases.find((c) => c.name === 'belum-terhubung').body };

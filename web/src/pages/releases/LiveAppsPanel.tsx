@@ -6,6 +6,7 @@ import {
   adminApkDownloadUrl, dispatchDeviceCommand, fetchDevices, fetchGroups, listApkReleases, resolveApiBase, setApkReleaseKioskApproval, uploadApk,
   type ApiAppRelease, type ApiDevice, type ApiGroup,
 } from '../../lib/api'
+import { agentsOnBuild } from '../../lib/releaseState'
 import { DEVICES_COMMAND_ROLES, DEVICES_MANAGE_ROLES, POLICY_WRITE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
@@ -232,7 +233,7 @@ export function LiveAppsPanel() {
                 {releases.map((r) => {
                   const ch = r.channel === 'pilot' ? 'pilot' : 'stable'
                   const onAgent = r.package === AGENT_PKG
-                    ? activeDevices.filter((d) => d.agent_version && r.version_name && d.agent_version === r.version_name).length
+                    ? agentsOnBuild(r, releases, activeDevices)
                     : null
                   const compatParts = [
                     r.min_sdk != null ? `SDK ${r.min_sdk}+` : null,

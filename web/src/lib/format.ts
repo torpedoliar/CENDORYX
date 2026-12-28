@@ -25,4 +25,7 @@ export const fmtDay = (ts: number) =>
 export const fmtDateTime = (ts: number) => fmtDate(ts) + ' · ' + fmtTime(ts) + ' WIB'
 
 /** The server sends platform ids in lower case. */
+/** Seconds for a CSV cell: one decimal; unknown stays empty. */
+export const csvSeconds = (v: number | null | undefined) => (v == null ? '' : Math.round(v * 10) / 10)
+
 export const platformLabel = (p: string) => (p === 'android' ? 'Android' : p === 'windows' ? 'Windows' : p)

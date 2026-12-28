@@ -2067,6 +2067,7 @@ export const en = {
       "error": "Cannot load policies from the server.",
       "rawPreserved": "The rules carry keys this editor does not know ({{keys}}); they are kept untouched on save.",
       "kioskDeviceStatusTitle": "Device kiosk status",
+      "quality": {"none": "Not required", "something": "Any PIN, pattern or password", "numeric": "Number PIN", "alphabetic": "Letters password", "alphanumeric": "Letters and numbers", "complex": "Complex (letters, numbers and symbols)"},
       "rule": {
         "default": "Device default",
         "passwordOn": "Require a password",
@@ -3471,7 +3472,7 @@ export const en = {
       "uploadTitle": "Upload a new build",
       "file": "Agent APK file",
       "channel": "Also offer it to enrolled devices",
-      "channelStable": "Yes, on the stable channel (devices update themselves)",
+      "channelStable": "Yes, on the Stable channel (devices update themselves)",
       "channelPilot": "Pilot channel only",
       "channelNone": "No, only for new QR codes",
       "note": "Upload the signed release build. The server reads the version and the signing certificate from the file.",
@@ -3612,7 +3613,7 @@ export const en = {
       "central_maintenance_window_start": "24-hour time in the timezone below, e.g. 01:00.",
       "central_maintenance_window_end": "24-hour time; may cross midnight (e.g. 01:00 to 04:00).",
       "central_maintenance_window_timezone": "IANA name such as UTC or Asia/Jakarta; required, no default assumption.",
-      "updates_channel": "stable follows general releases; pilot receives early builds.",
+      "updates_channel": "Stable follows general releases; Pilot receives early builds.",
       "agent_update_channel": "APK track devices follow when they check in.",
       "agent_update_rollout_percent": "Deterministic per-device percentage (0–100%)."
     }
