@@ -117,10 +117,9 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - name: Restore command quoting in bash and PowerShell
-        run: node dev/shell-quote.test.cjs
-      - name: Backup result shown after a slow "back up now"
-        run: node dev/backup-outcome.test.cjs
+      # bash -e stops the step at the first failing file.
+      - name: Unit tests (every dev/*.test.cjs)
+        run: for f in dev/*.test.cjs; do echo "== $f"; node "$f"; done
 
       - name: i18n parity (en.ts vs id.ts)
         run: node dev/check-i18n.mjs
@@ -398,7 +397,6 @@ jobs:
           set -euo pipefail
           # The runner's system Chrome backs playwright-core's channel: 'chrome'.
           # The demo-gate harness walks a built single-file mockup; build it once.
-          ( cd ../web && node dev/totp.test.cjs )
           ( cd ../web && pnpm build )
           ( cd ../web && pnpm build:file )
           for h in e2e-login e2e-alerts e2e-audit e2e-commands e2e-demo-gate; do
