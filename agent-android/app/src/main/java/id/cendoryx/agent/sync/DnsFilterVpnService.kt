@@ -236,6 +236,7 @@ class DnsFilterVpnService : VpnService() {
             activeSession = null
             filterThread.set(null)
             if (action is DnsFilterSupervisor.FinishAction.Retry) {
+                showState(active = false)
                 scheduleRetryLocked(action.retryGen, action.delayMs)
             } else {
                 cancelPendingRetryLocked()
@@ -253,12 +254,8 @@ class DnsFilterVpnService : VpnService() {
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW))
         }
-        val n = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.web_filter_notif_title))
-            .setContentText(getString(R.string.web_filter_notif_text))
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setOngoing(true)
-            .build()
+        // Every start passes here, also during a retry wait: say "active" only with a tunnel up.
+        val n = notification(active = liveService.get() === this)
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
@@ -270,6 +267,17 @@ class DnsFilterVpnService : VpnService() {
             // it is just exposed to background limits again.
             android.util.Log.w("CendoryxVpn", "startForeground failed: " + e.javaClass.simpleName)
         }
+    }
+
+    private fun notification(active: Boolean): Notification = Notification.Builder(this, CHANNEL_ID)
+        .setContentTitle(getString(if (active) R.string.web_filter_notif_title else R.string.web_filter_notif_down_title))
+        .setContentText(getString(if (active) R.string.web_filter_notif_text else R.string.web_filter_notif_down_text))
+        .setSmallIcon(android.R.drawable.ic_lock_lock)
+        .setOngoing(true)
+        .build()
+
+    internal fun showState(active: Boolean) {
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(active))
     }
 
     private fun runFilter(gen: Int) {
@@ -314,6 +322,7 @@ class DnsFilterVpnService : VpnService() {
                 activeSession = session
                 liveService.set(this)
                 store.setWebFilterActive(true)
+                showState(active = true)
             }
             val exitReason = interceptDns(session, upstreamHost, gen)
             if (exitReason != DnsFilterLoop.ExitReason.STOPPED) {
@@ -358,12 +367,9 @@ class DnsFilterVpnService : VpnService() {
                     pollFds[1].revents = 0
                     try {
                         Os.poll(pollFds, -1)
-                        when {
-                            pollFds[1].revents.toInt() != 0 -> DnsFilterLoop.PollOutcome.STOP
-                            (pollFds[0].revents.toInt() and fatalTunEvents) != 0 -> DnsFilterLoop.PollOutcome.STOP
-                            (pollFds[0].revents.toInt() and OsConstants.POLLIN) != 0 -> DnsFilterLoop.PollOutcome.READABLE
-                            else -> DnsFilterLoop.PollOutcome.IDLE
-                        }
+                        DnsFilterLoop.pollOutcome(
+                            pollFds[1].revents.toInt(), pollFds[0].revents.toInt(), fatalTunEvents, OsConstants.POLLIN,
+                        )
                     } catch (e: ErrnoException) {
                         if (e.errno == OsConstants.EINTR) DnsFilterLoop.PollOutcome.IDLE else DnsFilterLoop.PollOutcome.ERROR
                     } catch (_: Exception) {

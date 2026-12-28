@@ -149,6 +149,31 @@ class DnsFilterLoopTest {
         assertEquals(DnsFilterLoop.MAX_CONSECUTIVE_ERRORS - 1, sleeps.size)
     }
 
+    @Test fun deadTunEndsAsAFailureThatRestartsUnlessItsGenerationWasCancelled() {
+        val fatal = 0x8 or 0x10 or 0x20 // POLLERR, POLLHUP, POLLNVAL
+        fun run() = DnsFilterLoop.run(
+            isRunning = { true },
+            poll = { DnsFilterLoop.pollOutcome(wakeRevents = 0, tunRevents = 0x8, fatalMask = fatal, readMask = 0x1) },
+            read = { throw AssertionError("a dead tun is never read") },
+            onPacket = {},
+            sleep = {},
+        )
+        val reason = run()
+        assertEquals(DnsFilterLoop.ExitReason.TOO_MANY_ERRORS, reason)
+        val failed = reason != DnsFilterLoop.ExitReason.STOPPED
+
+        val sup = DnsFilterSupervisor()
+        val gen = sup.beginStart()!!
+        assertTrue(sup.finish(gen, failed, ruleActive = true, elapsedMs = 100L) is DnsFilterSupervisor.FinishAction.Retry)
+
+        val cancelled = sup.beginStart()!!
+        sup.cancel()
+        assertEquals(DnsFilterSupervisor.FinishAction.Ignored, sup.finish(cancelled, failed, ruleActive = true, elapsedMs = 100L))
+
+        // The wake pipe is the only requested stop, even when the tun is dying at the same moment.
+        assertEquals(DnsFilterLoop.PollOutcome.STOP, DnsFilterLoop.pollOutcome(0x1, 0x8, fatal, 0x1))
+    }
+
     @Test fun supervisorRetriesWithSteppedBackoffAndResetsAfterStableRun() {
         val sup = DnsFilterSupervisor()
         val g1 = sup.beginStart()!!

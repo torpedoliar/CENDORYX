@@ -90,6 +90,8 @@
     <string name="kiosk_return_failed">Could not return to kiosk: %1$s</string>
     <string name="web_filter_notif_title">Web filter active</string>
     <string name="web_filter_notif_text">Website access on this device is filtered by your organisation.</string>
+    <string name="web_filter_notif_down_title">Web filter not active</string>
+    <string name="web_filter_notif_down_text">Trying to start the filter.</string>
     <string name="accessibility_onboarding_hint">Onboarding: open Accessibility settings if IT asks you to configure a supported service. Opening settings does not grant access.</string>
     <string name="open_accessibility_settings">Open Accessibility settings</string>
     <string name="accessibility_settings_unavailable">Accessibility settings are not available on this device.</string>

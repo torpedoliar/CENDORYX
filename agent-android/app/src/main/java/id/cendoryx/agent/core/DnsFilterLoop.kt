@@ -25,6 +25,17 @@ object DnsFilterLoop {
         TOO_MANY_ERRORS,
     }
 
+    /**
+     * Only the wake pipe asks for a stop. A dead tun (POLLERR/HUP/NVAL) is an error: it backs
+     * off, ends as a failed run and is restarted.
+     */
+    fun pollOutcome(wakeRevents: Int, tunRevents: Int, fatalMask: Int, readMask: Int): PollOutcome = when {
+        wakeRevents != 0 -> PollOutcome.STOP
+        tunRevents and fatalMask != 0 -> PollOutcome.ERROR
+        tunRevents and readMask != 0 -> PollOutcome.READABLE
+        else -> PollOutcome.IDLE
+    }
+
     fun backoffDelayMs(attempt: Int): Long {
         val shift = (attempt - 1).coerceIn(0, 10)
         return minOf(ERROR_BACKOFF_MAX_MS, ERROR_BACKOFF_BASE_MS shl shift)
