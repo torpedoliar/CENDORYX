@@ -106,6 +106,8 @@ Berhasil bila muncul `License Server restore completed and verified`.
 sudo bash restore-license-server.sh <arsip>.tar.gz --passphrase-file /root/cdx-passphrase --image <cendoryx-license-server@sha256:...>
 ```
 
+*(Untuk operator non-root yang memakai `docker compose` sesudahnya, jalankan `sudo chown "$USER" .env.license-server`; izin berkas tetap ketat `0600`.)*
+
 ## 6. Memulihkan backup layar License Server di Windows
 
 Berlaku untuk arsip `.zip` yang dibuat dari layar License Server di Windows, dipulihkan di server yang sama. Layar License Server tidak menampilkan perintahnya, jadi pakai langkah di bawah.
@@ -140,4 +142,4 @@ Berhasil bila muncul `restore complete`. Sesudahnya masuk ke License Server dan 
 | `a dashboard .zip backup carries no env file` | Tambahkan `--use-local-env`. |
 | `Backup gagal: alat pg_dump tidak ada di server ini.` | License Server masih memakai image lama. Perbarui ke 0.5.0. |
 
-Status uji: **Docker** (Ubuntu 24.04, Docker 29.1.3) dan **Linux** (Ubuntu 22.04, Ubuntu 24.04, Debian 12) **diuji pada paket 0.5.0** dalam container offline (bukan server fisik). Di Linux native, bila pembaruan 0.4.0 ke 0.5.0 lewat dashboard gagal, backup berhenti bekerja (`permission denied`); pulihkan izin dengan `sudo chown -R cendoryx:cendoryx /var/lib/cendoryx` lalu tekan **Backup sekarang**. Klaim bahwa 0.5.0 memulihkannya sendiri sesudah pembaruan berhasil: `MENUNGGU-UJI-050`. Pemulihan cadangan **Windows**: `MENUNGGU-UJI-050`. Uji pemulihan Anda di server cadangan sebelum benar-benar membutuhkannya.
+Status uji: **Docker** (Ubuntu 24.04, Docker 29.1.3) dan **Linux** (Ubuntu 22.04, Ubuntu 24.04, Debian 12) **diuji pada paket 0.5.0** dalam container offline (bukan server fisik), termasuk restore backup dari pembaruan 0.5.0 ke server baru. **Windows (VM Windows 11, bukan Windows Server):** backup dan restore MDM (backup layar) serta License Server (`-Mode backup -PassphraseFile`) di 0.5.0 lulus; **Windows Server** `MENUNGGU-UJI-050`. Di Linux native, bila pembaruan 0.4.0 ke 0.5.0 lewat dashboard **gagal** atau tepat sesudah menekan **Rollback** ke 0.4.0, backup di 0.4.0 berhenti bekerja (`permission denied` karena `updater-backups` milik `root`); jalankan langkah wajib `sudo chown -R cendoryx:cendoryx /var/lib/cendoryx` lalu tekan **Backup sekarang** sampai berstatus **Berhasil**. Sesudah pembaruan ke 0.5.0 berhasil, 0.5.0 memulihkan izinnya sendiri (sudah terbukti pada paket 0.5.0 di Ubuntu 24.04). Uji pemulihan Anda di server cadangan sebelum benar-benar membutuhkannya.

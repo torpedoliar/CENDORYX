@@ -50,7 +50,7 @@ Buka PowerShell sebagai Administrator, ganti `<versi-sebelumnya>` dengan angka v
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.
 
-Sebagai alternatif tanpa perintah, Anda dapat mengklik tombol **Rollback ke v\<versi\>** di dashboard MDM jika tombol tersebut tersedia. Di Windows, tombol ini tidak muncul bila versi lama dulu dipasang lewat MSI (karena MSI lama tidak ada di simpanan updater); gunakan cara mundur manual di `../40-Update/60-Update-Windows-MSI.md` bagian 7.
+Sebagai alternatif tanpa perintah, Anda dapat mengklik tombol **Rollback ke v\<versi\>** di dashboard MDM jika tombol tersebut tersedia. Di Windows, tombol ini tidak muncul bila versi lama dulu dipasang lewat MSI (karena MSI lama tidak ada di simpanan updater); gunakan cara mundur manual di `../40-Update/60-Update-Windows-MSI.md` bagian 7. **Di Linux native, tepat sesudah Rollback ke 0.4.0**, jalankan langkah wajib `sudo chown -R cendoryx:cendoryx /var/lib/cendoryx`, lalu tekan **Backup sekarang** dan pastikan berstatus **Berhasil** (tanpa itu backup di 0.4.0 gagal `permission denied`).
 
 ### Linux
 
@@ -156,6 +156,8 @@ Untuk **memindahkan License Server Docker ke server baru**: muat image lalu sali
 sudo bash restore-license-server.sh <arsip>.tar.gz --passphrase-file /root/cdx-passphrase --image <cendoryx-license-server@sha256:...>
 ```
 
+*(Untuk operator non-root yang memakai `docker compose` sesudahnya, jalankan `sudo chown "$USER" .env.license-server`; izin berkas tetap ketat `0600`.)*
+
 Jika kunci otoritas ikut perlu dipulihkan, siapkan Paket Pemulihan Terenkripsi (*recovery pack*) beserta frasa sandinya yang dipegang oleh operator berwenang.
 
 ## 5. Memindahkan ke server baru dari backup
@@ -186,7 +188,7 @@ Versi 0.5.0 menambah migrasi MDM (`0070`, `0071`, `0072`) dan License Server (`0
 - **License Server Linux dan semua Docker:** pasang paket atau *image* `0.4.0` atau `0.3.0`, lalu `restore`.
 - **MDM Linux:** kembali ke `0.4.0` bisa memakai `install.sh` dari paket `0.4.0` (ikuti `../40-Update/61-Update-Linux.md`). Jangan diturunkan dengan installer `0.3.0` atau `0.2.9` karena bermasalah; hubungi vendor.
 
-Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Status uji rollback: **Docker** (Ubuntu 24.04, Docker 29.1.3) dan **Linux** (Ubuntu 22.04, Ubuntu 24.04, Debian 12) **diuji pada paket 0.5.0** dalam container offline (bukan server fisik) untuk rollback ke 0.4.0. **Windows:** `MENUNGGU-UJI-050`.
+Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Status uji rollback: **Docker** (Ubuntu 24.04, Docker 29.1.3) dan **Linux** (Ubuntu 22.04, Ubuntu 24.04, Debian 12) **diuji pada paket 0.5.0** dalam container offline (bukan server fisik) untuk rollback ke 0.4.0. **Windows:** rollback MDM 0.5.0 ke 0.4.0 lulus pada **VM Windows 11 (bukan Windows Server)**. **Rollback manual License Server Windows, tombol Rollback Windows, dan Windows Server:** `MENUNGGU-UJI-050`.
 
 ## 8. Batas rollback ke 0.2.9 (lisensi bertumpuk)
 

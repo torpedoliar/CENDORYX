@@ -89,4 +89,4 @@ Lihat [Operasional lisensi](../00-Panduan/Operasional-Lisensi.md) untuk menambah
 - **MDM 0.2.9 di atas data yang sudah v3:** MDM lama tidak memahami format v3. Bila ada lebih dari satu paket aktif, License Server tidak mengirim lisensi dan MDM menjadi hanya-baca. Jalur darurat: batalkan semua paket selain **Utama** di License Server, sehingga MDM lama menerima v2 dari paket utama. Paket tambahan hilang.
 - Jangan pernah menghapus bersih (*wipe* atau *purge*) License Server atau MDM; kunci `k1` ikut hilang.
 
-Catatan status uji 0.5.0: `MENUNGGU-UJI-050`. Pembaruan ke 0.5.0 lewat installer belum diuji; lihat [Temuan update](Temuan-Update-0.5.0.md).
+Catatan status uji: pembaruan lewat installer sudah diuji pada paket 0.5.0 di container **Docker** (Ubuntu 24.04) dan **Linux** (Ubuntu 22.04, Ubuntu 24.04, Debian 12), serta di **VM Windows 11 (bukan Windows Server)** dari 0.4.0. Lisensi aktif melewati pembaruan dengan biner resmi belum diuji (hanya build uji di Docker); **Windows Server dan asal 0.3.0/0.2.9 di Windows:** `MENUNGGU-UJI-050`. Lihat [Temuan update](Temuan-Update-0.5.0.md).

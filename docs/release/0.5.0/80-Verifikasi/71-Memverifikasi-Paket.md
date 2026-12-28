@@ -59,7 +59,7 @@ Get-ChildItem "$rel\01-INSTALLER" -Recurse -File | Where-Object { $_.Extension -
 Remove-Item -Recurse -Force $tmp
 ```
 
-Keluaran yang diharapkan (paket akhir 0.5.0 sudah dirakit; `MENUNGGU-UJI-050` untuk hasil verifikasi pada paket akhir):
+Keluaran terverifikasi pada paket akhir 0.5.0 (`SHA256SUMS` 857 entri, 0 gagal):
 
 ```text
 VERIFIED product=cendoryx version=0.5.0 artifacts=15 key_id=r1

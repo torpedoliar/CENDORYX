@@ -42,7 +42,7 @@ Remove-Item -Recurse -Force $tmp
 
 Parameter `-pub` menerima format `<key_id>:<base64>` atau jalur ke berkas `.pub`.
 
-**Keluaran yang diharapkan (paket akhir 0.5.0 sudah dirakit; `MENUNGGU-UJI-050` untuk hasil verifikasi pada paket akhir):**
+**Keluaran terverifikasi pada paket akhir 0.5.0 (`SHA256SUMS` 857 entri, 0 gagal):**
 
 ```text
 VERIFIED product=cendoryx version=0.5.0 artifacts=15 key_id=r1

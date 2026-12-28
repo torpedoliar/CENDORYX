@@ -11,7 +11,7 @@
 
 > **MDM di Linux: pakai paket 0.5.0.** Installer MDM 0.2.9 dan 0.3.0 tidak bisa memasang atau memperbarui server dengan benar. Bila pemeriksaan MDM di bagian 2 gagal karena percobaan lama, lanjutkan saja dengan paket 0.5.0; lihat juga `../10-Instalasi-MDM/Linux/20-Instalasi-MDM-Linux.md` bagian 8.
 
-Catatan status uji 0.5.0: **diuji pada paket 0.5.0** dalam container systemd offline (bukan server fisik) di Ubuntu 22.04, Ubuntu 24.04, dan Debian 12: pasang baru, pembaruan dari 0.4.0, dan rollback ke 0.4.0 lulus; di Debian 12, jalur asal 0.3.0 juga lulus. Tidak diuji: `arm64`, paket Linux `online`, peta saat pembaruan, reboot server, dan lisensi aktif dengan biner resmi. Untuk catatan uji Windows dan perbaikan izin backup 0.5.0: `MENUNGGU-UJI-050`.
+Catatan status uji 0.5.0: **diuji pada paket 0.5.0** dalam container systemd offline (bukan server fisik) di Ubuntu 22.04, Ubuntu 24.04, dan Debian 12: pasang baru, pembaruan dari 0.4.0, dan rollback ke 0.4.0 lulus; di Debian 12, jalur asal 0.3.0 juga lulus. Perbaikan izin backup otomatis sesudah pembaruan dashboard berhasil juga sudah terbukti pada paket 0.5.0 (Ubuntu 24.04). Tidak diuji: `arm64`, paket Linux `online`, peta saat pembaruan, reboot server, dan lisensi aktif dengan biner resmi.
 
 ## 1. Prasyarat
 
@@ -163,7 +163,7 @@ Jika macet lebih dari 30 menit atau berubah menjadi `invalid`, siapkan output `G
 
 Jika layanan `cendoryx-updater.service` aktif, Anda dapat memperbarui MDM lewat dashboard lama (menu **Pengaturan**, kartu **Pengaturan instalasi**, **Pembaruan**); lihat [63-Update-dari-Web.md](63-Update-dari-Web.md). License Server tetap harus diperbarui lebih dulu.
 
-**Penting untuk Linux (bila pembaruan 0.4.0 ke 0.5.0 lewat dashboard gagal):** backup di 0.4.0 berhenti bekerja karena izin folder berubah menjadi milik `root` (`permission denied`). Jalan keluarnya: jalankan `sudo chown -R cendoryx:cendoryx /var/lib/cendoryx`, lalu tekan **Backup sekarang** untuk memastikan berhasil. Server 0.4.0 yang pernah memakai pembaruan lewat dashboard sebaiknya diperiksa backup terakhirnya. Klaim bahwa 0.5.0 memulihkannya sendiri sesudah pembaruan berhasil: `MENUNGGU-UJI-050`.
+**Penting untuk Linux (bila pembaruan 0.4.0 ke 0.5.0 lewat dashboard gagal, atau tepat sesudah menekan Rollback ke 0.4.0):** backup di 0.4.0 berhenti bekerja karena izin folder `updater-backups` masih milik `root` (`permission denied`). **Langkah wajib:** jalankan `sudo chown -R cendoryx:cendoryx /var/lib/cendoryx`, lalu tekan **Backup sekarang** dan pastikan berstatus **Berhasil**. Sesudah pembaruan ke 0.5.0 berhasil, 0.5.0 memulihkan izinnya sendiri (sudah terbukti pada paket 0.5.0 di Ubuntu 24.04). Server 0.4.0 yang pernah memakai pembaruan lewat dashboard sebaiknya diperiksa backup terakhirnya.
 
 ## 7. Rollback dan pemulihan
 

@@ -9,7 +9,7 @@
 
 > **Versi asal 0.2.9?** Baca dulu [Migrasi-Lisensi-0.5.0.md](Migrasi-Lisensi-0.5.0.md): sisa masa tenggang lisensi lama hangus saat konversi. Versi asal 0.3.0 tidak terdampak.
 
-Catatan status uji 0.5.0: `MENUNGGU-UJI-050`. Pembaruan dan rollback paket akhir 0.5.0 belum diuji di VM Windows maupun Windows Server. Berkas MSI belum ditandatangani Authenticode, sehingga SHA-256 wajib dicocokkan.
+Catatan status uji 0.5.0: **diuji pada VM Windows 11 (bukan Windows Server)** untuk pembaruan MSI License Server dan MDM dari 0.4.0, prasyarat dan cadangan wajib, serta rollback MDM 0.5.0 ke 0.4.0 (semua lulus). **Tidak diuji / `MENUNGGU-UJI-050`:** Windows Server, rollback manual License Server Windows, asal 0.3.0 dan 0.2.9 di Windows, serta lisensi aktif dengan biner resmi. Berkas MSI belum ditandatangani Authenticode, sehingga SHA-256 wajib dicocokkan.
 
 ## 1. Prasyarat
 
@@ -372,7 +372,7 @@ Format lisensi sama di 0.3.0 dan 0.5.0. MDM 0.3.0 tidak mengenal **Kode Koneksi*
 }
 ```
 
-Status uji rollback 0.5.0: `MENUNGGU-UJI-050`. Langkah mundur belum diuji pada paket akhir 0.5.0 maupun di Windows Server. Rincian batas mundur dan prosedur lengkap ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.5.0.md](Migrasi-Lisensi-0.5.0.md).
+Status uji rollback: **MDM 0.5.0 ke 0.4.0** lulus pada **VM Windows 11 (bukan Windows Server)**. **Rollback manual License Server Windows, asal 0.3.0/0.2.9, dan Windows Server:** `MENUNGGU-UJI-050`. Rincian batas mundur dan prosedur lengkap ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.5.0.md](Migrasi-Lisensi-0.5.0.md).
 
 ## 8. Masalah umum
 
