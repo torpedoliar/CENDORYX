@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { LngLatBounds, Map as MlMap, setWorkerUrl, type StyleSpecification } from 'maplibre-gl'
 import workerSrc from 'maplibre-gl/dist/maplibre-gl-worker.mjs?raw'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import { Badge, Button, Card } from '../../components/ui'
 import { fetchDeviceLocations, fetchMapConfig, resolveApiBase, type ApiDeviceLocation, type ApiMapConfig } from '../../lib/api'
 import { attachPackage } from '../../lib/mapPackage'
 import { fmtAgo, fmtDateTime } from '../../lib/format'
@@ -89,7 +89,7 @@ export function LiveLocationPanel({ base, deviceId, credentials }: {
     return (
       <div className="mt-4" aria-label={t('device.locationTitle')} data-testid="location-panel">
         <Card className="p-5">
-          <MechLabel>{t('device.locationTitle')}</MechLabel>
+          <h2 className="title-card">{t('device.locationTitle')}</h2>
           <EditionNotice feature="location" className="mt-2" />
         </Card>
       </div>
@@ -100,7 +100,7 @@ export function LiveLocationPanel({ base, deviceId, credentials }: {
     <div className="mt-4" aria-label={t('device.locationTitle')} data-testid="location-panel">
       <Card className="p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <MechLabel>{t('device.locationTitle')}</MechLabel>
+          <h2 className="title-card">{t('device.locationTitle')}</h2>
           {fixes && fixes.length > 0 && <span className="text-[12px] text-ink-3">{t('device.locationCount', { n: fixes.length })}</span>}
           <Button size="sm" className="ml-auto" onClick={() => void load()} disabled={busy}>{t('live.reload')}</Button>
         </div>

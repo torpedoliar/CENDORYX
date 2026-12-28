@@ -42,7 +42,7 @@ export function useRevokeZone(revoke: (id: string) => Promise<void>) {
               <input
                 value={armed.typed} autoFocus spellCheck={false} autoComplete="off"
                 onChange={(e) => setArmed({ ...armed, typed: e.target.value })}
-                className="h-9 w-full rounded-ctl border border-danger/40 bg-surface px-3 font-mono text-[13px] outline-none focus:border-danger"
+                className="h-10 w-full rounded-ctl border border-danger/40 bg-surface px-3 font-mono text-[13px] outline-none focus:border-danger"
               />
             </label>
             <Button size="sm" variant="danger" disabled={armed.typed.trim().toLowerCase() !== shortId(armed.id).toLowerCase()} onClick={() => setArmed({ ...armed, countdown: 5 })}>

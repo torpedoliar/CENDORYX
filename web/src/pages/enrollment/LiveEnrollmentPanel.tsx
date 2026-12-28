@@ -429,7 +429,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
               <select
                 value={groupId} disabled={groups.k !== 'ready' || issuing}
                 onChange={(e) => setGroupId(e.target.value)}
-                className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink disabled:opacity-60"
+                className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink disabled:opacity-60"
               >
                 {groups.k === 'loading' && <option value="">{t('enrollLive.loadingGroups')}</option>}
                 {groups.k === 'ready' && groups.data.length === 0 && <option value="">{t('enrollLive.noGroups')}</option>}
@@ -440,14 +440,14 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
               <label className="flex flex-col gap-1.5">
                 <span className="label-mech">{t('enrollLive.ttl')}</span>
                 <select value={ttlSeconds} disabled={issuing} onChange={(e) => setTtlSeconds(Number(e.target.value))}
-                  className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink">
+                  className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink">
                   {TTL_OPTIONS.map((o) => <option key={o.seconds} value={o.seconds}>{t('enrollLive.' + o.key)}</option>)}
                 </select>
               </label>
               <label className="flex flex-col gap-1.5">
                 <span className="label-mech">{t('enrollLive.maxUses')}</span>
                 <select value={maxUses} disabled={issuing} onChange={(e) => setMaxUses(Number(e.target.value))}
-                  className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink">
+                  className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink">
                   {USE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
                 </select>
               </label>
@@ -465,7 +465,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                   <label className="flex flex-col gap-1.5">
                     <span className="label-mech">{t('enrollLive.wifi.security')}</span>
                     <select value={wifi.security} disabled={issuing || !wifi.ssid} onChange={(e) => setWifi({ ...wifi, security: e.target.value as WifiSecurity })}
-                      aria-label={t('enrollLive.wifi.security')} className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink">
+                      aria-label={t('enrollLive.wifi.security')} className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink">
                       <option value="WPA">WPA/WPA2</option>
                       <option value="WEP">WEP</option>
                       <option value="NONE">{t('enrollLive.wifi.open')}</option>
@@ -665,7 +665,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
           <div className="card-head">
             <IconTile size="sm" tone="danger"><Ban className="size-4" /></IconTile>
             <Terminal className="size-4 text-ink-3" aria-hidden />
-            <MechLabel>{t('enrollLive.adbScript.title')}</MechLabel>
+            <h2 className="title-card">{t('enrollLive.adbScript.title')}</h2>
             <span className="ml-auto">
               <Badge tone="neutral">{t('enrollLive.adbScript.defaultsBadge', { count: validScriptDeviceCount ? scriptDeviceCount : 1 })}</Badge>
             </span>

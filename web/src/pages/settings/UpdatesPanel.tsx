@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowUpCircle, RefreshCw, Upload } from 'lucide-react'
-import { Badge, Button, MechLabel } from '../../components/ui'
+import { Badge, Button } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import {
@@ -255,7 +255,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
           </div>
 
           <div className="border-t border-line pt-3">
-            <MechLabel>{t('instance.updates.centralPolicyTitle')}</MechLabel>
+            <h2 className="title-card">{t('instance.updates.centralPolicyTitle')}</h2>
             <p className="mt-1 text-[12px] text-ink-3">{t('instance.updates.centralPolicyHint')}</p>
             <label className="mt-2 flex items-center gap-2 text-[13px] font-medium">
               <input
@@ -323,7 +323,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
           </div>
 
           <div className="border-t border-line pt-3">
-            <MechLabel>{t('instance.updates.agentRolloutTitle')}</MechLabel>
+            <h2 className="title-card">{t('instance.updates.agentRolloutTitle')}</h2>
             <div className="mt-2 grid gap-3 sm:grid-cols-2">
               <FormRow label={t('instance.field.agent_update_channel')} hint={t('instance.fieldHint.agent_update_channel')}>
                 <select
@@ -387,7 +387,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
 
       {/* Available releases from License Server */}
       <div>
-        <MechLabel>{t('instance.updates.availableTitle')}</MechLabel>
+        <h2 className="title-card">{t('instance.updates.availableTitle')}</h2>
         {loading ? (
           <p className="mt-2 text-[13px] text-ink-3">{t('instance.loading')}</p>
         ) : !data?.releases?.length ? (
@@ -445,7 +445,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
 
       {/* History */}
       <div>
-        <MechLabel>{t('instance.updates.historyTitle')}</MechLabel>
+        <h2 className="title-card">{t('instance.updates.historyTitle')}</h2>
         {!data?.history?.length ? (
           <p className="mt-2 text-[13px] text-ink-3">{t('instance.updates.emptyHistory')}</p>
         ) : (

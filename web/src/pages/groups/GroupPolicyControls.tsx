@@ -75,7 +75,7 @@ export function PublishConfirmModal({
     >
       <div className="space-y-3 text-[13px] text-ink-2">
         <p>{t('groupHub.publishConfirm.intro')}</p>
-        <p className="font-mono text-[13px] text-ink-3">
+        <p className="text-[13px] text-ink-3">
           {t('groupHub.publishConfirm.targetNote', { group: groupName, count: deviceCount })}
         </p>
         <div className="rounded-ctl border border-line bg-sunken px-3.5 py-2.5">
@@ -153,12 +153,12 @@ export function GroupPolicyActionBar({
           ) : detail.has_draft ? (
             <Badge tone="warn">{t('groupHub.draftSavedBadge')}</Badge>
           ) : detail.published_version != null ? (
-            <span className="flex items-center gap-1.5 font-mono text-[13px] text-ink-3">
+            <span className="flex items-center gap-1.5 text-[13px] text-ink-3">
               <Check className="size-3.5 text-ok" />
               {t('kiosk.published', { v: detail.published_version })}
             </span>
           ) : (
-            <span className="font-mono text-[13px] text-ink-3">{t('kiosk.neverPublished')}</span>
+            <span className="text-[13px] text-ink-3">{t('kiosk.neverPublished')}</span>
           )}
           <OtherDraftBadge storedDraftSections={policy.storedDraftSections} currentSection={section} />
         </div>

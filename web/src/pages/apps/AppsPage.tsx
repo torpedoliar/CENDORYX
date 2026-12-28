@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { Package } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { PageHeader } from '../../components/ui2'
-import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import { Badge, Button, Card, MechLabel, IconTile } from '../../components/ui'
 import { apps } from '../../mock/data'
 import { useSession } from '../../app/AuthSession'
 import { GroupsTabs } from '../../app/AppTabs'
@@ -43,7 +43,7 @@ export function AppsPage() {
       </div>
       <div className="px-6">
         <Card className="overflow-hidden">
-          <div className="border-b border-line px-5 py-3"><h2 className="font-semibold">{t('appCatalog.managed')}</h2></div>
+          <div className="card-head"><IconTile size="sm"><Package className="size-4" /></IconTile><h2 className="font-semibold">{t('appCatalog.managed')}</h2></div>
           <div className="divide-y divide-line">
             {DEMO_MANAGED.map((item) => (
               <div key={item.pkg} className="grid gap-4 px-5 py-4 xl:grid-cols-[minmax(220px,1fr)_minmax(190px,1fr)_auto] xl:items-center">

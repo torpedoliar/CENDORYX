@@ -486,7 +486,7 @@ function LiveCustodyPanel() {
     <Card className="overflow-hidden">
       <div className="p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <MechLabel>{t('custody.liveTitle')}</MechLabel>
+          <h2 className="title-card">{t('custody.liveTitle')}</h2>
           <Button size="sm" className="ml-auto" onClick={() => void run('', false)}>{t('live.reload')}</Button>
         </div>
         <p className="mt-1.5 text-[13px] text-ink-2">{t('custody.liveHint')}</p>
@@ -502,11 +502,11 @@ function LiveCustodyPanel() {
         >
           <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-[12px] text-ink-3">
             {t('custody.deviceId')}
-            <input value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" spellCheck={false} className="h-9 rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
+            <input value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" spellCheck={false} className="h-10 rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
           </label>
           <label className="flex min-w-[160px] flex-col gap-1 text-[12px] text-ink-3">
             {t('custody.employeeId')}
-            <input value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} placeholder="EMP-001" spellCheck={false} className="h-9 rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
+            <input value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} placeholder="EMP-001" spellCheck={false} className="h-10 rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
           </label>
           <label className="flex h-9 items-center gap-2 text-[12px] text-ink-2">
             <input type="checkbox" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} />

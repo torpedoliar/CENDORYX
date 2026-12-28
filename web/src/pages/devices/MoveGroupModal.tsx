@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, ArrowRightLeft, Loader2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Button, Card, MechLabel } from '../../components/ui'
+import { Button, Card } from '../../components/ui'
 import { fetchPolicies, moveDeviceGroup, type ApiDeviceDetail } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
 import { useTaxonomy } from '../../app/Taxonomy'
@@ -117,7 +117,7 @@ export function MoveGroupModal({
       <Card className="w-full max-w-lg overflow-hidden shadow-lg">
         <div className="flex items-center gap-2 border-b border-line bg-sunken px-5 py-3">
           <ArrowRightLeft className="size-4 text-ink-3" aria-hidden />
-          <span id="move-group-title"><MechLabel>{t('device.moveGroupModal.title')}</MechLabel></span>
+          <span id="move-group-title"><h2 className="title-card">{t('device.moveGroupModal.title')}</h2></span>
           <button
             type="button"
             disabled={busy}
@@ -144,7 +144,7 @@ export function MoveGroupModal({
               value={targetGroupId}
               disabled={busy || sameSiteGroups.length === 0}
               onChange={(e) => setTargetGroupId(e.target.value)}
-              className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[13px] text-ink outline-none focus:border-ink"
+              className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[13px] text-ink outline-none focus:border-ink"
             >
               <option value="">{t('device.moveGroupModal.selectPlaceholder')}</option>
               {sameSiteGroups.length > 0 && (

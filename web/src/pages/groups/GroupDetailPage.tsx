@@ -29,7 +29,7 @@ import { DeviceModeOptions } from '../../components/EditionNotice'
 export const GROUP_TABS = ['kiosk', 'apps', 'web', 'security', 'devices'] as const
 export type GroupTab = (typeof GROUP_TABS)[number]
 
-const selectCls = 'h-9 rounded-ctl border border-line-strong bg-surface px-2.5 text-[13px] outline-none focus:border-ink'
+const selectCls = 'h-10 rounded-ctl border border-line-strong bg-surface px-2.5 text-[13px] outline-none focus:border-ink'
 
 export function GroupDetailPage() {
   const { mode } = useSession()

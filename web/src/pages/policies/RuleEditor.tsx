@@ -132,13 +132,13 @@ export function PasswordEditor({ rules, onChange, readOnly = false }: { rules: R
   }
   return (
     <span className="flex flex-wrap items-center gap-2">
-      <select disabled={readOnly} aria-label={t('pol.live.rule.passwordQuality')} value={quality} onChange={(e) => put(e.target.value, len)} className="h-9 rounded-ctl border border-line-strong bg-surface px-3 text-[14px] disabled:opacity-60">
+      <select disabled={readOnly} aria-label={t('pol.live.rule.passwordQuality')} value={quality} onChange={(e) => put(e.target.value, len)} className="h-10 rounded-ctl border border-line-strong bg-surface px-3 text-[14px] disabled:opacity-60">
         {QUALITIES.map((q) => <option key={q} value={q}>{q}</option>)}
       </select>
       <input aria-label={t('pol.live.rule.passwordLength')} type="number" min={1} max={64} value={len ?? ''} disabled={readOnly || quality === 'none'}
         onChange={(e) => { const n = e.target.value === '' ? undefined : Number(e.target.value); put(quality, n) }}
         className={cx('h-9 w-20 rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink', (readOnly || quality === 'none') && 'opacity-40')} />
-      {!readOnly && <button onClick={() => put(undefined, undefined)} className="h-9 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>}
+      {!readOnly && <button onClick={() => put(undefined, undefined)} className="h-10 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>}
     </span>
   )
 }
@@ -267,7 +267,7 @@ export function ExitPinControl({ set, onSet, onClear, readOnly = false }: { set:
           disabled={readOnly}
           value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
           className="h-9 w-32 rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[14px] outline-none focus:border-ink disabled:opacity-50" />
-        <button onClick={() => void save()} disabled={readOnly || busy || pin === ''} className="h-9 rounded-ctl border border-line px-3 text-[13px] hover:border-ink disabled:opacity-40">
+        <button onClick={() => void save()} disabled={readOnly || busy || pin === ''} className="h-10 rounded-ctl border border-line px-3 text-[13px] hover:border-ink disabled:opacity-40">
           {set ? t('pol.live.rule.exitPinReplace') : t('pol.live.rule.exitPinSave')}
         </button>
       </span>
@@ -302,7 +302,7 @@ export function LocationEditor({ rules, onChange, readOnly = false }: { rules: R
     <span className="flex items-center gap-2">
       <Segmented disabled={readOnly} label={t('pol.live.rule.r_location')} value={mode} onChange={(v) => { if (!readOnly) onChange({ ...rules, location: { mode: v } }) }}
         options={[{ value: 'on', label: t('pol.live.rule.locationOn') }, { value: 'off', label: t('pol.live.rule.locationOff') }]} />
-      {!readOnly && <button onClick={() => onChange(without(rules, 'location'))} className="h-9 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>}
+      {!readOnly && <button onClick={() => onChange(without(rules, 'location'))} className="h-10 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>}
     </span>
   )
 }
@@ -375,7 +375,7 @@ function WebFilterEditor({ rules, onChange }: { rules: Rules; onChange: (next: R
       <span className="flex flex-wrap items-center gap-2">
         <Segmented disabled={locked} label={t('pol.live.rule.r_web_filter')} value={mode} onChange={(v) => onChange({ ...rules, web_filter: { mode: v, domains } })}
           options={[{ value: 'blocklist', label: t('pol.live.rule.webBlocklist') }, { value: 'allowlist', label: t('pol.live.rule.webAllowlist') }]} />
-        <button onClick={() => onChange(without(rules, 'web_filter'))} className="h-9 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>
+        <button onClick={() => onChange(without(rules, 'web_filter'))} className="h-10 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>
       </span>
       {locked
         ? <RemovableDomains domains={domains} onChange={(list) => onChange({ ...rules, web_filter: { mode, domains: list } })} />

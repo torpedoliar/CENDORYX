@@ -191,8 +191,8 @@ export function GroupDevicesTab({
 
   return (
     <Card className="overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-3 sm:px-5">
-        <MechLabel>{t('groupHub.devices.title')}</MechLabel>
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
+        <h2 className="title-card">{t('groupHub.devices.title')}</h2>
         {page && <Badge tone="neutral">{fmtNum(devices.length)}</Badge>}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {admin != null && ENROLLMENT_ISSUE_ROLES.has(admin.role) && <Link to="/enrollment">

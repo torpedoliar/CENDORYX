@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw, ScrollText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import { Badge, Button, Card } from '../../components/ui'
 import { fetchAdmins, fetchAuditEvents, shortId, type ApiAuditEvent, type ApiAuditFilter } from '../../lib/api'
 import { formatAlertType, formatUserError } from '../../lib/errors'
 import { locale } from '../../lib/format'
@@ -15,7 +15,7 @@ type State =
   | { k: 'error'; message: string }
   | { k: 'ready'; events: ApiAuditEvent[]; next: string; loadingMore: boolean }
 
-const field = 'h-9 rounded-ctl border border-line-strong bg-surface px-2 text-[13px] text-ink outline-none focus:border-ink'
+const field = 'h-10 rounded-ctl border border-line-strong bg-surface px-2 text-[13px] text-ink outline-none focus:border-ink'
 
 // The viewer's own time zone, the same one the date filter counts days in.
 const when = (iso: string) => new Intl.DateTimeFormat(locale(), {
@@ -107,7 +107,7 @@ export function LiveAuditPanel({ base }: { base: string }) {
     <Card className="mx-4 mb-4 overflow-hidden sm:mx-6">
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
         <ScrollText className="size-4 text-ink-3" aria-hidden />
-        <MechLabel>{t('audit.title')}</MechLabel>
+        <h2 className="title-card">{t('audit.title')}</h2>
         <Badge tone="neutral">{t('audit.liveAppendOnly')}</Badge>
         <div className="ml-auto">
           <Button size="sm" onClick={() => setReload((n) => n + 1)} aria-label={t('live.reload')}><RefreshCw className="size-3.5" /></Button>

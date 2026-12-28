@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Download, Info, UploadCloud } from 'lucide-react'
+import { Download, Info, UploadCloud, Package } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
+import { Badge, Button, Card, Segmented, IconTile } from '../../components/ui'
 import {
   adminApkDownloadUrl, dispatchDeviceCommand, fetchDevices, fetchGroups, listApkReleases, resolveApiBase, setApkReleaseKioskApproval, uploadApk,
   type ApiAppRelease, type ApiDevice, type ApiGroup,
@@ -205,8 +205,9 @@ export function LiveAppsPanel() {
   return (
     <div className="px-6 pb-4">
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
-          <MechLabel>{t('releases.live.title')}</MechLabel>
+        <div className="card-head">
+          <IconTile size="sm"><Package className="size-4" /></IconTile>
+          <h2>{t('releases.live.title')}</h2>
           <Button size="sm" className="ml-auto" onClick={() => void load()}>{t('live.reload')}</Button>
         </div>
         <EditionNotice feature="app_catalog" className="mx-5 mt-3" />
@@ -305,7 +306,7 @@ export function LiveAppsPanel() {
               <label className="block">
                 {t('releases.live.targetGroup')}
                 <select value={groupId} onChange={(e) => setGroupId(e.target.value)} aria-label={t('releases.live.targetGroup')}
-                  className="mt-1 h-9 w-full rounded-ctl border border-line-strong bg-surface px-2 text-[13px] text-ink outline-none focus:border-ink">
+                  className="mt-1 h-10 w-full rounded-ctl border border-line-strong bg-surface px-2 text-[13px] text-ink outline-none focus:border-ink">
                   <option value="">{t('releases.live.pickGroup')}</option>
                   {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
                 </select>
@@ -317,7 +318,7 @@ export function LiveAppsPanel() {
             <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void submitUpload() }}>
               <div className="text-[12px] text-ink-3">{t('releases.live.upload')}</div>
               <input value={pkg} onChange={(e) => setPkg(e.target.value)} placeholder={t('releases.live.package')} spellCheck={false}
-                className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
+                className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
               <div className="flex gap-2">
                 <input value={versionName} onChange={(e) => setVersionName(e.target.value)} placeholder={t('releases.live.versionName')} spellCheck={false}
                   className="h-9 flex-1 rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />

@@ -330,7 +330,7 @@ export function LicenseCard() {
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <KeyRound className="size-4 text-ink-2" />
-          <MechLabel>{t('settings.license.ui.title')}</MechLabel>
+          <h2 className="title-card">{t('settings.license.ui.title')}</h2>
           {view === 'none' && <Badge>{t('settings.license.ui.pill.none')}</Badge>}
           {serverUrl && <span className="ml-auto break-all text-[13px] text-ink-3">{t('settings.license.ui.server')}: <span className="font-mono text-ink-2">{serverUrl}</span></span>}
         </div>
@@ -554,7 +554,7 @@ export function LicenseCard() {
         {license?.packages && license.packages.length > 0 && (
           <div className="border-t border-line px-5 py-4" data-testid="license-packages-section">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <MechLabel>{t('settings.license.ui.packages.title')}</MechLabel>
+              <h2 className="title-card">{t('settings.license.ui.packages.title')}</h2>
               <span className="text-[12px] text-ink-3">{t('settings.license.ui.packages.subtitle')}</span>
             </div>
             <div className="mt-2.5 overflow-x-auto">

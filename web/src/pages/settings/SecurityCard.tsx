@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import { Badge, Button, Card } from '../../components/ui'
 import { FormRow, Modal, inputCls } from '../../components/Modal'
 import { QrCode } from '../../components/QrCode'
 import { useToast } from '../../app/toast'
@@ -88,7 +88,7 @@ export function SecurityCard() {
   return (
     <Card className="mt-0 p-5">
       <div className="flex flex-wrap items-center gap-2">
-        <MechLabel>{t('security.title')}</MechLabel>
+        <h2 className="title-card">{t('security.title')}</h2>
         {askEnabled === null && !failure && <Badge tone="neutral">{t('live.loading')}</Badge>}
         {askEnabled === true && <Badge tone="ok">{t('security.on')}</Badge>}
         {askEnabled === false && <Badge tone="neutral">{t('security.off')}</Badge>}

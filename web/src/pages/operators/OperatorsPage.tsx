@@ -149,7 +149,7 @@ function LiveOperatorsPanel() {
       {confirmDialog}
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
-          <MechLabel>{t('ops.live.title')}</MechLabel>
+          <h2 className="title-card">{t('ops.live.title')}</h2>
           <Button size="sm" className="ml-auto" onClick={() => void load()}>{t('live.reload')}</Button>
         </div>
         {failure && <p role="alert" className="px-5 py-3 text-[13px] text-danger">{failure}</p>}
@@ -180,16 +180,16 @@ function LiveOperatorsPanel() {
           <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void submit() }}>
             <MechLabel>{t('ops.live.add')}</MechLabel>
             <input id="new-operator-id" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} placeholder={t('ops.live.employeeId')} spellCheck={false}
-              className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
+              className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('ops.live.name')} spellCheck={false}
-              className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[13px] outline-none focus:border-ink" />
+              className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[13px] outline-none focus:border-ink" />
             <select value={siteId} onChange={(e) => setSiteId(e.target.value)} aria-label={t('ops.live.site')}
-              className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-2 text-[13px] outline-none focus:border-ink">
+              className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-2 text-[13px] outline-none focus:border-ink">
               <option value="">{t('ops.live.site')}</option>
               {sites.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
             </select>
             <input value={department} onChange={(e) => setDepartment(e.target.value)} placeholder={t('ops.live.department')} spellCheck={false}
-              className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[13px] outline-none focus:border-ink" />
+              className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[13px] outline-none focus:border-ink" />
             {formError && <p role="alert" className="text-[12px] text-danger">{formError}</p>}
             <EditionNotice feature="shift_mode" />
             <Button type="submit" variant="primary" size="sm" disabled={submitting || shiftLocked}><UserPlus className="size-4" />{t('ops.live.add')}</Button>
@@ -450,8 +450,8 @@ function ShiftsTab() {
                 <div key={d.no} className="flex flex-wrap items-center gap-3 px-4 py-3">
                   <span className={cx('flex size-8 items-center justify-center rounded-[6px]', BG[d.no], d.no === 2 ? 'text-on-safety' : 'text-white')}><I className="size-4" /></span>
                   <span className="w-20 font-semibold">{t('shell.shift', { n: d.no })}</span>
-                  <label className="flex items-center gap-2 text-[13px]"><span className="label-mech">{t('ops.shifts.start')}</span><input type="time" value={d.start} onChange={(e) => setDef(i, 'start', e.target.value)} className="h-9 rounded-ctl border border-line-strong bg-surface px-2 font-mono" /></label>
-                  <label className="flex items-center gap-2 text-[13px]"><span className="label-mech">{t('ops.shifts.end')}</span><input type="time" value={d.end} onChange={(e) => setDef(i, 'end', e.target.value)} className="h-9 rounded-ctl border border-line-strong bg-surface px-2 font-mono" /></label>
+                  <label className="flex items-center gap-2 text-[13px]"><span className="label-mech">{t('ops.shifts.start')}</span><input type="time" value={d.start} onChange={(e) => setDef(i, 'start', e.target.value)} className="h-10 rounded-ctl border border-line-strong bg-surface px-2 font-mono" /></label>
+                  <label className="flex items-center gap-2 text-[13px]"><span className="label-mech">{t('ops.shifts.end')}</span><input type="time" value={d.end} onChange={(e) => setDef(i, 'end', e.target.value)} className="h-10 rounded-ctl border border-line-strong bg-surface px-2 font-mono" /></label>
                   <span className="ml-auto font-mono text-[12px] text-ink-3">{t('ops.shifts.hours', { h: Math.round((len / 60) * 10) / 10 })}</span>
                 </div>
               )

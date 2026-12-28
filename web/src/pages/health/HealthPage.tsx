@@ -121,7 +121,7 @@ export function HealthPage() {
           )}
           {!live && certs && (certs.server_tls_not_after || certs.device_ca_not_after || typeof certs.live_credentials === 'number') && (
             <Card className="p-4 text-[12px]" data-testid="health-card-certs-basic">
-              <MechLabel>{t('health.certs.title')}</MechLabel>
+              <h2 className="title-card">{t('health.certs.title')}</h2>
               <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-ink-2">
                 {certs.server_tls_not_after && <span>{t('live.certsTls')}: <span className="tnum">{fmtDateTime(Date.parse(certs.server_tls_not_after))}</span></span>}
                 {certs.device_ca_not_after && <span>{t('live.certsDeviceCa')}: <span className="tnum">{fmtDateTime(Date.parse(certs.device_ca_not_after))}</span></span>}
@@ -143,7 +143,7 @@ export function HealthPage() {
             <Card className="p-5 space-y-3" data-testid="health-card-provisioning">
               <div className="flex flex-wrap items-center gap-2">
                 <Wrench className="size-4 text-ink-3" aria-hidden />
-                <MechLabel>{t('health.provisioning.title')}</MechLabel>
+                <h2 className="title-card">{t('health.provisioning.title')}</h2>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
                   <Badge tone={health.provisioning.ready_for_adb_script ? 'ok' : 'warn'}>
                     {t('health.provisioning.adbScript')}: {health.provisioning.ready_for_adb_script ? t('health.provisioning.ready') : t('health.provisioning.notReady')}
@@ -209,7 +209,7 @@ export function HealthPage() {
             <Card className="p-5 space-y-3" data-testid="health-card-build">
               <div className="flex items-center gap-2">
                 <ServerCog className="size-4 text-ink-3" aria-hidden />
-                <MechLabel>{t('health.build.title')}</MechLabel>
+                <h2 className="title-card">{t('health.build.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone="neutral">{t('health.build.version')}</Badge>
                 </div>
@@ -233,7 +233,7 @@ export function HealthPage() {
             <Card className="p-5 space-y-3" data-testid="health-card-identity">
               <div className="flex items-center gap-2">
                 <KeyRound className="size-4 text-ink-3" aria-hidden />
-                <MechLabel>{t('health.identity.title')}</MechLabel>
+                <h2 className="title-card">{t('health.identity.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone={health.identity?.instance_id ? 'ok' : 'warn'}>
                     {health.identity?.key_fingerprint ? 'Ed25519' : t('health.ok')}
@@ -291,7 +291,7 @@ export function HealthPage() {
             <Card className="p-5 space-y-3" data-testid="health-card-db">
               <div className="flex items-center gap-2">
                 <Database className="size-4 text-ink-3" aria-hidden />
-                <MechLabel>{t('health.db.title')}</MechLabel>
+                <h2 className="title-card">{t('health.db.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone={health.database.ok ? 'ok' : 'danger'}>
                     {health.database.ok ? t('health.ok') : t('health.down')}
@@ -308,7 +308,7 @@ export function HealthPage() {
             <Card className="p-5 space-y-3" data-testid="health-card-disk">
               <div className="flex items-center gap-2">
                 <HardDrive className="size-4 text-ink-3" aria-hidden />
-                <MechLabel>{t('health.disk.title')}</MechLabel>
+                <h2 className="title-card">{t('health.disk.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone={health.disk.error ? 'danger' : diskPct >= 90 ? 'danger' : diskPct >= 75 ? 'warn' : 'ok'}>
                     {health.disk.error ? t('health.error') : `${100 - diskPct}% ${t('health.disk.freeLabel')}`}
@@ -334,7 +334,7 @@ export function HealthPage() {
             <Card className="p-5 space-y-3" data-testid="health-card-backup">
               <div className="flex items-center gap-2">
                 <HardDriveDownload className="size-4 text-ink-3" aria-hidden />
-                <MechLabel>{t('health.backup.title')}</MechLabel>
+                <h2 className="title-card">{t('health.backup.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone={health.last_backup?.status === 'succeeded' ? 'ok' : health.last_backup?.status === 'failed' ? 'danger' : 'warn'}>
                     {health.last_backup
@@ -364,7 +364,7 @@ export function HealthPage() {
             <Card className="p-5 space-y-3" data-testid="health-card-certs">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="size-4 text-ink-3" aria-hidden />
-                <MechLabel>{t('health.certs.title')}</MechLabel>
+                <h2 className="title-card">{t('health.certs.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone="neutral">{health.certificates.managed_pki ? t('health.certs.managed') : t('health.certs.files')}</Badge>
                 </div>
@@ -394,7 +394,7 @@ export function HealthPage() {
             <Card className="p-5 space-y-3" data-testid="health-card-notifications">
               <div className="flex items-center gap-2">
                 <Bell className="size-4 text-ink-3" aria-hidden />
-                <MechLabel>{t('health.notifications.title')}</MechLabel>
+                <h2 className="title-card">{t('health.notifications.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone={health.notifications.failed > 0 ? 'danger' : health.notifications.queued > 0 ? 'warn' : 'ok'}>
                     {health.notifications.failed > 0 ? `${health.notifications.failed} ${t('health.notifications.failed')}` : t('health.ok')}
@@ -413,7 +413,7 @@ export function HealthPage() {
             <Card className="p-5 space-y-3" data-testid="health-card-devices">
               <div className="flex items-center gap-2">
                 <Smartphone className="size-4 text-ink-3" aria-hidden />
-                <MechLabel>{t('health.devices.title')}</MechLabel>
+                <h2 className="title-card">{t('health.devices.title')}</h2>
                 <div className="ml-auto">
                   <Badge tone={health.devices.offline > 0 ? 'warn' : 'ok'}>
                     {health.devices.offline} {t('health.devices.offline')}
@@ -433,7 +433,7 @@ export function HealthPage() {
           <Card className="p-5 space-y-3" data-testid="health-card-versions">
             <div className="flex items-center gap-2">
               <Activity className="size-4 text-ink-3" aria-hidden />
-              <MechLabel>{t('health.versions.title')}</MechLabel>
+              <h2 className="title-card">{t('health.versions.title')}</h2>
             </div>
             {health.agent_versions.length === 0 ? (
               <p className="text-[13px] text-ink-3">{t('health.versions.empty')}</p>

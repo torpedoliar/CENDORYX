@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BellRing, CalendarClock, Package, Smartphone, Wifi, WifiOff, type LucideIcon } from 'lucide-react'
-import { Button, Card, IconTile, Led, MechLabel, type Tone } from '../../components/ui'
+import { Button, Card, IconTile, Led, type Tone } from '../../components/ui'
 import { fetchOverview, resolveApiBase, type ApiOverview } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
 import { formatUserError } from '../../lib/errors'
@@ -44,7 +44,7 @@ export function LiveOverviewStrip() {
   return (
     <div className="px-4 sm:px-6">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <MechLabel>{t('overview.live.title')}</MechLabel>
+        <h2 className="title-card">{t('overview.live.title')}</h2>
         <Button size="sm" onClick={() => void load()}>{t('live.reload')}</Button>
       </div>
       {failure && <p role="alert" className="mb-2 rounded-ctl bg-danger-soft px-3 py-2 text-[13px] text-danger">{failure}</p>}

@@ -442,7 +442,7 @@ export function GroupKioskTab({
               <Field label={t('kiosk.setPinLabel')}>
                 <input aria-label={t('kiosk.setPinLabel')} type="password" inputMode="numeric" autoComplete="new-password"
                   value={newPin} onChange={(e) => { setNewPin(e.target.value); setPreflight(null); setLocalError('') }}
-                  placeholder="••••••" className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[14px] outline-none focus:border-ink" />
+                  placeholder="••••••" className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[14px] outline-none focus:border-ink" />
               </Field>
             )}
           </div>

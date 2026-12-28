@@ -273,7 +273,7 @@ export function LiveCommandsPanel({
     <div className={cx('mx-4 mb-4 grid gap-4 sm:mx-6', !readOnly && 'xl:grid-cols-[minmax(0,1fr)_380px]')}>
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
-          <MechLabel>{t('commands.title')}</MechLabel>
+          <h2 className="title-card">{t('commands.title')}</h2>
           <div className="ml-auto">
             <Button size="sm" onClick={() => void load()} disabled={busy} aria-label={t('commands.reload')}>
               <RefreshCw className="size-3.5" />{t('commands.reload')}
@@ -354,7 +354,7 @@ export function LiveCommandsPanel({
       </Card>
 
       {!readOnly && <Card className="h-fit overflow-hidden">
-        <div className="border-b border-line bg-sunken px-5 py-2.5"><MechLabel>{t('commands.form.title')}</MechLabel></div>
+        <div className="border-b border-line bg-sunken px-5 py-2.5"><h2 className="title-card">{t('commands.form.title')}</h2></div>
         <div className="p-5">
           <div role="group" aria-label={t('commands.form.type')} className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {([
@@ -402,7 +402,7 @@ export function LiveCommandsPanel({
               <input
                 type="password" autoComplete="new-password" value={password} disabled={busy}
                 onChange={(e) => { setPassword(e.target.value); resetAttempt() }}
-                className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[13px] outline-none focus:border-ink"
+                className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[13px] outline-none focus:border-ink"
               />
               <span className="text-[11px] text-ink-3">{t('commands.form.passwordHint')}</span>
             </label>
@@ -414,7 +414,7 @@ export function LiveCommandsPanel({
               <select
                 value={pkg} disabled={busy || appList.length === 0} aria-label={t('commands.form.packageLabel')}
                 onChange={(e) => { setPkg(e.target.value); resetAttempt() }}
-                className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-2 text-[13px] text-ink outline-none focus:border-ink"
+                className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-2 text-[13px] text-ink outline-none focus:border-ink"
               >
                 <option value="">{t(apps === null ? 'commands.form.packagesLoading' : 'commands.form.packagePick')}</option>
                 {appList.map((a) => <option key={a.package} value={a.package}>{a.label ? `${a.label} (${a.package})` : a.package}</option>)}

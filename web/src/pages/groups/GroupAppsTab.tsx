@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ExternalLink, Info, Package, Plus, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import { Badge, Button, Card } from '../../components/ui'
 import { fetchDeviceApps, fetchDevices, type ApiDevice, type ApiDeviceApp, type ManagedConfigRule } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
 import { ManagedConfigEditor } from '../policies/ManagedConfigEditor'
@@ -187,7 +187,7 @@ export function GroupAppsTab({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card className="p-4 sm:p-5">
           <div className="flex items-center gap-2" data-testid="group-apps-blocklist">
-            <MechLabel>{t('groupHub.apps.blocklistTitle')}</MechLabel>
+            <h2 className="title-card">{t('groupHub.apps.blocklistTitle')}</h2>
             <Badge tone="neutral">{String(blocked.length)}</Badge>
           </div>
           <p className="mt-1 text-[13px] text-ink-3">{t('groupHub.apps.blocklistHint')}</p>
@@ -247,7 +247,7 @@ export function GroupAppsTab({
 
         <div className="space-y-4">
           <Card className="p-4 sm:p-5">
-            <MechLabel>{t('groupHub.apps.fleetAppsTitle')}</MechLabel>
+            <h2 className="title-card">{t('groupHub.apps.fleetAppsTitle')}</h2>
             <p className="mt-1 text-[13px] text-ink-3">{t('groupHub.apps.fleetAppsHint')}</p>
             {devices.length === 0 ? (
               <p className="mt-3 text-[13px] text-ink-3">{t('groupHub.apps.noDevices')}</p>
@@ -260,7 +260,7 @@ export function GroupAppsTab({
                     aria-label={t('groupHub.apps.selectDevice')}
                     value={selectedDeviceId}
                     onChange={(e) => setSelectedDeviceId(e.target.value)}
-                    className="h-9 rounded-ctl border border-line-strong bg-surface px-3 text-[13px] outline-none focus:border-ink"
+                    className="h-10 rounded-ctl border border-line-strong bg-surface px-3 text-[13px] outline-none focus:border-ink"
                   >
                     {devices.map((d) => (
                       <option key={d.id} value={d.id}>{d.name || d.serial_number || d.id}</option>

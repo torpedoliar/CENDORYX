@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
-import { FileArchive } from 'lucide-react'
+import { FileArchive, History } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Card } from '../../components/ui'
+import { Badge, Card, IconTile } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { useSession } from '../../app/AuthSession'
 import { resolveApiBase } from '../../lib/api'
@@ -35,7 +35,7 @@ export function ReleasesPage() {
       </div>
       <div className="px-6">
         <Card className="overflow-hidden">
-          <div className="border-b border-line px-5 py-3"><h2 className="text-[16px] font-semibold">{t('releases.history')}</h2></div>
+          <div className="card-head"><IconTile size="sm"><History className="size-4" /></IconTile><h2 className="text-[16px] font-semibold">{t('releases.history')}</h2></div>
           <div className="divide-y divide-line">
             {store.releases.map((r) => (
               <div key={r.id} className="flex items-start gap-4 px-5 py-3">

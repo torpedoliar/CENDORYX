@@ -210,7 +210,7 @@ export function GroupSecurityTab({
         <Card className="p-4 sm:p-5">
           <div className="flex items-center gap-2">
             <ShieldCheck className="size-4 text-ink-3" aria-hidden />
-            <MechLabel>{t('groupHub.security.restrictionsTitle')}</MechLabel>
+            <h2 className="title-card">{t('groupHub.security.restrictionsTitle')}</h2>
           </div>
           <p className="mt-1 text-[13px] text-ink-3">{t('groupHub.security.restrictionsHint')}</p>
 
@@ -248,7 +248,7 @@ export function GroupSecurityTab({
           <Card className="p-4 sm:p-5">
             <div className="flex items-center gap-2">
               <KeyRound className="size-4 text-ink-3" aria-hidden />
-              <MechLabel>{t('groupHub.security.exitPinTitle')}</MechLabel>
+              <h2 className="title-card">{t('groupHub.security.exitPinTitle')}</h2>
             </div>
             <p className="mt-1 text-[13px] text-ink-3">{t('groupHub.security.exitPinDesc')}</p>
             <div className="mt-2">
@@ -276,7 +276,7 @@ export function GroupSecurityTab({
           <Card className="p-4 sm:p-5">
             <div className="flex flex-wrap items-center gap-2">
               <Sliders className="size-4 text-ink-3" aria-hidden />
-              <MechLabel>{t('groupHub.security.oemTitle')}</MechLabel>
+              <h2 className="title-card">{t('groupHub.security.oemTitle')}</h2>
               {canWrite && (
                 <Button
                   size="sm"
@@ -304,7 +304,7 @@ export function GroupSecurityTab({
                     value={oem.pkg}
                     onChange={(e) => { setOem({ ...oem, pkg: e.target.value }); setOemError('') }}
                     placeholder="com.zebra.oemconfig.common"
-                    className="mt-1.5 h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[13px] outline-none focus:border-ink"
+                    className="mt-1.5 h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[13px] outline-none focus:border-ink"
                   />
                 </label>
                 <label className="block">

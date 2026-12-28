@@ -5,7 +5,7 @@ import {
   AlertTriangle, Ban, Check, CheckCircle2, Copy, Download, Loader2, Monitor, Printer, RefreshCw, Smartphone, Terminal, ClipboardCheck, QrCodeIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel, Segmented, cx, IconTile } from '../../components/ui'
+import { Badge, Button, Card, Segmented, cx, IconTile } from '../../components/ui'
 import { QrCode } from '../../components/QrCode'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import {
@@ -774,7 +774,7 @@ export function EnrollmentWizard({ base }: { base: string }) {
                   {revokeZone.zone}
                   {platform === 'android' && (
                     <div className="space-y-2 border-t border-line pt-3">
-                      <div className="flex items-center gap-2"><Terminal className="size-4 text-ink-3" /><MechLabel>{t('enrollLive.adbScript.title')}</MechLabel></div>
+                      <div className="flex items-center gap-2"><Terminal className="size-4 text-ink-3" /><h2 className="title-card">{t('enrollLive.adbScript.title')}</h2></div>
                       <div className="grid gap-2 sm:grid-cols-[1fr_140px]">
                         <Segmented
                           label={t('enrollLive.adbScript.platform')}

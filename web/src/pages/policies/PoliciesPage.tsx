@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { AppWindow, Check, Globe, Info, LayoutGrid, MapPin, RefreshCcw, Rocket, ShieldCheck, Undo2 } from 'lucide-react'
+import { AppWindow, Check, Globe, Info, LayoutGrid, MapPin, RefreshCcw, Rocket, ShieldCheck, Undo2, FileText } from 'lucide-react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
+import { Badge, Button, Card, Led, MechLabel, Segmented, cx, IconTile } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { devices, groups, policies, siteById } from '../../mock/data'
 import { fmtNum } from '../../lib/format'
@@ -58,7 +58,7 @@ function DemoPoliciesEditor() {
   return (
     <>
       <p role="note" className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-2.5 text-[13px] text-safety-ink">{t('pol.demoBanner')}</p>
-      <div className="grid gap-4 px-6 xl:grid-cols-[300px_minmax(0,1fr)_340px]">
+      <div className="grid grid-cols-1 gap-4 px-4 sm:px-6 xl:grid-cols-[260px_minmax(0,1fr)] 2xl:grid-cols-[300px_minmax(0,1fr)_340px] [&>:nth-child(3)]:xl:col-start-2 [&>:nth-child(3)]:2xl:col-start-auto">
         {/* list */}
         <div className="space-y-2">
           {policies.map((x) => {
@@ -89,12 +89,12 @@ function DemoPoliciesEditor() {
               <div className="text-[18px] font-semibold">{p.name}</div>
               <div className="mt-0.5 flex flex-wrap gap-1.5">{groups.filter((g) => g.policyId === p.id).map((g) => <Badge key={g.id}>{g.name} · {siteById[g.siteId].name.split(' ')[0]}</Badge>)}</div>
             </div>
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
               <AnimatePresence mode="wait" initial={false}>
                 {changes ? (
                   <motion.span key="c" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2 text-[13px] font-medium text-safety-ink"><span className="size-2 rounded-full bg-safety" style={{ animation: 'led-busy 1.2s linear infinite' }} />{t('pol.changes', { n: changes })}</motion.span>
                 ) : (
-                  <motion.span key="p" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-1.5 font-mono text-[12px] text-ink-3"><Check className="size-3.5 text-ok" />{t('pol.published', { v: versions[activeId] })}</motion.span>
+                  <motion.span key="p" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-1.5 text-[13px] text-ink-3"><Check className="size-3.5 text-ok" />{t('pol.published', { v: versions[activeId] })}</motion.span>
                 )}
               </AnimatePresence>
               <Button disabled={!changes} onClick={() => setDraft(saved[activeId])}><Undo2 className="size-4" />{t('pol.discard')}</Button>
@@ -145,7 +145,7 @@ function DemoPoliciesEditor() {
 
           <Section icon={<LayoutGrid className="size-4" />} title={t('pol.sec.kiosk')}>
             <Row label={t('pol.kioskProfile')} changed={draft.kiosk !== saved[activeId].kiosk}>
-              <select value={draft.kiosk ?? ''} onChange={(e) => set('kiosk', e.target.value || null)} className="h-9 rounded-ctl border border-line-strong bg-surface px-3 text-[14px]">
+              <select value={draft.kiosk ?? ''} onChange={(e) => set('kiosk', e.target.value || null)} className="h-10 rounded-ctl border border-line-strong bg-surface px-3 text-[14px]">
                 <option value="">{t('pol.kioskNone')}</option>
                 {kioskProfiles.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
               </select>
@@ -167,8 +167,8 @@ function DemoPoliciesEditor() {
             {draft.updates === 'window' && (
               <Row label={t('pol.window')}>
                 <span className="flex items-center gap-2 font-mono text-[13px]">
-                  <input type="time" value={draft.window[0]} onChange={(e) => set('window', [e.target.value, draft.window[1]])} className="h-9 rounded-ctl border border-line-strong bg-surface px-2" />–
-                  <input type="time" value={draft.window[1]} onChange={(e) => set('window', [draft.window[0], e.target.value])} className="h-9 rounded-ctl border border-line-strong bg-surface px-2" />
+                  <input type="time" value={draft.window[0]} onChange={(e) => set('window', [e.target.value, draft.window[1]])} className="h-10 rounded-ctl border border-line-strong bg-surface px-2" />–
+                  <input type="time" value={draft.window[1]} onChange={(e) => set('window', [draft.window[0], e.target.value])} className="h-10 rounded-ctl border border-line-strong bg-surface px-2" />
                 </span>
               </Row>
             )}
@@ -242,7 +242,7 @@ function Summary({ lines, scope }: { lines: string[]; scope?: { n: number; pendi
   const { t } = useTranslation()
   return (
     <Card className="overflow-hidden" role="region" aria-label={t('pol.summary')}>
-      <div className="border-b border-line bg-sunken px-5 py-3"><MechLabel>{t('pol.summary')}</MechLabel></div>
+      <div className="card-head"><IconTile size="sm"><FileText className="size-4" /></IconTile><h2>{t('pol.summary')}</h2></div>
       <motion.ul layout className="space-y-2 p-5 text-[14px]">
         <AnimatePresence initial={false}>
           {lines.map((l) => (
@@ -264,7 +264,7 @@ function Summary({ lines, scope }: { lines: string[]; scope?: { n: number; pendi
 function Section({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
     <Card className="overflow-hidden">
-      <div className="flex items-center gap-2 border-b border-line px-5 py-3 text-ink-2">{icon}<h2 className="text-[15px] font-semibold text-ink">{title}</h2></div>
+      <div className="card-head"><IconTile size="sm">{icon}</IconTile><h2>{title}</h2></div>
       <div className="divide-y divide-line px-5">{children}</div>
     </Card>
   )
@@ -471,7 +471,8 @@ function LivePoliciesPanel() {
         )}
       </div>
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+        <div className="card-head">
+          <IconTile size="sm"><ShieldCheck className="size-4" /></IconTile>
           <MechLabel>{t("pol.live.title")}</MechLabel>
           {list && list.length > 0 &&
             <select value={selected} onChange={(e) => { setSelected(e.target.value); void loadDetail(e.target.value) }} aria-label={t("pol.live.policy")}
@@ -516,7 +517,7 @@ function LivePoliciesPanel() {
         </section>}
         {detail && groupDevices.some((dev) => dev.policy_rule_status?.some((r) => r.rule === 'kiosk')) && (
           <div className="border-t border-line px-5 py-3">
-            <MechLabel>{t('pol.live.kioskDeviceStatusTitle')}</MechLabel>
+            <h2 className="title-card">{t('pol.live.kioskDeviceStatusTitle')}</h2>
             <ul className="mt-2 space-y-1.5" aria-label={t('pol.live.kioskDeviceStatusTitle')}>
               {groupDevices.map((dev) => {
                 const kr = dev.policy_rule_status?.find((r) => r.rule === 'kiosk')

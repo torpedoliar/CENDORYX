@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button, Card, Led, MechLabel, Segmented } from '../../components/ui'
+import { Button, Card, Led, Segmented } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
 import { fetchSettings, resolveApiBase, saveSettings, type ApiSettings } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
@@ -106,7 +106,7 @@ export function LiveSettingsCard() {
     <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6">
       <Card className="p-5 sm:p-6">
         <div className="flex flex-wrap items-center gap-2">
-          <MechLabel>{t('settings.live.title')}</MechLabel>
+          <h2 className="title-card">{t('settings.live.title')}</h2>
           {loaded?.updated_at && (
             <span className="ml-auto font-mono text-[11px] text-ink-3">
               {t('settings.live.updated', { who: loaded.updated_by || '—', when: loaded.updated_at.slice(0, 16).replace('T', ' ') })}

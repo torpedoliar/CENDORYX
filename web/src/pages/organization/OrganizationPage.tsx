@@ -25,7 +25,7 @@ const ZONES: string[] = (() => {
   const intl = Intl as unknown as { supportedValuesOf?: (k: string) => string[] }
   return intl.supportedValuesOf?.('timeZone') ?? ['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura', 'UTC']
 })()
-const selectCls = 'h-9 rounded-ctl border border-line-strong bg-surface px-2 text-[13px] outline-none focus:border-ink'
+const selectCls = 'h-10 rounded-ctl border border-line-strong bg-surface px-2 text-[13px] outline-none focus:border-ink'
 
 /**
  * Sites, device groups and admins (pilot plan Task 6). The server decides every request;

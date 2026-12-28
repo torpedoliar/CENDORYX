@@ -123,7 +123,7 @@ export function GroupWebTab({
       <Card className="p-4 sm:p-5">
         <div className="flex flex-wrap items-center gap-2">
           <Globe className="size-4 text-ink-3" aria-hidden />
-          <MechLabel>{t('groupHub.web.title')}</MechLabel>
+          <h2 className="title-card">{t('groupHub.web.title')}</h2>
           <Badge tone={mode === 'off' ? 'neutral' : mode === 'blocklist' ? 'warn' : 'ok'}>
             {mode === 'off' ? t('groupHub.web.modeOff') : mode === 'blocklist' ? t('groupHub.web.modeBlocklist') : t('groupHub.web.modeAllowlist')}
           </Badge>

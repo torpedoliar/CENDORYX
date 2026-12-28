@@ -492,7 +492,7 @@ function LiveUsagePanel() {
     <div className="px-6 pt-5">
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
-          <MechLabel>{t('reports.usage.title')}</MechLabel>
+          <h2 className="title-card">{t('reports.usage.title')}</h2>
           <label className="ml-2 flex items-center gap-1.5 text-[12px] text-ink-3">
             {t('reports.usage.from')}
             <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
@@ -613,7 +613,7 @@ function LiveFleetPanel() {
     <div className="px-6 pt-5">
       <Card className="p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <MechLabel>{t('reports.fleet.title')}</MechLabel>
+          <h2 className="title-card">{t('reports.fleet.title')}</h2>
           <Button size="sm" className="ml-auto" onClick={() => void load()} disabled={busy}>{t('live.reload')}</Button>
         </div>
         <p className="mt-1 text-[12px] text-ink-3">{t('reports.fleet.hint')}</p>
@@ -782,7 +782,7 @@ function LivePilotPanel() {
     <div className="px-6 pt-5" data-testid="pilot-report-panel">
       <Card className="p-5">
         <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3">
-          <MechLabel>{t('reports.pilot.title')}</MechLabel>
+          <h2 className="title-card">{t('reports.pilot.title')}</h2>
           <label className="ml-2 flex items-center gap-1.5 text-[12px] text-ink-3">
             {t('reports.usage.from')}
             <input type="date" value={from} max={to} onChange={(e) => { setFrom(e.target.value); load() }} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />

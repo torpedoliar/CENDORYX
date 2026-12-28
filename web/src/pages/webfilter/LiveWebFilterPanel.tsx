@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import { Badge, Button, Card } from '../../components/ui'
 import { fetchGroups, fetchPolicies, fetchPolicyDetail, resolveApiBase } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
 import { formatUserError } from '../../lib/errors'
@@ -77,7 +77,7 @@ export function LiveWebFilterPanel() {
     <div className="px-6 pt-5">
       <Card className="p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <MechLabel>{t('webFilter.live.title')}</MechLabel>
+          <h2 className="title-card">{t('webFilter.live.title')}</h2>
           <span className="text-[12px] text-ink-3">{t('webFilter.live.hint')}</span>
           <Button size="sm" className="ml-auto" onClick={() => void load()} disabled={busy}>{t('live.reload')}</Button>
         </div>
@@ -87,15 +87,15 @@ export function LiveWebFilterPanel() {
         {!failure && rules != null &&
           <>
             <div className="mt-4 grid grid-cols-3 gap-3">
-              <div className="rounded-lg border border-line bg-sunken px-4 py-3">
+              <div className="rounded-card border border-line bg-surface p-4">
                 <div className="label-mech">{t('webFilter.kpi.blocked')}</div>
                 <div className="mt-1 font-display text-[24px] leading-none font-semibold tnum">{blocked}</div>
               </div>
-              <div className="rounded-lg border border-line bg-sunken px-4 py-3">
+              <div className="rounded-card border border-line bg-surface p-4">
                 <div className="label-mech">{t('webFilter.kpi.allowed')}</div>
                 <div className="mt-1 font-display text-[24px] leading-none font-semibold tnum">{allowed}</div>
               </div>
-              <div className="rounded-lg border border-line bg-sunken px-4 py-3">
+              <div className="rounded-card border border-line bg-surface p-4">
                 <div className="label-mech">{t('webFilter.live.policies')}</div>
                 <div className="mt-1 font-display text-[24px] leading-none font-semibold tnum">{policies}</div>
               </div>

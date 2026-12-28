@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { ArrowRight, Check, Layers, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import { Badge, Button, Card, MechLabel, IconTile } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { inputCls } from '../../components/Modal'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
@@ -22,7 +22,7 @@ import { groups as sampleGroups, siteById as sampleSiteById } from '../../mock/d
 import { EmptyState } from '../../components/EmptyState'
 import { DeviceModeOptions, EditionNotice } from '../../components/EditionNotice'
 
-const selectCls = 'h-9 rounded-ctl border border-line-strong bg-surface px-2.5 text-[13px] outline-none focus:border-ink'
+const selectCls = 'h-10 rounded-ctl border border-line-strong bg-surface px-2.5 text-[13px] outline-none focus:border-ink'
 const MAX_DEVICE_PAGES = 10
 
 type GroupCounts = { total: number; offline: number; paused: number }
@@ -194,9 +194,9 @@ function LiveGroupsPage() {
       {base && (
         <div className="space-y-4 px-4 sm:px-6">
           <Card className="overflow-hidden">
-            <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
-              <Layers className="size-4 text-ink-3" aria-hidden />
-              <MechLabel>{t('groups.listTitle')}</MechLabel>
+            <div className="card-head">
+              <IconTile size="sm"><Layers className="size-4" /></IconTile>
+              <h2>{t('groups.listTitle')}</h2>
               {groups != null && <Badge tone="neutral">{fmtNum(groups.length)}</Badge>}
             </div>
 
@@ -509,9 +509,9 @@ function SampleGroupsPage() {
       <div className="mb-4"><GroupsTabs /></div>
       <div className="px-4 sm:px-6">
         <Card className="overflow-hidden">
-          <div className="flex items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
-            <Layers className="size-4 text-ink-3" aria-hidden />
-            <MechLabel>{t('groups.listTitle')}</MechLabel>
+          <div className="card-head">
+            <IconTile size="sm"><Layers className="size-4" /></IconTile>
+            <h2>{t('groups.listTitle')}</h2>
             <Badge tone="neutral">{t('shell.sample')}</Badge>
           </div>
           {isMobile ? (

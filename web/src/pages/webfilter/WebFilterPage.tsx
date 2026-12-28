@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Copy, Globe, Plus, Search, ShieldOff, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
+import { Badge, Button, Card, Led, MechLabel, Segmented, cx, IconTile } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { FormRow, Modal, inputCls } from '../../components/Modal'
 import { groups } from '../../mock/data'
@@ -106,7 +106,8 @@ function SampleWebFilterPage() {
 
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,1fr)]">
           <Card className="flex min-w-0 flex-col overflow-hidden">
-            <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+            <div className="card-head">
+              <IconTile size="sm"><Globe className="size-4" /></IconTile>
               <h2 className="text-[15px] font-semibold">{t('webFilter.rules')}</h2>
               <div className="ml-auto"><Segmented label={t('webFilter.rules')} value={mode} onChange={setMode}
                 options={[{ value: 'allow', label: t('webFilter.allowedTab') + ' · ' + totals.allow }, { value: 'block', label: t('webFilter.blockedTab') + ' · ' + totals.block }]} /></div>
@@ -120,7 +121,7 @@ function SampleWebFilterPage() {
               </label>
               <FilterSelect label={t('webFilter.col.scope')} value={scope} onChange={setScope} allLabel={t('common.all')}
                 options={[{ value: 'tenant', label: t('webFilter.scopeTenant') }, { value: 'group', label: t('webFilter.form.group') }]} />
-              <button onClick={() => setSortHits((v) => !v)} className="h-9 rounded-ctl border border-line px-3 text-[13px] font-medium text-ink-2 hover:text-ink">
+              <button onClick={() => setSortHits((v) => !v)} className="h-10 rounded-ctl border border-line px-3 text-[13px] font-medium text-ink-2 hover:text-ink">
                 {t('webFilter.col.hits')}{sortHits ? ' ↓' : ' ↑'}
               </button>
               <span className="ml-auto tnum text-[12px] text-ink-3">{fmtNum(visible.length)}</span>

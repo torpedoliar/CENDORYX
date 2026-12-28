@@ -218,7 +218,7 @@ export function ReleaseDeviceModal({
                   spellCheck={false}
                   autoComplete="off"
                   placeholder={expected}
-                  className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[13px] text-ink outline-none focus:border-ink"
+                  className="h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[13px] text-ink outline-none focus:border-ink"
                 />
               </label>
             </div>
@@ -243,7 +243,7 @@ export function ReleaseDeviceModal({
                     spellCheck={false}
                     autoComplete="off"
                     placeholder={expected}
-                    className="h-9 w-full rounded-ctl border border-danger/40 bg-surface px-3 font-mono text-[13px] text-ink outline-none focus:border-danger"
+                    className="h-10 w-full rounded-ctl border border-danger/40 bg-surface px-3 font-mono text-[13px] text-ink outline-none focus:border-danger"
                   />
                 </label>
 

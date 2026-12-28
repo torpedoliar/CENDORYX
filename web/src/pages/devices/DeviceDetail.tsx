@@ -235,7 +235,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           <IconTile tone={d?.connection_state === 'online' ? 'ok' : 'neutral'}><Smartphone className="size-5" /></IconTile>
           <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <MechLabel>{t('device.liveDetailTitle')}</MechLabel>
+          <h2 className="title-card">{t('device.liveDetailTitle')}</h2>
           {release
             ? <span data-testid="release-state"><Badge tone={d?.release_state === 'pending' ? 'warn' : 'neutral'}>{release}</Badge></span>
             : <>
@@ -838,7 +838,7 @@ function DangerTab({ d }: { d: Device }) {
                 <motion.div key="form" {...fade}>
                   <label htmlFor="wipe" className="text-[13px] text-ink-2">{t('device.wipeConfirm', { id: '' })}<span className="font-mono font-medium text-ink">{d.id}</span></label>
                   <input id="wipe" value={typed} onChange={(e) => setTyped(e.target.value.toUpperCase())} spellCheck={false} autoComplete="off" placeholder={d.id}
-                    className="mt-2 h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[13px] outline-none focus:border-danger" />
+                    className="mt-2 h-10 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[13px] outline-none focus:border-danger" />
                   <Button variant="danger" className="mt-3 w-full" disabled={typed !== d.id} onClick={() => setPending(5)}><Trash2 className="size-4" />{t('device.wipeBtn')}</Button>
                 </motion.div>
               )}

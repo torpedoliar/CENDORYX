@@ -269,7 +269,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
       {releasing.length > 0 && (
         <section data-testid="releasing-devices" className="border-t border-line bg-sunken/40 px-5 py-3">
           <div className="flex items-center gap-2">
-            <MechLabel>{t('live.releasing.title')}</MechLabel>
+            <h2 className="title-card">{t('live.releasing.title')}</h2>
             <Badge tone="warn">{releasing.length}</Badge>
           </div>
           <p className="mt-1 text-[12px] text-ink-3">{t('live.releasing.hint')}</p>

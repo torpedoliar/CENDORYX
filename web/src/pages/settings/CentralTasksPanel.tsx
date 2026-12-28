@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
-import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import { Badge, Button, Card } from '../../components/ui'
 import {
   approveCentralTask,
   fetchCentralTasks,
@@ -120,7 +120,7 @@ export function CentralTasksPanel({ base }: { base: string }) {
   return (
     <Card className="overflow-hidden" data-testid="central-tasks-panel" data-spot="tasks">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
-        <MechLabel>{t('instance.centralTasks.title')}</MechLabel>
+        <h2 className="title-card">{t('instance.centralTasks.title')}</h2>
         <Button type="button" disabled={busy} onClick={() => void run(() => pollCentralTasks(base), t('instance.centralTasks.polled'))}>
           {t('instance.centralTasks.refresh')}
         </Button>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { HardDriveDownload, Play } from 'lucide-react'
-import { Badge, Button, MechLabel } from '../../components/ui'
+import { Badge, Button } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
 import {
   fetchInstanceBackups, runInstanceBackup,
@@ -219,7 +219,7 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
         </fieldset>
 
         <div className="space-y-3">
-          <MechLabel>{t('instance.backup.manualTitle')}</MechLabel>
+          <h2 className="title-card">{t('instance.backup.manualTitle')}</h2>
           <p className="text-[12px] text-ink-3">{t('instance.backup.contentsNote')}</p>
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button" variant="primary" disabled={dirty || running || list?.running}
@@ -237,7 +237,7 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
       </div>
 
       <div className="space-y-2 border-t border-line pt-4">
-        <MechLabel>{t('instance.backup.historyTitle')}</MechLabel>
+        <h2 className="title-card">{t('instance.backup.historyTitle')}</h2>
         {list == null && !err && <p className="text-[13px] text-ink-3">{t('instance.loading')}</p>}
         {list && list.runs.length === 0 && <p className="text-[13px] text-ink-3">{t('instance.backup.emptyHistory')}</p>}
         {list && list.runs.length > 0 && (

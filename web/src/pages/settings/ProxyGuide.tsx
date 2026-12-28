@@ -1,7 +1,7 @@
 import { useRef, useState, type ChangeEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Download, Trash2, Upload } from 'lucide-react'
-import { Badge, Button, MechLabel, Segmented } from '../../components/ui'
+import { Badge, Button, Segmented } from '../../components/ui'
 import type { ApiInstanceNetwork } from '../../lib/api'
 
 type Proxy = 'zoraxy' | 'npm'
@@ -107,7 +107,7 @@ export function ProxyGuide({ draft, network, savedCA = '', onUpdateCA }: {
       {network && (
         <div className="rounded-ctl border border-line bg-sunken p-3 text-[12px]">
           <div className="mb-2 flex items-center gap-2">
-            <MechLabel>{t('instance.cert.title')}</MechLabel>
+            <h2 className="title-card">{t('instance.cert.title')}</h2>
             <span className="text-ink-3">{network.managed_pki ? t('instance.cert.managed') : t('instance.cert.files')}</span>
             {network.server_ca_pem && (
               <Button type="button" className="ml-auto" onClick={downloadCA}><Download className="size-4" />{t('instance.cert.download')}</Button>
@@ -130,7 +130,7 @@ export function ProxyGuide({ draft, network, savedCA = '', onUpdateCA }: {
       {onUpdateCA && (
         <div className="rounded-ctl border border-line bg-sunken p-3 text-[12px] space-y-2" data-testid="agent-apk-ca-card">
           <div className="flex flex-wrap items-center gap-2">
-            <MechLabel>{t('instance.cert.caUploadTitle')}</MechLabel>
+            <h2 className="title-card">{t('instance.cert.caUploadTitle')}</h2>
             <span data-testid="agent-apk-ca-status">
               <Badge tone={certCount > 0 ? 'ok' : 'neutral'}>
                 {certCount > 0 ? t('instance.cert.caConfigured', { count: certCount }) : t('instance.cert.caNotConfigured')}
@@ -167,7 +167,7 @@ export function ProxyGuide({ draft, network, savedCA = '', onUpdateCA }: {
       )}
       <div>
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          <MechLabel>{t('instance.guide.title')}</MechLabel>
+          <h2 className="title-card">{t('instance.guide.title')}</h2>
           <div className="ml-auto">
             <Segmented label={t('instance.guide.title')} value={proxy} onChange={setProxy} options={[
               { value: 'zoraxy', label: 'Zoraxy' },

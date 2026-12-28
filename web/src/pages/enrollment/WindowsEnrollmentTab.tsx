@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from
 import { Link } from '@tanstack/react-router'
 import { AlertTriangle, Ban, Loader2, Monitor, Plus, Download } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel, IconTile } from '../../components/ui'
+import { Badge, Button, Card, IconTile } from '../../components/ui'
 import {
   issueEnrollmentToken, revokeEnrollmentToken,
   type ApiAdmin, type ApiEnrollmentConfig, type ApiGroup, type ApiIssuedEnrollmentToken, type ApiLicense,
@@ -164,7 +164,7 @@ export function WindowsEnrollmentTab({
         <div className="card-head">
           <IconTile size="sm"><Monitor className="size-4" /></IconTile>
           <Monitor className="size-4 text-ink-3" aria-hidden />
-          <MechLabel>{t('enrollLive.windows.title')}</MechLabel>
+          <h2 className="title-card">{t('enrollLive.windows.title')}</h2>
         </div>
         <div className="space-y-3 p-5">
           <p className="text-[12px] text-ink-2">{t('enrollLive.windows.subtitle')}</p>
