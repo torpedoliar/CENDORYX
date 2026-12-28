@@ -37,7 +37,7 @@ Lima menu di samping (`app/nav.ts`), tab di dalamnya (`app/AppTabs.tsx`). Alamat
 - Mode demo: `mock/notifications.ts`, diberi label "data contoh".
 
 ## Pola bersama
-- Gaya (DESIGN.md v1.1): token di `styles/index.css`; `Card`, `Button`, `Badge`, `IconTile`, `Segmented`, `tabListCls`/`tabCls` di `components/ui.tsx`; `PageHeader` di `ui2.tsx`; `inputCls` di `Modal.tsx`; gerak di `lib/motion.ts`. Ubah di sana, jangan menyalin gaya per halaman.
+- Gaya (DESIGN.md v1.1): token di `styles/index.css`; `Card`, `Button`, `Badge`, `IconTile`, `Segmented`, `tabListCls`/`tabCls` di `components/ui.tsx`; `PageHeader` di `ui2.tsx`; kepala kartu `card-head` dan judul `title-card` di `styles/index.css`; bingkai Masuk/Setup/Reset di `components/AuthFrame.tsx`; `inputCls` di `Modal.tsx`; gerak di `lib/motion.ts`. Ubah di sana, jangan menyalin gaya per halaman.
 - Beranda "Perlu tindakan": baris dibuat di `pages/overview/actionItems.ts` hanya dari data API. Satu baris per kelompok notifikasi aktif (ganti baris HP terputus dan peringatan); lisensi dan backup tetap punya baris keadaan sendiri; menandai dibaca tidak menghapus baris. Sumber yang gagal dibaca menjadi baris "belum bisa diperiksa"; "tidak ada" hanya bila semua sumber menjawab.
 - Pesan gagal: selalu lewat `formatUserError` (`lib/errors.ts`), tiga baris: apa yang terjadi, langkahnya, `Detail: <kode>`. Jangan tampilkan `err.message`/`reason` server. Baris baru tampil karena `white-space: pre-line` pada `role=alert|status`.
 - Halaman kosong: `components/EmptyState.tsx` + kunci `empty.<jenis>.*`; tanpa hak akses tampil `ask`, bukan tombol.

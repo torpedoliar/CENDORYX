@@ -20,6 +20,8 @@ Two registers, one voice: **90% calm, 10% industrial**. Warm paper behind clean 
 - Icons sit in a tinted tile (`IconTile`); badges are bordered chips; tabs are segmented pills (`tabListCls` / `tabCls`).
 - Page titles use normal case (`title-page`); labels and column headers are 13 px normal case (`label-mech`). Main text is never below 13 px.
 - Barlow Condensed is for large numbers and the wordmark.
+- Monospace only for machine data (serial, IMEI, MAC, IP, package, key, ID, code). Times, counts, battery and names use Barlow.
+- A card header is `card-head`: boxed icon, bold title, actions.
 - Change the shared component or token, not a single page.
 
 ## Surfaces
@@ -31,4 +33,4 @@ Two registers, one voice: **90% calm, 10% industrial**. Warm paper behind clean 
 | Docs (`docs/`) | Read | Prose-first, tables where comparison matters. |
 
 ## Current state
-Design system **v1.1** (rounded style, approved by the owner from the notification panel); changelog in the design-system document. Beranda, device list, device detail and sign-in are fully reworked; other pages inherit the foundation. Logo is a **placeholder** until final identity work happens. Sample QR codes and released APKs in the mockup are non-functional by design.
+Design system **v1.1** (rounded style, approved by the owner from the notification panel); changelog in the design-system document. All dashboard menus use it; operator agent screens and the kiosk preview keep their own fixed look. Logo is a **placeholder** until final identity work happens. Sample QR codes and released APKs in the mockup are non-functional by design.

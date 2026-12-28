@@ -65,6 +65,7 @@ Angka memakai `tabular-nums`.
 - Focus ring: 2 px ink + 2 px safety (terlihat di semua latar).
 
 ## 6. Komponen khas
+- **Kepala kartu** (`card-head`) — ubin ikon, judul tebal 16 px, tombol di kanan.
 - **Ubin ikon** (`IconTile`) — ikon di kotak membulat berwarna lembut sesuai nada.
 - **Lencana** (`Badge`) — chip bergaris; status tetap lampu + kata.
 - **Tab segmen** (`tabListCls`/`tabCls`) — pil putih di atas latar sunken; dipakai tab halaman, detail HP, dan grup.
@@ -148,7 +149,7 @@ Aturan: **tanpa bounce, tanpa parallax, tanpa animasi dekoratif berulang.** Horm
 ## 13. Changelog
 | Versi | Tanggal | Perubahan |
 |---|---|---|
-| v1.1 | 2026-12-28 | Gaya membulat mengikuti panel notifikasi: token radius/bayangan baru, ubin ikon, lencana bergaris, tab segmen, judul halaman huruf biasa, label 13 px, tombol/isian 40 px, halaman muncul 200 ms. Beranda memakai baris kelompok notifikasi. |
+| v1.1 | 2026-12-28 | Gaya membulat mengikuti panel notifikasi: token radius/bayangan baru, ubin ikon, lencana bergaris, tab segmen, judul halaman huruf biasa, label 13 px, tombol/isian 40 px, halaman muncul 200 ms. Beranda memakai baris kelompok notifikasi. Semua menu memakai kepala kartu bersama; huruf mesin hanya untuk data mesin. |
 | v1.0.13 | 2026-10-31 | Pola “sumber data”: sakelar Sample/Live di header, panel Live read API dengan badge mode, skeleton loading, error state, pagination, dan catatan kolom yang belum tersedia di backend. Sampel ditandai eksplisit agar tidak disangka produksi. |
 | v1.0.12 | 2026-10-31 | Layar Reports (KPI + delta, grafik batang ketersediaan, tren kepatuhan SVG, tabel masalah, pustaka laporan terjadwal, ekspor CSV) dan Audit log (banner integritas + rantai hash contoh, filter, tabel virtual, panel detail dengan request id, idempotency key, dan diff sebelum/sesudah). |
 | v1.0.11 | 2026-10-31 | Layar Web filter: strip KPI, tabel aturan domain (mode + cakupan tenant/grup) dengan baris dua tingkat, panel kategori + perlindungan bypass, daftar domain paling sering diblokir. Aturan contoh ditandai jelas tidak ditegakkan. |
