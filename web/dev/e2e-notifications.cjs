@@ -226,8 +226,9 @@ const DESTINATIONS = {
 
       // A reload cancels the request still in flight.
       reset();
+      await page.goto('about:blank'); // leave first: a late request from the old page must not use up the one-off hang
       state.hang = true;
-      const aborted = page.waitForEvent('requestfailed', { predicate: (r) => r.url().includes('/v1/notifications?'), timeout: 5000 });
+      const aborted =page.waitForEvent('requestfailed', { predicate: (r) => r.url().includes('/v1/notifications?'), timeout: 5000 });
       await goto('/overview');
       await bell.waitFor();
       await page.waitForTimeout(500);
