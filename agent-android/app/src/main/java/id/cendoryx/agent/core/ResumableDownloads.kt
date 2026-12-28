@@ -11,14 +11,14 @@ import java.io.IOException
 object ResumableDownloads {
     const val PARTIAL_MAX_AGE_MS = 24L * 60 * 60 * 1000L
     const val PARTIAL_MAX_TOTAL_BYTES = 200L * 1024 * 1024L
-    const val DOWNLOAD_RETRY_BASE_MS = 1_000L
-    const val DOWNLOAD_RETRY_MAX_MS = 4_000L
-    const val DOWNLOAD_MAX_STALL_RETRIES = 3
-    const val DOWNLOAD_MAX_TOTAL_ATTEMPTS = 12
-    const val DOWNLOAD_MAX_TOTAL_WAIT_MS = 15_000L
-    // Measured since the first failure: with 15s connect + 30s read (45s/attempt), worst-case
-    // total idle stays bounded by 45s + 45s + 45s = 135s (2.25 min).
-    const val DOWNLOAD_RETRY_DEADLINE_MS = 45_000L
+    const val DOWNLOAD_RETRY_BASE_MS = 2_000L
+    const val DOWNLOAD_RETRY_MAX_MS = 20_000L
+    const val DOWNLOAD_MAX_STALL_RETRIES = 10
+    const val DOWNLOAD_MAX_TOTAL_ATTEMPTS = 40
+    const val DOWNLOAD_MAX_TOTAL_WAIT_MS = 150_000L
+    // Measured since the first failure: ride out ~2 min outages (e.g. brief Wi-Fi drops)
+    // before failing and leaving the partial on disk. Urgent commands run off this lane.
+    const val DOWNLOAD_RETRY_DEADLINE_MS = 120_000L
 
     private val SHA256_HEX = Regex("^[0-9a-f]{64}$")
     private val CONTENT_RANGE = Regex("^bytes (\\d+)-(\\d+)/(\\d+|\\*)$")

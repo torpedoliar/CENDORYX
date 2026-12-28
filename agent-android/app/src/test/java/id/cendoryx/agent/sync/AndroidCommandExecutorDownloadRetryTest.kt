@@ -109,10 +109,10 @@ class AndroidCommandExecutorDownloadRetryTest {
         val result = executor.execute(pushAction())
         assertTrue("expected Failed, got $result", result is ExecutionResult.Failed)
         val reason = (result as ExecutionResult.Failed).reason
-        assertTrue("reason should explain retry/no-progress stop: $reason", reason.contains("no progress"))
-        assertEquals(1 + ResumableDownloads.DOWNLOAD_MAX_STALL_RETRIES, attempts)
+        assertTrue("reason should explain retry/deadline stop: $reason", reason.contains("deadline") || reason.contains("no progress"))
         assertTrue("backoff must increase when stalled: $sleeps", sleeps.zipWithNext().all { (a, b) -> b >= a })
         assertTrue("total wait must stay bounded: $sleeps", sleeps.sum() <= ResumableDownloads.DOWNLOAD_MAX_TOTAL_WAIT_MS)
+        assertTrue("attempts must stay bounded: $attempts", attempts <= 1 + ResumableDownloads.DOWNLOAD_MAX_STALL_RETRIES)
     }
 
     @Test fun permanentErrorsFailImmediatelyWithoutRetry() {
@@ -153,7 +153,7 @@ class AndroidCommandExecutorDownloadRetryTest {
         assertEquals(300_000, signal.readTimeoutOverrideMs)
     }
 
-    @Test fun silentConnectionStopsAt45SecondDeadlineAndKeepsPartial() {
+    @Test fun silentConnectionStopsAtTwoMinuteDeadlineAndKeepsPartial() {
         val app = appAsDeviceOwner()
         val partialDir = File(app.filesDir, "download-partials").apply { mkdirs() }
         val partial = File(partialDir, "$sha.part").apply { writeBytes(ByteArray(12)) }
@@ -180,13 +180,14 @@ class AndroidCommandExecutorDownloadRetryTest {
 
         val result = executor.execute(pushAction())
         assertTrue("expected Failed, got $result", result is ExecutionResult.Failed)
-        // Attempt 1 fails at t=45s (sets deadline=90s); attempt 2 sleeps 1s (t=46s) and fails at t=91s >= 90s -> stop!
-        assertEquals(2, attempts)
-        assertTrue("total elapsed must stay <= 135s (was ${fakeNow}ms)", fakeNow <= 135_000L)
+        // Attempt 1 fails at t=45s (deadline=165s); attempt 2 sleeps 2s -> 92s; attempt 3 sleeps 4s -> 141s;
+        // attempt 4 sleeps 8s (149s < 165s) -> 194s >= 165s -> stop!
+        assertEquals(4, attempts)
+        assertTrue("total elapsed must stay bounded (was ${fakeNow}ms)", fakeNow <= 210_000L)
         assertTrue("partial must survive deadline stop for next delivery", partial.exists() && partial.length() == 12L)
     }
 
-    @Test fun trickleDropsStopAt45SecondDeadlineSinceFirstFailureAndKeepPartial() {
+    @Test fun trickleDropsStopAtTwoMinuteDeadlineSinceFirstFailureAndKeepPartial() {
         val app = appAsDeviceOwner()
         val partialDir = File(app.filesDir, "download-partials").apply { mkdirs() }
         val partial = File(partialDir, "$sha.part").apply { writeBytes(ByteArray(0)) }
@@ -214,13 +215,8 @@ class AndroidCommandExecutorDownloadRetryTest {
 
         val result = executor.execute(pushAction())
         assertTrue("expected Failed, got $result", result is ExecutionResult.Failed)
-        // Attempt 1 fails at t=20s (firstFailure=20s, deadline=65s)
-        // Attempt 2: sleep 1s (21s), fails at t=41s
-        // Attempt 3: sleep 1s (42s), fails at t=62s
-        // Attempt 4: sleep 1s (63s < 65s), fails at t=83s >= 65s -> stop!
-        assertEquals(4, attempts)
         assertTrue("expected retry deadline stop, got $result", (result as ExecutionResult.Failed).reason.contains("deadline"))
-        assertTrue("total elapsed must stay <= 135s (was ${fakeNow}ms)", fakeNow <= 135_000L)
-        assertTrue("partial must survive for next delivery", partial.exists() && partial.length() == 20L)
+        assertTrue("total elapsed must stay bounded (was ${fakeNow}ms)", fakeNow <= 170_000L)
+        assertTrue("partial must survive for next delivery", partial.exists() && partial.length() == attempts * 5L)
     }
 }

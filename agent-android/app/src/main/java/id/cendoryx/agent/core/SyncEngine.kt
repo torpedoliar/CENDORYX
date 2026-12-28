@@ -38,7 +38,95 @@ data class SyncReport(
     val appliedPolicy: PolicyApplyResult? = null,
     val detail: String? = null,
     val policyFetchFailed: Boolean = false,
+    val wipeRejectedAfterAck: Boolean = false,
 )
+
+/**
+ * Single-threaded background lane for slow download commands (and any normal commands
+ * queued behind an active download) so urgent commands (lock, wipe, reset_password)
+ * never wait behind a network transfer.
+ */
+interface CommandLane {
+    fun drainCompleted(): List<Pair<String, AckOutcome>>
+    fun acknowledgeDrained(commandIds: Collection<String>)
+    fun contains(commandId: String): Boolean
+    fun isBusy(): Boolean
+    fun enqueue(commandId: String, run: () -> AckOutcome): Boolean
+}
+
+class BackgroundCommandLane(
+    private val executor: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "cendoryx-download").apply { isDaemon = true }
+    },
+    private val onCompleted: () -> Unit = {},
+) : CommandLane {
+    private val lock = Any()
+    private val inFlightIds = LinkedHashSet<String>()
+    private val completed = ArrayList<Pair<String, AckOutcome>>()
+    private var activeOrQueuedCount = 0
+
+    override fun drainCompleted(): List<Pair<String, AckOutcome>> = synchronized(lock) {
+        completed.toList()
+    }
+
+    override fun acknowledgeDrained(commandIds: Collection<String>) {
+        if (commandIds.isEmpty()) return
+        val idSet = commandIds.toSet()
+        synchronized(lock) {
+            completed.removeAll { it.first in idSet }
+            inFlightIds.removeAll(idSet)
+        }
+    }
+
+    override fun contains(commandId: String): Boolean = synchronized(lock) {
+        inFlightIds.contains(commandId)
+    }
+
+    override fun isBusy(): Boolean = synchronized(lock) {
+        activeOrQueuedCount > 0
+    }
+
+    fun pendingCompletedCount(): Int = synchronized(lock) {
+        completed.size
+    }
+
+    override fun enqueue(commandId: String, run: () -> AckOutcome): Boolean {
+        synchronized(lock) {
+            if (inFlightIds.contains(commandId)) return false
+            inFlightIds += commandId
+            activeOrQueuedCount++
+        }
+        return try {
+            executor.execute {
+                val outcome = try {
+                    run()
+                } catch (e: RuntimeException) {
+                    AckOutcome.failed("execution failed: " + e.javaClass.simpleName)
+                }
+                synchronized(lock) {
+                    completed.removeAll { it.first == commandId }
+                    completed += commandId to outcome
+                    activeOrQueuedCount--
+                }
+                onCompleted()
+            }
+            true
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            synchronized(lock) {
+                inFlightIds.remove(commandId)
+                activeOrQueuedCount--
+            }
+            false
+        }
+    }
+
+    fun submitMaintenance(task: () -> Unit): Boolean = try {
+        executor.execute(task)
+        true
+    } catch (_: java.util.concurrent.RejectedExecutionException) {
+        false
+    }
+}
 
 enum class EnrollOutcome { ENROLLED, NO_TOKEN, REFUSED, RETRY_LATER, PERMANENT_FAILURE }
 
@@ -139,6 +227,8 @@ class SyncEngine(
     // Package name and running versionCode used to confirm self-update install_app after restart (ADR 0015).
     private val selfPackageName: String? = null,
     private val installedVersionCode: () -> Long? = { null },
+    // Optional background lane keeping slow downloads off the urgent-command path.
+    private val commandLane: CommandLane? = null,
 ) {
     fun enroll(token: String?, facts: DeviceFacts): EnrollReport {
         if (token.isNullOrBlank()) return EnrollReport(EnrollOutcome.NO_TOKEN, "no enrollment token")
@@ -174,7 +264,7 @@ class SyncEngine(
             return SyncReport(SyncOutcome.REENROLL_REQUIRED, detail = "credential expired")
         }
 
-        recoverPendingWipe(credential)?.let { return it }
+        recoverPendingWipe(credential, facts)?.let { return it }
 
         // Fetch the latest published policy, retain it durably, then apply its rules one by
         // one (ADR 0041). The version is "seen" as soon as the snapshot is retained; it is
@@ -233,6 +323,16 @@ class SyncEngine(
             is AgentResponse.Rejected -> return SyncReport(SyncOutcome.PERMANENT_FAILURE, detail = heartbeat.reason)
         }
 
+        val drained = commandLane?.drainCompleted().orEmpty()
+        if (drained.isNotEmpty()) {
+            for ((cmdId, outcome) in drained) {
+                ledger.record(cmdId, outcome)
+                ledger.markAckPending(cmdId)
+            }
+            if (!onLedgerChanged()) return ledgerWriteFailure(0, 0, 0, 0)
+            commandLane?.acknowledgeDrained(drained.map { it.first })
+        }
+
         val (flushedAcked, flushFailure) = flushPendingAcks(credential, applyResult)
         if (flushFailure != null) return flushFailure
 
@@ -252,7 +352,18 @@ class SyncEngine(
         var skipped = 0
         var detail: String? = null
 
-        for (command in commands) {
+        val lane = commandLane
+        val mappedActions = commands.map { it to CommandMapping.actionFor(it) }
+        val ordered = mappedActions.filter { isUrgentCommand(it.second) } + mappedActions.filterNot { isUrgentCommand(it.second) }
+        var enqueueRemainingNormal = lane?.isBusy() == true
+
+        for ((command, action) in ordered) {
+            if (lane != null && lane.contains(command.id)) {
+                // Already running, queued, or awaiting drain on the background lane.
+                // Never execute a second time or report a fake failure on redelivery.
+                skipped++
+                continue
+            }
             if (ledger.contains(command.id)) {
                 // Already executed in an earlier pass whose ack may not have landed (a
                 // reboot, a crash). Re-ack with the recorded outcome; never execute again.
@@ -293,6 +404,60 @@ class SyncEngine(
                 skipped++
                 continue
             }
+            if (lane != null && !isUrgentCommand(action)) {
+                if (isDownloadCommand(action)) enqueueRemainingNormal = true
+                if (enqueueRemainingNormal) {
+                    val expiresAt = command.expiresAtEpochMs
+                    if (expiresAt != null && expiresAt <= now()) {
+                        skipped++
+                        continue
+                    }
+                    if (action is CommandAction.Unsupported) {
+                        val ackOutcome = AckOutcome.failed(action.reason)
+                        ledger.record(command.id, ackOutcome)
+                        if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
+                        when (val ack = retrier.run({ api.ack(credential.secret, command.id, ackOutcome) }, ::isRetryable)) {
+                            is AgentResponse.Success -> acked++
+                            is AgentResponse.Unauthorized -> {
+                                session.onUnauthorized("ack refused (HTTP " + ack.status + ")")
+                                return SyncReport(
+                                    SyncOutcome.REENROLL_REQUIRED,
+                                    heartbeat = true, claimed = commands.size, executed = executed,
+                                    acked = acked, skipped = skipped,
+                                    detail = "credential rejected",
+                                )
+                            }
+                            is AgentResponse.Retryable -> return SyncReport(
+                                SyncOutcome.RETRY_LATER,
+                                heartbeat = true, claimed = commands.size, executed = executed,
+                                acked = acked, skipped = skipped,
+                                detail = ack.reason,
+                            )
+                            is AgentResponse.Rejected -> detail = "ack rejected: " + ack.reason
+                        }
+                        continue
+                    }
+                    val currentVersion = if (isSelfUpdate(action)) installedVersionCode() else null
+                    val trackSelfUpdate = action is CommandAction.InstallApp &&
+                        isSelfUpdate(action) &&
+                        currentVersion != null &&
+                        action.versionCode > currentVersion
+                    if (action is CommandAction.InstallApp && trackSelfUpdate) {
+                        ledger.markSelfUpdateStarted(command.id, action.versionCode)
+                        if (!onLedgerChanged()) {
+                            ledger.clearStarted(command.id)
+                            return ledgerWriteFailure(commands.size, executed, acked, skipped)
+                        }
+                    }
+                    lane.enqueue(command.id) {
+                        when (val result = safeExecute(action)) {
+                            is ExecutionResult.Succeeded -> AckOutcome.Succeeded
+                            is ExecutionResult.Failed -> AckOutcome.failed(result.reason)
+                        }
+                    }
+                    continue
+                }
+            }
             val outcome = executeAndMap(command, credential.deviceId, now())
             if (outcome?.storageFailed == true) {
                 return ledgerWriteFailure(commands.size, executed, acked, skipped)
@@ -316,6 +481,7 @@ class SyncEngine(
                     acked = acked,
                     skipped = skipped,
                     appliedPolicy = applyResult,
+                    heartbeatFacts = heartbeatFacts,
                     onRejected = { reason -> detail = "ack rejected: " + reason },
                 )?.let { return it }
                 continue
@@ -366,7 +532,7 @@ class SyncEngine(
         )
     }
 
-    private fun recoverPendingWipe(credential: AgentCredential): SyncReport? {
+    private fun recoverPendingWipe(credential: AgentCredential, facts: HeartbeatFacts? = null): SyncReport? {
         val intent = wipeIntentStore.load() ?: return null
         if (intent.deviceId != credential.deviceId || isWipeIntentExpired(intent, now())) {
             wipeIntentStore.clear()
@@ -382,6 +548,7 @@ class SyncEngine(
                 acked = 0,
                 skipped = 0,
                 appliedPolicy = null,
+                heartbeatFacts = facts,
             )
         }
         if (intent.state == WipeIntentState.ACK_CONFIRMED) {
@@ -395,6 +562,7 @@ class SyncEngine(
                 acked = 0,
                 skipped = 0,
                 appliedPolicy = null,
+                heartbeatFacts = facts,
                 continueWhenExpired = true,
             )
         }
@@ -407,6 +575,7 @@ class SyncEngine(
             acked = 0,
             skipped = 0,
             appliedPolicy = null,
+            heartbeatFacts = facts,
             continueWhenBlockedAfterAck = true,
             onRejected = {},
         )
@@ -421,6 +590,7 @@ class SyncEngine(
         acked: Int,
         skipped: Int,
         appliedPolicy: PolicyApplyResult?,
+        heartbeatFacts: HeartbeatFacts? = null,
         continueWhenBlockedAfterAck: Boolean = false,
         onRejected: (String) -> Unit,
     ): SyncReport? {
@@ -485,6 +655,7 @@ class SyncEngine(
                         acked = newAcked,
                         skipped = skipped,
                         appliedPolicy = appliedPolicy,
+                        heartbeatFacts = heartbeatFacts,
                         continueWhenExpired = continueWhenBlockedAfterAck,
                     )
                 }
@@ -522,6 +693,7 @@ class SyncEngine(
         acked: Int,
         skipped: Int,
         appliedPolicy: PolicyApplyResult?,
+        heartbeatFacts: HeartbeatFacts? = null,
         continueWhenExpired: Boolean = false,
     ): SyncReport? {
         if (isWipeIntentExpired(intent, now())) {
@@ -556,6 +728,7 @@ class SyncEngine(
             acked = acked,
             skipped = skipped,
             appliedPolicy = appliedPolicy,
+            heartbeatFacts = heartbeatFacts,
         )
     }
 
@@ -568,12 +741,18 @@ class SyncEngine(
         acked: Int,
         skipped: Int,
         appliedPolicy: PolicyApplyResult?,
+        heartbeatFacts: HeartbeatFacts? = null,
     ): SyncReport {
         val reason = intent.failureReason?.takeIf { it.isNotBlank() } ?: "wipe failed"
         val ack = retrier.run(
             { api.ack(credential.secret, intent.commandId, AckOutcome.failed(reason)) },
             ::isRetryable,
         )
+        if (ack !is AgentResponse.Unauthorized && heartbeatFacts != null) {
+            // Ping server right away so last_seen_at advances; the caller also schedules one
+            // follow-up past the server's 1-minute wipeContactMargin (7-40).
+            runCatching { api.heartbeat(credential.secret, heartbeatFacts) }
+        }
         return when (ack) {
             is AgentResponse.Success -> {
                 wipeIntentStore.clear()
@@ -582,6 +761,7 @@ class SyncEngine(
                     heartbeat = heartbeat, claimed = claimed, executed = executed,
                     acked = acked + 1, skipped = skipped, appliedPolicy = appliedPolicy,
                     detail = "wipe failed after ack: $reason",
+                    wipeRejectedAfterAck = true,
                 )
             }
             is AgentResponse.Rejected -> {
@@ -593,6 +773,7 @@ class SyncEngine(
                     heartbeat = heartbeat, claimed = claimed, executed = executed,
                     acked = acked, skipped = skipped, appliedPolicy = appliedPolicy,
                     detail = "wipe failed after ack: $reason",
+                    wipeRejectedAfterAck = true,
                 )
             }
             is AgentResponse.Unauthorized -> {
@@ -610,6 +791,7 @@ class SyncEngine(
                 heartbeat = heartbeat, claimed = claimed, executed = executed,
                 acked = acked, skipped = skipped,
                 detail = ack.reason,
+                wipeRejectedAfterAck = true,
             )
         }
     }
@@ -840,6 +1022,16 @@ class SyncEngine(
         const val WIPE_INTENT_TTL_MS = 24 * 60 * 60_000L
         // A reset the device could not run within this window is not attempted silently later.
         const val WIPE_INTENT_MAX_DELAY_MS = 30 * 60_000L
+
+        fun isUrgentCommand(action: CommandAction): Boolean = when (action) {
+            CommandAction.Lock, CommandAction.Wipe, is CommandAction.ResetPassword -> true
+            else -> false
+        }
+
+        fun isDownloadCommand(action: CommandAction): Boolean = when (action) {
+            is CommandAction.InstallApp, is CommandAction.PushFile -> true
+            else -> false
+        }
 
         /** agent-v1 §6: expired at or past deadline (`now >= expiresAt`), or past local recovery bounds. */
         fun isWipeIntentExpired(

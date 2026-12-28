@@ -44,6 +44,7 @@ import id.cendoryx.agent.core.RuleApplyState
 import id.cendoryx.agent.core.RuleOutcome
 import id.cendoryx.agent.core.ShiftEvents
 import id.cendoryx.agent.core.ApkDownloader
+import id.cendoryx.agent.core.BackgroundCommandLane
 import id.cendoryx.agent.core.SyncEngine
 import id.cendoryx.agent.core.SyncOutcome
 import id.cendoryx.agent.core.SyncReport
@@ -65,6 +66,22 @@ import id.cendoryx.agent.store.KeystoreOutboxCipher
  */
 object AgentSync {
     private const val TAG = "CendoryxSync"
+    // Just past server's 1-minute wipeContactMargin so web flips "Diterima HP" -> Gagal promptly (7-40).
+    internal const val WIPE_REJECTED_HEARTBEAT_DELAY_MS = 65_000L
+
+    @Volatile private var commandLane: BackgroundCommandLane? = null
+    private val selfUpdateInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val prereqInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun backgroundLane(context: Context): BackgroundCommandLane {
+        commandLane?.let { return it }
+        val appContext = context.applicationContext
+        return synchronized(this) {
+            commandLane ?: BackgroundCommandLane(
+                onCompleted = { AgentScheduler.syncNow(appContext) },
+            ).also { commandLane = it }
+        }
+    }
 
     enum class RunKind { OK, NO_CONFIG, NO_CREDENTIAL, RETRY_LATER, REENROLL_REQUIRED, PERMANENT_FAILURE }
 
@@ -123,6 +140,8 @@ object AgentSync {
                 }
             },
         )
+        val lane = backgroundLane(context)
+        val appContext = context.applicationContext
         fun buildEngine(client: HttpAgentApi): SyncEngine = SyncEngine(
             api = client,
             executor = executor,
@@ -145,12 +164,26 @@ object AgentSync {
             wipeIntentStore = store.wipeIntentStore(),
             selfPackageName = context.packageName,
             installedVersionCode = { BuildConfig.VERSION_CODE.toLong() },
+            commandLane = lane,
             // The heartbeat names the device's custody mode (ADR 0009): the status screen
             // offers named Check In only on shared_login groups.
             onHeartbeat = { reply ->
                 store.saveDeviceMode(reply.deviceMode)
                 reply.agentUpdate?.let { update ->
-                    selfUpdateIfDue(context, store, executor, apkDownloader, update)
+                    val now = System.currentTimeMillis()
+                    if (update.versionCode > BuildConfig.VERSION_CODE.toLong() &&
+                        store.selfUpdateDue(update.versionCode, now) &&
+                        selfUpdateInFlight.compareAndSet(false, true)
+                    ) {
+                        val submitted = lane.submitMaintenance {
+                            try {
+                                selfUpdateIfDue(appContext, AgentStore(appContext), executor, apkDownloader, update)
+                            } finally {
+                                selfUpdateInFlight.set(false)
+                            }
+                        }
+                        if (!submitted) selfUpdateInFlight.set(false)
+                    }
                 }
             },
         )
@@ -319,37 +352,54 @@ object AgentSync {
         }
 
         var sync = engine.sync(heartbeatFacts(context, store.policyVersionSeen()))
+        if (sync.wipeRejectedAfterAck) {
+            AgentScheduler.scheduleRetryAfter(appContext, WIPE_REJECTED_HEARTBEAT_DELAY_MS)
+        }
         if (sync.outcome == SyncOutcome.SYNCED) {
             armResetPasswordToken(context, store)
         }
         store.saveAckLedger(ledger)
-        // Fase C & D: flush outbox, sync inventory, run Stage 3 prerequisite installs before
-        // doorbell hold, then converge immediately once prerequisites finish or fail permanently.
+        // Fase C & D: flush outbox, sync inventory, and run Stage 3 prerequisite installs on
+        // the background download lane so slow APK transfers never block urgent commands.
         if (sync.outcome == SyncOutcome.SYNCED) {
             flushOutbox(store, api, session, outbox)
             reportInventory(context, api, session, store)
-            val prereqSummary = KioskPrerequisiteInstaller(
-                context = context,
-                store = store,
-                appendOutboxEvent = { kind, payload, at -> outbox.append(kind, payload, at) },
-                downloader = apkDownloader,
-                installApk = executor::installApk,
-            ).runIfWaiting()
-            if (prereqSummary.shouldConverge) {
-                reportInventory(context, api, session, store)
-                val converged = reapplyStoredPolicy(context, store, admin, outbox)
-                val secret = session.state.credential?.secret
-                if (converged != null && secret != null) {
-                    val confirmFacts = heartbeatFacts(context, store.policyVersionSeen()).copy(
-                        appliedPolicyVersion = converged.takeIf { it.allTerminal }?.version,
-                        policyApplyState = converged.level(),
-                        policyRuleStatus = converged.toWire(),
-                    )
-                    api.heartbeat(secret, confirmFacts)
+            if (prereqInFlight.compareAndSet(false, true)) {
+                val prereqApi = api
+                val prereqSession = session
+                val submitted = lane.submitMaintenance {
+                    try {
+                        val prereqStore = AgentStore(appContext)
+                        val prereqOutbox = outbox(appContext)
+                        val prereqSummary = KioskPrerequisiteInstaller(
+                            context = appContext,
+                            store = prereqStore,
+                            appendOutboxEvent = { kind, payload, at -> prereqOutbox.append(kind, payload, at) },
+                            downloader = apkDownloader,
+                            installApk = executor::installApk,
+                        ).runIfWaiting()
+                        if (prereqSummary.shouldConverge) {
+                            reportInventory(appContext, prereqApi, prereqSession, prereqStore)
+                            val converged = reapplyStoredPolicy(appContext, prereqStore, admin, prereqOutbox)
+                            val secret = prereqSession.state.credential?.secret
+                            if (converged != null && secret != null) {
+                                val confirmFacts = heartbeatFacts(appContext, prereqStore.policyVersionSeen()).copy(
+                                    appliedPolicyVersion = converged.takeIf { it.allTerminal }?.version,
+                                    policyApplyState = converged.level(),
+                                    policyRuleStatus = converged.toWire(),
+                                )
+                                prereqApi.heartbeat(secret, confirmFacts)
+                            }
+                            flushOutbox(prereqStore, prereqApi, prereqSession, prereqOutbox)
+                            AgentScheduler.syncNow(appContext)
+                        } else if (prereqSummary.retryDelayMs != null && prereqSummary.retryDelayMs > 0L) {
+                            AgentScheduler.scheduleRetryAfter(appContext, prereqSummary.retryDelayMs)
+                        }
+                    } finally {
+                        prereqInFlight.set(false)
+                    }
                 }
-                flushOutbox(store, api, session, outbox)
-            } else if (prereqSummary.retryDelayMs != null && prereqSummary.retryDelayMs > 0L) {
-                AgentScheduler.scheduleRetryAfter(context, prereqSummary.retryDelayMs)
+                if (!submitted) prereqInFlight.set(false)
             }
             store.saveAckLedger(ledger)
         }

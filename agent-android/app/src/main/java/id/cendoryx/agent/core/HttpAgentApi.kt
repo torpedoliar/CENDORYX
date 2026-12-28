@@ -111,16 +111,17 @@ class HttpAgentApi(
                 maxBytes,
                 expectedSha256,
             )
+            val kind = if (path.startsWith("/v1/agent/files/")) "file" else "apk"
             if (copied <= 0) {
                 downloadTarget.delete()
                 dest.delete()
-                AgentResponse.Rejected(0, "empty apk")
+                AgentResponse.Rejected(0, "empty $kind")
             } else {
                 val actual = ApkDigest.sha256Hex(downloadTarget)
                 if (!actual.equals(expectedSha256, ignoreCase = true)) {
                     downloadTarget.delete()
                     dest.delete()
-                    AgentResponse.Rejected(0, "apk hash mismatch")
+                    AgentResponse.Rejected(0, "$kind hash mismatch")
                 } else {
                     if (downloadTarget.absolutePath != dest.absolutePath) {
                         ResumableDownloads.moveIntoPlace(downloadTarget, dest)
