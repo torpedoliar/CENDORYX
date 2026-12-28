@@ -430,7 +430,7 @@ export const en = {
       "kioskRevokedToast": "Kiosk approval revoked for {{pkg}}",
       "launchableYes": "Launchable",
       "launchableNo": "No launcher",
-      "selfUpdateBody": "Per-app third-party auto-update is not available yet — use Install above to queue install_app to a device or group. Cendoryx Agent itself supports stable heartbeat self-update (agent_update)."
+      "selfUpdateBody": "Per-app third-party auto-update is not available yet — use Install above to send an install command to a device or group. Cendoryx Agent itself supports updating itself on the stable track whenever it checks in."
     },
     "autoTitle": "Automatic updates",
     "autoHint": "After a stable release is published, eligible devices download and install it in their maintenance window. Pilot releases are manual until promoted.",
@@ -753,7 +753,7 @@ export const en = {
       "wipeSurvived": "{{device}} contacted the server again, so the reset did not happen and its data is still on the phone. Send the wipe again, or release the phone.",
       "wipeUnconfirmed": "{{device}} reported that the reset failed, but this is not certain yet. Check the phone, then send the wipe again or release it.",
       "licenseSetConflict": "The new license file does not match the one already installed, so it was not used. The current license stays in force. Contact your Cendoryx supplier.",
-      "deviceOffline": "{{device}} offline ({{silent}}m without a heartbeat, threshold {{threshold}}m)",
+      "deviceOffline": "{{device}} offline (no contact for {{silent}}m, threshold {{threshold}}m)",
       "deviceBatteryLow": "{{device}} battery at {{pct}}% and not charging",
       "deviceStorageLow": "{{device}} storage low ({{free}} MiB free)",
       "deviceGeofence": "{{device}} left the site geofence ({{meters}} m from centre)",
@@ -1428,8 +1428,8 @@ export const en = {
       "wipeSubmit": "Start factory wipe & release",
       "wipeQueued": "Wipe command queued. Once the phone receives it, if it does not contact the server again within 45 minutes, it is released.",
       "wipeDispatchError": "Could not queue factory wipe",
-      "lockNote": "The device remains enrolled and continues reporting heartbeats and location fixes.",
-      "lockNote_windows": "The PC stays enrolled and keeps reporting heartbeats.",
+      "lockNote": "The device remains enrolled and keeps checking in and sending location fixes.",
+      "lockNote_windows": "The PC stays enrolled and keeps checking in.",
       "lockSubmit": "Lock device now",
       "lockQueued": "Lock command queued — check Location and Commands below",
       "lockQueued_windows": "Lock command queued — check Commands below",
@@ -2376,11 +2376,11 @@ export const en = {
   "webFilter": {
     "title": "Web filter",
     "subtitle": "Domains and categories blocked by the agent’s local DNS filter",
-    "mockBanner": "The KPIs, categories, hit counts and bypass toggles below are sample data. Enforcement itself is real: the web_filter rule of a published policy drives the agent's DNS VPN — it is mirrored in the live panel above. Author rules in Policies.",
+    "mockBanner": "The KPIs, categories, hit counts and bypass toggles below are sample data. Enforcement itself is real: the web filter rule of a published policy drives the agent's DNS VPN — it is mirrored in the live panel above. Author rules in Policies.",
     "live": {
       "subtitle": "Which websites each group may or may not open on its devices",
       "title": "Active web filter rules",
-      "hint": "web_filter rules from published policies — what the agent's DNS VPN enforces",
+      "hint": "web filter rules from published policies — what the agent's DNS VPN enforces",
       "error": "Could not read policies.",
       "loading": "Reading published policies…",
       "policies": "Filtered policies",
@@ -3614,7 +3614,7 @@ export const en = {
       "central_maintenance_window_end": "24-hour time; may cross midnight (e.g. 01:00 to 04:00).",
       "central_maintenance_window_timezone": "IANA name such as UTC or Asia/Jakarta; required, no default assumption.",
       "updates_channel": "stable follows general releases; pilot receives early builds.",
-      "agent_update_channel": "APK track devices follow on heartbeat checks.",
+      "agent_update_channel": "APK track devices follow when they check in.",
       "agent_update_rollout_percent": "Deterministic per-device percentage (0–100%)."
     }
   },
@@ -3894,7 +3894,7 @@ export const en = {
       "stale_license_set": "This license file is older than the currently installed license set sequence.",
       "set_conflict": "This license set conflicts with an already installed set at the same sequence.",
       "downgrade_v2_rejected": "An activation code or an old license file cannot be used: this MDM already has a newer license. A code that was already used cannot be used again. To add seats or renew, contact the License Server operator, then press Check now.",
-      "future_license_set": "This license set's issued_at timestamp is too far in the future for this server's clock.",
+      "future_license_set": "This license set's issue time is too far in the future for this server's clock.",
       "update_rejected": "The update bundle or version was rejected by the updater.",
       "rollback_rejected": "Rollback was rejected by the updater.",
       "delivery_failed": "Notification delivery failed. Check your SMTP or Telegram settings.",
