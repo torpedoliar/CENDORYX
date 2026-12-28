@@ -1890,11 +1890,24 @@
     if (opts && opts.reloadCustomerLicenses && state.customerFilter) {
       await loadCustomerLicenses();
     }
+    // Something may just have been fixed here; do not leave its card up for a minute.
+    bell?.reload();
     return true;
+  }
+
+  // The bell lives in notifications.js; here it only opens the page a card points at.
+  let bell = null;
+  function openNotification(dest) {
+    if (dest.installationId) openServer(dest.customerId, dest.installationId);
+    else navigate(dest.path);
   }
 
   async function enterConsole(op) {
     state.operator = op;
+    if (!bell) bell = window.CendoryxNotifications?.create({ host: $('bell-root'), go: openNotification });
+    // Not before a mandatory 2FA enrolment: the console is closed until then.
+    if (mustEnroll(op)) bell?.stop();
+    else bell?.start(op.role);
     $('setup-view').classList.add('hidden');
     $('login-view').classList.add('hidden');
     $('console-view').classList.remove('hidden');
@@ -2022,6 +2035,7 @@
   }
 
   function signOutToLogin(notice) {
+    bell?.stop();
     const prevEmail = state.operator && state.operator.email;
     state.operator = null;
     state.wiz = null;

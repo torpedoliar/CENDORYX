@@ -239,9 +239,12 @@
               <span>Server lisensi aktif</span>
             </span>
           </div>
-          <div class="search-box" role="search">
-            <input id="global-search" type="search" aria-controls="search-results" aria-label="Cari pelanggan, server, nomor lisensi, atau menu" placeholder="Cari pelanggan, server, lisensi, menu…" autocomplete="off" />
-            <div id="search-results" class="search-results hidden" aria-live="polite"></div>
+          <div class="topbar-right">
+            <div class="search-box" role="search">
+              <input id="global-search" type="search" aria-controls="search-results" aria-label="Cari pelanggan, server, nomor lisensi, atau menu" placeholder="Cari pelanggan, server, lisensi, menu…" autocomplete="off" />
+              <div id="search-results" class="search-results hidden" aria-live="polite"></div>
+            </div>
+            <div id="bell-root"></div>
           </div>
         </header>
 
@@ -1617,6 +1620,7 @@
     </div>
   </div>
   <script src="/assets/vendor/qrcode.js"></script>
+  <script src="/assets/notifications.js"></script>
   <script src="/assets/app.js"></script>
 </body>
 </html>

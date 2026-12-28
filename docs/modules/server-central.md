@@ -28,6 +28,8 @@ Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-serve
 - Jenis (`category`): `expired`, `expiring`, `pending_pickup` (license); `duplicate_identity`, `silent`, `task_failed`, `task_ended` (installation); `registration_expired`, `no_server` (customer); `backup_failed`, `update_failed` (server, hanya Pemilik, disaring di server).
 - `POST /v1/notifications/read` (asal harus sama): `{"groups":[{"key","up_to"}]}` (1-100) atau `{"all_up_to"}` → 204. Waktu RFC3339Nano, masa depan dipotong ke waktu server, tanda baca tidak pernah mundur; per operator (`license_notification_read`).
 - `unread` = ada anggota yang mulai (atau naik ke `critical`, 7 hari terakhir) sesudah tanda baca. Tugas gagal/ditolak/kedaluwarsa dihitung 7 hari atau sampai tugas sejenis berhasil; `manual_*` sampai tugas sejenis berhasil. `scope=resolved` hanya bisa memuat yang riwayatnya tersimpan: tugas, backup, pembaruan (7 hari).
+- Panel: `ui/notifications.js` (lonceng di kepala halaman), muat ulang 60 detik (melambat saat gagal, berhenti saat tab tersembunyi) dan sesudah `refreshLiveResources`. Tujuan kartu mengikuti peran; yang dituju diberi class `spot`. Teks server hanya lewat `textContent`. Jenis baru wajib ditambah di `KINDS`.
+- Agregat instalasi (`aggregate` di `GET /v1/installations`) menyertakan `lapsed_at` bila paketnya habis (tidak ada untuk yang dibatalkan); Beranda memakainya untuk server v3.
 
 ## Kode Koneksi
 - UI License Server menyusun `CDX1.` + base64url (tanpa padding) dari JSON `{"u","k","f"}`: alamat publik, kode registrasi, sidik jari otoritas. Contoh palsu untuk klien: `server/internal/licenseserver/testdata/kode-koneksi-contoh.json`.
