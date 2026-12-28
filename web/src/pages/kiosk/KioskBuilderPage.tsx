@@ -342,7 +342,7 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
           <MechLabel>{t('kiosk.assignedTo')}</MechLabel>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
             <Badge>{active.group_name}</Badge>
-            <span className="font-mono text-[12px] text-ink-3">{t('kiosk.devicesN', { n: fmtNum(active.device_count) })}</span>
+            <span className="tnum text-[12px] text-ink-3">{t('kiosk.devicesN', { n: fmtNum(active.device_count) })}</span>
           </div>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -353,11 +353,11 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
           ) : active.has_draft ? (
             <Badge tone="warn">{t('kiosk.draft')}</Badge>
           ) : active.published_version != null ? (
-            <span className="flex items-center gap-1.5 font-mono text-[12px] text-ink-3">
+            <span className="flex items-center gap-1.5 tnum text-[12px] text-ink-3">
               <Check className="size-3.5 text-ok" />{t('kiosk.published', { v: active.published_version })}
             </span>
           ) : (
-            <span className="font-mono text-[12px] text-ink-3">{t('kiosk.neverPublished')}</span>
+            <span className="tnum text-[12px] text-ink-3">{t('kiosk.neverPublished')}</span>
           )}
           {canWrite && (
             <>
@@ -418,7 +418,7 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
         }
         exitSlot={
           <div className="space-y-2">
-            <p className="font-mono text-[12px] text-ink-3">{pinConfigured ? t('kiosk.pinConfigured') : t('kiosk.pinNotSet')}</p>
+            <p className="tnum text-[12px] text-ink-3">{pinConfigured ? t('kiosk.pinConfigured') : t('kiosk.pinNotSet')}</p>
             {canWrite && (
               <Field label={t('kiosk.setPinLabel')}>
                 <input aria-label={t('kiosk.setPinLabel')} type="password" inputMode="numeric" autoComplete="new-password"
@@ -487,7 +487,7 @@ function DemoKioskBuilder() {
           <MechLabel>{t('kiosk.assignedTo')}</MechLabel>
           <div className="mt-0.5 flex flex-wrap gap-1.5">
             {active.groupIds.map((g) => <Badge key={g}>{groupById[g].name} · {siteById[groupById[g].siteId].name.split(' ')[0]}</Badge>)}
-            <span className="font-mono text-[12px] text-ink-3">{t('kiosk.devicesN', { n: fmtNum(deviceCount) })}</span>
+            <span className="tnum text-[12px] text-ink-3">{t('kiosk.devicesN', { n: fmtNum(deviceCount) })}</span>
           </div>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -496,7 +496,7 @@ function DemoKioskBuilder() {
               <span className="size-2 rounded-full bg-safety" />{t('kiosk.draft')}
             </span>
           ) : (
-            <span className="flex items-center gap-1.5 font-mono text-[12px] text-ink-3">
+            <span className="flex items-center gap-1.5 tnum text-[12px] text-ink-3">
               <Check className="size-3.5 text-ok" />{t('kiosk.published', { v: active.version })}
             </span>
           )}

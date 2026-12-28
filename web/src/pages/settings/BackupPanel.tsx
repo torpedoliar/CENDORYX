@@ -242,7 +242,7 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
         {list && list.runs.length === 0 && <p className="text-[13px] text-ink-3">{t('instance.backup.emptyHistory')}</p>}
         {list && list.runs.length > 0 && (
           <div className="overflow-x-auto rounded-ctl border border-line">
-            <table className="w-full text-left text-[12px]" data-testid="backup-history-table">
+            <table className="w-full min-w-[620px] text-left text-[12px]" data-testid="backup-history-table">
               <thead className="border-b border-line bg-sunken text-ink-3">
                 <tr>
                   <th className="px-3 py-2 font-medium">{t('instance.backup.col.time')}</th>
@@ -261,7 +261,7 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
                     <td className="px-3 py-2 font-mono break-all">
                       {r.status === 'failed' ? t('instance.backup.runFailed') : (r.file_name || r.destination)}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right font-mono">{r.size_bytes > 0 ? fmtBytes(r.size_bytes) : '—'}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right tnum">{r.size_bytes > 0 ? fmtBytes(r.size_bytes) : '—'}</td>
                   </tr>
                 ))}
               </tbody>

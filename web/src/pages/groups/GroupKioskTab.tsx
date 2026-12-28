@@ -318,11 +318,11 @@ export function GroupKioskTab({
           ) : detail.has_draft ? (
             <Badge tone="warn">{t('groupHub.draftSavedBadge')}</Badge>
           ) : detail.published_version != null ? (
-            <span className="flex items-center gap-1.5 font-mono text-[13px] text-ink-3">
+            <span className="flex items-center gap-1.5 tnum text-[13px] text-ink-3">
               <Check className="size-3.5 text-ok" />{t('kiosk.published', { v: detail.published_version })}
             </span>
           ) : (
-            <span className="font-mono text-[13px] text-ink-3">{t('kiosk.neverPublished')}</span>
+            <span className="tnum text-[13px] text-ink-3">{t('kiosk.neverPublished')}</span>
           )}
           <OtherDraftBadge storedDraftSections={policy.storedDraftSections} currentSection="kiosk" />
         </div>
@@ -437,7 +437,7 @@ export function GroupKioskTab({
         }
         exitSlot={
           <div className="space-y-2">
-            <p className="font-mono text-[13px] text-ink-3">{pinConfigured ? t('kiosk.pinConfigured') : t('kiosk.pinNotSet')}</p>
+            <p className="tnum text-[13px] text-ink-3">{pinConfigured ? t('kiosk.pinConfigured') : t('kiosk.pinNotSet')}</p>
             {canWrite && (
               <Field label={t('kiosk.setPinLabel')}>
                 <input aria-label={t('kiosk.setPinLabel')} type="password" inputMode="numeric" autoComplete="new-password"

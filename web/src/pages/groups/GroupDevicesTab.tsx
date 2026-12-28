@@ -2,14 +2,14 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { AlertTriangle, Archive, ArrowRightLeft, ChevronLeft, ChevronRight, Loader2, Play, Plus, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, Led, MechLabel } from '../../components/ui'
+import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
 import {
   dispatchDeviceCommand, fetchDevice, fetchDevices, shortId,
   type ApiDevice, type ApiDeviceDetail, type ApiDevicesPage,
 } from '../../lib/api'
 import { policyVersionLabel } from '../../lib/releaseState'
 import { formatRuleApplyReason, formatUserError } from '../../lib/errors'
-import { fmtAgo, fmtNum } from '../../lib/format'
+import { fmtAgo, fmtNum, platformLabel } from '../../lib/format'
 import { useMediaQuery } from '../../lib/useMediaQuery'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
@@ -204,7 +204,7 @@ export function GroupDevicesTab({
           <Button size="sm" onClick={prev} disabled={pageIndex === 0} aria-label={t('live.previous')}>
             <ChevronLeft className="size-3.5" />
           </Button>
-          <span className="font-mono text-[12px] text-ink-2 tnum">{pageIndex + 1}</span>
+          <span className="text-[12px] text-ink-2 tnum">{pageIndex + 1}</span>
           <Button size="sm" onClick={next} disabled={!page?.next_page_token} aria-label={t('live.next')}>
             <ChevronRight className="size-3.5" />
           </Button>
@@ -237,8 +237,8 @@ export function GroupDevicesTab({
                 <div key={d.id} className="space-y-2.5 p-4 text-[13px]">
                   <div className="flex items-start justify-between gap-2">
                     <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="min-w-0 font-medium hover:underline">
-                      <span className="block truncate font-mono text-[14px] text-ink">{d.name || d.serial_number || shortId(d.id)}</span>
-                      <span className="block font-mono text-[12px] text-ink-3">{shortId(d.id)} · {d.platform}</span>
+                      <span className={cx('block truncate text-[14px] text-ink', !d.name && 'font-mono')}>{d.name || d.serial_number || shortId(d.id)}</span>
+                      <span className="block text-[12px] text-ink-3"><span className="font-mono">{shortId(d.id)}</span> · {platformLabel(d.platform)}</span>
                     </Link>
                     <span className="inline-flex shrink-0 items-center gap-1.5 text-[13px]">
                       <Led tone={d.connection_state === 'online' ? 'online' : 'offline'} live={d.connection_state === 'online'} size={7} />
@@ -274,8 +274,8 @@ export function GroupDevicesTab({
                       <td className="px-5 py-3">
                         <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="group inline-flex items-center gap-1.5 hover:underline">
                           <span>
-                            <span className="block font-mono text-[13px] font-medium">{d.name || d.serial_number || shortId(d.id)}</span>
-                            <span className="block font-mono text-[12px] text-ink-3">{shortId(d.id)} · {d.platform}</span>
+                            <span className={cx('block text-[13px] font-medium', !d.name && 'font-mono')}>{d.name || d.serial_number || shortId(d.id)}</span>
+                            <span className="block text-[12px] text-ink-3"><span className="font-mono">{shortId(d.id)}</span> · {platformLabel(d.platform)}</span>
                           </span>
                           <ChevronRight className="size-3.5 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
                         </Link>
@@ -289,7 +289,7 @@ export function GroupDevicesTab({
                         </div>
                       </td>
                       <td className="px-4 py-3">{renderPolicyBadge(d)}</td>
-                      <td className="px-4 py-3 font-mono text-[13px] text-ink-2">
+                      <td className="px-4 py-3 tnum text-[13px] text-ink-2">
                         {d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : t('live.unknown')}
                       </td>
                       <td className="px-5 py-3">
