@@ -291,7 +291,12 @@ function startStaticServer(dir) {
             updater: { configured: true, reachable: false, error: 'RAW_UPDATER_SOCKET_ERRNO_111' },
             license_server_error: 'RAW_LICENSE_TLS_HANDSHAKE_INTERNAL_IP',
             releases: [],
-            history: [],
+            // Newest first: a restored failure, a success, then an unrestored failure before it.
+            history: [
+              { id: 'u3', product: 'cendoryx', from_version: '0.9.0', to_version: '0.9.2', trigger: 'manual', status: 'rolled_back', error_message: 'health check failed', migrations_applied: true, db_restored: true, backup_path: 'pre-update-new.dump', started_at: '2026-12-03T00:00:00Z' },
+              { id: 'u2', product: 'cendoryx', from_version: '0.8.0', to_version: '0.9.0', trigger: 'manual', status: 'succeeded', started_at: '2026-12-02T00:00:00Z' },
+              { id: 'u1', product: 'cendoryx', from_version: '0.8.0', to_version: '0.9.0', trigger: 'manual', status: 'rolled_back', error_message: 'migration failed (also DB restore failed: x)', migrations_applied: true, backup_path: 'pre-update-old.dump', started_at: '2026-12-01T00:00:00Z' },
+            ],
           },
         });
       }
@@ -434,6 +439,9 @@ function startStaticServer(dir) {
     const updatesText = await page.locator('body').innerText();
     assert.equal(updatesText.includes('RAW_UPDATER_SOCKET_ERRNO_111'), false, 'UpdatesPanel must not leak raw updater error');
     assert.equal(updatesText.includes('RAW_LICENSE_TLS_HANDSHAKE_INTERNAL_IP'), false, 'UpdatesPanel must not leak raw license server error');
+    assert.equal(updatesText.includes('Manual recovery required'), false, 'A restored or superseded failure must not ask for a restore');
+    assert.match(updatesText, /The program and data are back on the previous version\. No action needed\./);
+    assert.match(updatesText, /Do not restore pre-update-old\.dump: it holds old data/);
     console.log('ok: all 10 API-mode pages verified clean and raw server error strings masked');
 
     // 3. Organization email_error masking.
