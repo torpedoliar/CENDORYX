@@ -450,7 +450,7 @@ export function HealthPage() {
                   <tbody className="divide-y divide-line">
                     {health.agent_versions.map((v, idx) => (
                       <tr key={`${v.version}-${v.version_code ?? 'none'}-${idx}`}>
-                        <td className="px-3 py-2 tnum">{v.version}</td>
+                        <td className="px-3 py-2 tnum">{v.version === 'unknown' ? t('live.unknown') : v.version}</td>
                         <td className="px-3 py-2 tnum">{v.version_code ?? '—'}</td>
                         <td className="px-3 py-2 text-right tnum font-semibold">{v.count}</td>
                       </tr>

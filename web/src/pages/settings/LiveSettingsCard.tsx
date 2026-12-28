@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { fmtDateTime } from '../../lib/format'
 import { Button, Card, Led, Segmented } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
 import { fetchSettings, resolveApiBase, saveSettings, type ApiSettings } from '../../lib/api'
@@ -108,8 +109,8 @@ export function LiveSettingsCard() {
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="title-card">{t('settings.live.title')}</h2>
           {loaded?.updated_at && (
-            <span className="ml-auto font-mono text-[11px] text-ink-3">
-              {t('settings.live.updated', { who: loaded.updated_by || '—', when: loaded.updated_at.slice(0, 16).replace('T', ' ') })}
+            <span className="ml-auto text-[12px] text-ink-3">
+              {t('settings.live.updated', { who: loaded.updated_by || '—', when: fmtDateTime(Date.parse(loaded.updated_at)) })}
             </span>
           )}
         </div>

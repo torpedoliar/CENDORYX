@@ -101,9 +101,9 @@ const check = (label, actual, expected) => {
   await page.getByRole('button', { name: 'Queue command' }).click();
   await page.getByText('The command was not queued.', { exact: true }).waitFor({ timeout: 15000 });
   check('first attempt was aborted at the network layer', abortedFirst, true);
-  check('the screen offers a retry with the same key', await page.getByRole('button', { name: 'Retry with the same key' }).count(), 1);
+  check('the screen offers a retry with the same key', await page.getByRole('button', { name: 'Retry (will not send twice)' }).count(), 1);
 
-  await page.getByRole('button', { name: 'Retry with the same key' }).click();
+  await page.getByRole('button', { name: 'Retry (will not send twice)' }).click();
   await page.getByText('Created — a new command was queued.', { exact: false }).waitFor({ timeout: 15000 });
   check('two dispatch requests were sent', keys.length, 2);
   check('retry reused the same Idempotency-Key', keys.length === 2 && keys[0] === keys[1], true);
