@@ -167,7 +167,7 @@ export function Segmented<T extends string>({
 }) {
   const id = useId()
   return (
-    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} className={cx('inline-flex rounded-ctl border border-line bg-sunken p-[3px]', disabled && 'opacity-60')}>
+    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} className={cx('inline-flex max-w-full flex-wrap rounded-ctl border border-line bg-sunken p-[3px]', disabled && 'opacity-60')}>
       {options.map((o) => {
         const on = o.value === value
         return (

@@ -70,7 +70,7 @@ function DemoPoliciesEditor() {
               <button key={x.id} onClick={() => open(x.id)} aria-pressed={on}
                 className={cx('relative w-full rounded-card border bg-surface p-4 text-left transition-colors', on ? 'border-graphite ring-1 ring-graphite' : 'border-line hover:border-line-strong')}>
                 {on && <span className="absolute inset-y-3 left-0 w-[3px] rounded-r bg-safety" />}
-                <div className="flex items-center gap-2"><span className="text-[14px] font-semibold">{x.name}</span><span className="ml-auto font-mono text-[11px] text-ink-3">v{versions[x.id]}</span></div>
+                <div className="flex items-center gap-2"><span className="text-[14px] font-semibold">{x.name}</span><span className="ml-auto tnum text-[12px] text-ink-3">v{versions[x.id]}</span></div>
                 <div className="mt-1 text-[12px] text-ink-3">{groups.filter((g) => g.policyId === x.id).map((g) => g.name).join(', ')}</div>
                 <div className="mt-2 flex items-center gap-3 text-[12px]">
                   <span className="tnum text-ink-2">{t('common.devices', { n: fmtNum(ds.length) })}</span>
@@ -166,7 +166,7 @@ function DemoPoliciesEditor() {
             </Row>
             {draft.updates === 'window' && (
               <Row label={t('pol.window')}>
-                <span className="flex items-center gap-2 font-mono text-[13px]">
+                <span className="flex items-center gap-2 tnum text-[13px]">
                   <input type="time" value={draft.window[0]} onChange={(e) => set('window', [e.target.value, draft.window[1]])} className="h-10 rounded-ctl border border-line-strong bg-surface px-2" />–
                   <input type="time" value={draft.window[1]} onChange={(e) => set('window', [draft.window[0], e.target.value])} className="h-10 rounded-ctl border border-line-strong bg-surface px-2" />
                 </span>
@@ -273,7 +273,7 @@ function Row({ label, children, changed, note }: { label: string; children: Reac
   return (
     <div className="relative flex min-h-[52px] flex-wrap items-center gap-3 py-2.5">
       {changed && <span className="absolute top-3 bottom-3 -left-5 w-[3px] bg-safety" aria-hidden />}
-      <div className="min-w-0 flex-1">
+      <div className="min-w-28 flex-1">
         <div className="text-[14px]">{label}</div>
         {note && <div className="mt-0.5 flex items-center gap-1 text-[12px] text-safety-ink"><Info className="size-3" />{note}</div>}
       </div>
@@ -509,7 +509,7 @@ function LivePoliciesPanel() {
         {confirm && detail && confirm.policyId === detail.id && confirm.revision === detail.revision && !dirty && <section aria-label={t('inventoryPolicy.reviewTitle')} className="space-y-2 border-t border-line px-5 py-3">
           <h3 className="font-medium">{t('inventoryPolicy.reviewTitle')}</h3>
           <p>{t('inventoryPolicy.impact', { group: confirm.group, count: confirm.count })}</p>
-          <ul className="font-mono text-xs">{changes.map((change) => <li key={change}>{change}</li>)}</ul>
+          <ul className="text-[13px]">{changes.map((change) => <li key={change}>{change}</li>)}</ul>
           <div className="flex gap-2">
             <Button size="sm" onClick={() => setConfirm(null)}>{t('inventoryPolicy.cancel')}</Button>
             <Button size="sm" variant="primary" disabled={busy} onClick={() => { setConfirm(null); void attempt('publish') }}>{t('inventoryPolicy.confirm')}</Button>
