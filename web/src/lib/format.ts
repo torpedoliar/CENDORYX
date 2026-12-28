@@ -23,3 +23,6 @@ export const fmtDate = (ts: number) =>
 export const fmtDay = (ts: number) =>
   new Intl.DateTimeFormat(locale(), { ...tz, weekday: 'short', day: 'numeric', month: 'short' }).format(ts)
 export const fmtDateTime = (ts: number) => fmtDate(ts) + ' · ' + fmtTime(ts) + ' WIB'
+
+/** The server sends platform ids in lower case. */
+export const platformLabel = (p: string) => (p === 'android' ? 'Android' : p === 'windows' ? 'Windows' : p)

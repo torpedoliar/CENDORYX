@@ -158,7 +158,7 @@ function SampleDevicesPage() {
         <FilterSelect label={t('devices.vendor')} value={vendor} onChange={setVendor} allLabel={t('devices.all')}
           options={vendors.map((v) => ({ value: v, label: v, count: devices.filter((d) => d.vendor === v).length }))} />
         {anyFilter && <Button variant="ghost" size="sm" onClick={clear}><X className="size-3.5" />{t('devices.clear')}</Button>}
-        <span className="ml-auto font-mono text-[12px] text-ink-3">{t('devices.showing', { shown: fmtNum(filtered.length), total: fmtNum(devices.length) })}</span>
+        <span className="ml-auto tnum text-[12px] text-ink-3">{t('devices.showing', { shown: fmtNum(filtered.length), total: fmtNum(devices.length) })}</span>
       </div>
 
       {/* table */}
@@ -261,7 +261,7 @@ function Row({ d, h, top, on, onToggle, onOpen, compact }: { d: Device; h: numbe
       </div>
       <div className="px-3"><BatteryGauge level={d.battery} charging={d.charging} /></div>
       <div className="px-3 font-mono text-[12px] text-ink-2">{d.android}</div>
-      <div className={cx('px-3 font-mono text-[12px]', d.status === 'offline' ? 'text-ink-3' : 'text-ink-2')}>{fmtAgo(d.lastSeen)}</div>
+      <div className={cx('px-3 tnum text-[12px]', d.status === 'offline' ? 'text-ink-3' : 'text-ink-2')}>{fmtAgo(d.lastSeen)}</div>
       <div><ChevronRight className="size-4 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100" /></div>
     </div>
   )

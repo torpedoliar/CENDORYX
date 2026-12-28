@@ -198,7 +198,7 @@ function Sidebar({ className, mobile, onClose, onNavigate }: { className?: strin
         {!liveSession && <>
           <div className="flex items-baseline justify-between">
             <MechLabel>{t('shell.seats')}</MechLabel>
-            <span className="font-mono text-[12px] text-ink-2">{fmtNum(used)} / {fmtNum(tenant.seats)}</span>
+            <span className="tnum text-[12px] text-ink-2">{fmtNum(used)} / {fmtNum(tenant.seats)}</span>
           </div>
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sunken">
             <div className={cx('h-full', pct > 0.9 ? 'bg-safety' : 'bg-graphite')} style={{ width: pct * 100 + '%' }} />

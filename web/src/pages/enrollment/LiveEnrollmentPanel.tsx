@@ -339,7 +339,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                       <div className="font-mono text-[11px] text-ink-3" title={tok.group_id}>{shortId(tok.group_id)}</div>
                     </td>
                     <td className="px-5 py-2.5 font-mono text-[12px]">{tok.uses_count} / {tok.max_uses ?? '—'}</td>
-                    <td className="px-5 py-2.5 font-mono text-[12px]">{tok.expires_at ? fmtDateTime(Date.parse(tok.expires_at)) : t('enrollLive.noExpiry')}</td>
+                    <td className="px-5 py-2.5 tnum text-[12px]">{tok.expires_at ? fmtDateTime(Date.parse(tok.expires_at)) : t('enrollLive.noExpiry')}</td>
                     <td className="px-5 py-2.5">
                       <Badge tone={statusTone(tok.status)}>{t('enroll.status.' + tok.status, { defaultValue: tok.status })}</Badge>
                     </td>
@@ -604,7 +604,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                   </div>
                   <div>
                     <dt className="label-mech">{t('enrollLive.col.expires')}</dt>
-                    <dd className="font-mono text-[12px]">{issued.expires_at ? fmtDateTime(Date.parse(issued.expires_at)) : t('enrollLive.noExpiry')}</dd>
+                    <dd className="tnum text-[12px]">{issued.expires_at ? fmtDateTime(Date.parse(issued.expires_at)) : t('enrollLive.noExpiry')}</dd>
                   </div>
                   <div>
                     <dt className="label-mech">{t('enrollLive.maxUses')}</dt>

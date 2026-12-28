@@ -48,7 +48,7 @@ export function ReleasesPage() {
                     {r.state === 'paused' && <Badge tone="warn">{t('releases.paused')}</Badge>}
                   </div>
                   <p className="text-[12px] text-ink-3">{r.notes || t('releases.noNotes')}</p>
-                  <p className="font-mono text-[11px] text-ink-3">{fmtDateTime(r.created)} · {size(r.size)} · code {r.code}</p>
+                  <p className="tnum text-[11px] text-ink-3">{fmtDateTime(r.created)} · {size(r.size)} · code {r.code}</p>
                 </div>
               </div>
             ))}

@@ -8,7 +8,7 @@ import { formatUserError } from '../../lib/errors'
 import { useSession } from '../../app/AuthSession'
 import { useTaxonomy } from '../../app/Taxonomy'
 import { useToast } from '../../app/toast'
-import { fmtAgo, fmtNum } from '../../lib/format'
+import { fmtAgo, fmtNum, platformLabel } from '../../lib/format'
 import { newIdempotencyKey } from './LiveCommandsPanel'
 import { EmptyState } from '../../components/EmptyState'
 import { ENROLLMENT_ISSUE_ROLES } from '../../lib/roles'
@@ -133,7 +133,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
         <div className="ml-auto flex items-center gap-1.5">
           <Button size="sm" onClick={() => void load(tokens[pageIndex] ?? '')}><RefreshCw className="size-3.5" />{t('live.reload')}</Button>
           <Button size="sm" onClick={prev} disabled={pageIndex === 0} aria-label={t('live.previous')}><ChevronLeft className="size-3.5" /></Button>
-          <span className="font-mono text-[12px] text-ink-2 tnum">{pageIndex + 1}</span>
+          <span className="text-[13px] text-ink-2 tnum">{pageIndex + 1}</span>
           <Button size="sm" onClick={next} disabled={state.k !== 'ready' || !state.page.next_page_token} aria-label={t('live.next')}><ChevronRight className="size-3.5" /></Button>
         </div>
       </div>
@@ -170,8 +170,8 @@ export function LiveDevicesPanel({ base }: { base: string }) {
                   <div className="flex items-start gap-3">
                     <IconTile><Smartphone className="size-5" /></IconTile>
                     <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="min-w-0 flex-1 hover:underline">
-                      <span className="block truncate font-mono text-[14px] font-semibold text-ink">{d.name}</span>
-                      <span className="block text-[13px] text-ink-3">{[siteName(d.site_id), groupName(d.group_id)].filter(Boolean).join(' · ') || d.platform}</span>
+                      <span className="block truncate text-[14px] font-semibold text-ink">{d.name}</span>
+                      <span className="block text-[13px] text-ink-3">{[siteName(d.site_id), groupName(d.group_id)].filter(Boolean).join(' · ') || platformLabel(d.platform)}</span>
                     </Link>
                     <Badge tone={d.connection_state === 'online' ? 'ok' : 'neutral'} className="shrink-0">
                       <Led tone={d.connection_state === 'online' ? 'online' : 'offline'} live={d.connection_state === 'online'} size={7} />
@@ -179,7 +179,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
                     </Badge>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-3">
-                    <span>{d.platform}</span>
+                    <span>{platformLabel(d.platform)}</span>
                     <span>{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : t('live.unknown')}</span>
                     {d.ip_address && <span className="font-mono">{d.ip_address}</span>}
                     {d.control_available && <Badge tone="ok">{t('device.remoteView.controlAvailable')}</Badge>}
@@ -214,13 +214,13 @@ export function LiveDevicesPanel({ base }: { base: string }) {
                         <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="group inline-flex items-center gap-3 py-2 hover:underline">
                           <IconTile size="sm"><Smartphone className="size-4" /></IconTile>
                           <span>
-                            <span className="block font-mono text-[14px] font-medium whitespace-nowrap">{d.name}</span>
+                            <span className="block text-[14px] font-semibold whitespace-nowrap">{d.name}</span>
                             <span className="block font-mono text-[12px] text-ink-3">{shortId(d.id)}</span>
                           </span>
                           <ChevronRight className="size-3.5 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
                         </Link>
                       </td>
-                      <td className="px-5 text-ink-2">{d.platform}</td>
+                      <td className="px-5 text-ink-2">{platformLabel(d.platform)}</td>
                       <td className="px-5">
                         <span className="flex flex-wrap items-center gap-2">
                           <Badge tone={d.connection_state === 'online' ? 'ok' : 'neutral'}>
@@ -249,7 +249,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
                         <span className="block font-mono">{d.ip_address ?? '—'}</span>
                         {d.wifi_ssid && <span className="block text-ink-3">{d.wifi_ssid === '<unknown ssid>' ? t('device.ssidUnknown') : d.wifi_ssid}</span>}
                       </td>
-                      <td className="px-5 font-mono text-[13px] whitespace-nowrap text-ink-2">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : t('live.unknown')}</td>
+                      <td className="px-5 text-[13px] whitespace-nowrap text-ink-2 tnum">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : t('live.unknown')}</td>
                       <td className="px-5 text-[13px] text-ink-2"><span title={d.site_id}>{siteName(d.site_id)}</span></td>
                       <td className="px-5 text-[13px] text-ink-2"><span title={d.group_id}>{groupName(d.group_id)}</span></td>
                     </tr>
@@ -262,7 +262,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
       )}
       {state.k === 'ready' && (
         <div className="flex items-center gap-3 border-t border-line px-5 py-2.5 text-[12px] text-ink-3">
-          <span className="font-mono">{t('live.showing', { n: fmtNum(state.page.devices.length) })}</span>
+          <span className="tnum">{t('live.showing', { n: fmtNum(state.page.devices.length) })}</span>
           {state.page.next_page_token && <span className="ml-auto">{t('live.more')}</span>}
         </div>
       )}
@@ -276,7 +276,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
           <ul className="mt-2 divide-y divide-line">
             {releasing.map((d) => (
               <li key={d.id} className="flex flex-wrap items-center gap-2 py-2 text-[13px]">
-                <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="font-mono hover:underline">{d.name}</Link>
+                <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="font-semibold hover:underline">{d.name}</Link>
                 <span className="text-[12px] text-ink-3">{siteName(d.site_id)} · {groupName(d.group_id)}</span>
                 <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="ml-auto text-[12px] text-ink-2 hover:underline">{t('live.releasing.open')}</Link>
               </li>

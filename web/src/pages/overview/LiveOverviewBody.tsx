@@ -318,7 +318,7 @@ export function LiveOverviewBody() {
           <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-4 sm:px-5">
             <IconTile tone="info"><MapIcon className="size-5" /></IconTile>
             <h2 className="text-[16px] font-bold">{t('overview.map')}</h2>
-            <span className="font-mono text-[12px] text-ink-3">{t('overview.sitesN', { n: mapSites.length })}</span>
+            <span className="tnum text-[12px] text-ink-3">{t('overview.sitesN', { n: mapSites.length })}</span>
             {sites != null && mapSites.length < sites.length &&
               <span className="text-[13px] text-ink-3">{t('overview.liveBody.noCoords', { n: sites.length - mapSites.length })}</span>}
           </div>

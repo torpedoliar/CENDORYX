@@ -349,7 +349,7 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
             <span>{siteName}</span>
           </span>
           <span className="text-ink-3">·</span>
-          <span className="font-mono text-[13px]">{t('kiosk.devicesN', { n: fmtNum(deviceCount) })}</span>
+          <span className="tnum text-[13px]">{t('kiosk.devicesN', { n: fmtNum(deviceCount) })}</span>
           {detail && (
             <>
               <span className="text-ink-3">·</span>
@@ -359,7 +359,7 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
                 <Badge tone="neutral">{t('groups.policyNever')}</Badge>
               )}
               {detail.has_draft && <Badge tone="warn">{t('groups.policyDraft')}</Badge>}
-              <span className="font-mono text-[12px] text-ink-3">{t('groupHub.revisionLabel', { n: detail.revision })}</span>
+              <span className="tnum text-[12px] text-ink-3">{t('groupHub.revisionLabel', { n: detail.revision })}</span>
             </>
           )}
         </div>

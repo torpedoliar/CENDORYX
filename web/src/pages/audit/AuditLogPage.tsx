@@ -221,7 +221,7 @@ function SampleAuditLogPage() {
         <Info aria-hidden className="size-3.5 shrink-0" />
         <strong>{t('audit.mockBanner')}</strong>
         <span>{t('audit.mockDetail')}</span>
-        <span className="ml-auto font-mono text-[11px] tnum">{t('audit.integrity.events', { n: fmtNum(auditTotal) })}</span>
+        <span className="ml-auto tnum text-[11px] tnum">{t('audit.integrity.events', { n: fmtNum(auditTotal) })}</span>
       </div>
 
       {/* 2 · filters */}
@@ -242,7 +242,7 @@ function SampleAuditLogPage() {
         <Segmented label={t('audit.range')} value={range} onChange={setRange}
           options={RANGES.map((value) => ({ value, label: t('audit.rangeOpt.' + value) }))} />
         {hasFilters && <Button variant="ghost" size="sm" onClick={clearFilters}><X aria-hidden className="size-3.5" />{t('audit.clear')}</Button>}
-        <span className="ml-auto font-mono text-[12px] text-ink-3 tnum">{t('audit.showing', { shown: fmtNum(filtered.length), total: fmtNum(auditTotal) })}</span>
+        <span className="ml-auto tnum text-[12px] text-ink-3 tnum">{t('audit.showing', { shown: fmtNum(filtered.length), total: fmtNum(auditTotal) })}</span>
       </div>
 
       {/* 3 + 4 · virtualised log and detail panel */}
@@ -250,9 +250,9 @@ function SampleAuditLogPage() {
         <Card className="flex min-h-[320px] min-w-0 flex-1 flex-col overflow-hidden xl:min-h-0">
           <div className="flex flex-wrap items-center gap-3 border-b border-line bg-sunken px-4 py-2">
             <MechLabel>{t('audit.table')}</MechLabel>
-            <span className="font-mono text-[11px] text-ink-3">{t('audit.newestFirst')}</span>
-            <span className="hidden font-mono text-[11px] text-ink-3 tnum md:inline">{fmtDate(auditFirstAt)} → {fmtDate(auditLastAt)}</span>
-            <span className="ml-auto font-mono text-[11px] text-ink-3">{t('audit.kbd')}</span>
+            <span className="tnum text-[11px] text-ink-3">{t('audit.newestFirst')}</span>
+            <span className="hidden tnum text-[11px] text-ink-3 tnum md:inline">{fmtDate(auditFirstAt)} → {fmtDate(auditLastAt)}</span>
+            <span className="ml-auto tnum text-[11px] text-ink-3">{t('audit.kbd')}</span>
           </div>
           <div
             ref={scrollRef} role="grid" aria-label={t('audit.table')} aria-colcount={7} aria-rowcount={filtered.length + 1}
@@ -326,8 +326,8 @@ function Row({ entry, top, height, compact, selected, onSelect }: {
     >
       {selected && <span aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-safety" />}
       <div role="gridcell" className="min-w-0 px-3">
-        <div className="truncate font-mono text-[12px] tnum text-ink-2">{fmtTime(entry.at, true)}</div>
-        {!compact && <div className="truncate font-mono text-[10px] leading-4 text-ink-3">{fmtDate(entry.at)}</div>}
+        <div className="truncate tnum text-[12px] tnum text-ink-2">{fmtTime(entry.at, true)}</div>
+        {!compact && <div className="truncate tnum text-[10px] leading-4 text-ink-3">{fmtDate(entry.at)}</div>}
       </div>
       <div role="gridcell" className="flex min-w-0 items-center gap-2 px-3">
         <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-sunken text-ink-3">
@@ -379,7 +379,7 @@ function DetailPanel({ entry, onClose, onMock }: { entry: AuditEntry | null; onC
         <ScrollText aria-hidden className="size-7 text-ink-3" />
         <p className="text-[14px] font-semibold">{t('audit.detail.empty')}</p>
         <p className="max-w-[260px] text-[12px] text-ink-3">{t('audit.detail.emptyHint')}</p>
-        <p className="mt-2 rounded-ctl bg-sunken px-2 py-1 font-mono text-[11px] text-ink-3">{t('audit.kbd')}</p>
+        <p className="mt-2 rounded-ctl bg-sunken px-2 py-1 tnum text-[11px] text-ink-3">{t('audit.kbd')}</p>
       </div>
     )
   }
@@ -411,7 +411,7 @@ function DetailPanel({ entry, onClose, onMock }: { entry: AuditEntry | null; onC
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         <h2 className="text-[16px] leading-tight font-semibold">{labels.action(entry.action)}</h2>
-        <p className="mt-0.5 font-mono text-[12px] text-ink-3">{fmtAgo(entry.at)}</p>
+        <p className="mt-0.5 tnum text-[12px] text-ink-3">{fmtAgo(entry.at)}</p>
 
         {entry.diff && entry.diff.length > 0 && (
           <section className="mt-3" aria-label={t('audit.detail.diff')}>

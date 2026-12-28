@@ -750,7 +750,7 @@ export function EnrollmentWizard({ base }: { base: string }) {
                     <div><dt className="label-mech">{t('enrollLive.tokenLabel')}</dt><dd className="break-all font-mono">{issued.token}</dd></div>
                     <div><dt className="label-mech">{t('enrollLive.group')}</dt><dd>{groupName(issued.group_id)}</dd></div>
                     <div><dt className="label-mech">{t('enrollLive.server')}</dt><dd className="break-all font-mono">{issued.server_address}</dd></div>
-                    <div><dt className="label-mech">{t('enrollLive.col.expires')}</dt><dd className="font-mono">{issued.expires_at ? fmtDateTime(Date.parse(issued.expires_at)) : t('enrollLive.noExpiry')}</dd></div>
+                    <div><dt className="label-mech">{t('enrollLive.col.expires')}</dt><dd className="tnum">{issued.expires_at ? fmtDateTime(Date.parse(issued.expires_at)) : t('enrollLive.noExpiry')}</dd></div>
                   </dl>
                   <div className="flex flex-wrap gap-2">
                     {platform === 'android' && (

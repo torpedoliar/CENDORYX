@@ -333,7 +333,7 @@ export function LiveCommandsPanel({
                           </div>
                         )}
                       </td>
-                      <td className="px-5 py-2.5 font-mono text-[12px] text-ink-2" title={fmtDateTime(Date.parse(c.created_at))}>
+                      <td className="px-5 py-2.5 tnum text-[12px] text-ink-2" title={fmtDateTime(Date.parse(c.created_at))}>
                         {fmtDateTime(Date.parse(c.created_at))}
                       </td>
                       <td className="px-5 py-2.5 text-[12px] text-ink-2">{c.created_by || c.created_by_type}</td>

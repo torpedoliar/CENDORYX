@@ -245,7 +245,7 @@ function OperatorsTab() {
         <FilterSelect label={t('ops.site')} value={site} onChange={setSite} allLabel={t('devices.all')} options={sites.map((s) => ({ value: s.id, label: s.name, count: ops.filter((o) => o.siteId === s.id).length }))} />
         <FilterSelect label={t('ops.dept')} value={dept} onChange={setDept} allLabel={t('devices.all')} options={DEPTS.map((d) => ({ value: d, label: d }))} />
         <FilterSelect label={t('ops.holding')} value={hold} onChange={(v) => setHold(v as 'all' | 'yes' | 'no')} allLabel={t('devices.all')} options={[{ value: 'yes' as const, label: t('ops.holdingNow'), count: holding.size }, { value: 'no' as const, label: t('ops.notHolding') }]} />
-        <span className="font-mono text-[12px] text-ink-3">{t('ops.showing', { shown: fmtNum(list.length), total: fmtNum(ops.length) })}</span>
+        <span className="tnum text-[12px] text-ink-3">{t('ops.showing', { shown: fmtNum(list.length), total: fmtNum(ops.length) })}</span>
         <div className="ml-auto flex gap-2">
           <Button onClick={exportCsv}><Download className="size-4" />{t('ops.export')}</Button>
           <Button onClick={() => setImporting(true)}><Upload className="size-4" />{t('ops.import')}</Button>
@@ -274,7 +274,7 @@ function OperatorsTab() {
                     <span className="truncate text-ink-2">{o.dept}</span>
                     <span>{o.lang ? <Badge>{o.lang.toUpperCase()}</Badge> : <span className="text-[12px] text-ink-3">{t('ops.langAuto')}</span>}</span>
                     <span>{d ? <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="flex items-center gap-1.5"><Led tone="online" size={6} /><AssetTag id={d.id} /></Link> : <span className="text-ink-3">{t('ops.none')}</span>}</span>
-                    <span className="font-mono text-[12px] text-ink-3">{d ? '—' : l ? fmtAgo(l) : t('ops.none')}</span>
+                    <span className="tnum text-[12px] text-ink-3">{d ? '—' : l ? fmtAgo(l) : t('ops.none')}</span>
                   </div>
                 )
               })}

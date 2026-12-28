@@ -123,7 +123,7 @@ function SampleWebFilterPage() {
               <button onClick={() => setSortHits((v) => !v)} className="h-9 rounded-ctl border border-line px-3 text-[13px] font-medium text-ink-2 hover:text-ink">
                 {t('webFilter.col.hits')}{sortHits ? ' ↓' : ' ↑'}
               </button>
-              <span className="ml-auto font-mono text-[12px] text-ink-3">{fmtNum(visible.length)}</span>
+              <span className="ml-auto tnum text-[12px] text-ink-3">{fmtNum(visible.length)}</span>
             </div>
 
             {visible.length === 0 ? (
@@ -158,8 +158,8 @@ function SampleWebFilterPage() {
                           <td className="px-3 text-[13px] whitespace-nowrap text-ink-2">
                             {g ? <span>{g.name} <span className="text-ink-3">· {g.site.split(' ')[0]}</span></span> : <Badge>{t('webFilter.scopeTenant')}</Badge>}
                           </td>
-                          <td className="px-3 text-right font-mono text-[12px] tnum text-ink-2">{fmtNum(r.hits24h)}</td>
-                          <td className="px-3 font-mono text-[12px] whitespace-nowrap text-ink-3">{r.lastHit ? fmtAgo(r.lastHit) : t('webFilter.never')}</td>
+                          <td className="px-3 text-right tnum text-[12px] tnum text-ink-2">{fmtNum(r.hits24h)}</td>
+                          <td className="px-3 tnum text-[12px] whitespace-nowrap text-ink-3">{r.lastHit ? fmtAgo(r.lastHit) : t('webFilter.never')}</td>
                           <td className="px-3">
                             <span className="flex justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                               <button onClick={() => { navigator.clipboard?.writeText(r.domain); toast({ tone: 'ok', title: t('webFilter.copied') }) }} aria-label={t('webFilter.copy')} className="flex size-8 items-center justify-center rounded-ctl text-ink-3 hover:bg-sunken hover:text-ink"><Copy className="size-3.5" /></button>
@@ -186,7 +186,7 @@ function SampleWebFilterPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline gap-2">
                         <span className="truncate text-[14px] font-medium">{t('webFilter.cat.' + c.key)}</span>
-                        <span className="ml-auto shrink-0 font-mono text-[11px] whitespace-nowrap text-ink-3 tnum">{fmtNum(c.hits24h)}</span>
+                        <span className="ml-auto shrink-0 tnum text-[11px] whitespace-nowrap text-ink-3 tnum">{fmtNum(c.hits24h)}</span>
                       </div>
                       <div className="mt-0.5 truncate text-[11px] text-ink-3">{c.blocked ? t('webFilter.blockedOn') : t('webFilter.blockedOff')} · {t('webFilter.catDevices', { n: fmtNum(c.devices) })}</div>
                     </div>
@@ -218,7 +218,7 @@ function SampleWebFilterPage() {
                   const max = topBlocked[0].hits24h
                   return (
                     <li key={r.id}>
-                      <div className="flex items-baseline gap-2 text-[13px]"><span className="truncate font-mono text-[12px]">{r.domain}</span><span className="ml-auto font-mono text-[11px] text-ink-3 tnum">{fmtNum(r.hits24h)}</span></div>
+                      <div className="flex items-baseline gap-2 text-[13px]"><span className="truncate tnum text-[12px]">{r.domain}</span><span className="ml-auto tnum text-[11px] text-ink-3 tnum">{fmtNum(r.hits24h)}</span></div>
                       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-sunken"><div className="h-full bg-danger/70" style={{ width: Math.max(4, (r.hits24h / max) * 100) + '%' }} /></div>
                     </li>
                   )

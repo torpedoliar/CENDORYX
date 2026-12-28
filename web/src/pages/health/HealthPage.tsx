@@ -123,8 +123,8 @@ export function HealthPage() {
             <Card className="p-4 text-[12px]" data-testid="health-card-certs-basic">
               <MechLabel>{t('health.certs.title')}</MechLabel>
               <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-ink-2">
-                {certs.server_tls_not_after && <span>{t('live.certsTls')}: <span className="font-mono">{fmtDateTime(Date.parse(certs.server_tls_not_after))}</span></span>}
-                {certs.device_ca_not_after && <span>{t('live.certsDeviceCa')}: <span className="font-mono">{fmtDateTime(Date.parse(certs.device_ca_not_after))}</span></span>}
+                {certs.server_tls_not_after && <span>{t('live.certsTls')}: <span className="tnum">{fmtDateTime(Date.parse(certs.server_tls_not_after))}</span></span>}
+                {certs.device_ca_not_after && <span>{t('live.certsDeviceCa')}: <span className="tnum">{fmtDateTime(Date.parse(certs.device_ca_not_after))}</span></span>}
                 {typeof certs.live_credentials === 'number' && <span>{t('live.certsLive', { count: certs.live_credentials })}</span>}
               </div>
             </Card>
@@ -224,7 +224,7 @@ export function HealthPage() {
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-ink-3">{t('health.build.builtAt')}</dt>
-                  <dd className="font-mono">{health.build?.built_at ? fmtDateTime(Date.parse(health.build.built_at)) : '—'}</dd>
+                  <dd className="tnum">{health.build?.built_at ? fmtDateTime(Date.parse(health.build.built_at)) : '—'}</dd>
                 </div>
               </dl>
             </Card>

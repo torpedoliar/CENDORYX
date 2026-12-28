@@ -154,7 +154,7 @@ function AnswerCard({ a }: { a: Answer }) {
           {held ? (
             <Link to="/devices/$deviceId" params={{ deviceId: held.d.id }} className="mt-2 flex items-center gap-3 rounded-ctl border border-line bg-sunken px-3 py-2.5 hover:border-line-strong">
               <AssetTag id={held.d.id} /><span className="text-[14px] text-ink-2">{held.d.model}</span>
-              <span className="ml-auto font-mono text-[12px] text-ink-3">{fmtTime(held.s.start)}–{held.s.end ? fmtTime(held.s.end) : '…'}</span>
+              <span className="ml-auto tnum text-[12px] text-ink-3">{fmtTime(held.s.start)}–{held.s.end ? fmtTime(held.s.end) : '…'}</span>
             </Link>
           ) : <p className="mt-2 text-[14px] text-ink-3">{t('custody.notHolding')}</p>}
         </div>
@@ -166,7 +166,7 @@ function AnswerCard({ a }: { a: Answer }) {
                 <li key={i} className="flex items-center gap-3 py-2 text-[13px]">
                   <span className={cx('h-2.5 w-2.5 rounded-[2px]', SHIFT_BG[r.s.shift])} />
                   <span className="font-mono text-ink-2">{r.d.id}</span>
-                  <span className="ml-auto font-mono text-[12px] text-ink-3">{fmtDay(r.s.start)} {fmtTime(r.s.start)}–{r.s.end ? fmtTime(r.s.end) : '…'}</span>
+                  <span className="ml-auto tnum text-[12px] text-ink-3">{fmtDay(r.s.start)} {fmtTime(r.s.start)}–{r.s.end ? fmtTime(r.s.end) : '…'}</span>
                 </li>
               ))}
             </ul>
@@ -206,7 +206,7 @@ function AnswerCard({ a }: { a: Answer }) {
             {previous && (
               <div className="mt-3 rounded-ctl border border-line bg-sunken px-3 py-2.5 text-[13px]">
                 <span className="label-mech">{t('custody.lastBefore')}</span>
-                <div className="mt-1">{prevHolder ? <><b className="font-semibold">{prevHolder.name}</b> <span className="font-mono text-ink-3">{prevHolder.emp}</span></> : t('custody.anonymous')} · <span className="font-mono">{t('custody.until', { time: fmtDay(previous.end!) + ' ' + fmtTime(previous.end!) })}</span></div>
+                <div className="mt-1">{prevHolder ? <><b className="font-semibold">{prevHolder.name}</b> <span className="tnum text-ink-3">{prevHolder.emp}</span></> : t('custody.anonymous')} · <span className="tnum">{t('custody.until', { time: fmtDay(previous.end!) + ' ' + fmtTime(previous.end!) })}</span></div>
               </div>
             )}
           </div>
@@ -393,8 +393,8 @@ function SessionTable({ rows }: { rows: Row[] }) {
                 <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="font-mono text-[12px] text-ink-2 hover:text-ink">{d.id}</Link>
                 <span className="truncate">{o ? <>{o.name} <span className="font-mono text-[12px] text-ink-3">{o.emp}</span></> : <span className="text-ink-3">{t('custody.anonymous')}</span>}</span>
                 <span className="flex items-center gap-1.5"><span className={cx('size-2.5 rounded-[2px]', SHIFT_BG[s.shift])} />{s.shift}</span>
-                <span className="font-mono text-[12px]">{fmtDay(s.start)} {fmtTime(s.start)}</span>
-                <span className="font-mono text-[12px]">{s.end ? fmtDay(s.end) + ' ' + fmtTime(s.end) : <Badge tone="ok">{t('custody.inUse')}</Badge>}</span>
+                <span className="tnum text-[12px]">{fmtDay(s.start)} {fmtTime(s.start)}</span>
+                <span className="tnum text-[12px]">{s.end ? fmtDay(s.end) + ' ' + fmtTime(s.end) : <Badge tone="ok">{t('custody.inUse')}</Badge>}</span>
                 <span className="font-mono text-[12px] text-ink-2">{durationLabel(s)}</span>
                 <span>{s.notLoggedOut && <Badge tone="danger">{t('device.notLoggedOut')}</Badge>}</span>
               </div>

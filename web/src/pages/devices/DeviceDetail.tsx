@@ -11,7 +11,7 @@ import {
   NOW, deviceApps, deviceById, deviceCommands, deviceCustody, groupById, operatorById, policyById, siteById,
   type Command, type Device, type Session,
 } from '../../mock/data'
-import { fmtAgo, fmtDate, fmtDateTime, fmtDay, fmtTime } from '../../lib/format'
+import { fmtAgo, fmtDate, fmtDateTime, fmtDay, fmtTime, platformLabel } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { ApiError, dispatchDeviceCommand, fetchDevice, resolveApiBase, retireDevice, type ApiCommand, type ApiDeviceDetail } from '../../lib/api'
@@ -103,7 +103,7 @@ function Header({ d, source, onSource }: { d: Device; source: Source; onSource: 
           </div>
           <h1 className="title-page mt-2.5">{d.model}</h1>
           <p className="mt-1.5 text-[14px] text-ink-3">
-            {siteById[d.siteId].name} · {g.name} · <span className="font-mono text-[13px]">Android {d.android}</span> · {t('mode.' + d.mode)}
+            {siteById[d.siteId].name} · {g.name} · Android {d.android} · {t('mode.' + d.mode)}
           </p>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -223,11 +223,6 @@ function LiveDevice({ deviceId, base, source, onSource }: {
                 <ArrowRightLeft className="size-3.5" />{t('device.moveGroupBtn')}
               </Button>
             )}
-            {d && base && (canCommand || canRetire) && d.retired_at == null && (
-              <Button size="sm" variant="danger" onClick={() => setReleaseOpen(true)}>
-                <Archive className="size-3.5" />{t('device.releaseBtn')}
-              </Button>
-            )}
             {d && <Button size="sm" onClick={() => { void load(); setSummaryRevision((n) => n + 1) }}>{t('live.reload')}</Button>}
             {mode !== 'api' && (
               <Segmented label={t('live.toggle')} value={source} onChange={onSource}
@@ -249,7 +244,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
               </>}
           {kioskPaused && <Badge tone="warn">{t('device.kioskPausedBadge')}</Badge>}
         </div>
-        <h1 className="mt-2 break-all font-mono text-[22px] leading-tight font-semibold">{d?.name ?? deviceId}</h1>
+        <h1 className="title-page mt-2 break-all">{d?.name ?? deviceId}</h1>
         {d && (
           <p className="mt-1 text-[14px] text-ink-3" data-testid="live-device-placement">
             {[d.site_id ? siteName(d.site_id) : null, groupName(d.group_id)].filter(Boolean).join(' · ')}
@@ -292,29 +287,29 @@ function LiveDevice({ deviceId, base, source, onSource }: {
             <Link to="/devices" className="mt-1 inline-block font-semibold text-info hover:underline">{t('notifications.toList')}</Link>
           </div>
         )}
-        {d && <Card className="mt-4 grid grid-cols-1 gap-x-6 gap-y-4 p-4 text-[14px] min-[360px]:grid-cols-2 sm:p-5 lg:grid-cols-4 [&>span]:min-w-0 [&>span]:break-words [&>span]:text-[13px] [&>span]:text-ink-3 [&>span>span.font-mono]:mt-0.5 [&>span>span.font-mono]:block [&>span>span.font-mono]:text-[14px] [&>span>span.font-mono]:text-ink">
-          <span>{t('device.serial')}: <span className="font-mono">{d.serial_number ?? '—'}</span></span>
-          <span>{t('device.platform')}: <span className="font-mono">{d.platform}</span></span>
-          {(d.manufacturer || d.model) && <span>{t('device.hardware')}: <span className="font-mono">{[d.manufacturer, d.model].filter(Boolean).join(' ')}</span></span>}
-          <span>{t('device.android')}: <span className="font-mono">{d.os_version ? `${d.os_version}${d.sdk_int != null ? ` (SDK ${d.sdk_int})` : ''}` : '—'}</span></span>
-          {d.security_patch && <span>{t('device.patch')}: <span className="font-mono">{d.security_patch}</span></span>}
-          {d.imei && <span>{t('device.imei')}: <span className="font-mono">{d.imei}</span></span>}
-          {d.meid && <span>{t('device.meid')}: <span className="font-mono">{d.meid}</span></span>}
-          {d.wifi_mac && <span>{t('device.mac')}: <span className="font-mono">{d.wifi_mac}</span></span>}
-          {d.wifi_ssid && <span>{t('device.ssid')}: <span className="font-mono">{d.wifi_ssid === '<unknown ssid>' ? t('device.ssidUnknown') : d.wifi_ssid}</span></span>}
-          {d.ip_address && <span>{t('device.ip')}: <span className="font-mono">{d.ip_address}</span></span>}
-          {(d.carrier || d.signal_dbm != null) && <span>{t('device.carrier')}: <span className="font-mono">{[d.carrier, d.signal_dbm != null ? `${d.signal_dbm} dBm` : null].filter(Boolean).join(' · ')}</span></span>}
-          <span>{t('device.battery')}: <span className="font-mono">{d.battery_percent == null ? '—' : d.battery_percent + '%'}{d.battery_cycle_count != null ? ` · ${t('device.cycles', { n: d.battery_cycle_count })}` : ''}</span></span>
-          <span>{t('device.agent')}: <span className="font-mono">{d.agent_version ?? '—'}</span></span>
-          <span>{t('device.policySeen')}: <span className="font-mono">{policyVersionLabel(d.policy_version_seen) ?? t('device.noPolicy')}</span></span>
-          <span>{t('device.policyApplied')}: <span className="font-mono">{policyVersionLabel(d.applied_policy_version) ?? (policyVersionLabel(d.policy_version_seen) ? t('device.policyNotApplied') : t('device.noPolicy'))}</span>
+        {d && <Card className="mt-4 grid grid-cols-1 gap-x-6 gap-y-4 p-4 text-[14px] min-[360px]:grid-cols-2 sm:p-5 lg:grid-cols-4 [&>span]:min-w-0 [&>span]:break-words [&>span]:text-[13px] [&>span]:text-ink-3 [&>span>span.fact]:mt-0.5 [&>span>span.fact]:block [&>span>span.fact]:text-[14px] [&>span>span.fact]:text-ink">
+          <span>{t('device.serial')}: <span className="fact font-mono">{d.serial_number ?? '—'}</span></span>
+          <span>{t('device.platform')}: <span className="fact">{platformLabel(d.platform)}</span></span>
+          {(d.manufacturer || d.model) && <span>{t('device.hardware')}: <span className="fact">{[d.manufacturer, d.model].filter(Boolean).join(' ')}</span></span>}
+          <span>{t('device.android')}: <span className="fact">{d.os_version ? `${d.os_version}${d.sdk_int != null ? ` (SDK ${d.sdk_int})` : ''}` : '—'}</span></span>
+          {d.security_patch && <span>{t('device.patch')}: <span className="fact">{d.security_patch}</span></span>}
+          {d.imei && <span>{t('device.imei')}: <span className="fact font-mono">{d.imei}</span></span>}
+          {d.meid && <span>{t('device.meid')}: <span className="fact font-mono">{d.meid}</span></span>}
+          {d.wifi_mac && <span>{t('device.mac')}: <span className="fact font-mono">{d.wifi_mac}</span></span>}
+          {d.wifi_ssid && <span>{t('device.ssid')}: <span className="fact">{d.wifi_ssid === '<unknown ssid>' ? t('device.ssidUnknown') : d.wifi_ssid}</span></span>}
+          {d.ip_address && <span>{t('device.ip')}: <span className="fact font-mono">{d.ip_address}</span></span>}
+          {(d.carrier || d.signal_dbm != null) && <span>{t('device.carrier')}: <span className="fact">{[d.carrier, d.signal_dbm != null ? `${d.signal_dbm} dBm` : null].filter(Boolean).join(' · ')}</span></span>}
+          <span>{t('device.battery')}: <span className="fact">{d.battery_percent == null ? '—' : d.battery_percent + '%'}{d.battery_cycle_count != null ? ` · ${t('device.cycles', { n: d.battery_cycle_count })}` : ''}</span></span>
+          <span>{t('device.agent')}: <span className="fact">{d.agent_version ?? '—'}</span></span>
+          <span>{t('device.policySeen')}: <span className="fact">{policyVersionLabel(d.policy_version_seen) ?? t('device.noPolicy')}</span></span>
+          <span>{t('device.policyApplied')}: <span className="fact">{policyVersionLabel(d.applied_policy_version) ?? (policyVersionLabel(d.policy_version_seen) ? t('device.policyNotApplied') : t('device.noPolicy'))}</span>
             {kioskPaused && d.policy_apply_state === 'applied'
               ? <Badge tone="warn">{t('device.kioskPausedBadge')}</Badge>
               : d.policy_apply_state && <Badge tone={d.policy_apply_state === 'applied' ? 'ok' : d.policy_apply_state === 'partial' ? 'warn' : d.policy_apply_state === 'failed' ? 'danger' : 'neutral'}>{t('device.policyApplyState.' + d.policy_apply_state, { defaultValue: d.policy_apply_state })}</Badge>}
           </span>
-          <span>{t('device.lastSeen')}: <span className="font-mono">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : '—'}</span></span>
+          <span>{t('device.lastSeen')}: <span className="fact">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : '—'}</span></span>
           {d.current_shift ? (
-            <span>{t('device.currentHolder')}: <span className="font-mono">{d.current_shift.employee_id}</span>
+            <span>{t('device.currentHolder')}: <span className="fact">{d.current_shift.employee_id}</span>
               {d.current_shift.name && <span> · {d.current_shift.name}</span>}
               <span className="text-ink-3"> · {t('device.since', { time: fmtDateTime(Date.parse(d.current_shift.started_at)) })}</span>
             </span>
@@ -331,8 +326,8 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           <div className="mt-4 rounded-card border border-line bg-surface px-4 py-3 text-[13px] text-ink-2" aria-label={t('device.identityTitle')}>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <span className="font-medium text-ink">{t('device.identityTitle')}</span>
-              <span>{t('device.identityKind')}: <span className="font-mono">mTLS</span></span>
-              <span>{t('device.identityExpires')}: <span className="font-mono">{d.credential_not_after ? fmtAgo(Date.parse(d.credential_not_after)) : '—'}</span></span>
+              <span>{t('device.identityKind')}: <span>mTLS</span></span>
+              <span>{t('device.identityExpires')}: <span>{d.credential_not_after ? fmtAgo(Date.parse(d.credential_not_after)) : '—'}</span></span>
               {d.credential_key_level && <span>{t('device.identityKeyLevel')}: <Badge tone={d.credential_key_level === 'software' ? 'warn' : 'ok'}>{t('device.identityLevel.' + d.credential_key_level, { defaultValue: d.credential_key_level })}</Badge></span>}
             </div>
             {d.credential_attestation && d.credential_attestation.security_level &&
@@ -356,7 +351,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
               return (
                 <li key={i} className={`flex flex-wrap items-center gap-2 text-[12px] ${textCls}`}>
                   <Led tone={ledTone} size={6} />
-                  <span className="font-mono font-semibold">{r.rule}</span>
+                  <span className="font-semibold">{r.rule}</span>
                   <Badge tone={badgeTone}>{label}</Badge>
                   {r.reason && <span className="text-[11px]" title={r.reason}>{formatRuleApplyReason(r.reason, t)}</span>}
                 </li>
@@ -407,11 +402,11 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           )}
         </div>
       )}
-      {base && d && d.retired_at == null && canRetire && (
-        <Card className="mx-4 mb-4 overflow-hidden sm:mx-6">
-          <div className="flex items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
-            <Archive className="size-4 text-ink-3" aria-hidden />
-            <MechLabel>{t('device.releaseModal.title')}</MechLabel>
+      {base && d && d.retired_at == null && (canCommand || canRetire) && (
+        <Card className="mx-4 mb-4 overflow-hidden border-danger/30 sm:mx-6">
+          <div className="flex items-center gap-3 border-b border-line px-4 py-3 sm:px-5">
+            <IconTile size="sm" tone="danger"><Archive className="size-4" /></IconTile>
+            <h2 className="text-[16px] font-bold">{t('device.releaseModal.title')}</h2>
           </div>
           <div className="space-y-3 p-4 text-[13px] text-ink-2 sm:p-5">
             <p>{t('device.liveRetireBody', { context: d.platform })}</p>
@@ -509,7 +504,7 @@ function OverviewTab({ d }: { d: Device }) {
           <div className="mt-5 border-t border-line pt-1">
             <KV rows={[
               [t('device.batteryHealth'), <Badge tone={health[d.batteryHealth]}>{t('device.' + d.batteryHealth)}</Badge>],
-              [t('device.lastSeen'), <span className="font-mono text-[13px]">{fmtAgo(d.lastSeen)} · {fmtTime(d.lastSeen, true)} WIB</span>],
+              [t('device.lastSeen'), <span className="text-[13px] tnum">{fmtAgo(d.lastSeen)} · {fmtTime(d.lastSeen, true)} WIB</span>],
             ]} />
           </div>
         </Card>
@@ -517,8 +512,8 @@ function OverviewTab({ d }: { d: Device }) {
           <SectionTitle>{t('device.network')}</SectionTitle>
           <div className="mt-2">
             <KV rows={[
-              [t('device.ssid'), <span className="font-mono text-[13px]">{d.ssid}</span>],
-              [t('device.signal'), <span className="flex items-center gap-2"><SignalBars rssi={d.rssi} /><span className="font-mono text-[13px] text-ink-2">{d.rssi} dBm</span></span>],
+              [t('device.ssid'), <span className="text-[13px]">{d.ssid}</span>],
+              [t('device.signal'), <span className="flex items-center gap-2"><SignalBars rssi={d.rssi} /><span className="text-[13px] text-ink-2 tnum">{d.rssi} dBm</span></span>],
               [t('device.ip'), <span className="font-mono text-[13px]">{d.ip}</span>],
             ]} />
           </div>
@@ -532,9 +527,9 @@ function OverviewTab({ d }: { d: Device }) {
               [t('device.model'), d.model],
               [t('device.serial'), <Mono copy>{d.serial}</Mono>],
               [t('device.imei'), d.imei ? <Mono copy>{d.imei}</Mono> : <span className="text-ink-3">—</span>],
-              [t('device.android'), <span className="font-mono text-[13px]">{d.android} · API {d.api}</span>],
-              [t('device.patch'), <span className={cx('font-mono text-[13px]', d.api <= 28 && 'text-safety-ink')}>{d.patch}</span>],
-              [t('device.agent'), <span className="flex items-center gap-2 font-mono text-[13px]">{d.agent}{d.issues.includes('outdated_agent') && <Badge tone="warn">{t('issue.outdated_agent')}</Badge>}</span>],
+              [t('device.android'), <span className="text-[13px]">{d.android} · API {d.api}</span>],
+              [t('device.patch'), <span className={cx('text-[13px]', d.api <= 28 && 'text-safety-ink')}>{d.patch}</span>],
+              [t('device.agent'), <span className="flex items-center gap-2 text-[13px]">{d.agent}{d.issues.includes('outdated_agent') && <Badge tone="warn">{t('issue.outdated_agent')}</Badge>}</span>],
             ]} />
           </div>
         </Card>
@@ -560,7 +555,7 @@ function OverviewTab({ d }: { d: Device }) {
                 <span className="flex size-12 items-center justify-center rounded-full bg-graphite font-display text-[18px] font-semibold text-on-graphite">{holder.name.split(' ').map((p) => p[0]).join('')}</span>
                 <div className="min-w-0">
                   <div className="truncate text-[17px] font-semibold">{holder.name}</div>
-                  <div className="font-mono text-[13px] text-ink-2">{holder.emp} · {holder.dept}</div>
+                  <div className="text-[13px] text-ink-2">{holder.emp} · {holder.dept}</div>
                   {d.holderSince && <div className="mt-0.5 text-[12px] text-ink-3">{t('device.since', { time: d.mode === 'dedicated' ? fmtDate(d.holderSince) : fmtTime(d.holderSince) + ' WIB' })}</div>}
                 </div>
               </div>
@@ -697,7 +692,7 @@ function CustodyTab({ d }: { d: Device }) {
         <div className="relative mt-5 h-14 rounded-ctl border border-line bg-sunken">
           {dayTicks.map((ts) => (
             <div key={ts} className="absolute inset-y-0 border-l border-dashed border-line-strong" style={{ left: pos(ts) + '%' }}>
-              <span className="absolute -top-5 left-1 font-mono text-[11px] whitespace-nowrap text-ink-3">{fmtDay(ts)}</span>
+              <span className="absolute -top-5 left-1 tnum text-[11px] whitespace-nowrap text-ink-3">{fmtDay(ts)}</span>
             </div>
           ))}
           {sessions.map((s, i) => (
@@ -718,11 +713,11 @@ function CustodyTab({ d }: { d: Device }) {
               const o = s.operatorId ? operatorById[s.operatorId] : null
               return (
                 <tr key={i} className="h-11 border-t border-line">
-                  <td className="px-5">{o ? <span>{o.name} <span className="font-mono text-[12px] text-ink-3">{o.emp}</span></span> : <span className="text-ink-3">{t('devices.anonymous')}</span>}</td>
+                  <td className="px-5">{o ? <span>{o.name} <span className="text-[12px] text-ink-3">{o.emp}</span></span> : <span className="text-ink-3">{t('devices.anonymous')}</span>}</td>
                   <td className="px-5"><span className="flex items-center gap-2"><span className={cx('h-2.5 w-2.5 rounded-[2px]', SHIFT_BG[s.shift])} />{t('shell.shift', { n: s.shift })}</span></td>
-                  <td className="px-5 font-mono text-[12px]">{fmtDay(s.start)} {fmtTime(s.start)}</td>
-                  <td className="px-5 font-mono text-[12px]">{s.end ? fmtTime(s.end) : <Badge tone="ok"><Led tone="online" size={6} />{t('device.inUse')}</Badge>}{s.notLoggedOut && <span className="ml-2"><Badge tone="danger">{t('device.notLoggedOut')}</Badge></span>}</td>
-                  <td className="px-5 font-mono text-[12px] text-ink-2">{dur(s)}</td>
+                  <td className="px-5 tnum text-[12px]">{fmtDay(s.start)} {fmtTime(s.start)}</td>
+                  <td className="px-5 tnum text-[12px]">{s.end ? fmtTime(s.end) : <Badge tone="ok"><Led tone="online" size={6} />{t('device.inUse')}</Badge>}{s.notLoggedOut && <span className="ml-2"><Badge tone="danger">{t('device.notLoggedOut')}</Badge></span>}</td>
+                  <td className="px-5 text-[13px] text-ink-2 tnum">{dur(s)}</td>
                 </tr>
               )
             })}
@@ -763,7 +758,7 @@ function CommandsTab({ d }: { d: Device }) {
               <tr key={c.id} className="h-11 border-t border-line">
                 <td className="px-5">{t('device.cmdType.' + c.type, { arg: c.arg })}</td>
                 <td className="px-3"><span className="flex items-center gap-2"><Led tone={c.status === 'succeeded' ? 'online' : 'danger'} size={7} />{t('device.cmdStatus.' + c.status)}</span></td>
-                <td className="px-3 font-mono text-[12px] text-ink-2">{fmtDateTime(c.at[0])}</td>
+                <td className="px-3 text-[13px] text-ink-2 tnum">{fmtDateTime(c.at[0])}</td>
                 <td className="px-5 text-ink-2">{c.by}</td>
               </tr>
             ))}
@@ -788,7 +783,7 @@ function CommandsTab({ d }: { d: Device }) {
                   </span>
                   <div className="flex flex-1 items-baseline justify-between">
                     <span className={cx('text-[14px]', done ? 'font-medium' : 'text-ink-3')}>{t('device.cmdStatus.' + s)}</span>
-                    <span className="font-mono text-[12px] text-ink-3">{live.at[i] ? fmtTime(live.at[i], true) : '—'}</span>
+                    <span className="tnum text-[12px] text-ink-3">{live.at[i] ? fmtTime(live.at[i], true) : '—'}</span>
                   </div>
                 </li>
               )
@@ -822,7 +817,7 @@ function DangerTab({ d }: { d: Device }) {
           <div>
             <div className="flex items-center gap-2 text-danger"><TriangleAlert className="size-5" /><span className="text-[18px] font-semibold">{t('device.wipeTitle')}</span></div>
             <p className="mt-2 text-[14px] text-ink-2">{t('device.wipeBody')}</p>
-            {holder && <p className="mt-3 text-[13px] text-ink-2">{t('device.lastHolder')}: {holder.name} · <span className="font-mono">{holder.emp}</span></p>}
+            {holder && <p className="mt-3 text-[13px] text-ink-2">{t('device.lastHolder')}: {holder.name} · <span>{holder.emp}</span></p>}
           </div>
           <div className="rounded-card border border-line bg-sunken p-4">
             <AnimatePresence mode="wait" initial={false}>

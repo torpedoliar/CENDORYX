@@ -158,7 +158,7 @@ function LiveGroupsPage() {
     const c = counts.get(groupId) ?? { total: 0, offline: 0, paused: 0 }
     return (
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-mono text-[13px] font-medium tnum">{fmtNum(c.total)}</span>
+        <span className="tnum text-[13px] font-medium tnum">{fmtNum(c.total)}</span>
         {c.offline > 0 && <Badge tone="neutral">{t('groups.offlineCount', { n: fmtNum(c.offline) })}</Badge>}
         {c.paused > 0 && <Badge tone="warn">{t('groups.kioskPausedCount', { n: fmtNum(c.paused) })}</Badge>}
       </div>
@@ -524,7 +524,7 @@ function SampleGroupsPage() {
                     </Link>
                     <Badge>{t('mode.' + g.mode)}</Badge>
                   </div>
-                  <div className="text-ink-2">{sampleSiteById[g.siteId].name} · <span className="font-mono">{fmtNum(g.size)}</span></div>
+                  <div className="text-ink-2">{sampleSiteById[g.siteId].name} · <span className="tnum">{fmtNum(g.size)}</span></div>
                 </div>
               ))}
             </div>
@@ -549,7 +549,7 @@ function SampleGroupsPage() {
                         </Link>
                       </td>
                       <td className="px-4 py-3 text-ink-2">{sampleSiteById[g.siteId].name}</td>
-                      <td className="px-4 py-3 font-mono text-[13px] tnum">{fmtNum(g.size)}</td>
+                      <td className="px-4 py-3 tnum text-[13px] tnum">{fmtNum(g.size)}</td>
                       <td className="px-4 py-3"><Badge>{t('mode.' + g.mode)}</Badge></td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-3 text-[13px]">

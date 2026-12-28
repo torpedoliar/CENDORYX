@@ -176,7 +176,7 @@ function AvailabilityChart({ series, total }: { series: DayPoint[]; total: numbe
       <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
         <h2 className="text-[15px] font-semibold">{t('reports.chart.availabilityTitle')}</h2>
         <span className="font-mono text-[12px] text-ink-3">{t('reports.chart.availabilityHint')}</span>
-        <span className="ml-auto font-mono text-[12px] text-ink-2">{t('reports.chart.fleet', { n: fmtNum(total) })}</span>
+        <span className="ml-auto tnum text-[12px] text-ink-2">{t('reports.chart.fleet', { n: fmtNum(total) })}</span>
       </div>
       <div className="px-5 pt-5">
         <div className="flex h-[190px] items-end gap-[2px]" role="img" aria-label={t('reports.chart.availabilityHint')}>
@@ -232,7 +232,7 @@ function ComplianceChart({ series, target }: { series: DayPoint[]; target: numbe
         <h2 className="text-[15px] font-semibold">{t('reports.chart.complianceTitle')}</h2>
         <span className="ml-auto flex items-center gap-1.5 text-[12px] text-ink-2">
           <Led tone={avg >= target ? 'online' : 'warning'} size={6} label={t('reports.chart.complianceLine')} />
-          <span className="font-mono tnum">{fmtNum(avg)}%</span>
+          <span className="tnum tnum">{fmtNum(avg)}%</span>
         </span>
       </div>
       <div className="px-5 pt-5">
@@ -299,7 +299,7 @@ function TopIssues({ rows, total }: { rows: IssueRow[]; total: number }) {
                     <span>{issueLabel(row.key, t)}</span>
                   </span>
                 </td>
-                <td className="px-3 py-2.5 text-right font-mono tnum">{fmtNum(row.devices)}</td>
+                <td className="px-3 py-2.5 text-right tnum tnum">{fmtNum(row.devices)}</td>
                 <td className="px-3 py-2.5">
                   <span className="flex items-center gap-2">
                     <span aria-hidden className="h-1.5 w-24 overflow-hidden rounded-full bg-sunken">
@@ -308,7 +308,7 @@ function TopIssues({ rows, total }: { rows: IssueRow[]; total: number }) {
                     <span className="font-mono text-[12px] tnum text-ink-2">{fmtNum(row.share)}%</span>
                   </span>
                 </td>
-                <td className="px-3 py-2.5 text-right font-mono text-[12px] tnum text-ink-2">{fmtNum(row.sites)}</td>
+                <td className="px-3 py-2.5 text-right tnum text-[12px] tnum text-ink-2">{fmtNum(row.sites)}</td>
                 <td className="px-5 py-2.5 text-right">
                   <Trend pct={row.diffPct} prev={row.prev} />
                 </td>
@@ -317,7 +317,7 @@ function TopIssues({ rows, total }: { rows: IssueRow[]; total: number }) {
           </tbody>
         </table>
       </div>
-      <div className="mt-auto border-t border-line px-5 py-2.5 font-mono text-[11px] text-ink-3">{t('reports.top.foot', { total: fmtNum(total) })}</div>
+      <div className="mt-auto border-t border-line px-5 py-2.5 tnum text-[11px] text-ink-3">{t('reports.top.foot', { total: fmtNum(total) })}</div>
     </Card>
   )
 }
@@ -328,7 +328,7 @@ function Trend({ pct, prev }: { pct: number; prev: number }) {
   const Icon = dir === 'up' ? ArrowUpRight : dir === 'down' ? ArrowDownRight : Minus
   const tone = dir === 'flat' ? 'text-ink-3' : dir === 'up' ? 'text-danger' : 'text-ok'
   return (
-    <span className={cx('inline-flex items-center gap-1 font-mono text-[12px] tnum', tone)} title={t('reports.top.prevCount', { n: fmtNum(prev) })}>
+    <span className={cx('inline-flex items-center gap-1 tnum text-[12px] tnum', tone)} title={t('reports.top.prevCount', { n: fmtNum(prev) })}>
       <Icon aria-hidden className="size-3.5" strokeWidth={3} />
       <span>{dir === 'flat' ? t('reports.top.stable') : fmtNum(Math.abs(pct)) + '%'}</span>
       <span className="sr-only">{t('reports.delta.' + dir)}</span>
@@ -601,7 +601,7 @@ function LiveFleetPanel() {
     <div>
       <div className="flex items-baseline justify-between gap-2 text-[12px]">
         <span className="text-ink-2">{label}</span>
-        <span className="font-mono tnum text-ink-3">{fmtNum(count)} · {pct(count, of)}%</span>
+        <span className="tnum tnum text-ink-3">{fmtNum(count)} · {pct(count, of)}%</span>
       </div>
       <div className="mt-1 h-2 overflow-hidden rounded-full bg-sunken">
         <div className={'h-full ' + tone} style={{ width: Math.max(count > 0 ? 2 : 0, pct(count, of)) + '%' }} />
@@ -634,7 +634,7 @@ function LiveFleetPanel() {
             <div className="space-y-2.5">
               <div className="flex items-baseline gap-2">
                 <span className="text-[12px] font-medium text-ink-2">{t('reports.fleet.battery')}</span>
-                <span className="ml-auto font-mono text-[11px] text-ink-3">{t('reports.fleet.reported', { n: fmtNum(withBattery) })}</span>
+                <span className="ml-auto tnum text-[11px] text-ink-3">{t('reports.fleet.reported', { n: fmtNum(withBattery) })}</span>
               </div>
               {buckets.map((b) => <Row key={b.key} label={b.label} count={b.count} of={withBattery} tone="bg-graphite/70" />)}
               {withoutBattery > 0 && <p className="text-[11px] text-ink-3">{t('reports.fleet.unknown', { n: fmtNum(withoutBattery) })}</p>}

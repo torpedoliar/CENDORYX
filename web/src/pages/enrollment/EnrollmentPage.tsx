@@ -116,7 +116,7 @@ function SampleEnrollmentPage() {
                         <div className="font-mono text-[13px] tnum">{x.uses}{x.maxUses ? ' / ' + x.maxUses : ''}</div>
                         {x.maxUses && <div className="mt-1 h-1 w-20 overflow-hidden rounded-full bg-sunken"><div className={cx('h-full', x.uses >= x.maxUses ? 'bg-safety' : 'bg-graphite')} style={{ width: Math.min(100, (x.uses / x.maxUses) * 100) + '%' }} /></div>}
                       </td>
-                      <td className="px-4 font-mono text-[12px]">{x.expiresAt === null ? t('enroll.noExpiry') : fmtAgo(x.expiresAt)}</td>
+                      <td className="px-4 tnum text-[12px]">{x.expiresAt === null ? t('enroll.noExpiry') : fmtAgo(x.expiresAt)}</td>
                       <td className="px-4"><span className="flex items-center gap-2"><Led tone={TONE[st]} size={7} />{t('enroll.status.' + st)}</span></td>
                     </tr>
                   )
@@ -235,7 +235,7 @@ function Recent({ tk }: { tk: Token }) {
           <li key={d.id} className="border-b border-line last:border-0">
             <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="flex items-center gap-3 px-5 py-2.5 hover:bg-sunken/60">
               <Smartphone className="size-4 text-ink-3" /><AssetTag id={d.id} /><span className="text-[13px] text-ink-2">{d.model}</span>
-              <span className="ml-auto font-mono text-[12px] text-ink-3">{fmtAgo(at)}</span>
+              <span className="ml-auto tnum text-[12px] text-ink-3">{fmtAgo(at)}</span>
             </Link>
           </li>
         ))}

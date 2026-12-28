@@ -73,7 +73,7 @@ function DemoPoliciesEditor() {
                 <div className="flex items-center gap-2"><span className="text-[14px] font-semibold">{x.name}</span><span className="ml-auto font-mono text-[11px] text-ink-3">v{versions[x.id]}</span></div>
                 <div className="mt-1 text-[12px] text-ink-3">{groups.filter((g) => g.policyId === x.id).map((g) => g.name).join(', ')}</div>
                 <div className="mt-2 flex items-center gap-3 text-[12px]">
-                  <span className="font-mono text-ink-2">{t('common.devices', { n: fmtNum(ds.length) })}</span>
+                  <span className="tnum text-ink-2">{t('common.devices', { n: fmtNum(ds.length) })}</span>
                   <span className="flex items-center gap-1 text-ink-3"><Led tone="online" size={6} />{t('pol.compliance', { p: comp })}</span>
                   {pend > 0 && <span className="flex items-center gap-1 text-safety-ink"><RefreshCcw className="size-3" />{pend}</span>}
                 </div>
@@ -254,7 +254,7 @@ function Summary({ lines, scope }: { lines: string[]; scope?: { n: number; pendi
         </AnimatePresence>
       </motion.ul>
       {scope && <div className="flex gap-4 border-t border-line px-5 py-3 text-[12px] text-ink-3">
-        <span className="font-mono">{t('common.devices', { n: fmtNum(scope.n) })}</span>
+        <span className="tnum">{t('common.devices', { n: fmtNum(scope.n) })}</span>
         {scope.pending > 0 && <span className="flex items-center gap-1 text-safety-ink"><RefreshCcw className="size-3" />{t('pol.pending', { n: scope.pending })}</span>}
       </div>}
     </Card>

@@ -77,7 +77,7 @@ function SampleOverviewPage() {
             <Card className="col-span-2 p-5">
               <div className="flex items-center gap-2"><Led tone="online" /><MechLabel>{t('overview.online')}</MechLabel></div>
               <RollingCounter value={online} className="mt-2 font-display text-[58px] font-semibold" />
-              <div className="mt-1 font-mono text-[12px] text-ink-3">{t('overview.ofEnrolled', { n: fmtNum(scope.length) })}</div>
+              <div className="mt-1 tnum text-[12px] text-ink-3">{t('overview.ofEnrolled', { n: fmtNum(scope.length) })}</div>
               <div className="mt-4 flex h-2 gap-[2px] overflow-hidden rounded-full">
                 <span className="bg-ok" style={{ flex: online - c.warning - c.danger }} />
                 <span className="bg-safety" style={{ flex: c.warning }} />
@@ -92,7 +92,7 @@ function SampleOverviewPage() {
           <Card className="overflow-hidden">
             <div className="flex items-center gap-3 border-b border-line px-5 py-3">
               <h2 className="text-[15px] font-semibold">{t('overview.map')}</h2>
-              <span className="font-mono text-[12px] text-ink-3">{t('overview.sitesN', { n: sites.length })}</span>
+              <span className="tnum text-[12px] text-ink-3">{t('overview.sitesN', { n: sites.length })}</span>
               {site && <button onClick={() => setSite(null)} className="ml-auto text-[13px] text-ink-3 hover:text-ink">{t('shell.allSites')} ×</button>}
             </div>
             <SiteMap sites={mapSites} selected={site} onSelect={onSelect} className="h-[380px]" />
@@ -100,7 +100,7 @@ function SampleOverviewPage() {
               {mapSites.map((s) => (
                 <button key={s.id} onClick={() => onSelect(s.id)} className={cx('px-5 py-3 text-left transition-colors hover:bg-sunken/60', site === s.id && 'bg-safety-soft')}>
                   <div className="flex items-center gap-2"><Led tone={s.worst} size={7} /><span className="text-[14px] font-semibold">{s.name}</span></div>
-                  <div className="mt-0.5 font-mono text-[12px] text-ink-3">{t('overview.onlineOf', { on: fmtNum(s.online), total: fmtNum(s.total) })}</div>
+                  <div className="mt-0.5 tnum text-[12px] text-ink-3">{t('overview.onlineOf', { on: fmtNum(s.online), total: fmtNum(s.total) })}</div>
                 </button>
               ))}
             </div>
@@ -237,7 +237,7 @@ function ActivityCard() {
               <span className="mt-1.5"><Led tone={tone} size={7} /></span>
               <div className="min-w-0 flex-1 text-[13px]">
                 <div className="text-ink">{t('overview.act.' + a.kind, { ...a, issue: a.issue ? t('issue.' + a.issue) : '' })}</div>
-                <div className="font-mono text-[11px] text-ink-3">{fmtTime(a.ts)} WIB · {fmtAgo(a.ts)}</div>
+                <div className="tnum text-[11px] text-ink-3">{fmtTime(a.ts)} WIB · {fmtAgo(a.ts)}</div>
               </div>
             </li>
           )
@@ -263,7 +263,7 @@ function BatteryCard({ scope }: { scope: Device[] }) {
       <div className="mt-4 flex h-28 items-end gap-3">
         {b.map((x) => (
           <div key={x.k} className="flex flex-1 flex-col items-center gap-1.5">
-            <span className="font-mono text-[12px] tnum">{fmtNum(x.n)}</span>
+            <span className="tnum text-[12px] tnum">{fmtNum(x.n)}</span>
             <div className={cx('w-full rounded-t-[3px]', x.c)} style={{ height: Math.max(3, (x.n / max) * 80) }} />
           </div>
         ))}
@@ -283,7 +283,7 @@ function AndroidCard({ scope }: { scope: Device[] }) {
   const legacy = scope.filter((d) => d.api <= 28).length
   return (
     <Card className="p-5">
-      <div className="flex items-baseline"><h2 className="text-[15px] font-semibold">{t('overview.android')}</h2><span className="ml-auto font-mono text-[12px] text-safety-ink">{t('overview.legacy')}: {fmtNum(legacy)}</span></div>
+      <div className="flex items-baseline"><h2 className="text-[15px] font-semibold">{t('overview.android')}</h2><span className="ml-auto tnum text-[12px] text-safety-ink">{t('overview.legacy')}: {fmtNum(legacy)}</span></div>
       <div className="mt-4 space-y-2">
         {counts.map((x) => {
           const old = ['9', '8.1'].includes(x.v)
@@ -291,7 +291,7 @@ function AndroidCard({ scope }: { scope: Device[] }) {
             <div key={x.v} className="grid grid-cols-[44px_1fr_48px] items-center gap-3">
               <span className="font-mono text-[12px] text-ink-2">{x.v}</span>
               <div className="h-2.5 overflow-hidden rounded-[2px] bg-sunken"><div className={cx('h-full', old ? 'bg-safety' : 'bg-graphite')} style={{ width: (x.n / total) * 100 + '%' }} /></div>
-              <span className="text-right font-mono text-[12px] tnum text-ink-2">{fmtNum(x.n)}</span>
+              <span className="text-right tnum text-[12px] tnum text-ink-2">{fmtNum(x.n)}</span>
             </div>
           )
         })}
@@ -364,7 +364,7 @@ function AgentCard({ scope }: { scope: Device[] }) {
           <div key={x.v} className="grid grid-cols-[44px_1fr_40px] items-center gap-2">
             <span className="font-mono text-[12px] text-ink-2">{x.v}</span>
             <div className="h-2 overflow-hidden rounded-[2px] bg-sunken"><div className={cx('h-full', x.v === LATEST_AGENT ? 'bg-ok' : x.v === '1.3.9' ? 'bg-danger' : 'bg-safety')} style={{ width: Math.max(1.5, (x.n / scope.length) * 100) + '%' }} /></div>
-            <span className="text-right font-mono text-[12px] tnum">{fmtNum(x.n)}</span>
+            <span className="text-right tnum text-[12px] tnum">{fmtNum(x.n)}</span>
           </div>
         ))}
       </div>

@@ -237,7 +237,7 @@ export function WindowsEnrollmentTab({
               </div>
               <div>
                 <dt className="label-mech">{t('enrollLive.windows.expiresSummary')}</dt>
-                <dd className="font-mono">{issued.expires_at ? fmtDateTime(Date.parse(issued.expires_at)) : t('enrollLive.noExpiry')}</dd>
+                <dd className="tnum">{issued.expires_at ? fmtDateTime(Date.parse(issued.expires_at)) : t('enrollLive.noExpiry')}</dd>
               </div>
               <div className="col-span-2">
                 <dt className="label-mech">{t('enrollLive.windows.tokenIdSummary')}</dt>

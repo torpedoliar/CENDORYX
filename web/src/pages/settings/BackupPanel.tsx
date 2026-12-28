@@ -255,7 +255,7 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
               <tbody className="divide-y divide-line">
                 {list.runs.map((r: ApiBackupRun) => (
                   <tr key={r.id}>
-                    <td className="whitespace-nowrap px-3 py-2 font-mono">{fmtDateTime(Date.parse(r.started_at))}</td>
+                    <td className="whitespace-nowrap px-3 py-2 tnum">{fmtDateTime(Date.parse(r.started_at))}</td>
                     <td className="px-3 py-2">{t('instance.backup.triggerLabel.' + r.trigger, { defaultValue: r.trigger })}</td>
                     <td className="px-3 py-2"><Badge tone={runTone(r.status)}>{t('instance.backup.statusLabel.' + r.status, { defaultValue: r.status })}</Badge></td>
                     <td className="px-3 py-2 font-mono break-all">

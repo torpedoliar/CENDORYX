@@ -184,7 +184,7 @@ export function LiveAlertsPanel({ base }: { base: string }) {
           <Button size="sm" disabled={busy === 'more'} onClick={() => void loadMore(state.next)}>{t('alerts.loadMore')}</Button>
         </div>
       )}
-      {state.k === 'ready' && <div className="border-t border-line px-5 py-2.5 text-[12px] text-ink-3"><span className="font-mono">{t('alerts.openCount', { n: fmtNum(openCount) })}</span></div>}
+      {state.k === 'ready' && <div className="border-t border-line px-5 py-2.5 text-[12px] text-ink-3"><span className="tnum">{t('alerts.openCount', { n: fmtNum(openCount) })}</span></div>}
     </Card>
   )
 }

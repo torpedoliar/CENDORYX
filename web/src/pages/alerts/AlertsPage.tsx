@@ -124,13 +124,13 @@ function SampleAlertsPage() {
         <FilterSelect label={t('alerts.filterType')} value={type} onChange={(v) => { setType(v); setPage(1) }} allLabel={t('common.all')}
           options={TYPES.map((value) => ({ value, label: t('alerts.type.' + value), count: ALERTS.filter((a) => a.type === value).length }))} />
         {hasFilters && <Button variant="ghost" size="sm" onClick={clearFilters}><X className="size-3.5" />{t('alerts.clear')}</Button>}
-        <span className="ml-auto font-mono text-[12px] text-ink-3">{t('alerts.showing', { shown: fmtNum(filtered.length), total: fmtNum(ALERTS.length) })}</span>
+        <span className="ml-auto tnum text-[12px] text-ink-3">{t('alerts.showing', { shown: fmtNum(filtered.length), total: fmtNum(ALERTS.length) })}</span>
       </div>
 
       <Card className="mx-4 overflow-hidden sm:mx-6" data-spot="alerts">
         <div className="flex flex-wrap items-center gap-3 border-b border-line bg-sunken px-4 py-2.5">
           <MechLabel>{t('alerts.queue')}</MechLabel>
-          <span className="font-mono text-[11px] text-ink-3">{t('alerts.snapshot')}</span>
+          <span className="tnum text-[11px] text-ink-3">{t('alerts.snapshot')}</span>
         </div>
         {visible.length === 0 ? (
           <div className="px-6 py-14 text-center">
