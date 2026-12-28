@@ -152,6 +152,9 @@ func NewEngine(cfg Config, keys license.KeyRing, svc ServiceController) *Engine 
 	}
 	e.loadHistory()
 	if e.cfg.DataDir != "" {
+		// A 0.4.0 updater publishes the agent APK as root and only then replaces itself with
+		// this one, so this start is where that gets repaired.
+		e.adoptServiceFiles(e.historyPath(), e.cfg.APKDir)
 		e.backfillInstallerCauses()
 		if _, err := os.Stat(e.pendingPath()); err == nil {
 			go func() {
@@ -228,6 +231,21 @@ func (e *Engine) saveHistoryLocked() {
 	tmp := e.historyPath() + ".tmp"
 	if os.WriteFile(tmp, b, 0o600) == nil {
 		_ = os.Rename(tmp, e.historyPath())
+		e.adoptServiceFiles(e.historyPath()) // the dashboard backup archives it
+	}
+}
+
+// adoptServiceFiles gives what the server must read back to the data dir's owner.
+// updater-backups stays root's: only the updater uses it and the server's backup skips it.
+func (e *Engine) adoptServiceFiles(paths ...string) {
+	var present []string
+	for _, p := range paths {
+		if p != "" {
+			present = append(present, p)
+		}
+	}
+	if err := adoptForService(e.cfg.DataDir, present...); err != nil {
+		slog.Warn("could not give updater files to the service account", "error", err)
 	}
 }
 
@@ -753,6 +771,7 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 			if perr := publishPilotAPKAllTenants(ctx, e.cfg.DatabaseURL, e.cfg.APKDir, filepath.Join(stageDir, apkName)); perr != nil {
 				slog.Warn("publish pilot agent APK to tenant catalogs failed", "error", perr)
 			}
+			e.adoptServiceFiles(e.cfg.APKDir)
 		}
 	}
 
@@ -1145,6 +1164,7 @@ func (e *Engine) applyDocker(ctx context.Context, m release.Manifest, stageDir s
 			if perr := publishPilotAPKAllTenants(ctx, e.cfg.DatabaseURL, e.cfg.APKDir, filepath.Join(stageDir, apkName)); perr != nil {
 				slog.Warn("publish pilot agent APK to tenant catalogs failed", "error", perr)
 			}
+			e.adoptServiceFiles(e.cfg.APKDir)
 		}
 	}
 
