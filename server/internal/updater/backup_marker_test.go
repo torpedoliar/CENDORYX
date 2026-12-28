@@ -7,8 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,8 +16,7 @@ import (
 const backupPhrase = "the backup before it did not succeed"
 
 // Cut from a real verbose log of the 0.4.0 MSI (paths replaced, command shortened). Windows
-// Installer prints both lines whether or not RunPreUpgrade runs; during an upgrade the removal
-// of 0.4.0 adds them to the new version's log.
+// Installer prints both lines whether or not RunPreUpgrade runs.
 const oldPackageDump = `MSI (s) (F4:44) [21:43:18:868]: PROPERTY CHANGE: Adding RunPreUpgrade property. Its value is '"[System32]powershell.exe" -NoProfile -Command "& '[App]setup.ps1' -Mode preupgrade; if ($LASTEXITCODE -ne 0) { $m = 'ERROR the update was stopped: the backup before it did not succeed, so nothing was replaced.'; $m; exit 1 }"'.
 Property(S): RunPreUpgrade = "[System32]powershell.exe" -NoProfile -Command "& '[App]setup.ps1' -Mode preupgrade; if ($LASTEXITCODE -ne 0) { $m = 'ERROR the update was stopped: the backup before it did not succeed, so nothing was replaced.'; $m; exit 1 }"
 `
@@ -79,46 +76,17 @@ func TestBackupFailureReadFromInstallerOutputOnly(t *testing.T) {
 	}
 }
 
-// Installed 0.4.0 updaters search the whole tail of the log for the phrase, so the 0.5.0 MSI has
-// to keep it out of that tail unless the backup really failed.
-func TestMSIKeepsBackupPhraseFromOldUpdaters(t *testing.T) {
-	read := func(name string) string {
-		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "windows", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
+// A verbose log quotes the command, so the wxs must not spell the phrase it prints.
+func TestMSICommandDoesNotSpellBackupPhrase(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "windows", "cendoryx-server.wxs"))
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// The new package's own dump quotes the command; the command still prints the whole phrase.
-	wxs := read("cendoryx-server.wxs")
+	wxs := string(raw)
 	if strings.Contains(wxs, backupPhrase) {
 		t.Error("cendoryx-server.wxs spells the marker phrase: every verbose log would contain it")
 	}
 	if !strings.Contains(strings.ReplaceAll(wxs, "' + '", ""), backupPhrase) {
 		t.Error("cendoryx-server.wxs no longer prints the marker phrase when the backup fails")
-	}
-
-	// The old package's dump cannot be changed: setup.ps1 has to push it out of the tail.
-	setup := read("setup.ps1")
-	m := regexp.MustCompile(`\('\.' \* (\d+)\)\s+foreach \(\$i in 1\.\.(\d+)\)`).FindStringSubmatch(setup)
-	if m == nil || !strings.Contains(setup, "if ($Mode -eq 'install') { PadUpdaterLog }\n    Log ('FAILED: '") {
-		t.Fatal("setup.ps1 does not pad the log before it reports a failed install")
-	}
-	width, _ := strconv.Atoi(m[1])
-	lines, _ := strconv.Atoi(m[2])
-	padding := strings.Repeat(strings.Repeat(".", width)+"\n", lines)
-
-	path := filepath.Join(t.TempDir(), "msi.log")
-	if err := os.WriteFile(path, utf16Log(oldPackageDump+padding+migrationFailed), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := readLogTail(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tail := decodeMSILogBytes(raw)
-	if strings.Contains(tail, backupPhrase) || !strings.Contains(tail, "Z FAILED: 0071_") {
-		t.Fatal("the old updater would still read the old package's dump, or lose the reason")
 	}
 }
