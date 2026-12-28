@@ -1,8 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, Ban, CheckCircle2, Copy, Download, Loader2, Plus, RefreshCw, Terminal } from 'lucide-react'
+import { AlertTriangle, Ban, CheckCircle2, Copy, Download, Loader2, Plus, RefreshCw, Terminal, KeyRound, QrCodeIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
+import { Badge, Button, Card, MechLabel, Segmented, IconTile } from '../../components/ui'
 import { QrCode } from '../../components/QrCode'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { createPortal } from 'react-dom'
@@ -293,10 +293,11 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
           ]}
         />
       </div>
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
+      <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1fr)_480px]">
       <Card className="h-fit overflow-hidden" data-testid="enrollment-tokens-card">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
-          <MechLabel>{t('enrollLive.listTitle')}</MechLabel>
+        <div className="card-head">
+          <IconTile size="sm" tone="warn"><KeyRound className="size-4" /></IconTile>
+          <h2>{t('enrollLive.listTitle')}</h2>
           <div className="ml-auto">
             <Button size="sm" onClick={() => void loadTokens()} aria-label={t('live.reload')}><RefreshCw className="size-3.5" /></Button>
           </div>
@@ -420,7 +421,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
 
         {canWrite ? (
         <Card className="overflow-hidden" data-testid="enrollment-issue-card">
-          <div className="border-b border-line bg-sunken px-5 py-2.5"><MechLabel>{t('enrollLive.issueTitle')}</MechLabel></div>
+          <div className="card-head"><IconTile size="sm"><Plus className="size-4" /></IconTile><h2>{t('enrollLive.issueTitle')}</h2></div>
           <div className="space-y-3 p-5">
             {groups.k === 'error' && <p role="alert" className="text-[12px] text-danger">{groups.message}</p>}
             <label className="flex flex-col gap-1.5">
@@ -528,8 +529,9 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
           </section>, document.body)}
         {issued && (
           <Card className="overflow-hidden" data-testid="issued-qr-card">
-            <div className="flex items-center gap-2 border-b border-line px-5 py-3">
-              <MechLabel>{t('enrollLive.qrTitle')}</MechLabel>
+            <div className="card-head">
+              <IconTile size="sm"><QrCodeIcon className="size-4" /></IconTile>
+              <h2>{t('enrollLive.qrTitle')}</h2>
               <span className="ml-auto flex items-center gap-2">
                 {!blankQrReady && <span data-testid="qr-not-ready-badge"><Badge tone="warn">{t('enrollLive.qrBlockedBadge')}</Badge></span>}
                 <Badge tone={statusTone(issued.status)}>{t('enroll.status.' + issued.status, { defaultValue: issued.status })}</Badge>
@@ -660,7 +662,8 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
 
         {canWrite && (
         <Card className="overflow-hidden" data-testid="adb-script-card">
-          <div className="flex items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
+          <div className="card-head">
+            <IconTile size="sm" tone="danger"><Ban className="size-4" /></IconTile>
             <Terminal className="size-4 text-ink-3" aria-hidden />
             <MechLabel>{t('enrollLive.adbScript.title')}</MechLabel>
             <span className="ml-auto">

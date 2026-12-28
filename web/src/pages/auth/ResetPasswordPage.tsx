@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CheckCircle2 } from 'lucide-react'
-import { Button, Card, LogoMark, MechLabel } from '../../components/ui'
-import { LanguageToggle } from '../../components/LanguageToggle'
+import { CheckCircle2, KeyRound } from 'lucide-react'
+import { AuthFrame } from '../../components/AuthFrame'
+import { Button } from '../../components/ui'
 import { inputCls } from '../../components/Modal'
 import { setPasswordFromLink } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
@@ -34,16 +34,7 @@ export function ResetPasswordPage({ base, token, onDone }: { base: string; token
     setBusy(true); setError('')
     try { setDone((await setPasswordFromLink(base, token, pw)).email) } catch (err) { setError(formatUserError(err, t, 'reset.error')) } finally { setBusy(false) }
   }
-  return <div className="flex min-h-screen items-center justify-center bg-paper px-4 py-10">
-    <div className="w-full max-w-[450px]">
-      <div className="mb-7 flex items-center gap-3">
-        <LogoMark size={34} />
-        <span className="font-display text-[26px] leading-none font-semibold tracking-[0.12em]">CENDORYX</span>
-        <div className="ml-auto"><LanguageToggle /></div>
-      </div>
-      <Card className="overflow-hidden"><div className="h-1 bg-safety" aria-hidden="true" /><div className="p-7 sm:p-8">
-        <MechLabel>{t('reset.kicker')}</MechLabel>
-        <h1 className="title-page mt-1">{t('reset.title')}</h1>
+  return <AuthFrame icon={KeyRound} kicker={t('reset.kicker')} title={t('reset.title')}>
         {done ? <div className="mt-6 space-y-4">
           <p className="flex items-start gap-2 text-[14px] text-ink-2"><CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />{t('reset.done', { email: done })}</p>
           <Button variant="primary" className="w-full" onClick={() => onDone(done)}>{t('reset.signIn')}</Button>
@@ -54,7 +45,5 @@ export function ResetPasswordPage({ base, token, onDone }: { base: string; token
           {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
           <Button type="submit" variant="primary" className="w-full" disabled={busy || !token}>{busy ? t('reset.working') : t('reset.submit')}</Button>
         </form>}
-      </div></Card>
-    </div>
-  </div>
+  </AuthFrame>
 }

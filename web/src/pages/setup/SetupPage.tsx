@@ -1,8 +1,8 @@
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CheckCircle2 } from 'lucide-react'
-import { Button, Card, LogoMark, MechLabel } from '../../components/ui'
-import { LanguageToggle } from '../../components/LanguageToggle'
+import { CheckCircle2, ServerCog } from 'lucide-react'
+import { AuthFrame } from '../../components/AuthFrame'
+import { Button } from '../../components/ui'
 import { inputCls } from '../../components/Modal'
 import { QrCode } from '../../components/QrCode'
 import { beginSetupTOTP, completeSetup, verifySetupCode, type ApiSetupInput } from '../../lib/api'
@@ -209,23 +209,11 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
     <p className="flex items-start gap-2 text-[14px] text-ink-2"><CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />{t('setup.done')}</p>
   </>
 
-  return <div className="flex min-h-screen items-center justify-center bg-paper px-4 py-10">
-    <div className="w-full max-w-[560px]">
-      <div className="mb-7 flex items-center gap-3">
-        <LogoMark size={34} />
-        <span>
-          <span className="block font-display text-[26px] leading-none font-semibold tracking-[0.12em]">CENDORYX</span>
-          <span className="mt-1 block text-[12px] tracking-[0.02em] text-ink-3">{t('app.tagline')}</span>
-        </span>
-        <div className="ml-auto"><LanguageToggle /></div>
-      </div>
-      <Card className="overflow-hidden"><div className="h-1 bg-safety" aria-hidden="true" /><div className="p-7 sm:p-8">
-        <MechLabel>{t('setup.kicker')}</MechLabel>
-        <h1 className="title-page mt-1">{t('setup.title.' + step)}</h1>
+  return <AuthFrame wide icon={ServerCog} kicker={t('setup.kicker')} title={t('setup.title.' + step)}>
         {step !== 'done' && (
           <div className="mt-5 flex items-center gap-2 text-[12px] text-ink-2">
-            {STEPS.map((s, i) => <span key={s} className={i < idx ? 'h-1.5 flex-1 bg-ok' : i === idx ? 'h-1.5 flex-1 bg-safety' : 'h-1.5 flex-1 bg-sunken'} />)}
-            <span className="font-mono">{String(idx + 1).padStart(2, '0')} / {String(STEPS.length).padStart(2, '0')}</span>
+            {STEPS.map((s, i) => <span key={s} className={i < idx ? 'h-1.5 flex-1 rounded-full bg-ok' : i === idx ? 'h-1.5 flex-1 rounded-full bg-safety' : 'h-1.5 flex-1 rounded-full bg-sunken'} />)}
+            <span className="tnum">{String(idx + 1).padStart(2, '0')} / {String(STEPS.length).padStart(2, '0')}</span>
           </div>
         )}
         <form onSubmit={(e) => void next(e)} className="mt-6 space-y-4" noValidate>
@@ -240,7 +228,5 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
               </Button>
             </div>}
         </form>
-      </div></Card>
-    </div>
-  </div>
+  </AuthFrame>
 }

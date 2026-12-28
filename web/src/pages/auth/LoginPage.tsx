@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Eye, EyeOff, KeyRound, LockKeyhole, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Button, IconTile, LogoMark, MechLabel } from '../../components/ui'
-import { LanguageToggle } from '../../components/LanguageToggle'
+import { Button } from '../../components/ui'
+import { AuthFrame } from '../../components/AuthFrame'
 import { inputCls } from '../../components/Modal'
 import { useToast } from '../../app/toast'
 import { useSession } from '../../app/AuthSession'
@@ -71,24 +71,10 @@ export function LoginPage({ initialEmail = '' }: { initialEmail?: string } = {})
     }
   }
 
-  return <div className="flex min-h-screen items-center justify-center bg-paper px-4 py-10">
-    <div className="w-full max-w-[450px]">
-      <div className="mb-7 flex items-center gap-3">
-        <LogoMark size={34}/>
-        <span>
-          <span className="block font-display text-[26px] leading-none font-semibold tracking-[0.12em]">CENDORYX</span>
-          <span className="mt-1 block text-[12px] tracking-[0.02em] text-ink-3">{t('app.tagline')}</span>
-        </span>
-        <div className="ml-auto"><LanguageToggle /></div>
-      </div>
-      <div className="overflow-hidden rounded-dialog border border-line bg-surface shadow-raised"><div className="h-1 bg-safety" aria-hidden="true"/><div className="p-6 sm:p-8">
-        <div className="flex items-center gap-3">
-          <IconTile tone="warn"><LockKeyhole className="size-5" /></IconTile>
-          <div className="min-w-0">
-            <MechLabel>{t('auth.secure')}</MechLabel>
-            <h1 className="title-page">{t('auth.title')}</h1>
-          </div>
-        </div>
+  return <AuthFrame icon={LockKeyhole} kicker={t('auth.secure')} title={t('auth.title')} after={<>
+      <div className="mt-4 flex items-start gap-2 rounded-card border border-safety/50 bg-safety-soft p-3.5 text-[13px] text-safety-ink"><KeyRound className="mt-0.5 size-4 shrink-0"/><p>{live ? t('auth.liveNotice') : t('auth.demo')}</p></div>
+      {!live && <div className="mt-6 flex items-center gap-2 text-[12px] text-ink-3"><ShieldCheck className="size-4"/>{t('auth.role')}</div>}
+    </>}>
         <p className="mt-3 text-[14px] text-ink-2">{t('auth.subtitle')}</p>
         <div className="mt-5 flex items-center gap-2 text-[12px] text-ink-2"><span className={step==='credentials'?'h-1.5 flex-1 rounded-full bg-safety':'h-1.5 flex-1 rounded-full bg-ok'}/><span className={step==='code'?'h-1.5 flex-1 rounded-full bg-safety':'h-1.5 flex-1 rounded-full bg-sunken'}/><span className="font-mono">{step==='credentials'?'01 / 02':'02 / 02'}</span></div>
         <form onSubmit={submit} className="mt-6 space-y-4" noValidate>
@@ -105,9 +91,5 @@ export function LoginPage({ initialEmail = '' }: { initialEmail?: string } = {})
           <Button type="submit" variant="primary" size="lg" className="w-full" disabled={busy}>{busy ? t('auth.signingIn') : step==='credentials'?t('auth.continue'):t('auth.verify')}</Button>
           {step==='code' && <button type="button" onClick={()=>{setStep('credentials');setCode('');setError('')}} className="w-full text-[13px] text-ink-2 underline-offset-2 hover:text-ink hover:underline">{t('auth.back')}</button>}
         </form>
-      </div></div>
-      <div className="mt-4 flex items-start gap-2 rounded-card border border-safety/50 bg-safety-soft p-3.5 text-[13px] text-safety-ink"><KeyRound className="mt-0.5 size-4 shrink-0"/><p>{live ? t('auth.liveNotice') : t('auth.demo')}</p></div>
-      {!live && <div className="mt-6 flex items-center gap-2 text-[12px] text-ink-3"><ShieldCheck className="size-4"/>{t('auth.role')}</div>}
-    </div>
-  </div>
+  </AuthFrame>
 }

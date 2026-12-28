@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, Ban, Loader2, Monitor, Plus } from 'lucide-react'
+import { AlertTriangle, Ban, Loader2, Monitor, Plus, Download } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import { Badge, Button, Card, MechLabel, IconTile } from '../../components/ui'
 import {
   issueEnrollmentToken, revokeEnrollmentToken,
   type ApiAdmin, type ApiEnrollmentConfig, type ApiGroup, type ApiIssuedEnrollmentToken, type ApiLicense,
@@ -161,7 +161,8 @@ export function WindowsEnrollmentTab({
 
       {canIssue ? (
       <Card className="overflow-hidden" data-testid="windows-issue-card">
-        <div className="flex items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
+        <div className="card-head">
+          <IconTile size="sm"><Monitor className="size-4" /></IconTile>
           <Monitor className="size-4 text-ink-3" aria-hidden />
           <MechLabel>{t('enrollLive.windows.title')}</MechLabel>
         </div>
@@ -223,8 +224,9 @@ export function WindowsEnrollmentTab({
 
       {issued && (
         <Card className="overflow-hidden" data-testid="windows-issued-card">
-          <div className="flex items-center gap-2 border-b border-line px-5 py-3">
-            <MechLabel>{t('enrollLive.windows.commandsTitle')}</MechLabel>
+          <div className="card-head">
+            <IconTile size="sm"><Download className="size-4" /></IconTile>
+            <h2>{t('enrollLive.windows.commandsTitle')}</h2>
             <span className="ml-auto flex items-center gap-2">
               <Badge tone={statusTone(issued.status)}>{t('enroll.status.' + issued.status, { defaultValue: issued.status })}</Badge>
             </span>

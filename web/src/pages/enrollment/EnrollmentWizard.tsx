@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { createPortal } from 'react-dom'
 import {
-  AlertTriangle, Ban, Check, CheckCircle2, Copy, Download, Loader2, Monitor, Printer, RefreshCw, Smartphone, Terminal,
+  AlertTriangle, Ban, Check, CheckCircle2, Copy, Download, Loader2, Monitor, Printer, RefreshCw, Smartphone, Terminal, ClipboardCheck, QrCodeIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel, Segmented, cx } from '../../components/ui'
+import { Badge, Button, Card, MechLabel, Segmented, cx, IconTile } from '../../components/ui'
 import { QrCode } from '../../components/QrCode'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import {
@@ -492,7 +492,8 @@ export function EnrollmentWizard({ base }: { base: string }) {
 
       {activeStep === 1 && (
         <Card className="overflow-hidden" data-testid="enroll-step-1">
-          <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+          <div className="card-head">
+            <IconTile size="sm"><ClipboardCheck className="size-4" /></IconTile>
             <div>
               <h2 className="text-[16px] font-semibold">{t('enrollWizard.checkTitle')}</h2>
               <p className="text-[13px] text-ink-3">{t('enrollWizard.checkHint')}</p>
@@ -564,7 +565,8 @@ export function EnrollmentWizard({ base }: { base: string }) {
 
       {activeStep === 2 && (
         <Card className="overflow-hidden" data-testid="enroll-step-2">
-          <div className="border-b border-line px-5 py-3">
+          <div className="card-head">
+            <IconTile size="sm"><Smartphone className="size-4" /></IconTile>
             <h2 className="text-[16px] font-semibold">{t('enrollWizard.chooseTitle')}</h2>
           </div>
           <form className="space-y-4 p-5" onSubmit={(e) => { e.preventDefault(); void issue() }}>
@@ -670,7 +672,8 @@ export function EnrollmentWizard({ base }: { base: string }) {
           )}
 
           <Card className="overflow-hidden">
-            <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+            <div className="card-head">
+              <IconTile size="sm"><QrCodeIcon className="size-4" /></IconTile>
               <h2 className="text-[16px] font-semibold">
                 {platform === 'windows' ? t('enrollWizard.connectWindowsTitle') : t('enrollWizard.connectAndroidTitle')}
               </h2>
@@ -822,7 +825,8 @@ export function EnrollmentWizard({ base }: { base: string }) {
 
       {activeStep === 4 && enrolledDevice && (
         <Card className="overflow-hidden" data-testid="enroll-step-4">
-          <div className="flex items-center gap-2 border-b border-line px-5 py-3">
+          <div className="card-head">
+            <IconTile size="sm" tone="ok"><CheckCircle2 className="size-4" /></IconTile>
             <CheckCircle2 className="size-5 text-ok" />
             <h2 className="text-[16px] font-semibold">{t('enrollWizard.doneTitle')}</h2>
           </div>

@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
-import { Ban, Copy, Download, Info, Lock, Plus, Printer, Server, ShieldAlert, Smartphone, Wifi } from 'lucide-react'
+import { Ban, Copy, Download, Info, Lock, Plus, Printer, Server, ShieldAlert, Smartphone, Wifi, KeyRound, QrCodeIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
+import { AssetTag, Button, Card, Led, MechLabel, Segmented, cx, IconTile } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { QrCode } from '../../components/QrCode'
 import { FormRow, Modal, inputCls } from '../../components/Modal'
@@ -90,10 +90,10 @@ function SampleEnrollmentPage() {
         <Link to="/devices" className="text-[13px] font-medium text-ink-3 hover:text-ink">← {t('nav.devices')}</Link>
       </div>
       <PageHeader title={t('enroll.title')} subtitle={t('enroll.subtitle')} actions={<>{headerActions}<Button variant="primary" onClick={() => setCreating(true)}><Plus className="size-4" />{t('enroll.newToken')}</Button></>} />
-      <div className="grid gap-4 px-4 sm:px-6 xl:grid-cols-[minmax(0,1fr)_480px]">
+      <div className="grid grid-cols-1 gap-4 px-4 sm:px-6 2xl:grid-cols-[minmax(0,1fr)_480px]">
         <div className="space-y-4">
           <Card className="overflow-hidden">
-            <div className="border-b border-line px-5 py-3"><h2 className="text-[15px] font-semibold">{t('enroll.tokens')}</h2></div>
+            <div className="card-head"><IconTile size="sm" tone="warn"><KeyRound className="size-4" /></IconTile><h2 className="text-[15px] font-semibold">{t('enroll.tokens')}</h2></div>
             <div className="overflow-x-auto">
             <table className="w-full min-w-[540px] text-left text-[14px]">
               <thead className="bg-sunken"><tr className="h-9">
@@ -150,8 +150,9 @@ function QrPanel({ tk, onRevoke, agentVersion }: { tk: Token; onRevoke: () => vo
   const [showPayload, setShowPayload] = useState(false)
   return (
     <Card className="overflow-hidden">
-      <div className="flex items-center gap-2 border-b border-line px-5 py-3">
-        <MechLabel>{t('enroll.qrTitle')}</MechLabel>
+      <div className="card-head">
+        <IconTile size="sm"><QrCodeIcon className="size-4" /></IconTile>
+        <h2>{t('enroll.qrTitle')}</h2>
         <span className="ml-auto flex items-center gap-2 text-[13px]"><Led tone={TONE[st]} size={7} />{t('enroll.status.' + st)}</span>
       </div>
       <div className="p-5">
@@ -207,7 +208,7 @@ function AgentAccess({ agent, onDownload }: { agent: import('../../app/releases'
     <h2 className="text-[16px] font-semibold">{t('enrollExtra.title')}</h2>
     <p className="mt-1 text-[13px] text-ink-2">{t('enrollExtra.manualHint')}</p>
     <div className="mt-4 flex flex-wrap items-center gap-3 border-y border-line py-3">
-      <div className="min-w-0 flex-1"><MechLabel>{t('enrollExtra.current')}</MechLabel><p className="font-mono text-[15px]">{agent ? 'Cendoryx Agent v'+agent.version : '—'}</p></div>
+      <div className="min-w-[180px] flex-1"><MechLabel>{t('enrollExtra.current')}</MechLabel><p className="font-mono text-[15px]">{agent ? 'Cendoryx Agent v'+agent.version : '—'}</p></div>
       <Button disabled={!agent?.file} onClick={onDownload}><Download className="size-4" />{t('enrollExtra.download')}</Button>
       <Link to="/releases" className="text-[13px] font-semibold text-ink-2 underline underline-offset-2 hover:text-ink">{t('enrollExtra.manage')} →</Link>
     </div>
@@ -229,11 +230,11 @@ function Recent({ tk }: { tk: Token }) {
   if (!tk.uses) return null
   return (
     <Card className="overflow-hidden">
-      <div className="flex items-center border-b border-line px-5 py-3"><h2 className="text-[15px] font-semibold">{t('enroll.recent')}</h2><span className="ml-auto font-mono text-[12px] text-ink-3">{tk.code}</span></div>
+      <div className="card-head"><IconTile size="sm"><Smartphone className="size-4" /></IconTile><h2 className="text-[15px] font-semibold">{t('enroll.recent')}</h2><span className="ml-auto font-mono text-[12px] text-ink-3">{tk.code}</span></div>
       <ul>
         {rows.map(({ d, at }) => (
           <li key={d.id} className="border-b border-line last:border-0">
-            <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="flex items-center gap-3 px-5 py-2.5 hover:bg-sunken/60">
+            <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 hover:bg-sunken/60 sm:px-5">
               <Smartphone className="size-4 text-ink-3" /><AssetTag id={d.id} /><span className="text-[13px] text-ink-2">{d.model}</span>
               <span className="ml-auto tnum text-[12px] text-ink-3">{fmtAgo(at)}</span>
             </Link>
