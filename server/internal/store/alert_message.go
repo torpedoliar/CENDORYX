@@ -36,9 +36,9 @@ func alertMessage(ctx context.Context, tx pgx.Tx, alertID, alertType, severity, 
 		Scan(&org, &deviceID, &name, &site, &zone, &battery, &storageFree, &lastSeen); err != nil {
 		return "", "", fmt.Errorf("read alert for notification: %w", err)
 	}
-	loc, err := time.LoadLocation(zone)
-	if err != nil || zone == "" {
-		loc = time.UTC
+	loc := siteZone(zone)
+	if loc == nil {
+		loc = noticeZone(ctx, tx)
 	}
 	clock := func(t time.Time) string { return t.In(loc).Format("02/01/2006 15:04 MST") }
 	name, site = plainText(name), plainText(site)

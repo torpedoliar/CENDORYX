@@ -63,6 +63,7 @@ type Device struct {
 	SerialNumber     *string
 	BatteryPercent   *int
 	AgentVersion     *string
+	AgentVersionCode *int64
 	// Hardware facts (roadmap Fase 1): what the device reported at enrollment and the
 	// newest heartbeat. Nil until an agent that knows the field reports it.
 	Manufacturer      *string

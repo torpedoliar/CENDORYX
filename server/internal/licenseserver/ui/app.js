@@ -225,6 +225,11 @@
   const STATE_LABELS = { valid: 'Aktif', grace: 'Masa tenggang', expired: 'Habis', revoked: 'Dicabut', unlicensed: 'Belum berlisensi' };
 
   const PKG_LABELS = { base: 'Utama', seats: 'Tambahan jatah', edition: 'Tambahan edisi', trial: 'Uji coba' };
+  // Why a new license set was written; the raw code never reaches the screen.
+  const SET_REASONS = {
+    trial: 'Uji coba', issue: 'Lisensi diterbitkan', add_package: 'Tambah paket', upgrade: 'Naik edisi', renew: 'Perpanjangan',
+    void: 'Paket dibatalkan', convert_v3: 'Format lisensi diperbarui', rekey: 'Kunci tanda tangan diganti', rollback_v2: 'Kembali ke format lama'
+  };
   const FEATURE_LABELS = {
     kiosk_multi: 'kiosk banyak aplikasi', app_catalog: 'katalog aplikasi', web_filter: 'kontrol situs web',
     shift_mode: 'Shift Mode dan laporan serah terima', oem_config: 'pengaturan pabrikan (OEMConfig)', location: 'lokasi GPS',
@@ -792,7 +797,7 @@
           : (p.expires_at ? fmtDay(p.expires_at) : '—');
         tr.appendChild(cell(expText));
         const tdSt = el('td');
-        if (p.ended_at) tdSt.appendChild(pill('Dibatalkan' + (p.ended_reason && p.ended_reason !== 'void' ? ' (' + p.ended_reason + ')' : ''), 'bad'));
+        if (p.ended_at) tdSt.appendChild(pill(p.ended_reason === 'trial_superseded' ? 'Diganti paket berbayar' : 'Dibatalkan', 'bad'));
         else if (p.status === 'active') tdSt.appendChild(pill('Aktif', 'ok'));
         else tdSt.appendChild(pill('Kedaluwarsa', 'warn'));
         tr.appendChild(tdSt);
@@ -823,7 +828,7 @@
         const tr = el('tr');
         tr.appendChild(cell('#' + String(s.sequence), 'mono'));
         tr.appendChild(cell('v' + String(s.format_version)));
-        tr.appendChild(cell(s.reason || '—'));
+        tr.appendChild(cell(s.reason ? SET_REASONS[s.reason] || 'Perubahan lisensi' : '—'));
         tr.appendChild(cell(fmtDT(s.issued_at)));
         setsBody.appendChild(tr);
       }

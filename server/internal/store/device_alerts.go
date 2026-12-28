@@ -44,8 +44,10 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 		// that has never sent a heartbeat is not offline — it was never online.
 		rows, err := tx.Query(ctx, `SELECT d.id::text, COALESCE(NULLIF(d.serial_number, ''), d.id::text),
 			       d.last_seen_at,
-			       floor(extract(epoch FROM ($2 - d.last_seen_at)) / 60)::int
+			       floor(extract(epoch FROM ($2 - d.last_seen_at)) / 60)::int,
+			       COALESCE(s.time_zone, '')
 			  FROM device d
+			  LEFT JOIN site s ON s.id = d.site_id
 			 WHERE d.retired_at IS NULL AND d.last_seen_at IS NOT NULL
 			   AND d.last_seen_at < $1
 			   AND NOT EXISTS (SELECT 1 FROM alert a
@@ -59,20 +61,26 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 			id, name string
 			lastSeen time.Time
 			minutes  int
+			zone     string
 		}
 		var offline []offlineRow
 		for rows.Next() {
 			var r offlineRow
-			if err := rows.Scan(&r.id, &r.name, &r.lastSeen, &r.minutes); err != nil {
+			if err := rows.Scan(&r.id, &r.name, &r.lastSeen, &r.minutes, &r.zone); err != nil {
 				rows.Close()
 				return fmt.Errorf("scan offline device: %w", err)
 			}
 			offline = append(offline, r)
 		}
 		rows.Close()
+		fallback := noticeZone(ctx, tx)
 		for _, r := range offline {
+			loc := siteZone(r.zone)
+			if loc == nil {
+				loc = fallback
+			}
 			summary := fmt.Sprintf("%s offline since %s (%dm without a heartbeat, threshold %dm)",
-				r.name, r.lastSeen.UTC().Format("2006-01-02 15:04"), r.minutes, int(threshold.Minutes()))
+				r.name, r.lastSeen.In(loc).Format("2006-01-02 15:04 MST"), r.minutes, int(threshold.Minutes()))
 			if err := p.raiseConditionAlert(ctx, tx, tenantID, r.id, "device.offline", "warning", summary, now); err != nil {
 				return err
 			}

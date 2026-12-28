@@ -123,7 +123,7 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
        d.platform,
        CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - ` + onlineWindowSQL + `
             THEN 'offline' ELSE 'online' END AS connection_state,
-       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
+       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.agent_version_code, d.policy_version_seen,
        d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
        d.manufacturer, d.model,
        EXISTS (SELECT 1 FROM shift_session s WHERE s.device_id = d.id AND s.ended_at IS NULL) AS holder_present,
@@ -167,7 +167,7 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 		for rows.Next() {
 			var d Device
 			if err := rows.Scan(&d.ID, &d.TenantID, &d.SiteID, &d.GroupID, &d.Name, &d.Platform,
-				&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber, &d.BatteryPercent, &d.AgentVersion, &d.PolicyVersionSeen,
+				&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber, &d.BatteryPercent, &d.AgentVersion, &d.AgentVersionCode, &d.PolicyVersionSeen,
 				&d.AppliedPolicyVersion, &d.PolicyApplyState, &d.PolicyApplyDetail,
 				&d.Manufacturer, &d.Model, &d.HolderPresent,
 				&d.IMEI, &d.MEID, &d.WifiMAC, &d.WifiSSID, &d.IPAddress, &d.Carrier, &d.SignalDBM, &d.ControlAvailable,
@@ -225,7 +225,7 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 		       COALESCE(NULLIF(d.serial_number, ''), d.id::text), d.platform,
 		       CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - `+onlineWindowSQL+`
 		            THEN 'offline' ELSE 'online' END,
-	       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
+	       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.agent_version_code, d.policy_version_seen,
 	       d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
 	       d.manufacturer, d.model, d.os_version, d.sdk_int, d.security_patch, d.battery_cycle_count,
 	       c.kind, c.not_after, c.key_security_level, c.attestation,
@@ -247,7 +247,7 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 	  LEFT JOIN shift_session s ON s.device_id = d.id AND s.ended_at IS NULL
 	 WHERE d.id = $1`, ids.Normalize(deviceID)).
 			Scan(&out.ID, &out.TenantID, &out.SiteID, &out.GroupID, &out.Name, &out.Platform,
-				&out.ConnectionState, &out.LastSeenAt, &out.SerialNumber, &out.BatteryPercent, &out.AgentVersion, &out.PolicyVersionSeen,
+				&out.ConnectionState, &out.LastSeenAt, &out.SerialNumber, &out.BatteryPercent, &out.AgentVersion, &out.AgentVersionCode, &out.PolicyVersionSeen,
 				&out.AppliedPolicyVersion, &out.PolicyApplyState, &out.PolicyApplyDetail,
 				&out.Manufacturer, &out.Model, &out.OsVersion, &out.SdkInt, &out.SecurityPatch, &out.BatteryCycleCount,
 				&out.CredentialKind, &out.CredentialNotAfter, &out.CredentialKeyLevel, &out.CredentialAttestation,
