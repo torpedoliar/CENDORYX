@@ -168,12 +168,14 @@ Jika kunci otoritas ikut perlu dipulihkan, siapkan Paket Pemulihan Terenkripsi (
 
 ## 7. Kembali dari 0.5.0 ke 0.4.0 atau 0.3.0
 
-Versi 0.5.0 menambah migrasi MDM (`0070`, `0071`, `0072`) dan License Server (`0016`) dibanding 0.4.0 (serta `0069` dibanding 0.3.0), dan tidak mengubah format lisensi dibanding 0.4.0 atau 0.3.0. Urutannya tetap sama: **catat nama persis cadangan yang dibuat sebelum pembaruan**, pasang program versi lama (`0.4.0` atau `0.3.0`) tanpa `PURGE`/`--purge` (atau aktifkan lagi *image* versi lama tanpa `down -v`), baru jalankan `restore`. Data yang masuk sesudah cadangan itu dibuat akan hilang.
+**Pastikan versi asal Anda terlebih dahulu** (`0.4.0`, `0.3.0`, atau `0.2.9`) sebelum memilih installer dan cadangan.
 
-- **License Server Windows:** *uninstall* 0.5.0 dulu tanpa `PURGE=1` (MSI License Server menolak *downgrade* langsung), pasang MSI 0.4.0 atau 0.3.0, lalu `restore`.
-- **MDM Windows:** pasang MSI 0.3.0 langsung tanpa `PURGE=1`, lalu `restore`.
-- **License Server Linux dan semua Docker:** pasang paket atau *image* 0.3.0, lalu `restore`.
-- **MDM Linux:** jangan diturunkan dengan installer 0.3.0 atau 0.2.9; installer itu tidak bisa memasang server dengan benar. Hubungi vendor.
+Versi 0.5.0 menambah migrasi MDM (`0070`, `0071`, `0072`) dan License Server (`0016`) dibanding 0.4.0 (serta `0069` dibanding 0.3.0), dan tidak mengubah format lisensi dibanding 0.4.0 atau 0.3.0. Urutannya tetap sama: **catat nama persis cadangan yang dibuat sebelum pembaruan**, pasang program versi asal (`0.4.0` atau `0.3.0`) tanpa `PURGE`/`--purge` (atau aktifkan lagi *image* versi asal tanpa `down -v`), baru jalankan `restore`. Data yang masuk sesudah cadangan itu dibuat akan hilang.
+
+- **License Server Windows:** *uninstall* 0.5.0 dulu tanpa `PURGE=1` (MSI License Server menolak *downgrade* langsung), pasang MSI `0.4.0` atau `0.3.0`, lalu `restore`.
+- **MDM Windows:** pasang MSI `0.4.0` atau `0.3.0` langsung tanpa `PURGE=1`, lalu `restore`.
+- **License Server Linux dan semua Docker:** pasang paket atau *image* `0.4.0` atau `0.3.0`, lalu `restore`.
+- **MDM Linux:** kembali ke `0.4.0` bisa memakai `install.sh` dari paket `0.4.0` (ikuti `../40-Update/61-Update-Linux.md`). Jangan diturunkan dengan installer `0.3.0` atau `0.2.9` karena bermasalah; hubungi vendor.
 
 Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Status uji rollback 0.5.0: `MENUNGGU-UJI-050`. Langkah mundur belum diuji pada paket akhir 0.5.0 maupun di mesin fisik.
 

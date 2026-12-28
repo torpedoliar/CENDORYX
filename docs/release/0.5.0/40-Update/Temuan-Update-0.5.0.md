@@ -53,7 +53,7 @@ Untuk daftar perubahan letak tombol dan tampilan, buka [Menu lama ke menu baru](
 - **HP fisik:** belum pernah diuji.
 - **Kapasitas 10.000 HP:** belum diuji di 0.5.0. Pada simulasi 0.4.0, satu server 4 vCPU dan 8 GB tidak mampu menampung 10.000 HP.
 - **Uji kestabilan memori selama 24 jam:** masih berjalan.
-- **Paket installer akhir 0.5.0:** `MENUNGGU-UJI-050`. Uji installer lintas platform, pemulihan cadangan paket akhir, hash SHA-256, tanda tangan manifest, dan pengiriman email serta Telegram ke penerima sungguhan akan diperbarui setelah paket akhir dirakit dan diuji.
+- **Paket installer akhir 0.5.0:** `MENUNGGU-UJI-050`. Paket sudah dirakit (APK `versionCode` 29; manifest `cendoryx` 15 artefak dan `cendoryx-license-server` 9 artefak). Uji installer lintas platform, pembaruan, mundur, pemulihan cadangan paket akhir, verifikasi tanda tangan manifest, dan pengiriman email serta Telegram ke penerima sungguhan menunggu hasil uji.
 
 ## Perbaikan kecil lain
 

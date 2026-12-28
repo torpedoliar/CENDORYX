@@ -42,11 +42,11 @@ Remove-Item -Recurse -Force $tmp
 
 Parameter `-pub` menerima format `<key_id>:<base64>` atau jalur ke berkas `.pub`.
 
-**Keluaran yang diharapkan (`MENUNGGU-UJI-050` — perintah belum dijalankan terhadap paket akhir 0.5.0):**
+**Keluaran yang diharapkan (paket akhir 0.5.0 sudah dirakit; `MENUNGGU-UJI-050` untuk hasil verifikasi pada paket akhir):**
 
 ```text
-VERIFIED product=cendoryx version=0.5.0 artifacts=MENUNGGU-UJI-050 key_id=r1
-VERIFIED product=cendoryx-license-server version=0.5.0 artifacts=MENUNGGU-UJI-050 key_id=r1
+VERIFIED product=cendoryx version=0.5.0 artifacts=15 key_id=r1
+VERIFIED product=cendoryx-license-server version=0.5.0 artifacts=9 key_id=r1
 ```
 
 Baris pertama memastikan keaslian tanda tangan dan keutuhan seluruh 15 artefak MDM beserta agen, sedangkan baris kedua memastikan seluruh 9 artefak License Server. Folder sementara `$tmp` otomatis dihapus oleh baris terakhir.

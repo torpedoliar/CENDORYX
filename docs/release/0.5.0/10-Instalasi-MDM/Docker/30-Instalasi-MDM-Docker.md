@@ -2,7 +2,7 @@
 
 Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.5.0 di dalam kontainer Docker (wadah aplikasi siap pakai yang terisolasi dari program lain). Arsip image, `postgres-16-linux-amd64.tar.gz`, `compose.prod.yml`, `.env.example`, `map-public-key.txt`, skrip operasi (`backup.sh`, `restore.sh`, `docker-update.sh`, `docker-install-maps.sh`, `docker-install-maps.ps1`), serta folder `lib/`, `linux/`, `windows/`, dan `caddy/Caddyfile.example` berada di `01-INSTALLER/MDM-Server/Docker/`, sehingga pemasangan bisa dilakukan tanpa internet.
 
-Status uji 0.5.0: `MENUNGGU-UJI-050`. Arsip image paket akhir 0.5.0 belum dirakit dan belum diuji di Docker.
+Status uji 0.5.0: `MENUNGGU-UJI-050`. Arsip image paket akhir 0.5.0 sudah dirakit, tetapi belum diuji di Docker.
 
 ## 1. Prasyarat
 

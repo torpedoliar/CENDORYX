@@ -75,7 +75,7 @@ sudo bash restore.sh "<nama-arsip>" --use-local-env
 
 ## 4. Memulihkan di server Linux atau Windows
 
-Salin arsip ke server, lalu ikuti `91-Rollback-dan-Pemulihan.md` bagian 3 dengan jalur lengkap arsip Anda. Arsip yang dibuat dari layar di server itu sendiri ada di `C:\ProgramData\Cendoryx\data\backups\` (Windows) atau `/var/lib/cendoryx/backups/` (Linux), kecuali folder backup diubah di layar; layar Backup menampilkan perintah restore lengkap dengan jalurnya. Di Linux, jalankan `install.sh` dari paket 0.5.0; installer menanyakan kata sandi backup bila arsipnya terkunci. Paket peta perlu dipasang lagi di server baru.
+Salin arsip ke server, lalu ikuti `91-Rollback-dan-Pemulihan.md` bagian 3 dengan jalur lengkap arsip Anda. Arsip yang dibuat dari layar di server itu sendiri ada di `C:\ProgramData\Cendoryx\data\backups\` (Windows) atau `/var/lib/cendoryx/backups/` (Linux), kecuali folder backup diubah di layar; layar Backup menampilkan perintah restore lengkap dengan jalurnya. Di Linux, jalankan `install.sh` dari paket 0.5.0 (bila sedang mundur ke `0.4.0`, pasang program `0.4.0` dulu mengikuti `91-Rollback-dan-Pemulihan.md` bagian 7); installer menanyakan kata sandi backup bila arsipnya terkunci. Paket peta perlu dipasang lagi di server baru.
 
 Di Windows, perintah dari layar selalu memuat bagian `-Passphrase <kata sandi backup>`. Ganti `<kata sandi backup>` dengan sandi yang Anda setel di layar. Bila Anda tidak menyetelnya, hapus seluruh bagian itu, karena PowerShell menolak tanda `<`.
 

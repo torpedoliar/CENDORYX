@@ -224,41 +224,89 @@ Agen Windows tidak memperbarui diri secara otomatis. Ikuti [65-Update-Windows-Ag
 
 Jika layanan `CendoryxUpdater` aktif, Anda dapat memperbarui MDM dari dashboard lama (menu **Pengaturan**, kartu **Pengaturan instalasi**, **Pembaruan**); ikuti [63-Update-dari-Web.md](63-Update-dari-Web.md). License Server tetap harus diperbarui ke 0.5.0 terlebih dahulu, dan untuk License Server 0.3.0 pakai MSI langsung (langkah 5a), bukan dashboard.
 
-**Dashboard MDM 0.3.0 menulis "sedang berjalan" terus setelah gagal?** Bila sudah lebih dari 15 menit dan versinya masih 0.3.0, buka PowerShell sebagai Administrator di server, jalankan `Restart-Service CendoryxUpdater`, perbaiki penyebab yang tertulis di `C:\ProgramData\Cendoryx\logs\setup.log`, lalu pasang MSI 0.4.0 langsung di server (langkah 5b).
+**Dashboard MDM 0.3.0 menulis "sedang berjalan" terus setelah gagal?** Bila sudah lebih dari 15 menit dan versinya masih 0.3.0, buka PowerShell sebagai Administrator di server, jalankan `Restart-Service CendoryxUpdater`, perbaiki penyebab yang tertulis di `C:\ProgramData\Cendoryx\logs\setup.log`, lalu pasang MSI 0.5.0 langsung di server (langkah 5b).
 
 ## 7. Rollback dan pemulihan
 
-Urutannya: pasang program lama **dulu**, baru pulihkan cadangan sebelum pembaruan. **Jangan** menjalankan `restore` saat program masih 0.5.0. Pakai nama persis cadangan yang Anda catat tepat setelah pembaruan pada langkah 5a dan 5b; memasang MSI lama bisa membuat cadangan baru berisi data 0.4.0, jadi **jangan** memilih berkas "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang.
+**Pastikan versi asal Anda terlebih dahulu** sebelum menjalankan perintah mundur (lihat catatan Anda dari langkah 2, atau arsip cadangan yang Anda buat sebelum pembaruan).
 
-Perintah di bawah untuk kembali ke **0.3.0**. Bila versi asal Anda 0.2.9, ganti `0.3.0` pada nama berkas MSI lama dengan `0.2.9`, dan pulihkan kedua sisi.
+Urutannya selalu sama: pasang program versi asal **dulu**, baru pulihkan cadangan sebelum pembaruan. **Jangan** menjalankan `restore` saat program masih 0.5.0. Pakai nama persis cadangan yang Anda catat tepat setelah pembaruan pada langkah 5a dan 5b; memasang MSI lama (`0.4.0`, `0.3.0`, atau `0.2.9`) bisa membuat cadangan baru berisi data 0.5.0, jadi **jangan** memilih berkas "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang.
 
 Untuk setiap perintah `msiexec` di bawah: kode keluar **`0`** berarti berhasil, **`3010`** berarti berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**. Seluruh langkah dibungkus `& { ... }` agar kegagalan (`throw`) menghentikan langkah berikutnya walau ditempel sekaligus.
 
-- **License Server Windows (wajib *uninstall* dulu — MSI menolak *downgrade* langsung):**
+### Jalur utama: kembali ke 0.4.0 (asal 0.4.0)
 
-  Jalankan dari folder `40-Update` di paket 0.5.0, karena perintah di bawah mencari installer lewat `..\01-INSTALLER`. Pindah dulu dengan `Set-Location` bila PowerShell sedang berada di folder lain.
+Format lisensi sama di 0.4.0 dan 0.5.0. Dari 0.4.0, migrasi yang ditambahkan di 0.5.0 adalah License Server `0016` serta MDM `0070`, `0071`, dan `0072`.
+
+- **License Server Windows (wajib *uninstall* 0.5.0 dulu — MSI menolak *downgrade* langsung):**
+
+  Jalankan dari folder `40-Update` di paket 0.5.0, karena perintah mencari installer lewat `..\01-INSTALLER`. Pindah dulu dengan `Set-Location` bila PowerShell berada di folder lain.
 
 ```powershell
 & {
   New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
   # 0. Isi nama persis snapshot yang dicatat tepat setelah langkah 5a (bukan yang terbaru nanti!)
   $lsBackup = "C:\ProgramData\CendoryxLicenseServer\snapshots\cendoryx-license-pre-upgrade-<ts-pra-050>.local.zip"
-  # Isi letak MSI 0.3.0 (ganti <jalur-ke>)
-  $msiLama = "<jalur-ke>\cendoryx-license-server-0.3.0-x64.msi"
+  # Isi letak MSI License Server 0.4.0 (ganti <jalur-ke>)
+  $msiLama = "<jalur-ke>\cendoryx-license-server-0.4.0-x64.msi"
   $msiBaru = "..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.5.0-x64.msi"
-  # Pastikan semua berkas ada sebelum mengubah apa pun
   foreach ($f in $msiBaru, $msiLama, $lsBackup) { if (-not (Test-Path -LiteralPath $f)) { throw "Berkas tidak ditemukan: $f. Belum ada yang diubah." } }
   $msiBaru = (Resolve-Path -LiteralPath $msiBaru).ProviderPath
   $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
   # 1. Uninstall 0.5.0 TANPA PURGE=1 (database dan kunci k1 tetap ada)
   $p = Start-Process msiexec -ArgumentList "/x `"$msiBaru`" /qn /l*v `"C:\Temp\ls-uninstall-050.log`"" -Wait -PassThru
   $p.ExitCode
-  if ($p.ExitCode -notin 0, 3010) { throw "Uninstall gagal: $($p.ExitCode)" }
-  # 2. Pasang MSI License Server 0.3.0 TANPA PURGE=1
+  if ($p.ExitCode -notin 0, 3010) { throw "Uninstall 0.5.0 gagal: $($p.ExitCode)" }
+  # 2. Pasang MSI License Server 0.4.0 TANPA PURGE=1
+  $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn /l*v `"C:\Temp\ls-downgrade-040.log`"" -Wait -PassThru
+  $p.ExitCode
+  if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.4.0 gagal: $($p.ExitCode)" }
+  # 3. Restore snapshot pra-upgrade dari langkah 5a
+  powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx License Server\setup-license-server.ps1" -Mode restore -Backup $lsBackup -UseLocalConf
+}
+```
+
+- **MDM Windows (boleh langsung pasang MSI 0.4.0 tanpa *uninstall*):**
+
+```powershell
+& {
+  New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
+  # 0. Isi nama persis cadangan yang dicatat tepat setelah langkah 5b (bukan yang terbaru nanti!)
+  $mdmBackup = "C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts-pra-050>.zip"
+  # 1. Pasang MSI MDM 0.4.0 TANPA PURGE=1 (ganti <jalur-ke>)
+  $msiLama = "<jalur-ke>\cendoryx-server-0.4.0-x64.msi"
+  foreach ($f in $msiLama, $mdmBackup) { if (-not (Test-Path -LiteralPath $f)) { throw "Berkas tidak ditemukan: $f. Belum ada yang diubah." } }
+  $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn /l*v `"C:\Temp\mdm-downgrade-040.log`"" -Wait -PassThru
+  $p.ExitCode
+  if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.4.0 gagal: $($p.ExitCode)" }
+  # 2. Restore cadangan pra-upgrade dari langkah 5b
+  #    (jika arsip terenkripsi, set $env:CENDORYX_BACKUP_PASSPHRASE terlebih dahulu)
+  powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup $mdmBackup
+}
+```
+
+### Kembali ke 0.3.0 (asal 0.3.0)
+
+Format lisensi sama di 0.3.0 dan 0.5.0. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual.
+
+- **License Server Windows (wajib *uninstall* 0.5.0 dulu):**
+
+```powershell
+& {
+  New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
+  $lsBackup = "C:\ProgramData\CendoryxLicenseServer\snapshots\cendoryx-license-pre-upgrade-<ts-pra-050>.local.zip"
+  $msiLama = "<jalur-ke>\cendoryx-license-server-0.3.0-x64.msi"
+  $msiBaru = "..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.5.0-x64.msi"
+  foreach ($f in $msiBaru, $msiLama, $lsBackup) { if (-not (Test-Path -LiteralPath $f)) { throw "Berkas tidak ditemukan: $f. Belum ada yang diubah." } }
+  $msiBaru = (Resolve-Path -LiteralPath $msiBaru).ProviderPath
+  $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/x `"$msiBaru`" /qn /l*v `"C:\Temp\ls-uninstall-050.log`"" -Wait -PassThru
+  $p.ExitCode
+  if ($p.ExitCode -notin 0, 3010) { throw "Uninstall 0.5.0 gagal: $($p.ExitCode)" }
   $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn /l*v `"C:\Temp\ls-downgrade-030.log`"" -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.3.0 gagal: $($p.ExitCode)" }
-  # 3. Restore snapshot pra-upgrade dari langkah 5a
   powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx License Server\setup-license-server.ps1" -Mode restore -Backup $lsBackup -UseLocalConf
 }
 ```
@@ -268,17 +316,56 @@ Untuk setiap perintah `msiexec` di bawah: kode keluar **`0`** berarti berhasil, 
 ```powershell
 & {
   New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
-  # 0. Isi nama persis cadangan yang dicatat tepat setelah langkah 5b (bukan yang terbaru nanti!)
   $mdmBackup = "C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts-pra-050>.zip"
-  # 1. Pasang MSI MDM 0.3.0 TANPA PURGE=1 (ganti <jalur-ke>)
   $msiLama = "<jalur-ke>\cendoryx-server-0.3.0-x64.msi"
   foreach ($f in $msiLama, $mdmBackup) { if (-not (Test-Path -LiteralPath $f)) { throw "Berkas tidak ditemukan: $f. Belum ada yang diubah." } }
   $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
   $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn /l*v `"C:\Temp\mdm-downgrade-030.log`"" -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.3.0 gagal: $($p.ExitCode)" }
-  # 2. Restore cadangan pra-upgrade dari langkah 5b
-  #    (jika arsip terenkripsi, set $env:CENDORYX_BACKUP_PASSPHRASE terlebih dahulu)
+  # (jika arsip terenkripsi, set $env:CENDORYX_BACKUP_PASSPHRASE terlebih dahulu)
+  powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup $mdmBackup
+}
+```
+
+### Kembali ke 0.2.9 (asal 0.2.9)
+
+**Wajib pulihkan kedua sisi (License Server dan MDM).** Begitu MDM 0.5.0 memeriksa ke License Server 0.5.0, lisensi v2 dikonversi ke v3 dan sisa masa tenggang 14 hari hangus. Memulihkan satu sisi saja tidak cukup.
+
+- **License Server Windows (wajib *uninstall* 0.5.0 dulu):**
+
+```powershell
+& {
+  New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
+  $lsBackup = "C:\ProgramData\CendoryxLicenseServer\snapshots\cendoryx-license-pre-upgrade-<ts-pra-050>.local.zip"
+  $msiLama = "<jalur-ke>\cendoryx-license-server-0.2.9-x64.msi"
+  $msiBaru = "..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.5.0-x64.msi"
+  foreach ($f in $msiBaru, $msiLama, $lsBackup) { if (-not (Test-Path -LiteralPath $f)) { throw "Berkas tidak ditemukan: $f. Belum ada yang diubah." } }
+  $msiBaru = (Resolve-Path -LiteralPath $msiBaru).ProviderPath
+  $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/x `"$msiBaru`" /qn /l*v `"C:\Temp\ls-uninstall-050.log`"" -Wait -PassThru
+  $p.ExitCode
+  if ($p.ExitCode -notin 0, 3010) { throw "Uninstall 0.5.0 gagal: $($p.ExitCode)" }
+  $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn /l*v `"C:\Temp\ls-downgrade-029.log`"" -Wait -PassThru
+  $p.ExitCode
+  if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.2.9 gagal: $($p.ExitCode)" }
+  powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx License Server\setup-license-server.ps1" -Mode restore -Backup $lsBackup -UseLocalConf
+}
+```
+
+- **MDM Windows (boleh langsung pasang MSI 0.2.9 tanpa *uninstall*):**
+
+```powershell
+& {
+  New-Item -ItemType Directory -Force -Path C:\Temp | Out-Null
+  $mdmBackup = "C:\ProgramData\Cendoryx\backups\cendoryx-pre-upgrade-<ts-pra-050>.zip"
+  $msiLama = "<jalur-ke>\cendoryx-server-0.2.9-x64.msi"
+  foreach ($f in $msiLama, $mdmBackup) { if (-not (Test-Path -LiteralPath $f)) { throw "Berkas tidak ditemukan: $f. Belum ada yang diubah." } }
+  $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
+  $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn /l*v `"C:\Temp\mdm-downgrade-029.log`"" -Wait -PassThru
+  $p.ExitCode
+  if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.2.9 gagal: $($p.ExitCode)" }
+  # (jika arsip terenkripsi, set $env:CENDORYX_BACKUP_PASSPHRASE terlebih dahulu)
   powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup $mdmBackup
 }
 ```

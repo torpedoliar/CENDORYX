@@ -165,12 +165,35 @@ Jika layanan `cendoryx-updater.service` aktif, Anda dapat memperbarui MDM lewat 
 
 ## 7. Rollback dan pemulihan
 
-- **Otomatis:** jika `/readyz` tidak siap dalam 60 detik, skrip mengembalikan program lama (`*.old`). Perubahan database (hanya dari 0.2.9) tidak ikut dibatalkan.
-- **Manual:** pasang program lama **dulu** (tanpa `--purge`), baru jalankan `restore` memakai cadangan yang dibuat **sebelum** pembaruan. Pakai nama persis yang Anda catat pada langkah 5a dan 5b; **jangan** memilih berkas "terbaru", karena memasang ulang program lama bisa membuat cadangan baru berisi data 0.5.0. Data yang masuk sesudah cadangan dibuat akan hilang.
+**Pastikan versi asal Anda terlebih dahulu** (`0.4.0`, `0.3.0`, atau `0.2.9`) sebelum memilih paket yang akan dipasang ulang.
 
-**MDM Linux tidak diturunkan dengan installer lama.** Installer MDM 0.2.9 dan 0.3.0 bermasalah, jadi jangan menjalankannya pada server MDM. Bila MDM harus mundur, hentikan di sini dan hubungi vendor.
+- **Otomatis:** jika `/readyz` tidak siap dalam 60 detik, skrip mengembalikan program lama (`*.old`). Perubahan database tidak ikut dibatalkan.
+- **Manual:** pasang program versi asal **dulu** (tanpa `--purge`), baru jalankan `restore` memakai cadangan yang dibuat **sebelum** pembaruan. Pakai nama persis yang Anda catat pada langkah 5a dan 5b; **jangan** memilih berkas "terbaru", karena memasang ulang program lama bisa membuat cadangan baru berisi data 0.5.0. Data yang masuk sesudah cadangan dibuat akan hilang.
 
-Perintah di bawah hanya untuk **License Server**, kembali ke 0.3.0 (bila versi asal Anda 0.2.9, pakai folder paket 0.2.9). Perintah dirangkai dengan `&&` agar `restore` tidak jalan bila pemasangan program lama gagal:
+### Jalur utama: kembali ke 0.4.0 (asal 0.4.0)
+
+Perintah dirangkai dengan `&&` agar `restore` tidak jalan bila pemasangan program lama gagal.
+
+```bash
+# License Server: isi nama persis snapshot pra-upgrade dari langkah 5a (bukan yang terbaru nanti!)
+LS_BK="/var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-<ts-pra-050>.local.tar.gz"
+cd /jalur/paket-license-server-0.4.0 \
+  && sudo bash install-license-server.sh upgrade --unattended \
+  && sudo bash install-license-server.sh restore "$LS_BK" --use-local-conf
+
+# MDM: installer Linux 0.4.0 sudah diperbaiki; isi nama persis cadangan dari langkah 5b
+MDM_BK="/var/lib/cendoryx/backups/cendoryx-pre-upgrade-<ts-pra-050>.tar.gz"
+cd /jalur/paket-cendoryx-0.4.0 \
+  && sudo bash install.sh upgrade \
+  && sudo bash install.sh restore "$MDM_BK"
+# bila cendoryx.conf disegel dengan frasa sandi, tambahkan: --passphrase-file /root/backup-passphrase.txt
+```
+
+### Kembali ke 0.3.0 atau 0.2.9
+
+**MDM Linux tidak diturunkan dengan installer 0.3.0 atau 0.2.9.** Installer MDM 0.2.9 dan 0.3.0 bermasalah, jadi jangan menjalankannya pada server MDM. Bila MDM asal `0.3.0` atau `0.2.9` harus mundur, hentikan di sini dan hubungi vendor.
+
+Untuk **License Server** kembali ke `0.3.0` (atau ganti `0.3.0` menjadi `0.2.9` bila itu versi asal Anda; dari `0.2.9`, MDM juga wajib dipulihkan ke `0.2.9`):
 
 ```bash
 # 0. Isi nama persis cadangan yang dicatat tepat setelah langkah 5a (bukan yang terbaru nanti!)

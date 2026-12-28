@@ -35,7 +35,7 @@ Jika Anda tidak yakin cara pemasangan server saat ini, cek dengan salah satu per
 - **Kode Koneksi:** satu kode dari License Server yang ditempel di MDM.
 - **Tambah HP** kini empat langkah: Cek syarat, Pilih perangkat, Sambungkan, Selesai.
 - **Lisensi tanpa internet** setelah License Server dipulihkan diperbaiki (format v3, diperiksa dulu sebelum dibuat).
-- **Agen Android** `versionCode` `MENUNGGU-UJI-050` (`0.5.0`): perintah kunci, hapus data, dan ganti sandi tidak lagi menunggu unduhan; unduhan bertahan saat jaringan putus sebentar (sampai sekitar 2 menit) dan dilanjutkan bila dikirim ulang; filter web tidak lagi menguras baterai (masalah ini ada di 0.4.0, jadi disarankan memperbarui aplikasi HP); lokasi menampilkan jam titik sebenarnya. **Agen Windows** `0.5.0`: paket 64-bit.
+- **Agen Android** `versionCode` 29 (`0.5.0`): perintah kunci, hapus data, dan ganti sandi tidak lagi menunggu unduhan; unduhan bertahan saat jaringan putus sebentar (sampai sekitar 2 menit) dan dilanjutkan bila dikirim ulang; filter web tidak lagi menguras baterai (masalah ini ada di 0.4.0, jadi disarankan memperbarui aplikasi HP); lokasi menampilkan jam titik sebenarnya. **Agen Windows** `0.5.0`: paket 64-bit.
 - **Perbaikan server:** backup dari layar, pemulihan ke server Docker baru ([Backup dan restore](../00-Panduan/92-Backup-dan-Restore.md)), installer MDM Linux, dan pembaruan MDM Windows yang kini berhenti bila backup gagal.
 - **Database:** sejak 0.4.0 ada migrasi MDM `0070`, `0071`, `0072` dan License Server `0016` (dijalankan otomatis). Dari 0.3.0 ikut menjalankan `0069`; dari 0.2.9 ikut menjalankan `0015`, `0067`, dan `0068`.
 - **Perilaku HP** (lepas HP, pindah grup, Offline, kiosk, hapus isi HP, skrip USB): lihat panduan `95` di atas.
@@ -83,6 +83,6 @@ Kode keluar `0` berarti lulus, termasuk ruang kosong minimal **2,4 GB** untuk me
 | `01-INSTALLER/MDM-Server/Docker/` | Arsip image Docker MDM `amd64` (`api`, `web`, `migrate`, `updater`), `postgres-16-linux-amd64.tar.gz`, berkas compose dan contoh `.env`, serta skrip operasi |
 | `01-INSTALLER/License-Server/` | Installer License Server untuk Windows, Linux, dan Docker |
 | `01-INSTALLER/Agent/Windows/` | `cendoryx-agent-0.5.0-x64.msi` |
-| `01-INSTALLER/Agent/Android/` | `cendoryx-agent-0.5.0.apk` (`versionCode` `MENUNGGU-UJI-050`) |
+| `01-INSTALLER/Agent/Android/` | `cendoryx-agent-0.5.0.apk` (`versionCode` 29) |
 
 Status uji pembaruan paket akhir 0.5.0: `MENUNGGU-UJI-050`. **HP fisik** belum pernah diuji, **10.000 HP** belum diuji di 0.5.0 (pada simulasi 0.4.0 satu server 4 vCPU dan 8 GB tidak mampu), dan hanya uji **memori 24 jam** yang masih berjalan. Lihat `Temuan-Update-0.5.0.md`.

@@ -4,7 +4,7 @@ Panduan ini disusun untuk administrator IT yang baru pertama kali memasang atau 
 
 Paket 0.5.0 hadir sebagai satu paket standar tanpa pemisahan berkas produksi dan uji coba. Di dalamnya terdapat installer Linux online dan offline (`amd64` dan `arm64`), installer Windows (MSI, yaitu berkas pemasangan seperti program Windows biasa), installer agen Windows, APK agen Android (berkas pemasangan untuk ponsel Android), arsip image Docker khusus `amd64` (wadah aplikasi siap pakai untuk server Linux ber-Docker), serta paket peta Indonesia `2026.12.16-z15` (`id-basemap-indonesia`) yang sama dengan rilis sebelumnya dan tetap valid dengan kunci peta `m1`.
 
-**Batas pengujian (`MENUNGGU-UJI-050`):** Paket akhir 0.5.0 belum dirakit dan belum diuji lintas platform (Docker, Linux, Windows MSI, maupun agen Windows). **HP fisik belum pernah diuji.** **Kapasitas 10.000 HP belum diuji di 0.5.0** (pada simulasi 0.4.0 satu server 4 vCPU dan 8 GB tidak mampu). **Hanya uji memori 24 jam yang masih berjalan.** Angka kelancaran 5.000 HP dan pengiriman bertahap 3.000/5.000 HP di catatan rilis berasal dari simulasi. Rincian dan batasan ada di `40-Update/Temuan-Update-0.5.0.md`. Tetap jalankan langkah verifikasi di tiap panduan.
+**Batas pengujian (`MENUNGGU-UJI-050`):** Paket akhir 0.5.0 sudah dirakit (APK `versionCode` 29), tetapi belum diuji lintas platform (Docker, Linux, Windows MSI, maupun agen Windows). **HP fisik belum pernah diuji.** **Kapasitas 10.000 HP belum diuji di 0.5.0** (pada simulasi 0.4.0 satu server 4 vCPU dan 8 GB tidak mampu). **Hanya uji memori 24 jam yang masih berjalan.** Angka kelancaran 5.000 HP dan pengiriman bertahap 3.000/5.000 HP di catatan rilis berasal dari simulasi. Rincian dan batasan ada di `40-Update/Temuan-Update-0.5.0.md`. Tetap jalankan langkah verifikasi di tiap panduan.
 
 ## Panduan berdasarkan tugas
 
@@ -66,7 +66,7 @@ Ukuran dan hash SHA-256 tiap installer tercantum di `01-INSTALLER/RINGKASAN-ARTE
 
 | Komponen | Versi pada rilis 0.5.0 |
 |---|---|
-| APK agen Android | `versionCode` `MENUNGGU-UJI-050`, `versionName` 0.5.0 |
+| APK agen Android | `versionCode` 29, `versionName` 0.5.0 |
 | Installer agen Windows | MSI 0.5.0.0 |
 | Paket peta Indonesia | Terpisah dari MSI dan tarball; `id-basemap-indonesia` versi `2026.12.16-z15` |
 
