@@ -328,7 +328,7 @@ function startStaticServer() {
 
     await check('#48 alert counts do not follow the status tab', async () => {
       await goto('/alerts');
-      const counts = () => page.locator('div.grid.gap-3.p-5 > div > span.tnum').allInnerTexts();
+      const counts = () => page.locator('div.grid.gap-3.p-5 span.tnum').allInnerTexts();
       await page.getByText('2 open alerts').waitFor();
       const filtered = page.waitForResponse(/status=acknowledged/);
       await page.getByRole('button', { name: 'Acknowledged', exact: true }).click();
