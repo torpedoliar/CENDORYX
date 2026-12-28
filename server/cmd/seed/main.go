@@ -84,14 +84,23 @@ func main() {
 		summary  string
 		raised   time.Time
 	}{
-		{"00000000-0000-0000-0000-000000000201", ptr("00000000-0000-0000-0000-000000000100"), "offline", "critical", "Device went offline", now.Add(-2 * time.Minute)},
-		{"00000000-0000-0000-0000-000000000202", ptr("00000000-0000-0000-0000-000000000101"), "low_battery", "warning", "Battery below 15%", now.Add(-20 * time.Minute)},
-		{"00000000-0000-0000-0000-000000000203", nil, "outdated_agent", "info", "Agent version lagging behind the stable channel", now.Add(-75 * time.Minute)},
+		{"00000000-0000-0000-0000-000000000201", ptr("00000000-0000-0000-0000-000000000104"), "device.offline", "warning", "EDA52000105 offline", now.Add(-2 * time.Minute)},
+		{"00000000-0000-0000-0000-000000000202", ptr("00000000-0000-0000-0000-000000000101"), "device.battery_low", "warning", "TC52000102 battery at 9% and not charging", now.Add(-20 * time.Minute)},
+		{"00000000-0000-0000-0000-000000000203", ptr("00000000-0000-0000-0000-000000000102"), "device.storage_low", "warning", "CT45000103 storage low: 400 MiB free", now.Add(-75 * time.Minute)},
+	}
+	// The handsets must really be in those states, or the sweeper resolves the alerts at once.
+	if _, err := conn.Exec(ctx, `UPDATE device SET
+		       last_seen_at = CASE WHEN id = '00000000-0000-0000-0000-000000000104' THEN now() - interval '2 hours' ELSE last_seen_at END,
+		       battery_percent = CASE WHEN id = '00000000-0000-0000-0000-000000000101' THEN 9 ELSE battery_percent END,
+		       charging = CASE WHEN id = '00000000-0000-0000-0000-000000000101' THEN false ELSE charging END,
+		       storage_free_bytes = CASE WHEN id = '00000000-0000-0000-0000-000000000102' THEN 419430400 ELSE storage_free_bytes END
+		 WHERE id IN ('00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-000000000102', '00000000-0000-0000-0000-000000000104')`); err != nil {
+		log.Fatalf("alert device state: %v", err)
 	}
 	for _, a := range alertSeed {
 		// Reset the seed's own alerts to open on every run: the acknowledgement demo and the
 		// reproducible e2e need an open alert, and a dev database should always showcase that.
-		if _, err := conn.Exec(ctx, "INSERT INTO alert (id,tenant_id,device_id,type,severity,status,summary,raised_at) VALUES ($1,$2,$3,$4,$5,'open',$6,$7) ON CONFLICT (id) DO UPDATE SET status = 'open', acknowledged_at = NULL, resolved_at = NULL",
+		if _, err := conn.Exec(ctx, "INSERT INTO alert (id,tenant_id,device_id,type,severity,status,summary,raised_at) VALUES ($1,$2,$3,$4,$5,'open',$6,$7) ON CONFLICT (id) DO UPDATE SET device_id = EXCLUDED.device_id, type = EXCLUDED.type, severity = EXCLUDED.severity, summary = EXCLUDED.summary, status = 'open', acknowledged_at = NULL, resolved_at = NULL",
 			a.id, tenantID, a.deviceID, a.typ, a.sev, a.summary, a.raised); err != nil {
 			log.Fatalf("alert: %v", err)
 		}
