@@ -5,7 +5,7 @@
 - **Berapa layanan yang berhenti:** **0 layanan server** yang berhenti. Pada tiap perangkat Android, hanya proses aplikasi agen yang berhenti beberapa detik saat Android memasang versi baru.
 - **Titik di mana masih bisa mundur:** Sebelum rollout dinaikkan (atau saat persentase rollout masih kecil), Anda dapat menurunkan rollout ke `0%`. Perangkat yang **sudah** terpasang versi `29` tidak dapat diturunkan *in-place* karena Android menolak penurunan `versionCode`; pengembalian membutuhkan reset perangkat atau build baru dengan `versionCode` lebih tinggi.
 
-Catatan status uji 0.5.0: `MENUNGGU-UJI-050`. **HP fisik belum pernah diuji.** Pembaruan APK 0.5.0 yang sudah ditandatangani rilis belum diuji pada emulator maupun HP fisik. Perbaikan utama di aplikasi HP: perintah kunci, hapus data, dan ganti sandi tidak lagi menunggu unduhan; unduhan bertahan saat jaringan putus sebentar (sampai sekitar 2 menit) dan dilanjutkan bila dikirim ulang (di jaringan sangat lambat dengan layar mati bisa berhenti sesudah 30 menit, kirim ulang untuk melanjutkan); filter web tidak lagi menguras baterai (masalah ini ada di 0.4.0, jadi disarankan memperbarui aplikasi HP); situs yang baru diblokir bisa masih terbuka beberapa menit bila baru saja diakses; lokasi menampilkan jam titik sebenarnya. Sesudah restart, HP yang memakai PIN atau sandi baru menerima perintah kunci atau hapus data setelah PIN diketik.
+Catatan status uji 0.5.0: **APK rilis bertanda tangan (0.5.0, `versionCode 29`) diuji pada emulator Android 15** (bukan HP fisik) dengan server paket Docker 0.5.0: naik dari APK rilis 0.4.0 (`28`) lewat rollout 30% lalu 100%, perintah kunci saat unduhan 80 MB, lanjut unduhan 60 MB sesudah jaringan putus sebentar, filter web dan CPU menganggur (diukur lewat `/proc`, bukan baterai), jam lokasi, hapus data ditolak, restart + PIN, serta lepas dan daftar ulang lulus. **HP fisik, pendaftaran QR, HTTPS publik, dan pembaruan banyak HP sekaligus belum diuji.** Perbaikan utama di aplikasi HP: perintah kunci, hapus data, dan ganti sandi tidak lagi menunggu unduhan; unduhan bertahan saat jaringan putus sebentar (sampai sekitar 2 menit) dan dilanjutkan bila dikirim ulang (di jaringan sangat lambat dengan layar mati bisa berhenti sesudah 30 menit, kirim ulang untuk melanjutkan); filter web tidak lagi menguras baterai (masalah ini ada di 0.4.0, jadi disarankan memperbarui aplikasi HP); situs yang baru diblokir bisa masih terbuka beberapa menit bila baru saja diakses; lokasi menampilkan jam titik sebenarnya. Sesudah restart, HP yang memakai PIN atau sandi baru menerima perintah kunci atau hapus data setelah PIN diketik.
 
 ## 1. Prasyarat
 
@@ -38,11 +38,15 @@ Pastikan nilai `Hash` cocok persis dengan baris pada `SHA256SUMS.txt`. Untuk ver
 
 ### 4a. Unggah APK ke server MDM
 
-1. Buka dashboard MDM, **Pengaturan**, **Server**, lalu **Pengaturan instalasi** dan **APK Agent**. (Di dashboard sebelum 0.4.0: menu **Pengaturan**, kartu **Pengaturan instalasi**, **APK Agent**.)
-2. Pada **File APK agent**, pilih `cendoryx-agent-0.5.0.apk`.
-3. Pada opsi **Tawarkan juga ke perangkat terdaftar**, pilih salah satu: **Ya, di kanal stable**, **Hanya kanal pilot**, atau **Tidak, hanya untuk QR baru**.
-4. Klik **Unggah**. Server akan memvalidasi nama paket, `versionCode`, `versionName`, dan tanda tangan v2/v3.
-5. Atur **Distribusi bertahap agent APK** (kanal dan persentase) di tab **Pembaruan**. Mulai dari persentase kecil (atau kanal pilot), lalu naikkan setelah perangkat uji berjalan normal.
+**Penting:** nilai bawaan **Persentase pembaruan bertahap agent (%)** adalah **100%** (pada kanal **Stabil**). Jika Anda mengunggah APK sebelum mengatur persentase atau kanal, HP yang menghubungi server sesudah unggah akan langsung diperbarui. Ikuti urutan aman di bawah ini:
+
+1. Buka dashboard MDM, **Pengaturan**, **Server**, lalu tab **Pembaruan**, bagian **Distribusi bertahap agent APK**.
+2. Atur **Kanal pembaruan agent APK** (**Stabil** atau **Pilot**) dan **Persentase pembaruan bertahap agent (%)** (misalnya `0` atau persentase kecil untuk uji), lalu klik **Simpan**.
+3. Pindah ke tab **APK Agent** (di dashboard sebelum 0.4.0: menu **Pengaturan**, kartu **Pengaturan instalasi**, **APK Agent**).
+4. Pada **File APK agent**, pilih `cendoryx-agent-0.5.0.apk`.
+5. Pada opsi **Tawarkan juga ke perangkat terdaftar**, pilih salah satu: **Ya, di kanal Stabil (perangkat memperbarui diri)**, **Hanya kanal Pilot**, atau **Tidak, hanya untuk QR baru**.
+6. Klik **Unggah**. Server akan memvalidasi nama paket, `versionCode`, `versionName`, dan tanda tangan v2/v3.
+7. Setelah perangkat uji berjalan normal, kembali ke tab **Pembaruan**, naikkan **Persentase pembaruan bertahap agent (%)** (atau ubah **Kanal pembaruan agent APK** ke **Stabil**), lalu klik **Simpan**.
 
 ### 4b. Perangkat memperbarui diri otomatis
 
