@@ -71,12 +71,15 @@ HP yang sudah dilepas dengan 0.4.0 awal atau versi lebih lama masih memakai atur
 
 - **Aturan baru dikirim bertahap.** Saat Anda menerbitkan kebijakan baru untuk satu grup, HP menerimanya secara bergiliran agar server tetap lancar. Dalam hasil simulasi, HP terakhir menerima kabar setelah sekitar 15 detik pada 3.000 HP dan 25 detik pada 5.000 HP.
 - **Dashboard dan perintah saat ramai.** Dalam hasil simulasi saat 5.000 HP check-in serentak, dashboard tersendat paling lama sekitar 0,3 detik (1,1 detik bila semuanya juga mengirim hasil perintah). Selama lonjakan itu, perintah ke satu HP bisa baru terkirim setelah sekitar 4 detik.
-- **Unduhan di HP dilanjutkan setelah terputus.** Saat memasang aplikasi atau mengirim berkas ke HP (maksimal 100 MB), unduhan yang terputus melanjutkan dari bagian terakhir yang masuk. Percobaan ulang di HP berhenti setelah batas tertentu (maksimal 12 percobaan, 3 kali tanpa kemajuan, atau 45 detik sejak gagal pertama) dan dilanjutkan pada perintah berikutnya. Sisa unduhan disimpan sampai 24 jam, dan server membatasi unduhan total 2 jam bila macet.
+- **Unduhan di HP lebih tahan putus dan dilanjutkan bila dikirim ulang.** Saat memasang aplikasi atau mengirim berkas ke HP (maksimal 100 MB), unduhan bertahan saat jaringan putus sebentar (sampai sekitar 2 menit). Bila berhenti karena putus lebih lama, kirim ulang perintahnya agar dilanjutkan dari bagian terakhir yang sudah masuk (sisa unduhan disimpan sampai 24 jam). Pada jaringan yang sangat lambat dengan layar mati, unduhan besar bisa berhenti sesudah 30 menit; kirim ulang untuk melanjutkan. Server membatasi unduhan total 2 jam bila macet.
+- **Perintah penting tidak menunggu unduhan.** Perintah kunci perangkat, hapus data, dan ganti sandi langsung dijalankan tanpa menunggu unduhan selesai.
+- **Filter web dan baterai.** Filter web tidak lagi menguras baterai. Masalah ini ada di versi 0.4.0, jadi Anda disarankan memperbarui aplikasi HP. Situs yang baru diblokir bisa masih terbuka beberapa menit bila baru saja diakses.
 - **Optimasi baterai.** Agar perintah cepat sampai saat layar HP mati, buka aplikasi Cendoryx di HP, tekan **Matikan Optimasi Baterai**, lalu setujui. Bila ada server perantara di depan jalur perangkat (port `8443`), lihat panduan [Reverse proxy](../10-Instalasi-MDM/33-Reverse-Proxy.md).
 
-## 5. Status Offline dan hitungan lokasi
+## 5. Status Offline, lokasi, dan hitungan lokasi
 
 - HP baru tertulis **Offline** setelah 20 menit tidak menghubungi server.
+- Lokasi menampilkan jam titik diambil sebenarnya di HP, bukan jam saat data dikirim ke server.
 - Hitungan jumlah HP per lokasi kini dihitung langsung oleh server, sehingga tetap benar meskipun sebuah lokasi memiliki lebih dari 1.000 HP.
 
 ## 6. Kiosk satu aplikasi dan kata sandi wajib
@@ -95,6 +98,8 @@ Untuk kiosk satu aplikasi, perbarui server lebih dulu, lalu perbarui aplikasi Ce
 | Gagal: **HP menghubungi server lagi** | Reset tidak terjadi dan data masih ada. | Kirim ulang hapus data, atau lepas HP. |
 
 Bila HP sudah menerima perintah lalu tidak ada kabar selama 45 menit, HP dilepas otomatis. Untuk data penting, ganti juga kata sandi akun yang ada di HP itu.
+
+**Jangan me-restart HP yang hilang.** Sesudah restart, HP yang memakai PIN atau sandi baru bisa menerima perintah kunci atau hapus data setelah PIN diketik. Selama HP tetap menyala, perintah kunci dan hapus data tidak lagi menunggu unduhan selesai.
 
 ## 8. Backup, riwayat aktivitas, dan hak lihat nomor karyawan
 

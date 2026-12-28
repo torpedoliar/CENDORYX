@@ -11,7 +11,10 @@ Untuk daftar perubahan letak tombol dan tampilan, buka [Menu lama ke menu baru](
 - **Letak tombol dan istilah lebih ramah.** Di dashboard MDM, tombol **Lepas perangkat** kini berada di bagian bawah halaman Detail HP, tidak lagi di bagian atas. Pesan perintah HP, waktu pengaturan, dan versi agen memakai bahasa sehari-hari tanpa kode HTTP atau istilah teknis. Penulisan **Android** diseragamkan berhuruf besar, tabel backup tidak lagi terjepit, dan pilihan **Kebijakan** turun baris dengan rapi di layar sempit.
 - **Dashboard tetap lancar saat banyak HP melapor serentak, dengan jeda singkat di puncak lonjakan.** Permintaan HP kini memakai antrean sendiri agar terpisah dari pekerjaan admin. Dalam hasil simulasi saat 5.000 HP check-in serentak, dashboard tersendat paling lama sekitar 0,3 detik (1,1 detik bila semuanya juga mengirim hasil perintah), sedangkan perintah ke satu HP bisa baru terkirim setelah sekitar 4 detik selama lonjakan itu.
 - **Aturan baru dikirim bertahap.** Saat kebijakan baru diterbitkan untuk satu grup, server membangunkan HP secara bertahap agar tidak menumpuk bersamaan. Dalam hasil simulasi, HP terakhir menerima kabar sekitar 15 detik pada grup berisi 3.000 HP, dan sekitar 25 detik pada grup berisi 5.000 HP.
-- **Unduhan di HP dilanjutkan saat terputus.** Bila sambungan putus di tengah unduhan aplikasi atau berkas, HP melanjutkan dari bagian yang sudah masuk tanpa mengulang dari awal. Percobaan ulang di dalam satu perintah berhenti setelah batas tertentu (maksimal 12 percobaan, atau 3 percobaan tanpa kemajuan, atau 45 detik sejak gagal pertama) dan dilanjutkan pada perintah berikutnya. Sisa unduhan disimpan maksimal 24 jam. Di sisi server, unduhan dibatasi total 2 jam bila macet.
+- **Unduhan di HP lebih tahan putus dan dilanjutkan bila dikirim ulang.** Bila jaringan putus sebentar (sampai sekitar 2 menit) di tengah unduhan aplikasi atau berkas, HP tetap mencoba melanjutkan dari bagian yang sudah masuk. Jika tetap berhenti karena putus lebih lama, kirim ulang perintahnya agar unduhan dilanjutkan dari sisa bagian yang sudah tersimpan (maksimal 24 jam). Di sisi server, unduhan dibatasi total 2 jam bila macet.
+- **Perintah kunci, hapus data, dan ganti sandi tidak lagi menunggu unduhan.** Perintah darurat ini langsung dijalankan meskipun HP sedang mengunduh aplikasi atau berkas besar.
+- **Filter web tidak lagi menguras baterai.** Masalah pemakaian baterai berlebih saat filter web aktif sudah ada di versi 0.4.0 dan kini diperbaiki. Karena itu, Anda disarankan memperbarui aplikasi HP ke versi 0.5.0.
+- **Lokasi menampilkan jam titik sebenarnya.** Waktu yang tampil adalah jam saat lokasi diambil di HP, bukan jam saat data dikirim ke server.
 - **Status backup lebih jujur.** Proses **Backup sekarang** yang berlangsung lama kini tampil sebagai **Sedang berjalan** dan layar mengikuti hasil sebenarnya, bukan pesan gagal. Jika ada backup lain yang sedang berjalan, proses yang menunggu tidak lagi tampil sebagai gagal.
 - **Hitungan HP per lokasi benar di atas 1.000 HP.** Hitungan sekarang dilakukan langsung oleh server, sehingga tidak lagi berhenti di 1.000 HP pertama.
 - **Peringatan terkonfirmasi selesai sendiri.** Bila penyebab masalah sudah beres, peringatan yang sudah **Dikonfirmasi** ikut berpindah ke **Terselesaikan** otomatis. Jika masalah yang sama terulang lagi nanti, peringatan baru akan muncul. Peringatan paket lisensi tetap aktif selama paketnya masih habis atau hampir habis.
@@ -26,6 +29,12 @@ Untuk daftar perubahan letak tombol dan tampilan, buka [Menu lama ke menu baru](
   - MDM: migrasi `0070` (indeks pencarian kredensial HP), `0071` (status dibaca notifikasi per admin), dan `0072` (indeks peringatan selesai untuk tab selesai di lonceng).
   - License Server (pusat): migrasi `0016` (status dibaca notifikasi per operator).
   - Jalankan cadangan sebelum memperbarui server. Jangan menghapus database atau folder data produksi.
+
+## Batas yang diketahui
+
+- **HP ber-PIN yang di-restart.** Sesudah restart, HP yang memakai PIN atau sandi baru menerima perintah kunci atau hapus data setelah PIN diketik. Jangan me-restart HP yang hilang.
+- **Unduhan besar dengan layar mati.** Di jaringan yang sangat lambat dengan layar mati, unduhan besar bisa berhenti sesudah 30 menit. Kirim ulang perintahnya untuk melanjutkan dari bagian yang sudah masuk.
+- **Situs yang baru diblokir.** Situs yang baru saja diakses sebelum diblokir masih bisa terbuka selama beberapa menit sampai ingatan alamat di HP diperbarui atau jaringan berganti.
 
 ## Hasil uji dan yang belum diuji
 
