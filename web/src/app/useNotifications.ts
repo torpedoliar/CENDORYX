@@ -18,6 +18,7 @@ function useNotificationData() {
   const [active, setActive] = useState<ApiNotifications | null>(sample?.active ?? null)
   const [resolved, setResolved] = useState<ApiNotifications | null>(sample?.resolved ?? null)
   const [failed, setFailed] = useState(false)
+  const [error, setError] = useState<unknown>()
   const [resolvedFailed, setResolvedFailed] = useState(false)
   const refresh = useRef<() => void>(() => {})
 
@@ -40,10 +41,11 @@ function useNotificationData() {
         fails = 0
         setActive(data)
         setFailed(false)
-      } catch {
+      } catch (e) {
         if (stopped || mine !== request) return
         fails++
         setFailed(true)
+        setError(e)
       } finally {
         window.clearTimeout(deadline)
       }
@@ -92,6 +94,7 @@ function useNotificationData() {
     sample: !live,
     active,
     failed,
+    error,
     resolved,
     resolvedFailed,
     reload: () => refresh.current(),

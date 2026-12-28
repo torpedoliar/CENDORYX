@@ -175,7 +175,7 @@ export function LiveOverviewBody() {
   const licenseSource: Source<ApiLicense> = licenseFailure ?? license
   const notices: ActionSources['notices'] = notifications.active
     ? { groups: notifications.active.groups, stale: notifications.failed }
-    : notifications.failed ? { failed: undefined } : null
+    : notifications.failed ? { failed: notifications.error } : null
   const actionSources: ActionSources = {
     ...sources,
     notices,
