@@ -61,7 +61,7 @@ Sesudah memperbarui License Server, buka **Pengaturan**, **Server & pemberitahua
 
 ## Kembali ke versi lama
 
-Pasang program versi lama **dulu**, baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Catat nama persis berkasnya; jangan memilih yang "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang. License Server Windows harus di-*uninstall* dulu (tanpa `PURGE=1`) karena installernya menolak diturunkan. MDM Linux tidak diturunkan dengan installer lama; hubungi vendor. Status uji rollback 0.5.0: `MENUNGGU-UJI-050` (belum diuji pada paket akhir 0.5.0). Rincian: `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
+Pasang program versi lama **dulu**, baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Catat nama persis berkasnya; jangan memilih yang "terbaru". Data yang masuk sesudah cadangan dibuat akan hilang. License Server Windows harus di-*uninstall* dulu (tanpa `PURGE=1`) karena installernya menolak diturunkan. MDM Linux tidak diturunkan dengan installer lama; hubungi vendor. Status uji rollback: **Docker** (Ubuntu 24.04, Docker 29.1.3) dan **Linux** (Ubuntu 22.04, Ubuntu 24.04, Debian 12) **diuji pada paket 0.5.0** dalam container offline (bukan server fisik) untuk rollback ke 0.4.0. **Windows:** `MENUNGGU-UJI-050`. Rincian: `../00-Panduan/91-Rollback-dan-Pemulihan.md`.
 
 ## Pemeriksaan prasyarat (Windows)
 
@@ -85,4 +85,4 @@ Kode keluar `0` berarti lulus, termasuk ruang kosong minimal **2,4 GB** untuk me
 | `01-INSTALLER/Agent/Windows/` | `cendoryx-agent-0.5.0-x64.msi` |
 | `01-INSTALLER/Agent/Android/` | `cendoryx-agent-0.5.0.apk` (`versionCode` 29) |
 
-Status uji pembaruan paket akhir 0.5.0: `MENUNGGU-UJI-050`. **HP fisik** belum pernah diuji, **10.000 HP** belum diuji di 0.5.0 (pada simulasi 0.4.0 satu server 4 vCPU dan 8 GB tidak mampu), dan hanya uji **memori 24 jam** yang masih berjalan. Lihat `Temuan-Update-0.5.0.md`.
+Status uji pembaruan: **Docker** (Ubuntu 24.04, Docker 29.1.3) dan **Linux** (Ubuntu 22.04, Ubuntu 24.04, Debian 12) **diuji pada paket 0.5.0** dalam container offline (bukan server fisik). Tidak diuji: dashboard di Docker (tanpa updater), `arm64`, Linux `online`, peta saat pembaruan, reboot server, dan lisensi aktif dengan biner resmi (hanya build uji). **HP fisik** belum pernah diuji, **10.000 HP** belum diuji di 0.5.0 (pada simulasi 0.4.0 satu server 4 vCPU dan 8 GB tidak mampu). **Windows, APK rilis, dan uji memori 24 jam:** `MENUNGGU-UJI-050`. Lihat `Temuan-Update-0.5.0.md`.

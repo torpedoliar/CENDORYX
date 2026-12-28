@@ -50,7 +50,7 @@ Buka PowerShell sebagai Administrator, ganti `<versi-sebelumnya>` dengan angka v
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.
 
-Sebagai alternatif tanpa perintah, Anda dapat mengklik tombol **Rollback ke v\<versi\>** di dashboard MDM jika tombol tersebut tersedia.
+Sebagai alternatif tanpa perintah, Anda dapat mengklik tombol **Rollback ke v\<versi\>** di dashboard MDM jika tombol tersebut tersedia. Di Windows, tombol ini tidak muncul bila versi lama dulu dipasang lewat MSI (karena MSI lama tidak ada di simpanan updater); gunakan cara mundur manual di `../40-Update/60-Update-Windows-MSI.md` bagian 7.
 
 ### Linux
 
@@ -133,8 +133,11 @@ Ganti `<snapshot>` atau `<ts>` sesuai nama berkas cadangan License Server Anda.
 Di Windows (PowerShell sebagai Administrator):
 
 ```powershell
-# Windows
+# Memulihkan snapshot lokal pra-upgrade (.local.zip)
 powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx License Server\setup-license-server.ps1" -Mode restore -Backup "C:\ProgramData\CendoryxLicenseServer\snapshots\<snapshot>.local.zip" -UseLocalConf
+
+# Memulihkan arsip .zip hasil -Mode backup (memakai -PassphraseFile)
+powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx License Server\setup-license-server.ps1" -Mode restore -Backup <zip> -PassphraseFile C:\aman\frasa-ls.txt
 ```
 
 Di Linux atau Docker (terminal SSH):
@@ -142,17 +145,23 @@ Di Linux atau Docker (terminal SSH):
 ```bash
 # Linux
 sudo bash install-license-server.sh restore /var/lib/cendoryx-license-server/snapshots/cendoryx-license-pre-upgrade-<ts-pra-050>.local.tar.gz --use-local-conf
-# Docker (pakai sudo karena membaca berkas di /root; chown menjaga akses tanpa sudo dengan izin tetap 0600)
+# Docker di server yang sama (pakai sudo karena membaca berkas di /root; chown menjaga akses tanpa sudo dengan izin tetap 0600)
 sudo bash restore-license-server.sh backups/cendoryx-license-docker-<ts-pra-050>.tar.gz --passphrase-file /root/cdx-passphrase \
   && sudo chown "$USER" .env.license-server
+```
+
+Untuk **memindahkan License Server Docker ke server baru**: muat image lalu salin folder skrip, **jangan** buat `.env.license-server` dan **jangan** jalankan `docker compose up` (biarkan volume kosong), lalu jalankan:
+
+```bash
+sudo bash restore-license-server.sh <arsip>.tar.gz --passphrase-file /root/cdx-passphrase --image <cendoryx-license-server@sha256:...>
 ```
 
 Jika kunci otoritas ikut perlu dipulihkan, siapkan Paket Pemulihan Terenkripsi (*recovery pack*) beserta frasa sandinya yang dipegang oleh operator berwenang.
 
 ## 5. Memindahkan ke server baru dari backup
 
-1. Pasang Cendoryx versi yang sama atau lebih baru pada server baru (jangan pasang versi lebih lama dari cadangan).
-2. Lakukan *restore* arsip cadangan mengikuti bagian 3 atau 4.
+1. Untuk **MDM** atau **License Server Linux/Windows**: pasang Cendoryx versi yang sama atau lebih baru pada server baru (jangan pasang versi lebih lama dari cadangan), lalu lakukan *restore* mengikuti bagian 3 atau 4.
+2. Untuk **License Server Docker**: jangan membuat `.env.license-server` dan jangan menjalankan `docker compose up` di server baru. Muat image, salin folder skrip (volume tetap kosong), lalu jalankan perintah `restore-license-server.sh ... --image <cendoryx-license-server@sha256:...>` di bagian 4.
 3. Pasang ulang paket peta Indonesia dari media rilis.
 4. Minta tim jaringan mengarahkan *reverse proxy* dan DNS ke alamat IP server baru.
 5. Daftarkan ulang agen perangkat bila kredensial perangkat pernah dicabut.
@@ -177,7 +186,7 @@ Versi 0.5.0 menambah migrasi MDM (`0070`, `0071`, `0072`) dan License Server (`0
 - **License Server Linux dan semua Docker:** pasang paket atau *image* `0.4.0` atau `0.3.0`, lalu `restore`.
 - **MDM Linux:** kembali ke `0.4.0` bisa memakai `install.sh` dari paket `0.4.0` (ikuti `../40-Update/61-Update-Linux.md`). Jangan diturunkan dengan installer `0.3.0` atau `0.2.9` karena bermasalah; hubungi vendor.
 
-Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Status uji rollback 0.5.0: `MENUNGGU-UJI-050`. Langkah mundur belum diuji pada paket akhir 0.5.0 maupun di mesin fisik.
+Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. MDM 0.3.0 tidak mengenal **Kode Koneksi**; bila kelak perlu menyambungkan ulang, pakai isian manual. Status uji rollback: **Docker** (Ubuntu 24.04, Docker 29.1.3) dan **Linux** (Ubuntu 22.04, Ubuntu 24.04, Debian 12) **diuji pada paket 0.5.0** dalam container offline (bukan server fisik) untuk rollback ke 0.4.0. **Windows:** `MENUNGGU-UJI-050`.
 
 ## 8. Batas rollback ke 0.2.9 (lisensi bertumpuk)
 

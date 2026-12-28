@@ -98,7 +98,13 @@ Untuk memulihkannya di **host yang sama**, pasang alat `unzip` bila belum ada (`
 sudo bash restore-license-server.sh "<nama-arsip>.zip" --use-local-env
 ```
 
-Berhasil bila muncul `License Server restore completed and verified`. Untuk pindah ke host lain, pakai arsip dari `backup-license-server.sh`, yang juga memuat pengaturan terkunci dan data.
+Berhasil bila muncul `License Server restore completed and verified`.
+
+**Memindahkan License Server Docker ke server baru:** pakai arsip dari `backup-license-server.sh`, yang juga memuat pengaturan terkunci dan data. Di server baru, muat image dan salin folder skrip. **Jangan** buat `.env.license-server` dan **jangan** jalankan `docker compose up` (volume harus tetap kosong). Lalu jalankan:
+
+```bash
+sudo bash restore-license-server.sh <arsip>.tar.gz --passphrase-file /root/cdx-passphrase --image <cendoryx-license-server@sha256:...>
+```
 
 ## 6. Memulihkan backup layar License Server di Windows
 
@@ -134,4 +140,4 @@ Berhasil bila muncul `restore complete`. Sesudahnya masuk ke License Server dan 
 | `a dashboard .zip backup carries no env file` | Tambahkan `--use-local-env`. |
 | `Backup gagal: alat pg_dump tidak ada di server ini.` | License Server masih memakai image lama. Perbarui ke 0.5.0. |
 
-Status uji 0.5.0: `MENUNGGU-UJI-050`. Pemulihan cadangan paket akhir 0.5.0 di Windows, Docker, dan Linux belum diuji. Uji pemulihan Anda di server cadangan sebelum benar-benar membutuhkannya.
+Status uji: **Docker** (Ubuntu 24.04, Docker 29.1.3) dan **Linux** (Ubuntu 22.04, Ubuntu 24.04, Debian 12) **diuji pada paket 0.5.0** dalam container offline (bukan server fisik). Di Linux native, bila pembaruan 0.4.0 ke 0.5.0 lewat dashboard gagal, backup berhenti bekerja (`permission denied`); pulihkan izin dengan `sudo chown -R cendoryx:cendoryx /var/lib/cendoryx` lalu tekan **Backup sekarang**. Klaim bahwa 0.5.0 memulihkannya sendiri sesudah pembaruan berhasil: `MENUNGGU-UJI-050`. Pemulihan cadangan **Windows**: `MENUNGGU-UJI-050`. Uji pemulihan Anda di server cadangan sebelum benar-benar membutuhkannya.

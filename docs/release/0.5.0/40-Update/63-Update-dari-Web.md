@@ -13,7 +13,7 @@
 
 **Letak menu berbeda sebelum dan sesudah pembaruan.** Di dashboard versi lama (yang sedang Anda pakai), buka menu **Pengaturan**, cari kartu **Pengaturan instalasi**, lalu pilih **Pembaruan**. Sesudah 0.5.0 terpasang, letaknya **Pengaturan**, **Server**, lalu **Pengaturan instalasi** dan **Pembaruan**.
 
-Catatan status uji 0.5.0: `MENUNGGU-UJI-050`. Pembaruan lewat dashboard paket akhir 0.5.0 belum diuji di VM Windows, Linux, maupun Docker.
+Catatan status uji 0.5.0: untuk **Linux**, **diuji pada paket 0.5.0** dalam container Ubuntu 24.04 offline (bukan server fisik): unggah rilis, bundle offline, rollback otomatis saat migrasi gagal, unggah ulang sampai berhasil, dan tombol Rollback lulus (ada temuan izin backup bila gagal; lihat bagian 7). **Docker:** compose standar tanpa layanan updater sehingga pembaruan lewat dashboard tidak berlaku. **Windows:** `MENUNGGU-UJI-050`.
 
 ## 1. Prasyarat
 
@@ -95,6 +95,14 @@ curl -fsS http://127.0.0.1:8080/v1/version
 - **Gagal setelah penggantian berkas (`/readyz` tidak sehat dalam 45 detik):** Windows mengembalikan versi lama (`rolled_back`), atau menandai `failed` bila perlu pemulihan manual. Linux/Docker mengembalikan biner/image lama dan memulihkan database dari dump bila migrasi sudah berjalan.
 - **Gagal memulihkan database:** muncul pesan `also DB restore failed`; lakukan pemulihan manual dari cadangan pra-update.
 
+### Windows (asal 0.4.0): pesan gagal yang membingungkan
+
+Saat memperbarui 0.4.0 ke 0.5.0, pembaruan yang gagal bisa menampilkan 'Cadangan sebelum pembaruan gagal, sehingga tidak ada yang diganti' padahal cadangannya berhasil dan yang gagal adalah langkah sesudahnya; sebab aslinya ada pada 'Pesan pemasang' di dashboard atau baris `FAILED` di `C:\ProgramData\Cendoryx\logs\setup.log`. Cadangan memang ada bila folder `C:\ProgramData\Cendoryx\backups` berisi `cendoryx-pre-upgrade-<yyyyMMddTHHmmssZ>.zip` bertanggal saat pembaruan itu (jam UTC) dan `setup.log` mencatat `backup written:` dengan nama berkas tersebut; bila keduanya tidak ada, anggap tidak ada cadangan baru dan periksa sebabnya sebelum mencoba lagi.
+
+### Linux native: backup berhenti bekerja sesudah pembaruan gagal
+
+Bila pembaruan 0.4.0 ke 0.5.0 lewat dashboard gagal, backup di 0.4.0 berhenti bekerja (`permission denied` karena folder dibuat milik `root`). Jalan keluar: jalankan `sudo chown -R cendoryx:cendoryx /var/lib/cendoryx`, lalu tekan **Backup sekarang** untuk memastikan berhasil. Server 0.4.0 yang pernah memakai pembaruan lewat dashboard sebaiknya diperiksa backup terakhirnya. Klaim bahwa 0.5.0 memulihkannya sendiri sesudah pembaruan berhasil: `MENUNGGU-UJI-050`.
+
 ### MDM 0.3.0 di Windows: update tertulis "sedang berjalan" terus
 
 MDM 0.3.0 kadang tidak tahu bahwa update-nya sudah gagal. Riwayat tetap **sedang berjalan**, atau layar menulis **Perlu pemeriksaan manual**. Status uji perilaku gagal pada paket akhir 0.5.0: `MENUNGGU-UJI-050`. Bila sudah lebih dari 15 menit, status belum berubah, dan versinya masih 0.3.0:
@@ -111,4 +119,4 @@ Restart-Service CendoryxUpdater
 
 ## 8. Rollback manual
 
-Tombol **Rollback ke v\<versi\>** muncul bila pembaruan terakhir sukses dan versi aktif sama dengan versi tersebut. Tombol ini mengembalikan program, tetapi tidak membatalkan perubahan database (sejak 0.4.0: MDM `0070`, `0071`, `0072` dan License Server `0016`; dari 0.3.0 ditambah MDM `0069`; dari 0.2.9 juga `0015`, `0067`, `0068`). **Pastikan versi asal Anda dulu** (`0.4.0`, `0.3.0`, atau `0.2.9`). Untuk MDM di Linux, kembali ke `0.4.0` bisa mengikuti [61-Update-Linux.md](61-Update-Linux.md), sedangkan ke `0.3.0` atau `0.2.9` jangan memakai installer lama (hubungi vendor). Untuk yang lain, cara yang bersih: pasang program versi asal **dulu** (License Server Windows harus di-*uninstall* dulu, tanpa `PURGE=1`), baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Data yang masuk sesudah cadangan itu akan hilang. Status uji rollback 0.5.0: `MENUNGGU-UJI-050` (belum diuji pada paket akhir 0.5.0 maupun di mesin fisik). Lihat `../00-Panduan/91-Rollback-dan-Pemulihan.md`, [60-Update-Windows-MSI.md](60-Update-Windows-MSI.md), dan [Migrasi-Lisensi-0.5.0.md](Migrasi-Lisensi-0.5.0.md).
+Tombol **Rollback ke v\<versi\>** muncul bila pembaruan terakhir sukses dan versi aktif sama dengan versi tersebut. **Di Windows, tombol Rollback tidak muncul bila versi lama dulu dipasang lewat MSI**, karena berkas MSI lama tidak tersimpan di folder updater; gunakan cara mundur manual di [60-Update-Windows-MSI.md](60-Update-Windows-MSI.md) bagian 7. Tombol ini mengembalikan program, tetapi tidak membatalkan perubahan database (sejak 0.4.0: MDM `0070`, `0071`, `0072` dan License Server `0016`; dari 0.3.0 ditambah MDM `0069`; dari 0.2.9 juga `0015`, `0067`, `0068`). **Pastikan versi asal Anda dulu** (`0.4.0`, `0.3.0`, atau `0.2.9`). Untuk MDM di Linux, kembali ke `0.4.0` bisa mengikuti [61-Update-Linux.md](61-Update-Linux.md), sedangkan ke `0.3.0` atau `0.2.9` jangan memakai installer lama (hubungi vendor). Untuk yang lain, cara yang bersih: pasang program versi asal **dulu** (License Server Windows harus di-*uninstall* dulu, tanpa `PURGE=1`), baru pulihkan cadangan yang dibuat **sebelum** pembaruan. Data yang masuk sesudah cadangan itu akan hilang. Status uji tombol Rollback: **Linux** diuji pada paket 0.5.0 dalam container Ubuntu 24.04 offline; **Windows** `MENUNGGU-UJI-050`. Lihat `../00-Panduan/91-Rollback-dan-Pemulihan.md`, [60-Update-Windows-MSI.md](60-Update-Windows-MSI.md), dan [Migrasi-Lisensi-0.5.0.md](Migrasi-Lisensi-0.5.0.md).

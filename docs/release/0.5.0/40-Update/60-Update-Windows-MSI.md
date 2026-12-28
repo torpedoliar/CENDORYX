@@ -226,6 +226,8 @@ Jika layanan `CendoryxUpdater` aktif, Anda dapat memperbarui MDM dari dashboard 
 
 **Dashboard MDM 0.3.0 menulis "sedang berjalan" terus setelah gagal?** Bila sudah lebih dari 15 menit dan versinya masih 0.3.0, buka PowerShell sebagai Administrator di server, jalankan `Restart-Service CendoryxUpdater`, perbaiki penyebab yang tertulis di `C:\ProgramData\Cendoryx\logs\setup.log`, lalu pasang MSI 0.5.0 langsung di server (langkah 5b).
 
+**Saat memperbarui 0.4.0 ke 0.5.0 lewat dashboard gagal:** Saat memperbarui 0.4.0 ke 0.5.0, pembaruan yang gagal bisa menampilkan 'Cadangan sebelum pembaruan gagal, sehingga tidak ada yang diganti' padahal cadangannya berhasil dan yang gagal adalah langkah sesudahnya; sebab aslinya ada pada 'Pesan pemasang' di dashboard atau baris `FAILED` di `C:\ProgramData\Cendoryx\logs\setup.log`. Cadangan memang ada bila folder `C:\ProgramData\Cendoryx\backups` berisi `cendoryx-pre-upgrade-<yyyyMMddTHHmmssZ>.zip` bertanggal saat pembaruan itu (jam UTC) dan `setup.log` mencatat `backup written:` dengan nama berkas tersebut; bila keduanya tidak ada, anggap tidak ada cadangan baru dan periksa sebabnya sebelum mencoba lagi.
+
 ## 7. Rollback dan pemulihan
 
 **Pastikan versi asal Anda terlebih dahulu** sebelum menjalankan perintah mundur (lihat catatan Anda dari langkah 2, atau arsip cadangan yang Anda buat sebelum pembaruan).

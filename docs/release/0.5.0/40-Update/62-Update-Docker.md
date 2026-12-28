@@ -9,7 +9,7 @@
 
 > **Perbarui License Server dulu, baru MDM.** Dari 0.2.9, baca [Migrasi-Lisensi-0.5.0.md](Migrasi-Lisensi-0.5.0.md) dulu: sisa masa tenggang lisensi lama hangus saat konversi.
 
-Catatan status uji 0.5.0: `MENUNGGU-UJI-050`. Pembaruan dan rollback paket akhir 0.5.0 belum diuji di Docker maupun server produksi.
+Catatan status uji 0.5.0: **diuji pada paket 0.5.0** dalam container Ubuntu 24.04 dengan Docker 29.1.3 offline (bukan server fisik): pasang baru MDM dan License Server, pembaruan dari 0.4.0 dan 0.3.0, backup/restore, serta rollback ke 0.4.0 lulus. Tidak diuji: dashboard update di Docker (compose standar tanpa updater), `arm64`, peta saat pembaruan, dan reboot server. Lisensi aktif melewati pembaruan hanya diuji dengan build uji, bukan image resmi.
 
 ## 1. Prasyarat
 
@@ -41,7 +41,7 @@ docker compose --env-file .env.license-server -f compose.license-server.yml logs
 MDM:
 
 ```bash
-cd /opt/cendoryx/deploy
+cd /opt/cendoryx
 docker compose --env-file .env -f compose.prod.yml ps
 curl -fsS http://127.0.0.1:8080/readyz
 curl -fsS http://127.0.0.1:8080/v1/version
@@ -77,7 +77,7 @@ mkdir -p backups
 sudo bash backup-license-server.sh --passphrase-file /root/cdx-passphrase
 
 # MDM (volume peta cendoryx_maps tidak ikut backup)
-cd /opt/cendoryx/deploy
+cd /opt/cendoryx
 mkdir -p backups
 sudo bash backup.sh --passphrase-file /root/cdx-passphrase
 ```
@@ -129,10 +129,10 @@ Pastikan log menampilkan `version=0.5.0` dan `active_key_id=k1`. Masuk ke Licens
 
 ### 5b. Langkah 2 — Perbarui MDM (hanya setelah License Server sehat)
 
-Salin arsip `cendoryx-docker-api-0.5.0-linux-amd64.tar.gz`, `cendoryx-docker-web-0.5.0-linux-amd64.tar.gz`, dan `cendoryx-docker-migrate-0.5.0-linux-amd64.tar.gz` ke `/opt/cendoryx/deploy/`, muat, lalu ambil *digest*:
+Salin arsip `cendoryx-docker-api-0.5.0-linux-amd64.tar.gz`, `cendoryx-docker-web-0.5.0-linux-amd64.tar.gz`, dan `cendoryx-docker-migrate-0.5.0-linux-amd64.tar.gz` ke `/opt/cendoryx/`, muat, lalu ambil *digest*:
 
 ```bash
-cd /opt/cendoryx/deploy
+cd /opt/cendoryx
 docker load -i cendoryx-docker-api-0.5.0-linux-amd64.tar.gz
 docker load -i cendoryx-docker-web-0.5.0-linux-amd64.tar.gz
 docker load -i cendoryx-docker-migrate-0.5.0-linux-amd64.tar.gz
@@ -206,7 +206,7 @@ cd /opt/cendoryx-license/deploy \
   && sudo chown "$USER" .env.license-server
 
 # MDM: nama persis cadangan SEBELUM update ke 0.5.0
-cd /opt/cendoryx/deploy \
+cd /opt/cendoryx \
   && sudo bash restore.sh backups/cendoryx-docker-<ts-pra-050>.tar.gz --passphrase-file /root/cdx-passphrase \
   && sudo chown "$USER" .env
 ```
@@ -218,7 +218,7 @@ cd /opt/cendoryx/deploy \
 
 *(Perintah `sudo chown "$USER"` mengembalikan kepemilikan berkas `.env` / `.env.license-server` agar `docker compose` tanpa `sudo` tetap dapat membacanya; izin berkas tetap ketat `0600`.)*
 
-Status uji rollback 0.5.0: `MENUNGGU-UJI-050` (belum diuji pada paket akhir 0.5.0 maupun server produksi). Lihat juga `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.5.0.md](Migrasi-Lisensi-0.5.0.md). Bila peta hilang setelah pemulihan, pasang ulang (`../30-Peta-Indonesia/52-Peta-Docker.md`).
+Status uji rollback Docker: **diuji pada paket 0.5.0** dalam container Ubuntu 24.04 dengan Docker 29.1.3 offline (bukan server fisik): rollback ke 0.4.0 lulus. Server produksi fisik dan pembaruan dashboard Docker (tanpa updater) tidak diuji. Lihat juga `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.5.0.md](Migrasi-Lisensi-0.5.0.md). Bila peta hilang setelah pemulihan, pasang ulang (`../30-Peta-Indonesia/52-Peta-Docker.md`).
 
 ## 7. Masalah umum
 

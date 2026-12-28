@@ -2,7 +2,7 @@
 
 Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.5.0 di server Linux menggunakan berkas paket `cendoryx-0.5.0-linux-<arch>-<online|offline>.tar.gz` dari folder `01-INSTALLER/MDM-Server/Linux/`. Arsip `.tar.gz` adalah berkas terkompresi mirip `.zip`. Ganti teks `<arch>` dan `<online|offline>` sesuai jenis server Anda.
 
-Status uji 0.5.0: `MENUNGGU-UJI-050`. Instalasi 0.5.0 belum dijalankan pada paket akhir maupun server Linux nyata; periksa setiap hasil perintah pada bagian 7.
+Status uji: **diuji pada paket 0.5.0** dalam container systemd offline (bukan server fisik) di Ubuntu 22.04, Ubuntu 24.04, dan Debian 12: pasang baru dan restore ke server baru lulus. Tidak diuji: `arm64`, paket Linux `online`, peta saat pembaruan, reboot server, dan server Linux fisik; periksa setiap hasil perintah pada bagian 7.
 
 Pakai paket 0.5.0. Installer MDM Linux 0.2.9 dan 0.3.0 tidak bisa memasang atau memperbarui server dengan benar. Bila Anda sudah telanjur mencobanya, lihat bagian 8.
 
