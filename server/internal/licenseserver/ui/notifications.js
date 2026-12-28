@@ -65,9 +65,12 @@
   // code lists, so groups of several go to the customer list.
   function destination(g, role) {
     const viewer = role === 'viewer';
+    const home = { path: 'overview', spot: '#tab-overview', label: 'Buka Beranda' };
+    if (!Object.prototype.hasOwnProperty.call(KINDS, g.type)) return home;
+    // Backup and updates are the Owner's pages.
+    if (category(g.type) === 'server' && role !== 'owner') return home;
     if (g.type === 'backup_failed') return { path: 'backup', spot: '#tab-settings [data-sub="backup"]', label: 'Buka Backup' };
     if (g.type === 'update_failed') return { path: 'updates', spot: '#tab-settings [data-sub="updates"]', label: 'Buka Pembaruan' };
-    if (!KINDS[g.type]) return { path: 'overview', spot: '#tab-overview', label: 'Buka Beranda' };
     const s = g.subject;
     if (g.count === 1 && s && s.customer_id) {
       return {
@@ -432,6 +435,7 @@
         if (!running) return;
         resolved = data;
       } catch {
+        if (!running) return;
         resolvedFailed = true;
       }
       render();

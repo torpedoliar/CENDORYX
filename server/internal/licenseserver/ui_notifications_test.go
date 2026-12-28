@@ -41,6 +41,9 @@ assert.deepStrictEqual(['expired', 'expiring', 'registration_expired', 'pending_
 assert.deepStrictEqual(['expired', 'expiring', 'registration_expired'].map((t) => path(many(t), 'viewer')), ['customers', 'customers', 'customers']);
 assert.deepStrictEqual([path(many('backup_failed')), path(many('update_failed')), path(many('made_up'))], ['backup', 'updates', 'overview']);
 assert.strictEqual(n.destination(one('silent', 'i1'), 'owner').spot, '#installation-detail');
+// Owner-only pages stay closed to other roles, and an inherited name is not a type.
+for (const role of ['viewer', 'operator']) assert.deepStrictEqual([path(many('backup_failed'), role), path(many('update_failed'), role)], ['overview', 'overview']);
+assert.strictEqual(path(one('toString')), 'overview');
 assert.strictEqual(n.title(one('expired')), 'Lisensi PT <b> sudah habis');
 assert.strictEqual(n.title(many('silent')), '3 server terputus');
 assert.strictEqual(n.title(many('toString')), '3 peringatan baru');
