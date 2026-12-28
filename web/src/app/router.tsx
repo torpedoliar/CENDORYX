@@ -1,4 +1,4 @@
-import { createHashHistory, createRootRoute, createRoute, createRouter, redirect } from '@tanstack/react-router'
+import { createHashHistory, createRootRoute, createRoute, createRouter, defaultParseSearch, redirect } from '@tanstack/react-router'
 import { Shell } from './Shell'
 import { DevicesPage } from '../pages/devices/DevicesPage'
 import { OverviewPage } from '../pages/overview/OverviewPage'
@@ -61,7 +61,7 @@ const groupDetailRoute = createRoute({
   path: '/groups/$groupId',
   component: GroupDetailPage,
   validateSearch: (s: Record<string, unknown>): GroupSearch => {
-    const raw = typeof s.tab === 'string' ? s.tab.replace(/\?api=.*$/, '') : ''
+    const raw = typeof s.tab === 'string' ? s.tab : ''
     // The installed-apps handoff carries the origin device, package and action so the tab
     // can open on that device and package instead of the group's first device.
     const intent = parseInventoryIntent(s)
@@ -78,7 +78,7 @@ const alertsRoute = createRoute({
   path: '/alerts',
   component: AlertsPage,
   validateSearch: (s: Record<string, unknown>): { type?: string; site?: string } => {
-    const read = (v: unknown) => (typeof v === 'string' ? v.replace(/\?api=.*$/, '') : '') || undefined
+    const read = (v: unknown) => (typeof v === 'string' ? v : '') || undefined
     return { type: read(s.type), site: read(s.site) }
   },
 })
@@ -91,7 +91,7 @@ const settingsRoute = createRoute({
   path: '/settings',
   component: SettingsPage,
   validateSearch: (s: Record<string, unknown>): { tab?: SettingsTab; panel?: SettingsPanel; returnTo?: 'enrollment' } => {
-    const raw = typeof s.tab === 'string' ? s.tab.replace(/\?api=.*$/, '') : ''
+    const raw = typeof s.tab === 'string' ? s.tab : ''
     const panel = typeof s.panel === 'string' ? s.panel : ''
     return {
       ...(SETTINGS_TABS.includes(raw as SettingsTab) ? { tab: raw as SettingsTab } : {}),
@@ -113,7 +113,10 @@ const soonRoutes = allNavItems
 const routeTree = root.addChildren([index, overviewRoute, devicesRoute, deviceRoute, custodyRoute, kioskRoute, agentRoute, enrollRoute, policiesRoute, operatorsRoute, appsRoute, groupsRoute, groupDetailRoute, releasesRoute, webFilterRoute, alertsRoute, settingsRoute, healthRoute, organizationRoute, partnerRoute, reportsRoute, auditRoute, designRoute, ...soonRoutes])
 
 // Hash history: works from a double-clicked file:// HTML and from any static host.
-export const router = createRouter({ routeTree, history: createHashHistory(), defaultPreload: false })
+// Hash history appends the page's own ?api= (dev only) to the search inside the hash, which
+// corrupts the last parameter ("panel=backup?api=…"), so it is cut off before parsing.
+const parseSearch = (search: string) => defaultParseSearch(search.replace(/\?api=.*$/, ''))
+export const router = createRouter({ routeTree, history: createHashHistory(), parseSearch, defaultPreload: false })
 
 declare module '@tanstack/react-router' {
   interface Register { router: typeof router }
