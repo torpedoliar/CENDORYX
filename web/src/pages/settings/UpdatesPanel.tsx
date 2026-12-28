@@ -10,6 +10,7 @@ import {
 } from '../../lib/api'
 import { fmtDateTime } from '../../lib/format'
 import { formatUpdateErrorReason, formatUserError } from '../../lib/errors'
+import { updateAdvice } from '../../lib/updateAdvice'
 
 export type UpdatesDraftFields = {
   updates_window_enabled: boolean
@@ -45,17 +46,6 @@ function statusTone(status: string): 'ok' | 'danger' | 'warn' | 'info' {
   if (status === 'failed') return 'danger'
   if (status === 'rolled_back') return 'warn'
   return 'info'
-}
-
-// recoveryState maps an update run that did not end cleanly to the state a human must resolve.
-// After migrations ran (or the DB was restored), an automatic MSI downgrade is not safe, so
-// the panel shows a recovery state instead of offering one.
-function recoveryState(run: { status: string; migrations_applied?: boolean; db_restored?: boolean }): 'manual_recovery_required' | 'manual_check_required' | '' {
-  if (run.status === 'rolled_back' || run.status === 'failed') {
-    return run.migrations_applied || run.db_restored ? 'manual_recovery_required' : ''
-  }
-  if (run.status === 'running') return 'manual_check_required'
-  return ''
 }
 
 export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
@@ -461,8 +451,18 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {data.history.map((run) => {
-                  const recovery = recoveryState(run)
+                {data.history.map((run, i) => {
+                  const advice = updateAdvice(data.history, i)
+                  const todo = advice === 'manual_recovery_required' || advice === 'manual_check_required'
+                  const reason = run.rollback_reason || run.error_message
+                  const noticeKey = {
+                    manual_recovery_required: 'manualRecoveryNotice',
+                    manual_check_required: 'manualCheckNotice',
+                    restored: 'restoredNotice',
+                    rollback_cancelled: 'rollbackCancelledNotice',
+                    superseded: run.backup_path ? 'supersededBackupNotice' : 'supersededNotice',
+                    '': '',
+                  }[advice]
                   return (
                   <tr key={run.id}>
                     <td className="px-3 py-2 whitespace-nowrap text-ink-2">{fmtIso(run.started_at)}</td>
@@ -471,17 +471,22 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
                     </td>
                     <td className="px-3 py-2 text-ink-2">{run.trigger}</td>
                     <td className="px-3 py-2">
-                      <Badge tone={recovery === 'manual_recovery_required' ? 'danger' : recovery ? 'warn' : statusTone(run.status)}>
-                        {recovery ? t('instance.centralTasks.statusLabel.' + recovery) : run.status}
+                      <Badge tone={advice === 'manual_recovery_required' ? 'danger' : todo ? 'warn' : statusTone(run.status)}>
+                        {todo ? t('instance.centralTasks.statusLabel.' + advice) : run.status}
                       </Badge>
                     </td>
                     <td className="px-3 py-2 text-[12px] text-ink-2">
-                      {recovery === 'manual_recovery_required' ? (
-                        <span>{t('instance.updates.manualRecoveryNotice', { backup: run.backup_path || '—' })}</span>
-                      ) : recovery ? (
-                        <span>{t('instance.updates.manualCheckNotice')}</span>
-                      ) : run.rollback_reason || run.error_message ? (
-                        formatUpdateErrorReason(run.rollback_reason || run.error_message, t)
+                      {advice ? (
+                        <>
+                          {reason && advice !== 'manual_recovery_required' && (
+                            <span className="block">{formatUpdateErrorReason(reason, t)}</span>
+                          )}
+                          <span className="block">
+                            {t('instance.updates.' + noticeKey, { backup: run.backup_path || '—', version: run.from_version || '?' })}
+                          </span>
+                        </>
+                      ) : reason ? (
+                        formatUpdateErrorReason(reason, t)
                       ) : (
                         run.backup_path || '—'
                       )}
