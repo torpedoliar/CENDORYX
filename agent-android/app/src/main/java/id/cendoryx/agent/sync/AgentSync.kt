@@ -912,8 +912,9 @@ object AgentSync {
                     Log.i(TAG, "location: policy is on but no fix arrived (provider/permission)")
                     return@runWithLocationWakeLock
                 }
-                outbox(appContext).append("location", fix, System.currentTimeMillis())
-                Log.i(TAG, "location: queued a fix (" + fix["lat"] + "," + fix["lng"] + ")")
+                val (payload, takenAtMs) = fix
+                outbox(appContext).append("location", payload, takenAtMs)
+                Log.i(TAG, "location: queued a fix (" + payload["lat"] + "," + payload["lng"] + ")")
                 // Flush inside the same wake lock so the queued fix is actually sent before sleeping.
                 if (runOnce(appContext).kind == RunKind.RETRY_LATER) {
                     AgentScheduler.syncNow(appContext)
@@ -926,7 +927,7 @@ object AgentSync {
     // The DO grant (applyLocation) is what makes this call legal; the guard keeps lint
     // and the platform both honest about who checked.
     @android.annotation.SuppressLint("MissingPermission")
-    private fun currentFix(context: Context): Map<String, Any?>? {
+    private fun currentFix(context: Context): Pair<Map<String, Any?>, Long>? {
         val lm = context.getSystemService(android.location.LocationManager::class.java) ?: return null
         val providers = lm.getProviders(true).filter { it != android.location.LocationManager.PASSIVE_PROVIDER }
         if (providers.isEmpty()) return null
@@ -980,8 +981,15 @@ object AgentSync {
             "lat" to loc.latitude, "lng" to loc.longitude,
         )
         if (loc.hasAccuracy()) out["accuracy_m"] = loc.accuracy.toDouble()
-        return out
+        return out to fixTimeMillis(System.currentTimeMillis(), android.os.SystemClock.elapsedRealtimeNanos(), loc.elapsedRealtimeNanos)
     }
+
+    /**
+     * When the fix was taken, on the clock that stamps every other event: now minus the fix's
+     * age. A last-known point can be up to an hour old and must not read as taken at send.
+     */
+    internal fun fixTimeMillis(nowMs: Long, nowElapsedNanos: Long, fixElapsedNanos: Long): Long =
+        if (fixElapsedNanos <= 0L) nowMs else nowMs - (nowElapsedNanos - fixElapsedNanos).coerceAtLeast(0L) / 1_000_000L
 
     /** Plug state from the sticky battery intent; null when the device cannot report it. */
     private fun isCharging(context: Context): Boolean? {
