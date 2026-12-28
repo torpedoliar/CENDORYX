@@ -51,7 +51,7 @@ Setiap jenis masalah dikelompokkan menjadi satu kartu. Jadi, bila ada beberapa p
 3. Di License Server, tekan **Beri lisensi** pada baris server itu.
 4. Di MDM, tekan **Periksa lagi**.
 
-Rincian tiap layar ada di [Alur lisensi lengkap](../../0.4.0/00-Panduan/Alur-Lisensi-Lengkap.md).
+Rincian tiap layar ada di [Alur lisensi lengkap](Alur-Lisensi-Lengkap.md).
 
 ## 4. Jadwal pemeriksaan otomatis
 
@@ -89,7 +89,7 @@ Bila masih ada paket lain yang aktif, jatah berkurang. Bila semua paket dibatalk
 4. Periksa ringkasan **Setelah file dibuat**. Jika sudah sesuai, isi **Kata sandi Anda** dan **Kode 6 angka dari aplikasi pengaman**, lalu tekan **Beri lisensi (buat file)** dan **Unduh lisensi**.
 5. Di MDM, unggah berkas itu lewat **Unggah berkas lisensi bertanda tangan digital**. Bila muncul pertanyaan **Alihkan ke mode lisensi offline?**, tekan **Konfirmasi**.
 
-Jika database License Server baru dipulihkan dari cadangan lama, baca dulu bagian pemulihan di [Panduan operasional lisensi 0.4.0](../../0.4.0/00-Panduan/Operasional-Lisensi.md).
+Jika database License Server baru dipulihkan dari cadangan lama, perbarui License Server dulu, pastikan jam server benar, lalu minta file permintaan baru dari MDM (**Mode offline…**, **Unduh permintaan offline**). Pada layar **Periksa isian**, perhatikan apakah tertulis server **BELUM tercatat** (isi total kontrak) atau **sudah tercatat** (isi jatah paket utama saja, bukan total). Langkah pemulihan servernya ada di [Rollback dan pemulihan](91-Rollback-dan-Pemulihan.md).
 
 ## 6. Paket bertumpuk (format v3)
 
@@ -107,8 +107,8 @@ Jika database License Server baru dipulihkan dari cadangan lama, baca dulu bagia
 - [Catatan rilis 0.5.0](../40-Update/Temuan-Update-0.5.0.md)
 - [Mengelola HP sehari-hari (0.5.0)](95-Mengelola-HP-Sehari-hari.md)
 - [Menu lama ke menu baru](Menu-Lama-ke-Baru.md)
-- [Alur lisensi lengkap](../../0.4.0/00-Panduan/Alur-Lisensi-Lengkap.md)
-- [Memahami kunci dan paket pemulihan](../../0.4.0/00-Panduan/Memahami-Kunci.md)
-- [Rollback dan pemulihan](../../0.4.0/00-Panduan/91-Rollback-dan-Pemulihan.md)
-- [Masalah umum](../../0.4.0/00-Panduan/90-Masalah-Umum.md)
-- [Migrasi lisensi 0.4.0](../../0.4.0/40-Update/Migrasi-Lisensi-0.4.0.md)
+- [Alur lisensi lengkap](Alur-Lisensi-Lengkap.md)
+- [Memahami kunci dan paket pemulihan](Memahami-Kunci.md)
+- [Rollback dan pemulihan](91-Rollback-dan-Pemulihan.md)
+- [Masalah umum](90-Masalah-Umum.md)
+- [Migrasi lisensi 0.5.0](../40-Update/Migrasi-Lisensi-0.5.0.md)

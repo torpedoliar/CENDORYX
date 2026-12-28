@@ -2,7 +2,7 @@
 
 Panduan ini untuk admin kantor dan petugas harian yang memakai dashboard MDM Cendoryx. Anda akan tahu cara memakai lonceng **Notifikasi**, beda **dibaca** dan **Konfirmasi**, letak tombol **Lepas perangkat**, serta perilaku HP di versi 0.5.0.
 
-Perubahan rilis dan status pengujian ada di [Catatan rilis 0.5.0](../40-Update/Temuan-Update-0.5.0.md). Uji pada **HP fisik**, **10.000 HP**, dan **memori 24 jam** masih berjalan.
+Perubahan rilis dan status pengujian ada di [Catatan rilis 0.5.0](../40-Update/Temuan-Update-0.5.0.md). **HP fisik** belum pernah diuji. **10.000 HP** belum diuji di 0.5.0 (pada simulasi 0.4.0 satu server 4 vCPU dan 8 GB tidak mampu). Hanya uji **memori 24 jam** yang masih berjalan.
 
 ## 1. Notifikasi (lonceng di kanan atas)
 
@@ -69,10 +69,10 @@ HP yang sudah dilepas dengan 0.4.0 awal atau versi lebih lama masih memakai atur
 
 ## 4. Kecepatan aturan, check-in, dan unduhan di HP
 
-- **Aturan baru dikirim bertahap.** Saat Anda menerbitkan kebijakan baru untuk satu grup, HP menerimanya secara bergiliran agar server tetap lancar. Dalam hasil simulasi, HP terakhir menerima kabar setelah sekitar 15 detik pada 3.000 HP dan 25 detik pada 5.000 HP. Perintah untuk satu HP (seperti kunci atau bunyikan) tetap dikirim seketika.
-- **Dashboard tetap lancar saat ramai.** Dalam hasil simulasi, dashboard tetap bisa dipakai dengan lancar saat 5.000 HP check-in serentak.
-- **Unduhan di HP dilanjutkan otomatis.** Saat memasang aplikasi atau mengirim berkas ke HP (maksimal 100 MB), unduhan yang terputus di tengah jalan dilanjutkan dari bagian terakhir yang berhasil masuk. Unduhan hanya dihentikan bila macet atau melewati batas total 2 jam.
-- **Optimasi baterai.** Agar perintah cepat sampai saat layar HP mati, buka aplikasi Cendoryx di HP, tekan **Matikan Optimasi Baterai**, lalu setujui. Bila ada server perantara di depan jalur perangkat (port `8443`), lihat panduan [Reverse proxy](../../0.4.0/10-Instalasi-MDM/33-Reverse-Proxy.md).
+- **Aturan baru dikirim bertahap.** Saat Anda menerbitkan kebijakan baru untuk satu grup, HP menerimanya secara bergiliran agar server tetap lancar. Dalam hasil simulasi, HP terakhir menerima kabar setelah sekitar 15 detik pada 3.000 HP dan 25 detik pada 5.000 HP.
+- **Dashboard dan perintah saat ramai.** Dalam hasil simulasi saat 5.000 HP check-in serentak, dashboard tersendat paling lama sekitar 0,3 detik (1,1 detik bila semuanya juga mengirim hasil perintah). Selama lonjakan itu, perintah ke satu HP bisa baru terkirim setelah sekitar 4 detik.
+- **Unduhan di HP dilanjutkan setelah terputus.** Saat memasang aplikasi atau mengirim berkas ke HP (maksimal 100 MB), unduhan yang terputus melanjutkan dari bagian terakhir yang masuk. Percobaan ulang di HP berhenti setelah batas tertentu (maksimal 12 percobaan, 3 kali tanpa kemajuan, atau 45 detik sejak gagal pertama) dan dilanjutkan pada perintah berikutnya. Sisa unduhan disimpan sampai 24 jam, dan server membatasi unduhan total 2 jam bila macet.
+- **Optimasi baterai.** Agar perintah cepat sampai saat layar HP mati, buka aplikasi Cendoryx di HP, tekan **Matikan Optimasi Baterai**, lalu setujui. Bila ada server perantara di depan jalur perangkat (port `8443`), lihat panduan [Reverse proxy](../10-Instalasi-MDM/33-Reverse-Proxy.md).
 
 ## 5. Status Offline dan hitungan lokasi
 
@@ -81,7 +81,7 @@ HP yang sudah dilepas dengan 0.4.0 awal atau versi lebih lama masih memakai atur
 
 ## 6. Kiosk satu aplikasi dan kata sandi wajib
 
-Untuk kiosk satu aplikasi, perbarui server lebih dulu, lalu perbarui aplikasi Cendoryx di HP ([Update APK Android](../../0.4.0/40-Update/64-Update-Android-APK.md)), baru terbitkan aturan kiosk.
+Untuk kiosk satu aplikasi, perbarui server lebih dulu, lalu perbarui aplikasi Cendoryx di HP ([Update APK Android](../40-Update/64-Update-Android-APK.md)), baru terbitkan aturan kiosk.
 
 - **PIN keluar kiosk:** di HP, tekan Back (atau restart HP) sampai layar kiosk Cendoryx tampil, ketuk judulnya 5 kali, lalu isi PIN. Kiosk dijeda 15 menit. Tombol **Lanjutkan kiosk** di dashboard mengunci lagi.
 - **Kata sandi wajib:** bila kebijakan mewajibkan PIN dan HP belum punya, statusnya **Menunggu** sampai pemegang HP memasang PIN lewat notifikasi **Kunci layar wajib dipasang**.
