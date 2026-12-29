@@ -2,7 +2,7 @@
 
 Panduan ini untuk admin kantor dan petugas harian yang memakai dashboard MDM Cendoryx. Anda akan tahu cara memakai lonceng **Notifikasi**, beda **dibaca** dan **Konfirmasi**, letak tombol **Lepas perangkat**, serta perilaku HP di versi 0.5.0.
 
-Perubahan rilis dan status pengujian ada di [Catatan rilis 0.5.0](../40-Update/Temuan-Update-0.5.0.md). **HP fisik** belum pernah diuji. **10.000 HP** belum diuji di 0.5.0 (pada simulasi 0.4.0 satu server 4 vCPU dan 8 GB tidak mampu). Hanya uji **memori 24 jam** yang masih berjalan.
+Perubahan rilis dan status pengujian ada di [Catatan rilis 0.5.0](../40-Update/Temuan-Update-0.5.0.md). **HP fisik** belum pernah diuji. **10.000 HP** belum diuji di 0.5.0 (pada simulasi 0.4.0 satu server 4 vCPU dan 8 GB tidak mampu). Uji **memori 24 jam** (3.000 HP simulasi) selesai tanpa galat dan tanpa server mati; memori naik bertahap sekitar 307 ke 368 MiB lalu turun ke 58 MiB saat beban dihentikan (ditahan sementara, bukan bocor). Perkiraan pemakaian 280–400 MiB saat tenang dan sekitar 600–650 MiB saat semua HP check-in serentak (berdasar 24 jam nyata dan uji dipercepat, bukan pengamatan 30 atau 90 hari).
 
 ## 1. Notifikasi (lonceng di kanan atas)
 
