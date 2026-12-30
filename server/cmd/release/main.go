@@ -87,6 +87,8 @@ func runSign(args []string) error {
 	channel := fs.String("channel", release.ChannelPilot, "pilot | stable")
 	minFrom := fs.String("min-from", "", "minimum version allowed for direct upgrade")
 	notes := fs.String("notes", "", "release notes text")
+	notesFile := fs.String("notes-file", "", "path to release notes text file (overrides -notes)")
+	security := fs.Bool("security", false, "mark release as a security release (first line [security])")
 	dir := fs.String("dir", "", "directory containing artifact files")
 	keyPath := fs.String("key", "", "path to release signing private key (base64 seed)")
 	keyID := fs.String("key-id", "r1", "signing key id")
@@ -217,6 +219,19 @@ func runSign(args []string) error {
 		return errors.New("no artifact files provided or found in -dir")
 	}
 
+	notesText := *notes
+	if *notesFile != "" {
+		raw, err := os.ReadFile(*notesFile)
+		if err != nil {
+			return fmt.Errorf("read -notes-file: %w", err)
+		}
+		notesText = string(raw)
+	}
+	notesText, err = release.PrepareNotes(notesText, *security)
+	if err != nil {
+		return err
+	}
+
 	m := release.Manifest{
 		FormatVersion:  release.FormatVersion,
 		Product:        *product,
@@ -224,7 +239,7 @@ func runSign(args []string) error {
 		Channel:        *channel,
 		MinFromVersion: *minFrom,
 		ReleasedAt:     ts,
-		Notes:          *notes,
+		Notes:          notesText,
 		Android:        androidMeta,
 		Artifacts:      specs,
 	}
