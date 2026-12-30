@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -165,6 +166,60 @@ func TestSetupCompletesOnceWithTheRightCode(t *testing.T) {
 	h.ServeHTTP(me, httptest.NewRequest(http.MethodGet, "/v1/auth/me", nil))
 	if me.Code != http.StatusUnauthorized {
 		t.Fatalf("after setup /v1/auth/me = %d, want 401 (sign in)", me.Code)
+	}
+}
+
+// The admin step proves the authenticator before the wizard moves on: the route needs the
+// setup code, shares the setup limiter, never echoes or logs the secret, and closes with setup.
+func TestSetupVerifiesTheAuthenticatorCodeEarly(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	h, fs, _ := setupServer(t)
+	secret, _ := auth.NewTOTPSecret()
+	step := uint64(time.Now().Unix() / 30)
+	good, _ := auth.TOTPCode(secret, step)
+	expired, _ := auth.TOTPCode(secret, step-10)
+	body := func(setupCode, totpCode string) string {
+		return `{"code":"` + setupCode + `","totp_secret":"` + secret + `","totp_code":"` + totpCode + `"}`
+	}
+
+	if rr := setupPost(h, "/v1/setup/totp/verify", body("WRONG-CODE", good)); rr.Code != http.StatusForbidden {
+		t.Fatalf("wrong setup code = %d %s", rr.Code, rr.Body.String())
+	}
+	rr := setupPost(h, "/v1/setup/totp/verify", body(testSetupCode, expired))
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), `"totp_invalid"`) || strings.Contains(rr.Body.String(), secret) {
+		t.Fatalf("expired code = %d %s", rr.Code, rr.Body.String())
+	}
+	rr = setupPost(h, "/v1/setup/totp/verify", body(testSetupCode, good))
+	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), secret) {
+		t.Fatalf("right code = %d %s", rr.Code, rr.Body.String())
+	}
+	rr = setupPost(h, "/v1/setup/complete", completeBody(testSetupCode, map[string]any{"totp_secret": secret, "totp_code": expired}))
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), `"totp_invalid"`) || fs.calls != 0 {
+		t.Fatalf("complete with an expired code = %d calls=%d %s", rr.Code, fs.calls, rr.Body.String())
+	}
+	if rr := setupPost(h, "/v1/setup/complete", completeBody(testSetupCode, map[string]any{"totp_secret": secret, "totp_code": good})); rr.Code != http.StatusCreated {
+		t.Fatalf("complete = %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := setupPost(h, "/v1/setup/totp/verify", body(testSetupCode, good)); rr.Code != http.StatusGone {
+		t.Fatalf("after setup = %d, want 410", rr.Code)
+	}
+	if strings.Contains(logs.String(), secret) {
+		t.Fatalf("the authenticator secret reached the log: %s", logs.String())
+	}
+
+	limited, _, _ := setupServer(t)
+	for i := 0; ; i++ {
+		rr := setupPost(limited, "/v1/setup/totp/verify", body("WRONG-CODE", good))
+		if rr.Code == http.StatusTooManyRequests {
+			break
+		}
+		if i > 100 {
+			t.Fatalf("wrong setup codes are never throttled: %d", rr.Code)
+		}
 	}
 }
 

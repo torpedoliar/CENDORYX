@@ -384,6 +384,10 @@ export const verifySetupCode = (base: string, code: string) => setupPost<ApiSetu
 export const beginSetupTOTP = (base: string, code: string, email: string) =>
   setupPost<{ secret: string; otpauth_uri: string }>(base, "totp", { code, email })
 
+/** Proves the authenticator app before the wizard leaves the admin step. */
+export const verifySetupTOTP = (base: string, code: string, totp_secret: string, totp_code: string) =>
+  setupPost<{ status: string }>(base, "totp/verify", { code, totp_secret, totp_code })
+
 export const completeSetup = (base: string, input: ApiSetupInput) =>
   setupPost<{ status: string; admin_email: string }>(base, "complete", input)
 

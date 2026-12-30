@@ -290,6 +290,19 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 		uri := "otpauth://totp/" + url.PathEscape(label) + "?secret=" + secret + "&issuer=" + url.QueryEscape("Cendoryx") + "&algorithm=SHA1&digits=6&period=30"
 		writeJSON(w, http.StatusOK, beginTwoFactorResponse{Secret: secret, OtpauthURI: uri})
 	}), opts))
+	// The admin step proves the authenticator before the wizard moves on; complete checks it
+	// again. Nothing here logs or echoes the secret.
+	mux.Handle("POST /v1/setup/totp/verify", requireWriteOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Code       string `json:"code"`
+			TOTPSecret string `json:"totp_secret"`
+			TOTPCode   string `json:"totp_code"`
+		}
+		if !setupOpen(w, r, opts) || !decodeSetup(w, r, &in) || !setupCodeOK(w, r, opts, in.Code) || !setupTOTPOK(w, opts, in.TOTPSecret, in.TOTPCode) {
+			return
+		}
+		writeJSON(w, http.StatusOK, statusResponse{Status: "valid"})
+	}), opts))
 	mux.Handle("POST /v1/setup/complete", requireWriteOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handleCompleteSetup(w, r, opts)
 	}), opts))
@@ -308,6 +321,15 @@ func decodeSetup(w http.ResponseWriter, r *http.Request, dst any) bool {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "body must be a known setup object"})
+		return false
+	}
+	return true
+}
+
+// setupTOTPOK answers totp_invalid so the wizard can ask for a new code and nothing else.
+func setupTOTPOK(w http.ResponseWriter, opts Options, secret, code string) bool {
+	if auth.VerifyTOTP(secret, code, opts.Now()) != nil {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "totp_invalid", Reason: "the authenticator code does not match; scan the QR again and enter the current code"})
 		return false
 	}
 	return true
@@ -373,11 +395,8 @@ func handleCompleteSetup(w http.ResponseWriter, r *http.Request, opts Options) {
 		return
 	}
 	in.TOTPSecret = strings.TrimSpace(in.TOTPSecret)
-	if in.TOTPSecret != "" {
-		if err := auth.VerifyTOTP(in.TOTPSecret, strings.TrimSpace(in.TOTPCode), opts.Now()); err != nil {
-			bad("the authenticator code does not match; scan the QR again and enter the current code")
-			return
-		}
+	if in.TOTPSecret != "" && !setupTOTPOK(w, opts, in.TOTPSecret, in.TOTPCode) {
+		return
 	}
 	patch := settings.Patch{}
 	setIf := func(dst **string, v string) {

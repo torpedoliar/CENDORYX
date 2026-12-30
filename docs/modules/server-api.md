@@ -38,6 +38,7 @@ Binary utama Cendoryx MDM (`cmd/cendoryx`): konfigurasi bootstrap, dual listener
 - `GET /v1/certificates`: `expiring_soon` dan `expiring_soon_days` (7) menggantikan `expiring_in_30_days`; sertifikat 30 hari diperpanjang otomatis, jadi yang dihitung hanya yang gagal diperpanjang (`store.CredentialSoonDays`).
 - `POST /v1/devices/{id}/commands` = 400 untuk `install_app`/`uninstall_app`/`clear_app_data` ke Windows, dan untuk `push_file` yang salah bentuk atau menyebut berkas yang belum diunggah.
 - `PUT /v1/instance/settings` menolak `agent_host` loopback baru (400). Di kontainer, `suggested_agent_host` wizard kosong.
+- `POST /v1/setup/totp/verify` `{code, totp_secret, totp_code}`: hanya selama setup belum selesai (410 sesudahnya), memerlukan kode setup, pembatas sama dengan rute setup lain; 200 `{status:"valid"}`. Kode autentikator salah/lewat waktu di rute ini dan di `/v1/setup/complete` = 400 `totp_invalid`, sehingga wizard hanya meminta kode baru.
 - `GET /v1/instance/updates` tanpa updater: `updater.configured=false`, tanpa `error`; di Docker `updater.mode="docker"` (perbarui dengan `deploy/docker-update.sh`).
 - Audit `device.remote.stop` mencatat admin, baik lewat `POST .../stop` maupun saat socket penonton ditutup.
 - Teks email/Telegram peringatan (bahasa Indonesia saja) disusun di `server/internal/store/alert_message.go` dari jenis peringatan dan data HP, bukan dari `summary`; jenis baru tanpa kalimat sendiri terkirim dengan pesan umum. `device.wipe_failed` menulis "belum pasti" bila `failure_reason` berawalan `not confirmed: `.
