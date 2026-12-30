@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -705,45 +706,135 @@ func fileSHA256AndSize(path string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
-func pruneOldBackups(dir string, keep int) {
-	if keep < 1 {
-		return
-	}
+// MinKeptArchives newest archives are never removed, whatever the retention count says.
+const MinKeptArchives = 3
+
+// ErrNotDeletable means a requested name is not one of the old backups that may be removed.
+var ErrNotDeletable = errors.New("backup is not one that may be removed")
+
+var archiveName = regexp.MustCompile(`^cendoryx-[A-Za-z0-9._-]+\.(zip|tar\.gz)$`)
+
+// Archive is one backup file in a backup folder.
+type Archive struct {
+	Name  string    `json:"name"`
+	Bytes int64     `json:"bytes"`
+	At    time.Time `json:"at"`
+}
+
+// DeleteResult reports one removal.
+type DeleteResult struct {
+	Name    string `json:"name"`
+	Deleted bool   `json:"deleted"`
+}
+
+// Archives lists the regular files in dir whose names match, newest first. Links and folders
+// are not backups. A missing folder holds none.
+func Archives(dir string, match *regexp.Regexp) ([]Archive, error) {
 	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return
+		return nil, err
 	}
-	type item struct {
-		name string
-		mod  time.Time
-	}
-	var list []item
+	var list []Archive
 	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		n := e.Name()
-		if !strings.HasPrefix(n, "cendoryx-") || (!strings.HasSuffix(n, ".zip") && !strings.HasSuffix(n, ".tar.gz")) {
+		if !e.Type().IsRegular() || !match.MatchString(e.Name()) {
 			continue
 		}
 		info, err := e.Info()
 		if err != nil {
 			continue
 		}
-		list = append(list, item{name: n, mod: info.ModTime()})
-	}
-	if len(list) <= keep {
-		return
+		list = append(list, Archive{Name: e.Name(), Bytes: info.Size(), At: info.ModTime().UTC()})
 	}
 	sort.Slice(list, func(i, j int) bool {
-		if !list[i].mod.Equal(list[j].mod) {
-			return list[i].mod.After(list[j].mod)
+		if !list[i].At.Equal(list[j].At) {
+			return list[i].At.After(list[j].At)
 		}
-		return list[i].name > list[j].name
+		return list[i].Name > list[j].Name
 	})
-	for _, old := range list[keep:] {
-		if err := os.Remove(filepath.Join(dir, old.name)); err != nil {
-			slog.Warn("prune old backup failed", "file", old.name, "error", err)
+	return list, nil
+}
+
+// SplitArchives keeps the newest keep entries of a newest-first list (never fewer than
+// MinKeptArchives) and every protected one; the rest may be removed. Neither result is nil.
+func SplitArchives(list []Archive, keep int, protected func(Archive) bool) (deletable, kept []Archive) {
+	deletable, kept = []Archive{}, []Archive{}
+	for i, a := range list {
+		if i < max(keep, MinKeptArchives) || protected(a) {
+			kept = append(kept, a)
+		} else {
+			deletable = append(deletable, a)
+		}
+	}
+	return deletable, kept
+}
+
+// splitServerArchives also keeps the newest archive taken before an upgrade.
+func splitServerArchives(dir string, keep int) (deletable, kept []Archive, err error) {
+	list, err := Archives(dir, archiveName)
+	if err != nil {
+		return nil, nil, err
+	}
+	preUpgrade := ""
+	if i := slices.IndexFunc(list, func(a Archive) bool { return strings.Contains(a.Name, "pre-upgrade-") }); i >= 0 {
+		preUpgrade = list[i].Name
+	}
+	deletable, kept = SplitArchives(list, keep, func(a Archive) bool { return a.Name == preUpgrade })
+	return deletable, kept, nil
+}
+
+// OldBackups splits the archives of a backup folder into those an admin may remove and the rest.
+func OldBackups(dir string) (deletable, kept []Archive, err error) {
+	return splitServerArchives(dir, MinKeptArchives)
+}
+
+// DeleteOldBackups removes the named archives, or nothing if any of them is not in OldBackups.
+func DeleteOldBackups(dir string, names []string) ([]DeleteResult, error) {
+	deletable, _, err := OldBackups(dir)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return RemoveArchives(root, names, deletable)
+}
+
+// RemoveArchives removes names from the folder root, only if all of them are in deletable.
+// A name is compared whole, so a path never matches.
+func RemoveArchives(root *os.Root, names []string, deletable []Archive) ([]DeleteResult, error) {
+	for _, n := range names {
+		if !slices.ContainsFunc(deletable, func(a Archive) bool { return a.Name == n }) {
+			return nil, ErrNotDeletable
+		}
+	}
+	results := make([]DeleteResult, 0, len(names))
+	for _, n := range names {
+		err := root.Remove(n)
+		if err != nil {
+			slog.Warn("remove old backup failed", "file", n, "error", err)
+		}
+		results = append(results, DeleteResult{Name: n, Deleted: err == nil})
+	}
+	return results, nil
+}
+
+func pruneOldBackups(dir string, keep int) {
+	if keep < 1 {
+		return
+	}
+	deletable, _, err := splitServerArchives(dir, keep)
+	if err != nil {
+		slog.Warn("prune old backups failed", "error", err)
+		return
+	}
+	for _, old := range deletable {
+		if err := os.Remove(filepath.Join(dir, old.Name)); err != nil {
+			slog.Warn("prune old backup failed", "file", old.Name, "error", err)
 		}
 	}
 }

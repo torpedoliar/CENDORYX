@@ -13,9 +13,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/backup"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/release"
 )
@@ -259,6 +261,71 @@ func (c *Client) Rollback(ctx context.Context, trigger string, async bool) (RunR
 		return body.Run, errors.New(msg)
 	}
 	return body.Run, nil
+}
+
+// ErrUpdaterOutdated means the updater does not know this route (0.5.0 and older).
+var ErrUpdaterOutdated = errors.New("updater_outdated")
+
+// OldBackups is the answer of GET /v1/old-backups.
+type OldBackups struct {
+	Deletable      []backup.Archive `json:"deletable"`
+	Kept           []backup.Archive `json:"kept"`
+	FreeAfterBytes uint64           `json:"free_after_bytes"`
+}
+
+// Preflight asks whether an update file of bundleBytes fits on the updater's volumes.
+func (c *Client) Preflight(ctx context.Context, bundleBytes int64) (DiskReport, error) {
+	var out DiskReport
+	err := c.call(ctx, http.MethodGet, "/v1/preflight?bundle_bytes="+strconv.FormatInt(bundleBytes, 10), nil, &out)
+	return out, err
+}
+
+// OldBackups lists the updater's dumps that may be removed.
+func (c *Client) OldBackups(ctx context.Context) (OldBackups, error) {
+	var out OldBackups
+	err := c.call(ctx, http.MethodGet, "/v1/old-backups", nil, &out)
+	return out, err
+}
+
+// DeleteOldBackups removes the named dumps. backup.ErrNotDeletable means nothing was removed.
+func (c *Client) DeleteOldBackups(ctx context.Context, names []string) ([]backup.DeleteResult, error) {
+	payload, err := json.Marshal(map[string][]string{"names": names})
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Results []backup.DeleteResult `json:"results"`
+	}
+	err = c.call(ctx, http.MethodPost, "/v1/old-backups/delete", bytes.NewReader(payload), &out)
+	return out.Results, err
+}
+
+func (c *Client) call(ctx context.Context, method, path string, body io.Reader, out any) error {
+	if !c.Configured() {
+		return errors.New("updater service is not configured")
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out)
+	case http.StatusNotFound:
+		return ErrUpdaterOutdated
+	case http.StatusConflict:
+		return backup.ErrNotDeletable
+	}
+	return fmt.Errorf("updater returned HTTP %d", resp.StatusCode)
 }
 
 // BuildReleaseTarGz packages a verified release manifest + local artifacts into a .tar.gz bundle.

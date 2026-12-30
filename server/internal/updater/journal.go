@@ -245,7 +245,7 @@ func (e *Engine) readJournal() (*journal, bool) {
 }
 
 var (
-	dumpName      = regexp.MustCompile(`^pre-update-[0-9A-Za-z]+\.dump$`)
+	dumpName      = regexp.MustCompile(`^pre-update-\d{8}T\d{6}Z\.dump$`)
 	migBackupName = regexp.MustCompile(`^mig-old-[0-9A-Za-z-]+$`)
 )
 

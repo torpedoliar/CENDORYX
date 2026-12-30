@@ -575,13 +575,13 @@ func TestStepLogThatPointsElsewhereIsNotFollowed(t *testing.T) {
 			log["dump"] = "../" + dump
 		},
 		"dump is a link": func(t *testing.T, r *rig, victim string, log map[string]any) {
-			path := filepath.Join(r.cfg.DataDir, "updater-backups", "pre-update-linked.dump")
+			path := filepath.Join(r.cfg.DataDir, "updater-backups", "pre-update-20250102T000000Z.dump")
 			target := victim
 			if runtime.GOOS != "windows" {
 				target = filepath.Join(victim, "keep")
 			}
 			link(t, target, path)
-			log["dump"] = "pre-update-linked.dump"
+			log["dump"] = "pre-update-20250102T000000Z.dump"
 		},
 		"migration backup outside its folder": func(_ *testing.T, _ *rig, _ string, log map[string]any) {
 			log["mig_backup"] = "../mig-old-1"

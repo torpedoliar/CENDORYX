@@ -36,7 +36,7 @@ type Config struct {
 	DockerService  string
 	ImageAllowlist []string
 	ReleaseKeys    string
-	MinDiskBytes   uint64
+	MinDiskBytes   uint64 // kept free on every volume on top of what an update needs
 	HealthTimeout  time.Duration
 }
 
@@ -99,7 +99,7 @@ func LoadConfig(path string) (Config, string, error) {
 		EnvFile:       strings.TrimSpace(get("CENDORYX_UPDATER_ENV_FILE")),
 		DockerService: strings.TrimSpace(get("CENDORYX_UPDATER_DOCKER_SERVICE")),
 		ReleaseKeys:   strings.TrimSpace(get("CENDORYX_RELEASE_PUBLIC_KEYS")),
-		MinDiskBytes:  128 << 20,
+		MinDiskBytes:  1 << 30,
 		HealthTimeout: 45 * time.Second,
 	}
 	if raw := strings.TrimSpace(get("CENDORYX_UPDATER_IMAGE_ALLOWLIST")); raw != "" {

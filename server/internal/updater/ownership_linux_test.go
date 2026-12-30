@@ -297,9 +297,9 @@ func TestDumpInAWritableFolderIsNotRestored(t *testing.T) {
 			rec := updater.RunRecord{ID: "r1", FromVersion: "0.1.0", ToVersion: "0.2.0", Status: "running"}
 			history, _ := json.Marshal([]updater.RunRecord{rec})
 			r.write(filepath.Join(r.cfg.DataDir, "updater-history.json"), string(history))
-			left, _ := json.Marshal(map[string]any{"step": "migrate", "run": rec, "dump": "pre-update-old.dump"})
+			left, _ := json.Marshal(map[string]any{"step": "migrate", "run": rec, "dump": "pre-update-20250103T000000Z.dump"})
 			r.write(r.stepLog(), string(left))
-			r.write(filepath.Join(dumps, "pre-update-old.dump"), `{"Data":"stale"}`)
+			r.write(filepath.Join(dumps, "pre-update-20250103T000000Z.dump"), `{"Data":"stale"}`)
 
 			r.restart()
 			if r.data != "old" || slices.Contains(r.events, "restore") {
