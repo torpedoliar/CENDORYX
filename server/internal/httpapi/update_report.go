@@ -64,9 +64,11 @@ func knownReason(s string) string {
 	return "unknown"
 }
 
-// reportable: a finished update, not a rollback, that did not succeed.
+// reportable: a finished update, not a rollback, that did not succeed and was not merely closed
+// because a later attempt had replaced it.
 func reportable(r store.UpdateRun) bool {
-	return r.Trigger != "rollback" && isTerminalUpdateStatus(r.Status) && central.UpdateKind(runOutcome(r)) != "ok"
+	return r.Trigger != "rollback" && isTerminalUpdateStatus(r.Status) && central.UpdateKind(runOutcome(r)) != "ok" &&
+		!runDetail(r).Superseded
 }
 
 func buildUpdateReport(r store.UpdateRun, updaterVersion string) licenseserver.UpdateReportPayload {
@@ -113,15 +115,15 @@ func buildUpdateReport(r store.UpdateRun, updaterVersion string) licenseserver.U
 	return p
 }
 
-// sendUpdateReports sends what is still unsent, at most once an hour.
-func sendUpdateReports(ctx context.Context, opts Options, last *time.Time) {
+// sendUpdateReports sends what is still unsent. A run that has just finished is tried at the
+// next tick; after a try that did not get through, what finished before it waits an hour.
+func sendUpdateReports(ctx context.Context, opts Options, failed *time.Time) {
 	if opts.UpdateStore == nil || opts.Identity == nil {
 		return
 	}
 	now := opts.Now()
-	if !last.IsZero() && now.Sub(*last) < time.Hour && !now.Before(*last) {
-		return
-	}
+	since := *failed
+	paused := !since.IsZero() && now.Sub(since) < time.Hour && !now.Before(since)
 	server := resolveLicenseServerURL(ctx, opts)
 	if server == "" {
 		return
@@ -130,11 +132,11 @@ func sendUpdateReports(ctx context.Context, opts Options, last *time.Time) {
 	if err != nil {
 		return
 	}
-	*last = now
 	var updaterVersion string
 	asked := false
 	for _, r := range runs {
-		if r.ReportSentAt != nil || r.FinishedAt == nil || now.Sub(*r.FinishedAt) > reportRetryFor || !reportable(r) {
+		if r.ReportSentAt != nil || r.FinishedAt == nil || now.Sub(*r.FinishedAt) > reportRetryFor || !reportable(r) ||
+			paused && !r.FinishedAt.After(since) {
 			continue
 		}
 		if !asked {
@@ -149,6 +151,7 @@ func sendUpdateReports(ctx context.Context, opts Options, last *time.Time) {
 		err := licenseserver.SendUpdateReport(sendCtx, server, opts.Identity.Current(), p, now)
 		cancel()
 		if err != nil {
+			*failed = now
 			slog.Info("update report not sent yet", "run_id", r.ID, "error", err)
 		}
 		if err := opts.UpdateStore.MarkUpdateRunReport(ctx, r.ID, err == nil, now); err != nil {

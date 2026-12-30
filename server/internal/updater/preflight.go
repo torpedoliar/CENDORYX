@@ -18,18 +18,24 @@ import (
 // maxBundleBytes is the upload limit of /v1/apply.
 const maxBundleBytes = 1 << 30
 
+// tempReserve is the spare a volume holding only the temp folder needs; MinDiskBytes is there to
+// keep the database and the server writing, which nothing does on that volume.
+const tempReserve = 256 << 20
+
 // DiskReport says whether an update of a given size fits. FreeBytes and NeedBytes describe the
-// worst volume; no path leaves the updater.
+// worst volume and Folder names it by a code (data|program|temp); no path leaves the updater.
 type DiskReport struct {
 	OK          bool   `json:"ok"`
 	FreeBytes   uint64 `json:"free_bytes"`
 	NeedBytes   uint64 `json:"need_bytes"`
 	DBSizeBytes uint64 `json:"db_size_bytes"`
+	Folder      string `json:"folder,omitempty"`
 }
 
 type folderNeed struct {
-	path  string
-	bytes uint64
+	folder string
+	path   string
+	bytes  uint64
 }
 
 // Test hooks.
@@ -52,7 +58,12 @@ func queryDBSize(ctx context.Context, dbURL string) (uint64, error) {
 
 // folderNeeds is the space one update of b bytes writes, folder by folder: d is the database, f
 // the data dir as the Windows pre-upgrade zip takes it, held what the upload already occupies
-// in the temp folder.
+// in the temp folder. A volume shared by several is named after the first of them.
+//
+// The temp folder peaks at 4b: the server's download, the upload twice and the bundle unpacked
+// for verification. Then the upload goes and the package is unpacked, to about its own size.
+// shortcut: assumes a package that is mostly compressed already (.deb); measured 3b for a 214 MB
+// file. Raise it if a release unpacks to much more than its size.
 func (e *Engine) folderNeeds(b, d, f, held uint64) []folderNeed {
 	temp := 4*b - min(held, 4*b)
 	data := b + 2*d
@@ -61,15 +72,15 @@ func (e *Engine) folderNeeds(b, d, f, held uint64) []folderNeed {
 		temp = max(temp, b+d+f) // setup.ps1 stages the zip after the upload is gone
 		data += f
 	}
-	needs := []folderNeed{{os.TempDir(), temp}, {e.cfg.DataDir, data}, {e.cfg.BinDir, b}}
+	needs := []folderNeed{{folderData, e.cfg.DataDir, data}, {folderProgram, e.cfg.BinDir, b}}
 	if windows {
 		root := os.Getenv("SystemRoot")
 		if root == "" {
 			root = `C:\Windows`
 		}
-		needs = append(needs, folderNeed{filepath.Join(root, "Installer"), 2 * b})
+		needs = append(needs, folderNeed{folderProgram, filepath.Join(root, "Installer"), 2 * b})
 	}
-	return needs
+	return append(needs, folderNeed{folderTemp, os.TempDir(), temp})
 }
 
 // existingFolder is the closest folder above path (or path itself) that exists.
@@ -81,8 +92,8 @@ func existingFolder(path string) string {
 	}
 }
 
-// CheckDisk sums what each volume has to take, adds MinDiskBytes of reserve once per volume and
-// reports the volume with the least to spare. It only reads.
+// CheckDisk sums what each volume has to take, adds the reserve once per volume and reports the
+// volume with the least to spare. It only reads.
 func (e *Engine) CheckDisk(ctx context.Context, bundleBytes, held uint64) (DiskReport, error) {
 	var rep DiskReport
 	var f uint64
@@ -98,7 +109,10 @@ func (e *Engine) CheckDisk(ctx context.Context, bundleBytes, held uint64) (DiskR
 	if e.effectiveOS() == "windows" {
 		f = preUpgradeDataBytes(e.cfg.DataDir)
 	}
-	type volume struct{ need, free uint64 }
+	type volume struct {
+		folder     string
+		need, free uint64
+	}
 	volumes := map[string]*volume{}
 	for _, n := range e.folderNeeds(bundleBytes, rep.DBSizeBytes, f, held) {
 		if n.path == "" {
@@ -115,7 +129,11 @@ func (e *Engine) CheckDisk(ctx context.Context, bundleBytes, held uint64) (DiskR
 			if err != nil {
 				return rep, fmt.Errorf("free space: %w", err)
 			}
-			v = &volume{need: e.cfg.MinDiskBytes, free: free}
+			reserve := e.cfg.MinDiskBytes
+			if n.folder == folderTemp { // listed last, so no other folder is on this volume
+				reserve = min(reserve, tempReserve)
+			}
+			v = &volume{folder: n.folder, need: reserve, free: free}
 			volumes[id] = v
 		}
 		v.need += n.bytes
@@ -126,7 +144,7 @@ func (e *Engine) CheckDisk(ctx context.Context, bundleBytes, held uint64) (DiskR
 	first := true
 	for _, v := range volumes {
 		if first || int64(v.free)-int64(v.need) < int64(rep.FreeBytes)-int64(rep.NeedBytes) {
-			rep.FreeBytes, rep.NeedBytes, first = v.free, v.need, false
+			rep.FreeBytes, rep.NeedBytes, rep.Folder, first = v.free, v.need, v.folder, false
 		}
 	}
 	rep.OK = rep.FreeBytes >= rep.NeedBytes
@@ -180,7 +198,7 @@ func (e *Engine) refuseForDisk(ctx context.Context, size int64, trigger, current
 	rec := RunRecord{
 		ID: newRunID(), Product: e.cfg.Product, FromVersion: currentVersion, Trigger: trigger,
 		Status: "failed", StartedAt: now, FinishedAt: &now, Step: stepVerify, StepAt: &now,
-		Detail: &RunDetail{DiskFreeBytes: rep.FreeBytes, DiskNeedBytes: rep.NeedBytes},
+		Detail: &RunDetail{DiskFreeBytes: rep.FreeBytes, DiskNeedBytes: rep.NeedBytes, DiskFolder: rep.Folder},
 	}
 	cause := fmt.Errorf("insufficient disk space: %d bytes free, need %d", rep.FreeBytes, rep.NeedBytes)
 	e.notStarted(&rec, cause, reasonDiskLow, false)

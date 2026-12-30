@@ -91,13 +91,13 @@ func TestCheckDiskSumsFoldersPerVolume(t *testing.T) {
 	if check("linux", 0, one, 6*b+2*d+gib-1).OK {
 		t.Error("one byte short must not be ready")
 	}
-	// Separate volumes are not summed; the temp folder is the largest, each with its own reserve.
-	if got := check("linux", 0, apart, 10*gib).NeedBytes; got != 4*b+gib {
-		t.Errorf("separate volumes need %d, want %d", got, 4*b+gib)
+	// Separate volumes are not summed, each has its own reserve: the data volume asks the most.
+	if got := check("linux", 0, apart, 10*gib); got.NeedBytes != b+2*d+gib || got.Folder != "data" {
+		t.Errorf("separate volumes need %d in %s, want %d", got.NeedBytes, got.Folder, b+2*d+gib)
 	}
 	// Temp and program together.
-	if got := check("linux", 0, volumes(cfg, "a", "b", "a", ""), 10*gib).NeedBytes; got != 5*b+gib {
-		t.Errorf("shared temp and program need %d, want %d", got, 5*b+gib)
+	if got := check("linux", 0, volumes(cfg, "a", "b", "a", ""), 10*gib); got.NeedBytes != 5*b+gib || got.Folder != "program" {
+		t.Errorf("shared temp and program need %d in %s, want %d", got.NeedBytes, got.Folder, 5*b+gib)
 	}
 	// What the upload already holds is not asked for again.
 	if got := check("linux", 2*b, one, 10*gib).NeedBytes; got != 4*b+2*d+gib {
@@ -205,7 +205,7 @@ func TestApplyRefusedWhenDiskIsShort(t *testing.T) {
 			t.Fatalf("async=%v err = %v", async, err)
 		}
 		if run.ReasonCode != "disk_low" || run.Status != "failed" || !run.Recovered || !run.DataUnchanged ||
-			run.Detail == nil || run.Detail.DiskFreeBytes != 100*mb || run.Detail.DiskNeedBytes <= gib {
+			run.Detail == nil || run.Detail.DiskFreeBytes != 100*mb || run.Detail.DiskNeedBytes <= gib || run.Detail.DiskFolder == "" {
 			t.Fatalf("run %+v %+v", run, run.Detail)
 		}
 		kind := central.UpdateKind(central.UpdateRunOutcome{Status: run.Status, Trigger: run.Trigger, Reason: run.ErrorMessage,

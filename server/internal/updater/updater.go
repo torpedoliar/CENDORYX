@@ -333,7 +333,7 @@ func (e *Engine) prepareBundleLocked(ctx context.Context, r io.ReaderAt, size in
 	}
 	stageDir, err := os.MkdirTemp("", "cdx-upd-*")
 	if err != nil {
-		return fail(reasonUnknown, err)
+		return fail(reasonUnknown, onVolume(folderTemp, err))
 	}
 	if native && e.cfg.DataDir != "" {
 		j.TempDir = stageDir
@@ -345,7 +345,7 @@ func (e *Engine) prepareBundleLocked(ctx context.Context, r io.ReaderAt, size in
 	// 1. Verify signature & artifact SHA-256s in bundle
 	m, err := release.VerifyAndExtractBundle(r, size, filename, stageDir, e.keys)
 	if err != nil {
-		return fail(reasonBundleInvalid, err)
+		return fail(reasonBundleInvalid, onVolume(folderTemp, err))
 	}
 	rec.ToVersion = m.Version
 	rec.Channel = m.Channel
@@ -366,7 +366,7 @@ func (e *Engine) prepareBundleLocked(ctx context.Context, r io.ReaderAt, size in
 		_ = os.MkdirAll(e.cfg.DataDir, 0o750)
 		free, err := freeDiskBytes(e.cfg.DataDir)
 		if err == nil && e.cfg.MinDiskBytes > 0 && free < e.cfg.MinDiskBytes {
-			rec.Detail = &RunDetail{DiskFreeBytes: free, DiskNeedBytes: e.cfg.MinDiskBytes}
+			rec.Detail = &RunDetail{DiskFreeBytes: free, DiskNeedBytes: e.cfg.MinDiskBytes, DiskFolder: folderData}
 			return fail(reasonDiskLow, fmt.Errorf("insufficient disk space: %d bytes free, need %d", free, e.cfg.MinDiskBytes))
 		}
 	}
@@ -391,6 +391,9 @@ func (e *Engine) executePrepared(ctx context.Context, p *preparedBundle) (RunRec
 		}
 		e.recordRun(rec)
 		if e.cfg.Mode == "native" {
+			if status == "failed" || status == "rolled_back" {
+				e.dropStagedUpdater()
+			}
 			e.removeJournal()
 		}
 		return rec, err
@@ -712,13 +715,25 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 	// Extract target OS/arch package from stageDir into pkgStage
 	pkgStage := filepath.Join(stageDir, "_pkg")
 	if err := unpackPlatformArtifact(chosen, stageDir, pkgStage); err != nil {
-		return abort(reasonBundleInvalid, err, false)
+		return abort(reasonBundleInvalid, onVolume(folderTemp, err), false)
 	}
 	bins, err := findTargetBinaries(e.cfg.Product, pkgStage)
 	if err != nil {
 		return abort(reasonBundleInvalid, err, false)
 	}
 	newMigDir := findMigrationsDir(e.cfg.Product, pkgStage)
+
+	// The new updater (Linux) is put beside this one, complete and on disk, before anything is
+	// touched: whatever cuts the update short from here, recovery can still finish the swap.
+	if e.effectiveOS() == "linux" && e.cfg.BinDir != "" {
+		if updBin := findFileRecursive(pkgStage, "cendoryx-updater"); updBin != "" {
+			sum, err := stageUpdater(e.cfg.BinDir, updBin)
+			if err != nil {
+				return abort(reasonInstallFailed, onVolume(folderProgram, fmt.Errorf("stage the new updater: %w", err)), false)
+			}
+			j.UpdaterSHA256 = sum
+		}
+	}
 
 	// The caller's deadline covers only the request: saving a large database has its own hour.
 	base := context.WithoutCancel(ctx)
@@ -743,7 +758,7 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 	}
 	if e.hasDB() {
 		if err := e.backupDB(base, dumpPath); err != nil {
-			return abort(reasonBackupFailed, fmt.Errorf("pre-update backup failed: %w", err), true)
+			return abort(reasonBackupFailed, onVolume(folderData, fmt.Errorf("pre-update backup failed: %w", err)), true)
 		}
 		rec.BackupFile = filepath.Base(dumpPath)
 	}
@@ -778,7 +793,7 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 
 	// 5. Swap binaries (keeping .old) + migrations
 	if err := swapBinaries(e.cfg.BinDir, bins); err != nil {
-		return rollback(reasonInstallFailed, fmt.Errorf("swap binaries: %w", err))
+		return rollback(reasonInstallFailed, onVolume(folderProgram, fmt.Errorf("swap binaries: %w", err)))
 	}
 	if newMigDir != "" && e.cfg.MigrationsDir != "" {
 		if _, err := os.Stat(e.cfg.MigrationsDir); err == nil {
@@ -788,13 +803,14 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 			err := copyDir(e.cfg.MigrationsDir, tmp)
 			if err == nil {
 				err = os.Rename(tmp, migBackupDir)
+				syncDir(backupDir)
 			}
 			if err != nil {
-				return rollback(reasonInstallFailed, fmt.Errorf("backup migrations: %w", err))
+				return rollback(reasonInstallFailed, onVolume(folderData, fmt.Errorf("backup migrations: %w", err)))
 			}
 		}
 		if err := syncMigrationSQL(newMigDir, e.cfg.MigrationsDir); err != nil {
-			return rollback(reasonInstallFailed, fmt.Errorf("install migrations: %w", err))
+			return rollback(reasonInstallFailed, onVolume(folderProgram, fmt.Errorf("install migrations: %w", err)))
 		}
 	}
 
@@ -811,7 +827,7 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 		j.MigrationsBegun = rec.MigrationsApplied
 		if merr != nil {
 			rec.Detail = migrationDetail(merr)
-			return rollback(reasonMigrationFailed, fmt.Errorf("migration failed: %w", merr))
+			return rollback(reasonMigrationFailed, onVolume(folderDatabase, fmt.Errorf("migration failed: %w", merr)))
 		}
 	}
 
@@ -834,7 +850,11 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 		return rollback(reasonNotHealthy, fmt.Errorf("health check failed: %w", err))
 	}
 
-	// 9. Post-success: publish signed Android agent APK to pilot catalog across all active tenants
+	// 9. The updater replaces itself, before anything slow: from here the new one is what starts
+	// after a power cut and closes this run. It takes over when this process exits below.
+	replaced := e.installStaged(j)
+
+	// 10. Post-success: publish signed Android agent APK to pilot catalog across all active tenants
 	if e.cfg.Product == release.ProductCendoryx && m.Android != nil && e.cfg.APKDir != "" && !e.skipDBForTest && e.cfg.DatabaseURL != "" {
 		apkName := findAPKArtifactFilename(m)
 		if apkName != "" {
@@ -845,54 +865,19 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 		}
 	}
 
-	// 10. Linux native self-update of cendoryx-updater after target is healthy.
-	if runtime.GOOS == "linux" && e.cfg.BinDir != "" {
-		if updBin := findFileRecursive(pkgStage, "cendoryx-updater"); updBin != "" {
-			var res RunRecord
-			var ferr error
-			if serr := selfUpdateUpdater(e.cfg.BinDir, updBin, func() {
-				res, ferr = finish("succeeded", nil)
-			}); serr != nil {
-				slog.Warn("self-update cendoryx-updater failed", "error", serr)
-			} else {
-				return res, ferr
-			}
-		}
+	res, ferr := finish("succeeded", nil)
+	if replaced {
+		exitFn(3)
 	}
-
-	return finish("succeeded", nil)
+	return res, ferr
 }
 
 // SelfUpdateUpdater replaces cendoryx-updater in binDir, keeps .old, runs beforeExit, and exits with code 3.
 func SelfUpdateUpdater(binDir, srcBin string, beforeExit func()) error {
-	return selfUpdateUpdater(binDir, srcBin, beforeExit)
-}
-
-func selfUpdateUpdater(binDir, srcBin string, beforeExit func()) error {
 	if binDir == "" || srcBin == "" {
 		return nil
 	}
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		return err
-	}
-	dst := filepath.Join(binDir, "cendoryx-updater")
-	newPath := dst + ".new"
-	oldPath := dst + ".old"
-	if err := copyFileMode(srcBin, newPath, 0o755); err != nil {
-		return err
-	}
-	if _, err := os.Stat(dst); err == nil {
-		_ = os.Remove(oldPath)
-		if err := os.Rename(dst, oldPath); err != nil {
-			_ = os.Remove(newPath)
-			return err
-		}
-	}
-	if err := os.Rename(newPath, dst); err != nil {
-		if _, serr := os.Stat(oldPath); serr == nil {
-			_ = os.Rename(oldPath, dst)
-		}
-		_ = os.Remove(newPath)
+	if err := replaceUpdater(binDir, srcBin); err != nil {
 		return err
 	}
 	if beforeExit != nil {
@@ -900,6 +885,96 @@ func selfUpdateUpdater(binDir, srcBin string, beforeExit func()) error {
 	}
 	exitFn(3)
 	return nil
+}
+
+var (
+	linkFn = os.Link
+	// replacePoint is where a test cuts the power, between the changes the self-update makes.
+	replacePoint = func() {}
+)
+
+const stagedSuffix = ".new"
+
+// replaceUpdater puts srcBin at binDir/cendoryx-updater.
+func replaceUpdater(binDir, srcBin string) error {
+	sum, err := stageUpdater(binDir, srcBin)
+	if err != nil {
+		return err
+	}
+	return installStagedUpdater(binDir, sum)
+}
+
+// stageUpdater copies srcBin to cendoryx-updater.new and returns the checksum it must have.
+func stageUpdater(binDir, srcBin string) (string, error) {
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		return "", err
+	}
+	_, sum, err := release.HashFile(srcBin)
+	if err != nil {
+		return "", err
+	}
+	newPath := filepath.Join(binDir, "cendoryx-updater") + stagedSuffix
+	_ = os.Remove(newPath)
+	if err := copyFileMode(srcBin, newPath, 0o755); err != nil {
+		_ = os.Remove(newPath)
+		return "", err
+	}
+	replacePoint()
+	return sum, nil
+}
+
+// installStagedUpdater renames the staged file over cendoryx-updater, if it is still the file that
+// was staged, with no moment at which that name is missing: nothing else can bring the updater
+// back. .old is a second name of the current file (a copy where hard links fail).
+func installStagedUpdater(binDir, sum string) error {
+	dst := filepath.Join(binDir, "cendoryx-updater")
+	newPath := dst + stagedSuffix
+	oldPath := dst + ".old"
+	if !ownedByUpdater(newPath) {
+		return errors.New("the staged updater is missing")
+	}
+	if _, got, err := release.HashFile(newPath); err != nil || got != sum {
+		return fmt.Errorf("the staged updater is not the file that was verified: %v", err)
+	}
+	if _, err := os.Stat(dst); err == nil {
+		// Never write into a leftover .old: it may be a second name of the running file.
+		if err := os.Remove(oldPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		replacePoint()
+		if linkFn(dst, oldPath) != nil {
+			if err := copyFileMode(dst, oldPath, 0o755); err != nil {
+				return err
+			}
+		}
+		replacePoint()
+	}
+	if err := os.Rename(newPath, dst); err != nil {
+		return err
+	}
+	syncDir(binDir)
+	replacePoint()
+	return nil
+}
+
+// installStaged swaps in the updater a native run staged, and reports whether this process now has
+// to exit for it.
+func (e *Engine) installStaged(j *journal) bool {
+	if j.UpdaterSHA256 == "" || e.effectiveOS() != "linux" || e.cfg.BinDir == "" {
+		return false
+	}
+	if err := installStagedUpdater(e.cfg.BinDir, j.UpdaterSHA256); err != nil {
+		slog.Warn("self-update cendoryx-updater failed", "error", err)
+		return false
+	}
+	return true
+}
+
+// dropStagedUpdater discards the new updater of an update that did not keep the new version.
+func (e *Engine) dropStagedUpdater() {
+	if e.effectiveOS() == "linux" && e.cfg.BinDir != "" {
+		_ = os.Remove(filepath.Join(e.cfg.BinDir, "cendoryx-updater") + stagedSuffix)
+	}
 }
 
 var dockerImageEnvKey = map[string]string{
@@ -1656,7 +1731,7 @@ func (e *Engine) applyWindowsMSI(ctx context.Context, m release.Manifest, stageD
 	}
 	if e.hasDB() {
 		if err := e.backupDB(ctx, dumpPath); err != nil {
-			return abort(reasonBackupFailed, fmt.Errorf("pre-update backup failed: %w", err))
+			return abort(reasonBackupFailed, onVolume(folderData, fmt.Errorf("pre-update backup failed: %w", err)))
 		}
 		rec.BackupFile = filepath.Base(dumpPath)
 	}
@@ -1664,7 +1739,7 @@ func (e *Engine) applyWindowsMSI(ctx context.Context, m release.Manifest, stageD
 	srcMSI := filepath.Join(stageDir, chosen.Filename)
 	cachedMSI, err := cacheWindowsMSI(e.cfg.DataDir, srcMSI, m.Version, rec.FromVersion)
 	if err != nil {
-		return abort(reasonInstallFailed, fmt.Errorf("cache msi: %w", err))
+		return abort(reasonInstallFailed, onVolume(folderData, fmt.Errorf("cache msi: %w", err)))
 	}
 	return e.launchWindowsMSI(rec, cachedMSI, finish)
 }
@@ -1679,7 +1754,7 @@ func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(st
 	}
 	logDir := filepath.Join(e.cfg.DataDir, "updater-logs")
 	if err := os.MkdirAll(logDir, 0o750); err != nil {
-		return abort(fmt.Errorf("create msi log dir: %w", err))
+		return abort(onVolume(folderData, fmt.Errorf("create msi log dir: %w", err)))
 	}
 	logPath := filepath.Join(logDir, fmt.Sprintf("msi-%s.log", rec.ID))
 	pending := pendingMSIUpdate{
@@ -1704,7 +1779,7 @@ func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(st
 		}
 	}
 	if err := writeJSONAtomic(e.pendingPath(), pending); err != nil {
-		return abort(fmt.Errorf("write pending state: %w", err))
+		return abort(onVolume(folderData, fmt.Errorf("write pending state: %w", err)))
 	}
 	e.removeJournal() // from here updater-pending.json is the record
 	recorded := make(chan struct{})
@@ -2145,6 +2220,7 @@ func restoreOldBinaries(binDir string, names []string) error {
 			errs = append(errs, err)
 		}
 	}
+	syncDir(binDir)
 	return errors.Join(errs...)
 }
 
@@ -2342,7 +2418,11 @@ func copyFileMode(src, dst string, mode os.FileMode) error {
 		return err
 	}
 	_, cerr := io.Copy(out, in)
+	if cerr == nil {
+		cerr = out.Sync() // a power cut must not leave an empty program or migration behind
+	}
 	err2 := out.Close()
+	syncDir(filepath.Dir(dst))
 	if cerr != nil {
 		return cerr
 	}
