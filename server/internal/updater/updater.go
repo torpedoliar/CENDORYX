@@ -333,7 +333,7 @@ func (e *Engine) prepareBundleLocked(ctx context.Context, r io.ReaderAt, size in
 	}
 	stageDir, err := os.MkdirTemp("", "cdx-upd-*")
 	if err != nil {
-		return fail(reasonUnknown, err)
+		return fail(reasonUnknown, onVolume(folderTemp, err))
 	}
 	if native && e.cfg.DataDir != "" {
 		j.TempDir = stageDir
@@ -345,7 +345,7 @@ func (e *Engine) prepareBundleLocked(ctx context.Context, r io.ReaderAt, size in
 	// 1. Verify signature & artifact SHA-256s in bundle
 	m, err := release.VerifyAndExtractBundle(r, size, filename, stageDir, e.keys)
 	if err != nil {
-		return fail(reasonBundleInvalid, err)
+		return fail(reasonBundleInvalid, onVolume(folderTemp, err))
 	}
 	rec.ToVersion = m.Version
 	rec.Channel = m.Channel
@@ -366,7 +366,7 @@ func (e *Engine) prepareBundleLocked(ctx context.Context, r io.ReaderAt, size in
 		_ = os.MkdirAll(e.cfg.DataDir, 0o750)
 		free, err := freeDiskBytes(e.cfg.DataDir)
 		if err == nil && e.cfg.MinDiskBytes > 0 && free < e.cfg.MinDiskBytes {
-			rec.Detail = &RunDetail{DiskFreeBytes: free, DiskNeedBytes: e.cfg.MinDiskBytes}
+			rec.Detail = &RunDetail{DiskFreeBytes: free, DiskNeedBytes: e.cfg.MinDiskBytes, DiskFolder: folderData}
 			return fail(reasonDiskLow, fmt.Errorf("insufficient disk space: %d bytes free, need %d", free, e.cfg.MinDiskBytes))
 		}
 	}
@@ -715,7 +715,7 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 	// Extract target OS/arch package from stageDir into pkgStage
 	pkgStage := filepath.Join(stageDir, "_pkg")
 	if err := unpackPlatformArtifact(chosen, stageDir, pkgStage); err != nil {
-		return abort(reasonBundleInvalid, err, false)
+		return abort(reasonBundleInvalid, onVolume(folderTemp, err), false)
 	}
 	bins, err := findTargetBinaries(e.cfg.Product, pkgStage)
 	if err != nil {
@@ -729,7 +729,7 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 		if updBin := findFileRecursive(pkgStage, "cendoryx-updater"); updBin != "" {
 			sum, err := stageUpdater(e.cfg.BinDir, updBin)
 			if err != nil {
-				return abort(reasonInstallFailed, fmt.Errorf("stage the new updater: %w", err), false)
+				return abort(reasonInstallFailed, onVolume(folderProgram, fmt.Errorf("stage the new updater: %w", err)), false)
 			}
 			j.UpdaterSHA256 = sum
 		}
@@ -758,7 +758,7 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 	}
 	if e.hasDB() {
 		if err := e.backupDB(base, dumpPath); err != nil {
-			return abort(reasonBackupFailed, fmt.Errorf("pre-update backup failed: %w", err), true)
+			return abort(reasonBackupFailed, onVolume(folderData, fmt.Errorf("pre-update backup failed: %w", err)), true)
 		}
 		rec.BackupFile = filepath.Base(dumpPath)
 	}
@@ -793,7 +793,7 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 
 	// 5. Swap binaries (keeping .old) + migrations
 	if err := swapBinaries(e.cfg.BinDir, bins); err != nil {
-		return rollback(reasonInstallFailed, fmt.Errorf("swap binaries: %w", err))
+		return rollback(reasonInstallFailed, onVolume(folderProgram, fmt.Errorf("swap binaries: %w", err)))
 	}
 	if newMigDir != "" && e.cfg.MigrationsDir != "" {
 		if _, err := os.Stat(e.cfg.MigrationsDir); err == nil {
@@ -806,11 +806,11 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 				syncDir(backupDir)
 			}
 			if err != nil {
-				return rollback(reasonInstallFailed, fmt.Errorf("backup migrations: %w", err))
+				return rollback(reasonInstallFailed, onVolume(folderData, fmt.Errorf("backup migrations: %w", err)))
 			}
 		}
 		if err := syncMigrationSQL(newMigDir, e.cfg.MigrationsDir); err != nil {
-			return rollback(reasonInstallFailed, fmt.Errorf("install migrations: %w", err))
+			return rollback(reasonInstallFailed, onVolume(folderProgram, fmt.Errorf("install migrations: %w", err)))
 		}
 	}
 
@@ -827,7 +827,7 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 		j.MigrationsBegun = rec.MigrationsApplied
 		if merr != nil {
 			rec.Detail = migrationDetail(merr)
-			return rollback(reasonMigrationFailed, fmt.Errorf("migration failed: %w", merr))
+			return rollback(reasonMigrationFailed, onVolume(folderDatabase, fmt.Errorf("migration failed: %w", merr)))
 		}
 	}
 
@@ -1731,7 +1731,7 @@ func (e *Engine) applyWindowsMSI(ctx context.Context, m release.Manifest, stageD
 	}
 	if e.hasDB() {
 		if err := e.backupDB(ctx, dumpPath); err != nil {
-			return abort(reasonBackupFailed, fmt.Errorf("pre-update backup failed: %w", err))
+			return abort(reasonBackupFailed, onVolume(folderData, fmt.Errorf("pre-update backup failed: %w", err)))
 		}
 		rec.BackupFile = filepath.Base(dumpPath)
 	}
@@ -1739,7 +1739,7 @@ func (e *Engine) applyWindowsMSI(ctx context.Context, m release.Manifest, stageD
 	srcMSI := filepath.Join(stageDir, chosen.Filename)
 	cachedMSI, err := cacheWindowsMSI(e.cfg.DataDir, srcMSI, m.Version, rec.FromVersion)
 	if err != nil {
-		return abort(reasonInstallFailed, fmt.Errorf("cache msi: %w", err))
+		return abort(reasonInstallFailed, onVolume(folderData, fmt.Errorf("cache msi: %w", err)))
 	}
 	return e.launchWindowsMSI(rec, cachedMSI, finish)
 }
@@ -1754,7 +1754,7 @@ func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(st
 	}
 	logDir := filepath.Join(e.cfg.DataDir, "updater-logs")
 	if err := os.MkdirAll(logDir, 0o750); err != nil {
-		return abort(fmt.Errorf("create msi log dir: %w", err))
+		return abort(onVolume(folderData, fmt.Errorf("create msi log dir: %w", err)))
 	}
 	logPath := filepath.Join(logDir, fmt.Sprintf("msi-%s.log", rec.ID))
 	pending := pendingMSIUpdate{
@@ -1779,7 +1779,7 @@ func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(st
 		}
 	}
 	if err := writeJSONAtomic(e.pendingPath(), pending); err != nil {
-		return abort(fmt.Errorf("write pending state: %w", err))
+		return abort(onVolume(folderData, fmt.Errorf("write pending state: %w", err)))
 	}
 	e.removeJournal() // from here updater-pending.json is the record
 	recorded := make(chan struct{})

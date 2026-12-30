@@ -56,7 +56,15 @@ var (
 	dbStartTimeout = 2 * time.Minute  // PostgreSQL may still be starting after a power cut
 )
 
-// RunDetail holds the facts of a failure that may leave the server: numbers and two codes, never
+// Folder codes of a full disk, as the screens name them.
+const (
+	folderData     = "data"
+	folderProgram  = "program"
+	folderTemp     = "temp"
+	folderDatabase = "database" // PostgreSQL's own volume, whose free space is not known here
+)
+
+// RunDetail holds the facts of a failure that may leave the server: numbers and codes, never
 // error text (PostgreSQL errors can carry phone serials or employee numbers).
 type RunDetail struct {
 	DiskFreeBytes uint64 `json:"disk_free_bytes,omitempty"`
@@ -64,6 +72,10 @@ type RunDetail struct {
 	Migration     string `json:"migration,omitempty"`
 	SQLState      string `json:"sqlstate,omitempty"`
 	InstallerCode int    `json:"installer_code,omitempty"`
+	// DiskFolder says where the disk was full; DiskFreeBytes is read on that volume.
+	DiskFolder string `json:"disk_folder,omitempty"`
+	// Superseded marks a record closed only because a later attempt replaced it.
+	Superseded bool `json:"superseded,omitempty"`
 }
 
 type journal struct {
@@ -186,10 +198,10 @@ func (e *Engine) writeJournal(j *journal) error {
 	// The dump and the kept migrations go into updater-backups, so it is ready before any step.
 	dir := e.backupDir()
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return err
+		return onVolume(folderData, err)
 	}
 	if err := claimDir(dir); err != nil {
-		return err
+		return onVolume(folderData, err)
 	}
 	b, err := json.Marshal(j)
 	if err != nil {
@@ -214,7 +226,11 @@ func (e *Engine) writeJournal(j *journal) error {
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
-		return fmt.Errorf("write step log: %w", err)
+		folder := folderProgram
+		if filepath.Dir(path) != e.cfg.BinDir {
+			folder = folderData
+		}
+		return onVolume(folder, fmt.Errorf("write step log: %w", err))
 	}
 	syncDir(filepath.Dir(path))
 	return nil
@@ -338,13 +354,38 @@ func reasonFor(err error, fallback string) string {
 	return fallback
 }
 
-// classify sets the reason code of a failure and, for a full disk, what was free.
+// volumeError says which folder a failed step was writing to.
+type volumeError struct {
+	folder string
+	error
+}
+
+func (v volumeError) Unwrap() error { return v.error }
+
+func onVolume(folder string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return volumeError{folder, err}
+}
+
+// classify sets the reason code of a failure and, for a full disk, where and what was free.
 func (e *Engine) classify(rec *RunRecord, cause error, fallback string) {
 	rec.ReasonCode = reasonFor(cause, fallback)
-	if rec.ReasonCode == reasonDiskLow && rec.Detail == nil {
-		if free, err := freeDiskBytes(e.cfg.DataDir); err == nil {
-			rec.Detail = &RunDetail{DiskFreeBytes: free}
-		}
+	var at volumeError
+	if rec.ReasonCode != reasonDiskLow || !errors.As(cause, &at) {
+		return // an unknown place says nothing rather than the wrong volume
+	}
+	if rec.Detail == nil {
+		rec.Detail = &RunDetail{}
+	}
+	rec.Detail.DiskFolder = at.folder
+	dir := map[string]string{folderData: e.cfg.DataDir, folderProgram: e.cfg.BinDir, folderTemp: os.TempDir()}[at.folder]
+	if dir == "" {
+		return
+	}
+	if free, err := freeDiskFn(existingFolder(dir)); err == nil {
+		rec.Detail.DiskFreeBytes = free
 	}
 }
 
@@ -517,6 +558,7 @@ func (e *Engine) startRecovery() {
 	if e.cfg.DataDir == "" {
 		return
 	}
+	e.closeStale(e.openRuns()...)
 	if _, err := os.Stat(e.pendingPath()); err == nil {
 		e.removeJournal()
 		go func() {
@@ -545,6 +587,52 @@ func (e *Engine) startRecovery() {
 	}()
 }
 
+// openRuns are the records something may still finish: the one msiexec holds, or else the newest
+// and the one the step log names.
+func (e *Engine) openRuns() []string {
+	var pending pendingMSIUpdate
+	if raw, err := os.ReadFile(e.pendingPath()); err == nil && json.Unmarshal(raw, &pending) == nil && pending.RunID != "" {
+		return []string{pending.RunID}
+	}
+	var open []string
+	if hist := e.History(); len(hist) > 0 {
+		open = append(open, hist[0].ID)
+	}
+	if j, ok := e.readJournal(); ok {
+		open = append(open, j.Run.ID)
+	}
+	return open
+}
+
+// closeStale ends every other "running" record, restoring nothing: a starting updater runs none,
+// and a later attempt has replaced these. An updater 0.5.0 that was cut off leaves them behind,
+// and they would block every update.
+func (e *Engine) closeStale(keep ...string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	changed := false
+	for i := range e.history {
+		r := &e.history[i]
+		if r.Status != "running" || slices.Contains(keep, r.ID) {
+			continue
+		}
+		end := time.Now().UTC()
+		if i > 0 {
+			end = e.history[i-1].StartedAt // over by the time the next one began
+		}
+		if r.Detail == nil {
+			r.Detail = &RunDetail{}
+		}
+		r.Detail.Superseded = true
+		r.Status, r.FinishedAt = "failed", &end
+		r.ErrorMessage = "interrupted before it finished; a later attempt replaced it, so nothing was restored"
+		changed = true
+	}
+	if changed {
+		e.saveHistoryLocked()
+	}
+}
+
 func (e *Engine) recoverInterrupted() {
 	j, ok := e.readJournal()
 	if !ok {
@@ -559,6 +647,13 @@ func (e *Engine) recoverInterrupted() {
 		}
 	}
 	rec := j.Run
+	// A later update has passed this one: its dump and its .old files are older than the server.
+	if slices.ContainsFunc(e.History(), func(h RunRecord) bool { return h.Status == "succeeded" && h.StartedAt.After(rec.StartedAt) }) {
+		e.closeStale()
+		e.dropStagedUpdater()
+		e.removeJournal()
+		return
+	}
 	if err := e.checkJournal(j); err != nil {
 		// Nothing the log names is touched: a person has to look. The log stays until the next start.
 		slog.Error("the step log of an interrupted update cannot be followed", "run", rec.ID, "error", err)

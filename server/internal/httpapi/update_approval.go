@@ -116,21 +116,27 @@ func approvalActive(a *store.UpdateApproval) bool {
 	return a != nil && (a.Status == "scheduled" || a.Status == "starting")
 }
 
-// updateRunning: the updater is at work, or a run it has not finished is still open.
+// activeRun is the run the updater may still be working on. Only its newest record can be that
+// one, and one still open on an idle updater long after any update would have ended is
+// abandoned: updates must never stay locked behind it.
+func activeRun(health updater.HealthStatus, now time.Time) *updater.RunRecord {
+	if len(health.History) == 0 {
+		return nil
+	}
+	r := health.History[0]
+	if r.Status != "running" || !health.Busy && now.Sub(r.StartedAt) > openRunMaxAge {
+		return nil
+	}
+	return &r
+}
+
+// updateRunning: the updater is at work, or the run it started last is still open.
 func updateRunning(ctx context.Context, opts Options) bool {
 	health := updater.NewClient(opts.UpdaterURL, opts.UpdaterToken).Health(ctx)
 	if !health.Reachable {
 		return false // the updater check refuses that by itself
 	}
-	if health.Busy {
-		return true
-	}
-	for _, h := range health.History {
-		if h.Status == "running" {
-			return true
-		}
-	}
-	return false
+	return health.Busy || activeRun(health, opts.Now()) != nil
 }
 
 func writeApprovalConflict(w http.ResponseWriter, status string, extra map[string]any) {

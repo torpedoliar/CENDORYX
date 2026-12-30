@@ -787,6 +787,8 @@ type guidedLS struct {
 	yanked     bool
 	downloads  int
 	reports    []map[string]any
+
+	reportsDown bool
 }
 
 type guidedBackups struct {
@@ -917,6 +919,10 @@ func newGuided(t *testing.T, instanceAdmin bool, tweak ...func(*Options)) *guide
 			}
 			_, _ = w.Write([]byte("server-bundle"))
 		case r.URL.Path == "/v1/installations/update-reports":
+			if ls.reportsDown {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			ls.reports = append(ls.reports, body)

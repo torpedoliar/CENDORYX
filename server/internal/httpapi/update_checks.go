@@ -211,6 +211,9 @@ func runUpdateChecks(ctx context.Context, opts Options, tenantID string, t updat
 		default:
 			disk.Status = checkReady
 			disk.Values = map[string]any{"free_bytes": rep.FreeBytes, "need_bytes": rep.NeedBytes}
+			if rep.Folder != "" {
+				disk.Values["folder"] = rep.Folder // data | program | temp
+			}
 			if !rep.OK {
 				disk.Status, disk.ReasonCode = checkBlocked, "disk_low"
 			}

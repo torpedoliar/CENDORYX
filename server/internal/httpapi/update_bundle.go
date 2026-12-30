@@ -214,7 +214,8 @@ func handleStageUpdateBundle(w http.ResponseWriter, r *http.Request, opts Option
 	if _, free, err := stagingDiskUsage(dir); err != nil {
 		slog.Warn("disk check before upload", "error", err)
 	} else if free < 2*uint64(size)+stagingReserve {
-		refuse(http.StatusInsufficientStorage, "disk_low", "not enough free disk space for this file")
+		writeJSON(w, http.StatusInsufficientStorage, map[string]string{"status": "disk_low", "folder": "data",
+			"reason": "not enough free disk space for this file"})
 		return
 	}
 	work, err := os.MkdirTemp(dir, "staging-*")
