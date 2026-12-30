@@ -51,15 +51,23 @@
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Stop-Service CendoryxLicenseUpdater, CendoryxLicenseServer, CendoryxLicenseServerPG -Force -ErrorAction SilentlyContinue; $app = '[INSTALLFOLDER]'; Get-Process | Where-Object { $_.Path -like ($app + '*') } | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue&quot;" />
     <CustomAction Id="RunRepairStop" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
 
-    <!-- Rollback runs after the installed version's files are back. The failed version's two
-         services may still be running from memory: an installed setup-license-server.ps1 from an
-         older release only starts what is Stopped, and a process still runs the failed binary it
-         was started from. Stopping them here lets the installed files start; Postgres and other
-         services stay up. setup-license-server.ps1 -Mode start starts the installed version and
-         checks it. -->
+    <!-- Rollback runs after the installed version's files are back: start it and check it
+         (setup-license-server.ps1 -Mode start). RunRollbackStop below has already stopped the
+         failed version's services before the files were restored. -->
     <SetProperty Id="RunRollbackStart" Sequence="execute" Before="RunRollbackStart"
-      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Stop-Service CendoryxLicenseUpdater, CendoryxLicenseServer -Force; $app = '[INSTALLFOLDER]'; Get-Process | Where-Object { $_.Path -like ($app + '*') } | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue; &amp; '[INSTALLFOLDER]setup-license-server.ps1' -Mode start&quot;" />
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode start" />
     <CustomAction Id="RunRollbackStart" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
+
+    <!-- Rollback of an install that reached the file copy: the failed version's services may
+         still be running from memory and hold the executables, so Windows Installer could not
+         restore the installed files in place. Stop them before the rollback restores any file;
+         PostgreSQL and other services stay up. An installed script from an older release only
+         starts what is Stopped, so this also lets it start the installed version again. Rollback
+         actions run last-registered first: this one runs before the file restore,
+         RunRollbackStart after it. -->
+    <SetProperty Id="RunRollbackStop" Sequence="execute" Before="RunRollbackStop"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Stop-Service CendoryxLicenseUpdater, CendoryxLicenseServer -Force -ErrorAction SilentlyContinue; $app = '[INSTALLFOLDER]'; Get-Process | Where-Object { $_.Path -like ($app + '*') } | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue&quot;" />
+    <CustomAction Id="RunRollbackStop" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
 
     <SetProperty Id="RunUninstall" Sequence="execute" Before="RunUninstall"
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode uninstall" />
@@ -77,6 +85,7 @@
       <Custom Action="RunRollbackStart" Before="RunPreUpgrade" Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE~=&quot;ALL&quot;)" />
       <Custom Action="RunRepairStop" After="RunRollbackStart" Condition="Installed AND NOT (REMOVE~=&quot;ALL&quot;)" />
       <Custom Action="RunPreUpgrade" Before="InstallFiles" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunRollbackStop" Before="RunSetup" Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE~=&quot;ALL&quot;)" />
       <Custom Action="RunSetup" After="RemoveExistingProducts" Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
       <Custom Action="RunUninstall" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND NOT PURGE" />
       <Custom Action="RunUninstallPurge" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND PURGE" />

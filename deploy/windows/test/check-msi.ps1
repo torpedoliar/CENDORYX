@@ -104,19 +104,23 @@ try {
         $services = @([regex]::Matches((Get-Content -Raw (Join-Path $root "deploy/windows/$($package.Script)")), "(?m)^\`$(?:Pg|Updater)?Service = '([^']+)'") | ForEach-Object { $_.Groups[1].Value })
         $stopped = [regex]::Match($command, '^Stop-Service (.*?) -Force').Groups[1].Value -split ', '
         Check "$name repair stop names every service of $($package.Script)" (@($services | Where-Object { $stopped -notcontains $_ }).Count -eq 0 -and $services.Count -eq 3) True
-        # RunRollbackStart runs after the installed version's files are back. The failed
-        # version's two services may still run from memory (an installed script from an older
-        # release only starts what is Stopped), so the command stops them first; the database
-        # is left running.
-        $line = Value "SELECT ``Target`` FROM ``CustomAction`` WHERE ``Action``='SetRunRollbackStart'"
+        # A failed upgrade may still run the failed version's services from memory, and they hold
+        # the executables Windows Installer has to restore. RunRollbackStop is scheduled after
+        # InstallFiles so it runs on rollback before the files are restored; RunRollbackStart is
+        # scheduled before it, so it runs after the restore and starts the installed version.
+        # The database is never stopped.
+        $seqStop = Seq 'RunRollbackStop'
+        Check "$name rollback stop runs before the files are restored" ((Condition 'RunRollbackStop') -eq '(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE~="ALL")' -and $seqStop -gt (Seq 'InstallFiles') -and $seqStop -lt (Seq 'RunSetup') -and (Seq 'RunRollbackStart') -lt $seqStop) True
+        $line = Value "SELECT ``Target`` FROM ``CustomAction`` WHERE ``Action``='SetRunRollbackStop'"
         $command = [regex]::Match($line, '-Command "(.*)"$').Groups[1].Value
         $errors = $null
         [void][Management.Automation.Language.Parser]::ParseInput($command, [ref]$null, [ref]$errors)
-        $stopLine = 'Stop-Service ' + $services[2] + ', ' + $services[1] + ' -Force;'
-        Check "$name rollback start command parses" ($command -ne '' -and -not $errors) True
-        Check "$name rollback start braces keep their text" ($command -notmatch '\{[^}]*\[') True
-        Check "$name rollback start stops the failed version's services, not the database" ($command.StartsWith($stopLine) -and -not $command.Contains($services[0])) True
-        Check "$name rollback start runs the installed script in start mode" ($command -match ('(?s)& ''\[INSTALLFOLDER\]' + [regex]::Escape($package.Script) + ''' -Mode start$')) True
+        $stopLine = 'Stop-Service ' + $services[2] + ', ' + $services[1] + ' -Force'
+        Check "$name rollback stop command parses" ($command -ne '' -and -not $errors) True
+        Check "$name rollback stop braces keep their text" ($command -notmatch '\{[^}]*\[') True
+        Check "$name rollback stop names the failed version's two services, not the database" ($command.StartsWith($stopLine) -and -not $command.Contains($services[0])) True
+        $line = Value "SELECT ``Target`` FROM ``CustomAction`` WHERE ``Action``='SetRunRollbackStart'"
+        Check "$name rollback start runs the installed script in start mode" ($line -match ('(?s)-File "\[INSTALLFOLDER\]' + [regex]::Escape($package.Script) + '" -Mode start$')) True
         [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
     }
 
