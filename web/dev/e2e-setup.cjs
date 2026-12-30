@@ -8,7 +8,8 @@
 //
 // Prerequisites: an API started from a bootstrap file on an empty database
 // (server/dev/fresh-db.ps1), dashboard listener on 18791, CENDORYX_ALLOWED_ORIGINS
-// containing http://localhost:5173; `pnpm dev` on 5173.
+// containing http://localhost:5173; `pnpm dev` on 5173. A dev build also needs some
+// CENDORYX_LICENSE_PUBLIC_KEY, or the license reads unavailable and no token can be issued.
 const fs = require('node:fs');
 const { chromium } = require('playwright-core');
 const { totp } = require('./totp.cjs');
@@ -74,6 +75,11 @@ const check = (label, actual, expected) => {
     await page.getByLabel('Repeat the password').fill(password);
     await page.getByLabel('Turn on two-factor sign-in now').check();
     const secret = (await page.getByTestId('setup-totp-secret').innerText({ timeout: 10000 })).trim();
+    // A code from five minutes ago is refused here, on the admin step.
+    await page.getByLabel('Current 6-digit code').fill(totp(secret, Date.now() - 300000));
+    await next();
+    await page.getByRole('alert').filter({ hasText: 'does not match' }).waitFor({ timeout: 10000 });
+    check('a wrong authenticator code stays on the admin step', await page.getByLabel('Your name').inputValue(), 'IT Admin');
     await page.getByLabel('Current 6-digit code').fill(totp(secret));
     await next();
 
@@ -92,7 +98,15 @@ const check = (label, actual, expected) => {
     await page.getByLabel('Device address (host:port)').fill('mdm-agent.sinarlogam.example:8443');
     await next();
     await page.getByText('PT Sinar Logam E2E').waitFor({ timeout: 10000 });
+    // The code runs out before Finish: send a stale one once, the way a slow reader would.
+    await page.route('**/v1/setup/complete', (route) => route.continue({
+      postData: JSON.stringify({ ...route.request().postDataJSON(), totp_code: totp(secret, Date.now() - 300000) }),
+    }), { times: 1 });
     await next(); // Finish setup
+    await page.getByRole('alert').filter({ hasText: 'does not match' }).waitFor({ timeout: 10000 });
+    check('an expired code keeps the other answers', await page.getByText('PT Sinar Logam E2E').isVisible(), true);
+    await page.getByLabel('Current 6-digit code').fill(totp(secret));
+    await next();
     await page.getByText('Setup is complete and closed', { exact: false }).waitFor({ timeout: 30000 });
     check('setup completed', true, true);
 

@@ -5,7 +5,7 @@ import { AuthFrame } from '../../components/AuthFrame'
 import { Button } from '../../components/ui'
 import { inputCls } from '../../components/Modal'
 import { QrCode } from '../../components/QrCode'
-import { beginSetupTOTP, completeSetup, verifySetupCode, type ApiSetupInput } from '../../lib/api'
+import { ApiError, beginSetupTOTP, completeSetup, verifySetupCode, verifySetupTOTP, type ApiSetupInput } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
 
 type Step = 'code' | 'org' | 'admin' | 'network' | 'review' | 'done'
@@ -65,6 +65,7 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
   const [step, setStep] = useState<Step>('code')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [codeExpired, setCodeExpired] = useState(false)
   const agentHostEditedRef = useRef(false)
   const [f, setF] = useState({
     code: '', organization: '', site_name: '', time_zone: defaultZone(), group_name: '',
@@ -107,6 +108,13 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
       if (f.password.length < 12) { setError(t('setup.passwordShort')); return }
       if (f.password !== f.password2) { setError(t('setup.passwordMismatch')); return }
       if (f.use2fa && !/^\d{6}$/.test(f.totp_code)) { setError(t('setup.totpNeeded')); return }
+      if (f.use2fa) {
+        setBusy(true)
+        try {
+          await verifySetupTOTP(base, f.code, f.totp_secret, f.totp_code)
+        } catch (err) { fail(err); return } finally { setBusy(false) }
+      }
+      setCodeExpired(false)
       setStep('network'); return
     }
     if (step === 'network') {
@@ -131,7 +139,14 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
       try {
         await completeSetup(base, input)
         setStep('done')
-      } catch (err) { fail(err) } finally { setBusy(false) }
+      } catch (err) {
+        // The code ran out between the admin step and here: ask for a new one, keep the rest.
+        if (err instanceof ApiError && err.code === 'totp_invalid') {
+          setF((x) => ({ ...x, totp_code: '' }))
+          setCodeExpired(true)
+        }
+        fail(err)
+      } finally { setBusy(false) }
     }
   }
 
@@ -194,7 +209,7 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
     {field('smtp_addr', t('setup.smtpAddr'), { placeholder: 'smtp.example.com:587', hint: t('setup.optional') })}
     {field('smtp_from', t('setup.smtpFrom'), { placeholder: 'cendoryx@example.com', hint: t('setup.optional') })}
   </>
-  if (step === 'review') body = (
+  if (step === 'review') body = <>
     <dl className="grid gap-x-4 gap-y-1.5 text-[13px] sm:grid-cols-[max-content_1fr]">
       <dt className="text-ink-3">{t('setup.organization')}</dt><dd>{f.organization}</dd>
       <dt className="text-ink-3">{t('setup.site')}</dt><dd>{f.site_name} · {f.time_zone}</dd>
@@ -204,7 +219,8 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
       <dt className="text-ink-3">{t('setup.agentHost')}</dt><dd className="break-all font-mono text-[12px]">{f.agent_host || '—'}</dd>
       <dt className="text-ink-3">{t('setup.smtpAddr')}</dt><dd className="font-mono text-[12px]">{f.smtp_addr || '—'}</dd>
     </dl>
-  )
+    {codeExpired && field('totp_code', t('setup.totpCode'), { auto: 'one-time-code' })}
+  </>
   if (step === 'done') body = <>
     <p className="flex items-start gap-2 text-[14px] text-ink-2"><CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />{t('setup.done')}</p>
   </>
