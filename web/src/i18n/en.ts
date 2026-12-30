@@ -3704,7 +3704,13 @@ export const en = {
               "helpTodoTitle": "While waiting:",
               "helpTodo1": "Do not reinstall or restore anything yourself.",
               "helpTodo2": "Keep the server computer on.",
-              "helpTodo3": "Give the installation number {{code}}."
+              "helpTodo3": "Give the installation number {{code}}.",
+              "nextTitle": "A newer version is waiting",
+              "nextText": "Version {{v}} is waiting. Nothing is installed until you agree.",
+              "nextOffer": "See version {{v}}",
+              "nextOffline": "Server has no internet?",
+              "nextOtherTitle": "Install from another file",
+              "nextOtherText": "Choose the new update file. Nothing is installed until you agree."
           },
           "report": {
               "title": "Failure report",

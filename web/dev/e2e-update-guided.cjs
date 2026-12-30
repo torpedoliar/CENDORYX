@@ -540,6 +540,125 @@ async function openPanel(page, url, { lang = 'id', admin = true } = {}) {
         await context.close();
       });
 
+      // ── next: a finished, safe result never locks the next update (offer or offline file stay one click away) ──
+      await phase('next', async () => {
+        for (const lang of ['id', 'en']) {
+          const t = T[lang];
+          const noOffer = lang === 'id' ? 'Pasang dari berkas lain' : 'Install from another file';
+          const nextTitle = lang === 'id' ? 'Ada versi lebih baru' : 'A newer version is waiting';
+          const nextOffer = lang === 'id' ? 'Lihat versi 0.6.1' : 'See version 0.6.1';
+          const otherTitle = lang === 'id' ? 'Pasang dari berkas lain' : 'Install from another file';
+          const OFFER2 = { ...OFFER, release_id: 'rel-061', version: '0.6.1' };
+          const mkResult = (kind) => kind === 'ok' ? result('ok', { finished_at: NOW })
+            : kind === 'restored' ? result('restored', { reason_code: 'migration_failed', facts: { step: 'migrate', migrations_applied: true, db_restored: true, data_unchanged: true, recovered: true, backup_at: '2026-12-30T01:02:00Z' } })
+              : kind === 'check' ? result('check', { reason_code: 'not_healthy', facts: { step: 'migrate', migrations_applied: true, db_restored: false, data_unchanged: false, recovered: true, backup_at: '2026-12-30T01:02:00Z' } })
+                : kind === 'not_started' ? result('not_started', { reason_code: 'disk_low', facts: { step: 'verify', recovered: true, data_unchanged: true, disk_folder: 'program' } })
+                  : result('help', { reason_code: 'migration_failed', facts: { step: 'migrate', migrations_applied: true, db_restored: false, recovered: false, backup_at: '2026-12-30T01:02:00Z' } });
+          const kindTitle = (kind) => ({
+            ok: lang === 'id' ? 'Berhasil. Versi 0.6.0 sudah terpasang' : 'Success. Version 0.6.0 is installed',
+            restored: lang === 'id' ? 'Pembaruan gagal, sudah kembali otomatis' : 'Update failed, already back automatically',
+            check: lang === 'id' ? 'Pembaruan gagal, sudah kembali. Ada 1 hal yang perlu dicek' : 'Update failed, already back. One thing needs checking',
+            not_started: lang === 'id' ? 'Pembaruan tidak jadi dimulai. Tidak ada yang berubah.' : 'The update did not start. Nothing was changed.',
+            help: lang === 'id' ? 'Pembaruan gagal dan belum pulih sendiri' : 'Update failed and did not recover by itself',
+          })[kind];
+          // Every safe kind, with an offer waiting: the result stays, the offer and the offline file are one click away.
+          for (const kind of ['ok', 'restored', 'check', 'not_started']) {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            state.updates = { ...state.updates, offer: OFFER2, approval: { ...APPROVAL_SCHEDULED, status: 'started' }, last_result: mkResult(kind) };
+            await open(page, lang);
+            const sec = page.locator('section[aria-label]');
+            const text = await sec.innerText();
+            assert.ok(text.includes(kindTitle(kind)), kind + ': the result is still shown first');
+            // History, report and the check-backup card are kept.
+            assert.match(text, /Riwayat pembaruan|Update history/);
+            await sec.getByText(nextTitle).waitFor();
+            assert.ok(await sec.getByRole('button', { name: nextOffer }).isVisible(), kind + ' offers the waiting version');
+            assert.ok(await sec.getByRole('button', { name: t.noInternet }).isVisible(), kind + ' keeps "Server has no internet?"');
+            assert.ok(await noScrollX(page), 'no sideways scroll in next card');
+            if (kind === 'restored' || kind === 'check') assert.equal(await sec.getByRole('button', { name: /Unduh laporan|Download report/ }).count(), 1, kind + ' keeps the report');
+            if (kind === 'check') assert.equal(await sec.getByRole('button', { name: lang === 'id' ? 'Buat cadangan sekarang' : 'Back up now' }).count(), 1, 'check keeps the backup card');
+            // Nothing was started or approved by showing the card.
+            assert.equal(state.approveCalls.length, 0, 'no approval without a click');
+            assert.equal(state.bundleCalls.length, 0, 'no upload without a click');
+            // The offer button shows the offer (with the existing "Server tidak punya internet?" and Update, nothing running).
+            await sec.getByRole('button', { name: nextOffer }).click();
+            await sec.getByRole('button', { name: t.update, exact: true }).waitFor();
+            assert.match(await sec.innerText(), /Versi 0\.6\.1|Version 0\.6\.1/);
+            assert.equal(state.approveCalls.length, 0, 'offer does not start anything');
+            await shot(page, `${tag}-lanjut-tawaran-${kind}-${lang}.png`);
+            // Back from that offer = a fresh read: the result shows again with its own way out beside the offer.
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            await sec.getByText(nextTitle).waitFor({ timeout: 15000 });
+            assert.ok((await sec.innerText()).includes(kindTitle(kind)), 'the result is not hidden for good by the offer button');
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+          // No offer (offline install): the result still leads to "Server tidak punya internet?" and the file picker.
+          for (const kind of ['ok', 'restored', 'check', 'not_started']) {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            state.updates = { ...state.updates, offer: null, approval: { ...APPROVAL_SCHEDULED, status: 'started' }, last_result: mkResult(kind) };
+            await open(page, lang);
+            const sec = page.locator('section[aria-label]');
+            const text = await sec.innerText();
+            assert.ok(text.includes(kindTitle(kind)));
+            await sec.getByText(otherTitle).waitFor();
+            await sec.getByRole('button', { name: t.noInternet }).click();
+            await page.getByText(lang === 'id' ? 'Pasang dari satu berkas' : 'Install from one file').waitFor();
+            // A new file can be chosen and verified without touching any database; nothing runs by itself.
+            await page.locator('input[type=file]').setInputFiles({ name: 'cendoryx-mdm-0.6.1.zip', mimeType: 'application/zip', buffer: Buffer.from('zip') });
+            await page.getByText(lang === 'id' ? 'Berkas asli dan utuh' : 'Genuine and complete file').waitFor();
+            assert.equal(state.approveCalls.length, 0, 'choosing a file never starts the update');
+            // "Choose another file" then Back returns to the result (not to an offer that does not exist).
+            await sec.getByRole('button', { name: lang === 'id' ? 'Pilih berkas lain' : 'Choose another file' }).click();
+            await page.getByText(lang === 'id' ? 'Pasang dari satu berkas' : 'Install from one file').waitFor();
+            await sec.getByRole('button', { name: t.back }).click();
+            await sec.getByText(otherTitle).waitFor();
+            assert.ok((await sec.innerText()).includes(kindTitle(kind)), 'back from the picker returns to the result');
+            assert.equal(state.deleteCalls.length, 0);
+            await shot(page, `${tag}-lanjut-berkas-${kind}-${lang}.png`);
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+          // help keeps its restrictions: no offer, no offline file, no retry while waiting for the provider.
+          {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            state.updates = { ...state.updates, offer: OFFER2, approval: { ...APPROVAL_SCHEDULED, status: 'started' }, last_result: mkResult('help') };
+            await open(page, lang);
+            const sec = page.locator('section[aria-label]');
+            const text = await sec.innerText();
+            assert.ok(text.includes(kindTitle('help')));
+            assert.equal(await sec.getByText(nextTitle).count(), 0, 'help shows no next-version card');
+            assert.equal(await sec.getByText(otherTitle).count(), 0, 'help shows no other-file card');
+            assert.equal(await sec.getByRole('button', { name: t.noInternet }).count(), 0, 'help offers no offline file');
+            assert.equal(await sec.getByRole('button', { name: nextOffer }).count(), 0, 'help offers no next version');
+            assert.equal(await sec.getByRole('button', { name: t.update, exact: true }).count(), 0, 'help offers no update button');
+            assert.equal(await sec.getByRole('button', { name: lang === 'id' ? 'Hapus cadangan lama' : 'Delete old backups' }).count(), 0);
+            // The warning, the install number and the report stay.
+            assert.match(text, /CDX-7K2M-91QF/);
+            assert.equal(await sec.getByRole('button', { name: /Unduh laporan|Download report/ }).count(), 1, 'help keeps the report');
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+          // While a schedule or a run is active the result screen shows neither road (an old result is never acted on).
+          for (const active of [{ approval: { ...APPROVAL_SCHEDULED, status: 'scheduled' } }, { run: { id: 'run1', to_version: '0.6.1', step: 'install', step_at: NOW, started_at: NOW } }]) {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            state.updates = { ...state.updates, offer: OFFER2, approval: { ...APPROVAL_SCHEDULED, status: 'started' }, last_result: mkResult('restored'), ...active };
+            await open(page, lang);
+            const sec = page.locator('section[aria-label]');
+            // The panel shows the schedule / the run, not the finished result with its roads.
+            assert.equal(await sec.getByText(nextTitle).count(), 0, 'active update hides the next-version card');
+            assert.equal(await sec.getByText(otherTitle).count(), 0, 'active update hides the other-file card');
+            assert.equal(await sec.getByRole('button', { name: t.noInternet }).count(), 0, 'active update hides the offline file button');
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+        }
+      });
+
       // ── upload: pick file -> verifying -> genuine -> update -> check (file) ──
       await phase('upload', async () => {
         for (const lang of ['id', 'en']) {

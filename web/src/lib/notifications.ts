@@ -206,6 +206,18 @@ export type UpdateBanner =
   | { kind: 'running'; version: string }
   | { kind: 'result'; result: NonNullable<ApiInstanceUpdatesResponse['last_result']> }
 
+/** Result kinds from which the admin may go on to the next offer or an offline file (help waits for the provider). */
+export const RESULT_CONTINUABLE: ReadonlyArray<string> = ['ok', 'not_started', 'restored', 'check']
+
+/** Whether a finished result may offer the way to the next release / "Server has no internet?". Never after
+ * `help` (the admin must contact the provider first) and never while a schedule or a run is active. */
+export const resultCanContinue = (u: Pick<ApiInstanceUpdatesResponse, 'last_result' | 'approval' | 'run'> | null | undefined): boolean => {
+  const r = u?.last_result
+  if (!r || !RESULT_CONTINUABLE.includes(r.kind || '')) return false
+  const a = u?.approval
+  return !(u?.run || (a && (a.status === 'scheduled' || a.status === 'starting')))
+}
+
 export function updateBanner(u: ApiInstanceUpdatesResponse | null | undefined): UpdateBanner | null {
   if (!u) return null
   const p = updatePhase(u)

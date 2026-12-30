@@ -206,7 +206,7 @@ export function UpdatesPanel({ base, draft, onUpdate, onReloadSettings }: Props)
           {g.viewKey === 'run' && g.runInfo && <RunView to={g.runInfo.to} step={g.runInfo.step} onHome={goBeranda} />}
 
           {g.viewKey === 'result' && data.last_result && (
-            <ResultView base={base} data={data} result={data.last_result} finishedAt={resultId === firstResultAt?.id ? firstResultAt?.at : data.last_result.finished_at} onHome={goBeranda} />
+            <ResultView base={base} data={data} result={data.last_result} finishedAt={resultId === firstResultAt?.id ? firstResultAt?.at : data.last_result.finished_at} onHome={goBeranda} onOffer={g.dismissResult} onUpload={g.goUpload} />
           )}
 
           {(g.viewKey === 'upload' || g.viewKey === 'verifying' || g.viewKey === 'staged' || g.viewKey === 'rejected') && g.local && (

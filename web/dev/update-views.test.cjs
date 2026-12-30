@@ -70,6 +70,29 @@ assert.equal(notifications.updateBannerPolls({ kind: 'running', version: '0.6.0'
 assert.equal(notifications.updateBannerPolls({ kind: 'result', result: { run_id: 'r', kind: 'ok', from_version: '0.5.0', to_version: '0.6.0' } }), false, 'a result is still');
 assert.equal(notifications.updateBannerPolls(null), false);
 
+// ── A finished, safe result must not lock the next update: the offer and "Server has no internet?" stay reachable ──
+const rres = (kind) => ({ run_id: 'r-' + kind, kind, from_version: '0.5.0', to_version: '0.6.0' });
+const roffer = { release_id: 'rel-061', version: '0.6.1', security: false, notes: null, size_bytes: 1, days: 0, level: 'info', eligible: true };
+assert.equal(typeof notifications.resultCanContinue, 'function', 'resultCanContinue must exist');
+for (const kind of ['ok', 'not_started', 'restored', 'check']) {
+  assert.equal(notifications.resultCanContinue({ last_result: rres(kind) }), true, kind + ' keeps the next step reachable');
+  assert.equal(notifications.resultCanContinue({ last_result: rres(kind), offer: roffer }), true, kind + ' with an offer waiting');
+}
+assert.equal(notifications.resultCanContinue({ last_result: rres('help'), offer: roffer }), false, 'help keeps the warning: wait for the provider');
+assert.equal(notifications.resultCanContinue({ last_result: rres('mystery') }), false, 'an unknown kind is never continued');
+assert.equal(notifications.resultCanContinue({ last_result: null, offer: roffer }), false);
+assert.equal(notifications.resultCanContinue(null), false);
+assert.equal(notifications.resultCanContinue(undefined), false);
+for (const status of ['scheduled', 'starting']) {
+  assert.equal(notifications.resultCanContinue({ last_result: rres('restored'), approval: { status }, offer: roffer }), false, status + ' keeps the result away');
+}
+assert.equal(notifications.resultCanContinue({ last_result: rres('restored'), run: { id: 'r1' }, offer: roffer }), false, 'a running update keeps the result away');
+assert.equal(notifications.resultCanContinue({ last_result: rres('restored'), approval: { status: 'started' }, offer: roffer }), true, 'a finished run keeps its started record; it is not active work');
+assert.equal(notifications.resultCanContinue({ last_result: rres('check'), approval: { status: 'cancelled' }, offer: roffer }), true, 'a cancelled schedule is not active');
+// The Beranda banner keeps the result warning as before (the road lives on the result screen, not by hiding it).
+assert.equal(notifications.updateBanner({ current_version: '0.6.0', updater: {}, releases: [], history: [], last_result: rres('restored'), offer: roffer }).kind, 'result');
+assert.equal(notifications.updateBanner({ current_version: '0.6.0', updater: {}, releases: [], history: [], last_result: rres('help'), offer: roffer }).kind, 'result');
+
 // ── Guard: a backup wait stops when its page closes ──
 const backupApi = {
   fetchInstanceBackups: async (_base, opts = {}) => {

@@ -3707,7 +3707,13 @@ export const id: Shape<typeof en> = {
               "helpTodoTitle": "Sementara menunggu:",
               "helpTodo1": "Jangan memasang ulang atau memulihkan apa pun sendiri.",
               "helpTodo2": "Biarkan komputer server tetap menyala.",
-              "helpTodo3": "Sebutkan nomor pemasangan {{code}}."
+              "helpTodo3": "Sebutkan nomor pemasangan {{code}}.",
+              "nextTitle": "Ada versi lebih baru",
+              "nextText": "Versi {{v}} menunggu. Tidak ada yang dipasang sampai Anda setuju.",
+              "nextOffer": "Lihat versi {{v}}",
+              "nextOffline": "Server tidak punya internet?",
+              "nextOtherTitle": "Pasang dari berkas lain",
+              "nextOtherText": "Pilih berkas pembaruan yang baru. Tidak ada yang dipasang sampai Anda setuju."
           },
           "report": {
               "title": "Laporan kegagalan",

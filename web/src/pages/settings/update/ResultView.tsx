@@ -6,6 +6,7 @@ import {
 import { Banner, Button, Card, CardHead, StatusBadge, capFirst, copyText, diskPlace, restoredDataProven, runBackupAndWait, whenText } from './shared'
 import { fetchUpdateReport, type ApiInstanceUpdatesResponse, type ApiUpdateResult } from '../../../lib/api'
 import { formatUserError } from '../../../lib/errors'
+import { resultCanContinue } from '../../../lib/notifications'
 
 const REASON_KEYS = ['disk_low', 'backup_failed', 'bundle_invalid', 'license_denied', 'service_stop_failed', 'install_failed', 'migration_failed', 'not_healthy', 'interrupted', 'unknown']
 
@@ -20,13 +21,36 @@ function Fact({ ok, children }: { ok: boolean; children: React.ReactNode }) {
   )
 }
 
+/** The way out of a finished result that is safe to continue from: the offer still waiting (if any) and
+ * "Server tidak punya internet?" to choose a new file. Nothing here starts an install or repeats a failed
+ * run by itself; both buttons only open a screen that still asks before anything is done. */
+function NextStep({ offerVersion, onOffer, onUpload }: { offerVersion: string; onOffer: () => void; onUpload: () => void }) {
+  const { t } = useTranslation()
+  const k = (key: string, args?: Record<string, unknown>) => t('instance.updates.g.' + key, args)
+  const offer = Boolean(offerVersion)
+  return (
+    <Card>
+      <CardHead icon={Server} tone={offer ? 'info' : 'neutral'} title={k(offer ? 'result.nextTitle' : 'result.nextOtherTitle')} />
+      <div className="p-4 text-[14px] sm:p-5">
+        <p>{offer ? k('result.nextText', { v: offerVersion }) : k('result.nextOtherText')}</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {offer && <Button type="button" variant="primary" onClick={onOffer}>{k('result.nextOffer', { v: offerVersion })}</Button>}
+          <Button type="button" variant={offer ? 'ghost' : 'primary'} onClick={onUpload}>{k('result.nextOffline')}</Button>
+        </div>
+      </div>
+    </Card>
+  )
+}
+
 /** The end of the update: ok, not_started, restored, check or help (contract 1.6). */
-export function ResultView({ base, data, result, finishedAt, onHome }: {
+export function ResultView({ base, data, result, finishedAt, onHome, onOffer, onUpload }: {
   base: string
   data: ApiInstanceUpdatesResponse
   result: ApiUpdateResult
   finishedAt?: string | null
   onHome: () => void
+  onOffer: () => void
+  onUpload: () => void
 }) {
   const { t } = useTranslation()
   const k = (key: string, args?: Record<string, unknown>) => t('instance.updates.g.' + key, args)
@@ -40,6 +64,12 @@ export function ResultView({ base, data, result, finishedAt, onHome }: {
     ? k('result.r_disk_low_' + place)
     : k('result.r_' + (REASON_KEYS.includes(code) ? code : 'unknown'))
   const backupWhen = facts.backup_at ? whenText(facts.backup_at, t) : ''
+  // After help the screen only tells the admin to wait for the provider: no offer, no upload, no retry.
+  const canContinue = resultCanContinue({ last_result: result, approval: data.approval, run: data.run })
+  const offerVersion = canContinue ? (data.offer?.version || '') : ''
+  const next = kind === 'help' ? null : canContinue
+    ? <NextStep offerVersion={offerVersion} onOffer={onOffer} onUpload={onUpload} />
+    : null
 
   return (
     <div className="space-y-4">
@@ -81,6 +111,7 @@ export function ResultView({ base, data, result, finishedAt, onHome }: {
       {kind === 'check' && <CheckResult base={base} from={from} to={to} reason={reason} backupWhen={backupWhen} onHome={onHome} />}
       {kind === 'help' && <HelpResult from={from} backupWhen={backupWhen} installCode={data.install_code || ''} onHome={onHome} />}
       {result.report && (kind === 'restored' || kind === 'check' || kind === 'help') && <ReportCard base={base} result={result} />}
+      {next}
     </div>
   )
 }
