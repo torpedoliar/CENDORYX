@@ -1,7 +1,8 @@
 # Checks the Windows installer sources without installing anything (CI, job agent-windows):
 #   1. agent.wxs builds only as an x64 package, and the built MSI's tables say so;
 #   2. the MDM and License Server MSIs stop an upgrade when the backup before it fails;
-#   3. no MSI restarts the machine by itself, and a repair stops the services before the files.
+#   3. no MSI restarts the machine by itself, and a repair stops the services before the files;
+#   4. an MDM upgrade keeps the installed version's package for Rollback, for administrators only.
 # Needs the WiX v4 tool (dotnet tool install --global wix --version 4.0.5) on PATH.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
@@ -130,6 +131,93 @@ try {
             Check "stop message logged when setup.ps1 exits $rc" ([bool]((Test-Path $log) -and (Select-String -Path $log -Pattern 'update was stopped' -Quiet))) ([bool]$rc)
         }
     } finally { $env:ProgramData = $programData }
+
+    # --- MDM: the upgrade keeps the installed version's package for Rollback --------------------
+    # The command as Windows Installer itself formats it, so a property inside braces or a stray
+    # square bracket shows. HKLM is swapped for a throwaway key: nothing installed is read.
+    $msiPath = [string](Join-Path $tmp 'cendoryx-server.wxs.msi')   # built above, Version 0.4.0
+    $session = Com $installer 'OpenPackage' @($msiPath, 1)
+    foreach ($p in @{ INSTALLFOLDER = "$app\"; System64Folder = [Environment]::SystemDirectory + '\' }.GetEnumerator()) {
+        [void]$session.GetType().InvokeMember('Property', 'SetProperty', $null, $session, @($p.Key, $p.Value))
+    }
+    $db = Com $session 'Database' $null 'GetProperty'
+    $record = Com $installer 'CreateRecord' @(1)
+    [void]$record.GetType().InvokeMember('StringData', 'SetProperty', $null, $record, @(0, [string](Column $db "SELECT ``Target`` FROM ``CustomAction`` WHERE ``Action``='SetRunPreUpgrade'")))
+    $formatted = [string](Com $session 'FormatRecord' @($record))
+    foreach ($o in $record, $db, $session) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($o) }
+    $hklm = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products'
+    Check 'the formatted command still reads the Windows Installer cache record' ($formatted.Contains($hklm)) True
+    $key = 'HKCU:\Software\CendoryxMsiCheck-' + [guid]::NewGuid().ToString('N')
+    if ($formatted -notmatch '^"([^"]+)"\s+(.*)$') { throw "unexpected formatted command line: $formatted" }
+    $exe = $Matches[1]; $arguments = $Matches[2].Replace($hklm, "$key\Products")
+    $cache = Join-Path $tmp 'Cendoryx\data\updater-cache'
+    function Product([string]$id, [string]$productName, [string]$version, [string]$package) {
+        $k = "$key\Products\$id\InstallProperties"
+        New-Item -Path $k -Force | Out-Null
+        foreach ($v in @{ DisplayName = $productName; DisplayVersion = $version; LocalPackage = $package }.GetEnumerator()) {
+            Set-ItemProperty -Path $k -Name $v.Key -Value $v.Value
+        }
+    }
+    function Upgrade([string]$installed, [int]$backup = 0) {
+        Remove-Item -Recurse -Force $cache -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $cache | Out-Null
+        foreach ($v in '0.2.0', '0.3.0', '0.4.0') { Set-Content (Join-Path $cache "cendoryx-server-$v-x64.msi") "old $v" -NoNewline }
+        Set-Content (Join-Path $cache 'mine.msi') 'mine' -NoNewline
+        Set-Content (Join-Path $app 'VERSION') $installed -NoNewline
+        Set-Content -Path (Join-Path $app 'setup.ps1') -Value "param([string]`$Mode) exit $backup"
+        $p = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $tmp 'out.txt')
+        if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'the RunPreUpgrade command did not end' }
+        return $p.ExitCode
+    }
+    function Cached { (@(Get-ChildItem $cache | Sort-Object Name | ForEach-Object Name) -join ' ') }
+    $all = 'cendoryx-server-0.2.0-x64.msi cendoryx-server-0.3.0-x64.msi cendoryx-server-0.4.0-x64.msi mine.msi'
+    $programData = $env:ProgramData
+    try {
+        $env:ProgramData = $tmp
+        $package = Join-Path $tmp 'local package.msi'
+        Set-Content $package 'the installed package' -NoNewline
+        Product 'A' 'Cendoryx License Server' '0.3.0' (Join-Path $tmp 'out.txt')
+        Product 'B' 'Cendoryx Server' '0.3.0' $package
+        Check 'upgrade exit code' (Upgrade '0.3.0') 0
+        Check 'only the installed and the new version stay' (Cached) 'cendoryx-server-0.3.0-x64.msi cendoryx-server-0.4.0-x64.msi mine.msi'
+        Check 'the kept package is the Windows Installer copy' ((Get-FileHash (Join-Path $cache 'cendoryx-server-0.3.0-x64.msi')).Hash) ((Get-FileHash $package).Hash)
+        Check 'a failed backup exit code' (Upgrade '0.3.0' 1) 1
+        Check 'a failed backup leaves the cache' (Cached) $all
+        Check 'same version exit code' (Upgrade '0.4.0') 0
+        Check 'the same version leaves the cache' (Cached) $all
+        Remove-Item $package
+        Check 'a missing package does not stop the upgrade' (Upgrade '0.3.0') 0
+        Check 'a missing package leaves the cache' (Cached) $all
+        Check 'a missing package is logged' ([bool](Select-String -Path $log -Pattern 'Rollback will not be offered' -Quiet)) True
+    } finally {
+        $env:ProgramData = $programData
+        Remove-Item -Recurse -Force $key -ErrorAction SilentlyContinue
+    }
+
+    # Its rights: icacls needs elevation, so the calls are recorded. A link planted by the
+    # service goes, and what it points at stays.
+    Set-Content (Join-Path $tmp 'acl.ps1') @'
+param($Script)
+. $Script
+function Exec([string]$file, [string[]]$arguments) { "$file $($arguments -join ' ')" | Add-Content (Join-Path $Root 'icacls.txt') }
+$elsewhere = Join-Path $Root 'elsewhere'
+$cache = Join-Path $DataDir 'updater-cache'
+New-Item -ItemType Directory -Force -Path $elsewhere, $DataDir | Out-Null
+Set-Content (Join-Path $elsewhere 'keep.txt') 'x'
+New-Item -ItemType Junction -Path $cache -Target $elsewhere | Out-Null
+SecureMsiCache
+"link=$([bool]((Get-Item $cache -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) target=$(Test-Path (Join-Path $elsewhere 'keep.txt'))"
+Set-Content (Join-Path $cache 'a.msi') 'x'
+SecureMsiCache
+Get-Content (Join-Path $Root 'icacls.txt')
+'@
+    $env:CENDORYX_SETUP_TEST_ROOT = Join-Path $tmp 'acl-root'
+    try { $acl = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'acl.ps1') -Script (Join-Path $root 'deploy\windows\setup.ps1')) -join "`n" }
+    finally { Remove-Item Env:CENDORYX_SETUP_TEST_ROOT }
+    Check 'a planted link is replaced, its target kept' ($acl -match 'link=False target=True') True
+    Check 'the cache is for SYSTEM and Administrators only' ($acl -match 'updater-cache /inheritance:r /grant:r \*S-1-5-18:\(OI\)\(CI\)F /grant:r \*S-1-5-32-544:\(OI\)\(CI\)F(\n|$)') True
+    Check 'files already there lose their own rights' ($acl -match 'updater-cache\\\* /reset') True
+    Check 'SecureFiles secures the cache' ([bool]((Get-Content -Raw (Join-Path $root 'deploy/windows/setup.ps1')) -match '(?s)function SecureFiles \{.*?\n    SecureMsiCache\r?\n')) True
 
     # A failing backup now stops the upgrade, so it must not fail by itself: an empty data
     # folder, in a fresh Windows PowerShell 5.1 as the MSI starts it.

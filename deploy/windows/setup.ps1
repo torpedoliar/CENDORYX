@@ -646,6 +646,20 @@ function WriteBootstrap([string]$appPw, [string]$backupPw) {
     EnsureUpdaterConfig
 }
 
+# Rollback runs what is in updater-cache as SYSTEM, while the service may write the rest of the
+# data folder: this one belongs to SYSTEM and Administrators only.
+function SecureMsiCache {
+    $cache = Join-Path $DataDir 'updater-cache'
+    $item = Get-Item -LiteralPath $cache -Force -ErrorAction SilentlyContinue
+    # A file or a link planted under the name would send the rights somewhere else.
+    if ($item -and (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) { $item.Delete() }
+    New-Item -ItemType Directory -Force -Path $cache | Out-Null
+    Exec 'icacls.exe' @($cache, '/setowner', '*S-1-5-32-544', '/T', '/C', '/L') | Out-Null
+    Restrict $cache @()
+    # What was already there keeps no rights of its own.
+    if (Get-ChildItem -Force -LiteralPath $cache) { Exec 'icacls.exe' @((Join-Path $cache '*'), '/reset', '/T', '/C', '/L') | Out-Null }
+}
+
 function SecureFiles {
     New-Item -ItemType Directory -Force -Path $DataDir, $Backups | Out-Null
     Restrict $Root @()
@@ -653,6 +667,7 @@ function SecureFiles {
     Exec 'icacls.exe' @($Root, '/grant', ($ServiceAccount + ':(RX)')) | Out-Null
     Exec 'icacls.exe' @($Conf, '/grant', ($ServiceAccount + ':(R)')) | Out-Null
     Exec 'icacls.exe' @($DataDir, '/grant', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
+    SecureMsiCache
     Exec 'icacls.exe' @($Logs, '/grant', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
     Exec 'icacls.exe' @($PgData, '/grant', '*S-1-5-20:(OI)(CI)M') | Out-Null
     Exec 'icacls.exe' @($Backups, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '/grant:r', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
