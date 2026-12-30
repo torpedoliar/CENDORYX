@@ -1145,6 +1145,7 @@ func TestParseMSILogStatus(t *testing.T) {
 }
 
 func TestReconcilePendingMSI(t *testing.T) {
+	t.Cleanup(updater.SetStateTrustForTest(true))
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	kr, _ := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
 
@@ -1299,6 +1300,7 @@ func TestReconcilePendingMSI(t *testing.T) {
 }
 
 func TestWindowsMSIRollbackAvailableAndStart(t *testing.T) {
+	t.Cleanup(updater.SetStateTrustForTest(true))
 	restoreOS := updater.SetTargetOSForTest("windows")
 	t.Cleanup(restoreOS)
 

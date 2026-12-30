@@ -280,18 +280,15 @@ func (e *Engine) adoptServiceFiles(paths ...string) {
 	}
 }
 
-// noteWindowsState keeps the durable Windows state in step with the run. A final status is
-// written after the history, and the state file is only removed once it is saved.
+// noteWindowsState keeps the durable Windows state in step with a running run; a final
+// status is not written there (the state is only removed after that history is saved).
 func (e *Engine) noteWindowsState(rec RunRecord) {
-	if !e.usesState() {
+	if !e.usesState() || rec.Status != "running" {
 		return
 	}
 	st := e.stateFor(rec, rec.Step)
 	if st.Phase == "" {
 		st.Phase = stepVerify
-	}
-	if rec.Status != "running" {
-		st.Phase = "final:" + rec.Status
 	}
 	if err := e.saveState(st); err != nil {
 		slog.Warn("save update state", "error", err)
@@ -348,8 +345,11 @@ func (e *Engine) prepareBundleLocked(ctx context.Context, r io.ReaderAt, size in
 			rec.ErrorMessage = err.Error()
 		}
 		e.recordRun(rec)
-		if native {
+		if native && e.saveHistoryStrict() == nil {
 			e.removeJournal()
+			if e.usesState() {
+				e.removeStateFor(rec.ID)
+			}
 		}
 		return nil, rec, err
 	}
@@ -428,8 +428,12 @@ func (e *Engine) executePrepared(ctx context.Context, p *preparedBundle) (RunRec
 			if status == "failed" || status == "rolled_back" {
 				e.dropStagedUpdater()
 			}
-			e.removeJournal()
-			e.removeState()
+			if e.saveHistoryStrict() == nil {
+				e.removeJournal()
+				if e.usesState() {
+					e.removeStateFor(rec.ID)
+				}
+			}
 		}
 		return rec, err
 	}
@@ -1822,7 +1826,6 @@ func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(st
 	}
 	if err := startMSIFn(msiPath, logPath, exited); err != nil {
 		_ = os.Remove(e.pendingPath())
-		e.removeState()
 		return abort(fmt.Errorf("start msiexec: %w", err))
 	}
 	rec.Status = "running"
@@ -1854,9 +1857,12 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 		return err
 	}
 	var pending pendingMSIUpdate
-	if err := json.Unmarshal(raw, &pending); err != nil {
-		_ = os.Remove(e.pendingPath())
-		return err
+	if err := json.Unmarshal(raw, &pending); err != nil || pending.RunID == "" {
+		// A damaged pending file is evidence: the state recovery judges the run, not this.
+		return fmt.Errorf("pending file cannot be read: %v", err)
+	}
+	if !waitMSIIdle(ctx) {
+		return errors.New("Windows Installer is still active; the pending run stays open")
 	}
 
 	e.mu.Lock()
@@ -1965,7 +1971,9 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 		return fmt.Errorf("save final history (pending kept for the next start): %w", err)
 	}
 	_ = os.Remove(e.pendingPath())
-	e.removeState()
+	if e.usesState() {
+		e.removeStateFor(pending.RunID)
+	}
 	return nil
 }
 

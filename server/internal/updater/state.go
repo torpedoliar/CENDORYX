@@ -1,6 +1,7 @@
 package updater
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,10 +15,17 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/config"
 )
 
+// Test hooks so recovery can be exercised without a real Windows Installer or foreign ACLs.
+var (
+	msiCheckFn     = msiInProgress
+	stateTrustFn   = statePathTrusted
+	stateWaitDelay = 100 * time.Millisecond
+)
+
 func readPending(e *Engine) (pendingMSIUpdate, bool) {
 	var p pendingMSIUpdate
 	raw, err := os.ReadFile(e.pendingPath())
-	if err != nil || json.Unmarshal(raw, &p) != nil || p.RunID == "" {
+	if err != nil || len(raw) == 0 || json.Unmarshal(raw, &p) != nil || p.RunID == "" {
 		return p, false
 	}
 	return p, true
@@ -30,7 +38,7 @@ func readPending(e *Engine) (pendingMSIUpdate, bool) {
 type upgradeState struct {
 	RunID       string    `json:"run_id"`
 	Product     string    `json:"product,omitempty"`
-	Phase       string    `json:"phase"`
+	Phase       string    `json:"phase"` // verify | backup | install
 	FromVersion string    `json:"from_version,omitempty"`
 	ToVersion   string    `json:"to_version,omitempty"`
 	Trigger     string    `json:"trigger,omitempty"`
@@ -42,10 +50,9 @@ const (
 	validConfigName = "updater.conf.valid"
 )
 
-// stateDir is empty when the platform keeps no separate state journal (Linux keeps its step log
-// beside the programs instead).
-func stateDir(cfg Config) string {
-	if s := strings.TrimSpace(cfg.StateDir); s != "" {
+// stateDirForEnv is the state folder from the environment or the Windows default.
+func stateDirForEnv() string {
+	if s := strings.TrimSpace(os.Getenv("CENDORYX_UPDATER_STATE_DIR")); s != "" {
 		return s
 	}
 	if runtime.GOOS == "windows" {
@@ -58,6 +65,15 @@ func stateDir(cfg Config) string {
 	return ""
 }
 
+// stateDir is empty when the platform keeps no separate state journal (Linux keeps its step log
+// beside the programs instead).
+func stateDir(cfg Config) string {
+	if s := strings.TrimSpace(cfg.StateDir); s != "" {
+		return s
+	}
+	return stateDirForEnv()
+}
+
 func (e *Engine) usesState() bool {
 	return e.cfg.Mode == "native" && e.effectiveOS() == "windows" && stateDir(e.cfg) != ""
 }
@@ -67,9 +83,35 @@ func (e *Engine) validConfPath() string {
 	return filepath.Join(stateDir(e.cfg), validConfigName)
 }
 
+func stateTrusted(path string) bool { return stateTrustFn(path) }
+
+// ensureStateDir makes the state folder and refuses one that is not ours: a link, or owned by
+// another account, could redirect the secrets written there.
+func ensureStateDir(dir string) error {
+	if info, err := os.Lstat(dir); err == nil {
+		if !info.IsDir() || !stateTrusted(dir) {
+			return errors.New("state folder is not trusted")
+		}
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if !stateTrusted(dir) {
+		return errors.New("state folder is not trusted")
+	}
+	return nil
+}
+
 func (e *Engine) saveState(st upgradeState) error {
 	if !e.usesState() {
 		return nil
+	}
+	dir := stateDir(e.cfg)
+	if err := ensureStateDir(dir); err != nil {
+		return err
 	}
 	b, err := json.Marshal(st)
 	if err != nil {
@@ -83,7 +125,15 @@ func (e *Engine) loadState() (upgradeState, bool) {
 	if !e.usesState() {
 		return st, false
 	}
-	raw, err := os.ReadFile(e.statePath())
+	dir := stateDir(e.cfg)
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || !stateTrusted(dir) {
+		return st, false
+	}
+	path := e.statePath()
+	if !stateTrusted(path) {
+		return st, false
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return st, false
 	}
@@ -94,12 +144,28 @@ func (e *Engine) loadState() (upgradeState, bool) {
 }
 
 func (e *Engine) removeState() {
-	if stateDir(e.cfg) == "" {
+	dir := stateDir(e.cfg)
+	if dir == "" {
 		return
 	}
-	if err := os.Remove(e.statePath()); err == nil {
-		syncDir(filepath.Dir(e.statePath()))
+	path := e.statePath()
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !stateTrusted(path) {
+			return // never follow or remove a link or a file that is not ours
+		}
 	}
+	if err := os.Remove(path); err == nil {
+		syncDir(dir)
+	}
+}
+
+// removeStateFor drops the state only when it belongs to runID.
+func (e *Engine) removeStateFor(runID string) {
+	st, ok := e.loadState()
+	if !ok || (runID != "" && st.RunID != runID) {
+		return
+	}
+	e.removeState()
 }
 
 func (e *Engine) stateFor(rec RunRecord, phase string) upgradeState {
@@ -122,8 +188,18 @@ func confValid(path string) error {
 	return err
 }
 
-// saveConfigCopy keeps the last valid updater.conf in the state folder and flushes the live
-// file. A live file that no longer parses is replaced from the copy when the updater starts.
+// saveValidConfigCopy keeps the last valid updater.conf in the state folder. It never touches
+// the live config: that is only rewritten when it is found unreadable at startup.
+func writeValidConfigCopy(state string, raw []byte) error {
+	if state == "" {
+		return nil
+	}
+	if err := ensureStateDir(state); err != nil {
+		return err
+	}
+	return writeFileDurable(filepath.Join(state, validConfigName), raw, 0o600)
+}
+
 func (e *Engine) saveConfigCopy() error {
 	if stateDir(e.cfg) == "" || e.cfg.ConfigPath == "" {
 		return nil
@@ -135,20 +211,25 @@ func (e *Engine) saveConfigCopy() error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileDurable(e.validConfPath(), raw, 0o600); err != nil {
-		return err
-	}
-	return writeFileDurable(e.cfg.ConfigPath, raw, 0o600)
+	return writeValidConfigCopy(stateDir(e.cfg), raw)
 }
 
 // restoreConfigCopy puts the last valid config copy back when the live file cannot be read.
-// It returns nil only when the live file parses afterwards.
+// A healthy live file is never rewritten, and a copy that is a link or owned by another
+// account is refused. It returns nil only when the live file parses afterwards.
 func restoreConfigCopy(path, copyPath string) error {
 	if confValid(path) == nil {
 		return nil
 	}
+	dir := filepath.Dir(copyPath)
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || !stateTrusted(dir) {
+		return errors.New("state folder is not trusted")
+	}
+	if !stateTrusted(copyPath) {
+		return errors.New("config copy is not trusted")
+	}
 	raw, err := os.ReadFile(copyPath)
-	if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
+	if err != nil || len(strings.TrimSpace(string(raw))) == 0 || strings.ContainsRune(string(raw), 0) {
 		return errors.New("no valid config copy")
 	}
 	if err := writeFileDurable(path, raw, 0o600); err != nil {
@@ -157,24 +238,48 @@ func restoreConfigCopy(path, copyPath string) error {
 	return confValid(path)
 }
 
-// recoverState finishes a Windows update recorded in the durable state when the run is not
-// final yet. It runs once per run ID: the state is marked "recovering" before anything is
-// judged, and a finished run is never touched again.
-func (e *Engine) recoverState() {
-	if !e.usesState() {
-		return
+// waitMSIIdle waits, bounded by ctx, until Windows Installer is not running an installation.
+func waitMSIIdle(ctx context.Context) bool {
+	for {
+		if msiCheckFn() == nil {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return msiCheckFn() == nil
+		case <-time.After(stateWaitDelay):
+		}
 	}
+}
+
+// recoverState finishes a Windows update recorded in the durable state when the run is not
+// final yet. It is safe to call again: the final history is written first, and the state is
+// removed only after that. While Windows Installer is still working on an installation it
+// waits, bounded; if the installer is still active after the wait nothing is started or closed
+// and the state stays for the next start.
+func (e *Engine) recoverState(ctx context.Context) error {
+	if !e.usesState() {
+		return nil
+	}
+	e.reconcileMu.Lock()
+	defer e.reconcileMu.Unlock()
+	return e.recoverStateLocked(ctx)
+}
+
+func (e *Engine) recoverStateLocked(ctx context.Context) error {
 	st, ok := e.loadState()
 	if !ok {
-		return
+		return nil
 	}
-	if strings.HasPrefix(st.Phase, "final:") {
-		// The final history is on disk; only the cleanup was cut off.
-		e.removeState()
-		return
+	// A valid pending file is the MSI's own record and belongs to ReconcilePending.
+	if p, ok := readPending(e); ok && p.RunID == st.RunID {
+		return nil
 	}
-	// The run can only be finished from what this updater itself recorded; the state names
-	// the ID, phase and versions and nothing else.
+	if !waitMSIIdle(ctx) {
+		slog.Warn("Windows Installer still active; state recovery left for the next start", "run", st.RunID)
+		return errors.New("Windows Installer is still active")
+	}
+
 	hist := e.History()
 	idx := -1
 	for i, h := range hist {
@@ -183,55 +288,125 @@ func (e *Engine) recoverState() {
 			break
 		}
 	}
+	now := time.Now().UTC()
+
 	if idx < 0 {
-		// The state names a run this history does not know: only a "running" state can mean
-		// something is half done; anything else is a leftover to drop.
-		if !strings.HasPrefix(st.Phase, "final:") && st.Phase != "recovering:"+st.Phase {
-			return
+		// The state names a run the history does not know: the history was lost or zeroed.
+		// Rebuild a record from what the state itself holds, once, and never again.
+		rec := RunRecord{
+			ID: st.RunID, Product: st.Product, FromVersion: st.FromVersion, ToVersion: st.ToVersion,
+			Trigger: st.Trigger, Status: "running", StartedAt: st.StartedAt, Step: st.Phase,
 		}
-		e.removeState()
-		return
+		e.decideRecovered(&rec, st, e.probeVersion(rec.ToVersion), e.probeVersion(rec.FromVersion), true)
+		rec.FinishedAt = &now
+		e.recordRun(rec)
+		if err := e.saveHistoryStrict(); err != nil {
+			return fmt.Errorf("save history of the recovered run: %w", err)
+		}
+		e.cleanupAfterState(st.RunID)
+		return nil
 	}
+
 	rec := hist[idx]
 	if rec.Status != "running" {
-		// The run is already final in the history: the state is only a leftover.
-		e.removeState()
-		return
+		// Final in the history already: the state is only a leftover.
+		e.cleanupAfterState(st.RunID)
+		return nil
 	}
-	// A pending MSI record is judged by ReconcilePending (it knows the log); the state only
-	// covers the window before msiexec ran or after the pending file was lost.
-	if _, ok := readPending(e); ok {
-		return
-	}
+
 	if idx != 0 {
-		// A newer run exists; this one was superseded. closeStale already ended it.
-		e.removeState()
-		return
+		// A newer run exists; this one was replaced before it finished.
+		if rec.Detail == nil {
+			rec.Detail = &RunDetail{}
+		}
+		rec.Detail.Superseded = true
+		rec.Status = "failed"
+		rec.FinishedAt = &now
+		rec.ErrorMessage = "interrupted before it finished; a later attempt replaced it, so nothing was restored"
+		e.recordRun(rec)
+		if err := e.saveHistoryStrict(); err != nil {
+			return err
+		}
+		e.cleanupAfterState(st.RunID)
+		return nil
 	}
+
 	slog.Warn("finishing an interrupted Windows update from state", "run", st.RunID, "phase", st.Phase)
-	_ = e.waitDB()
-	e.startService()
-	_ = e.waitReadyWithTimeout(nil, "", e.cfg.HealthTimeout)
-	status := "failed"
-	switch {
-	case e.alive(rec.ToVersion, untouchedTimeout):
-		status = "succeeded"
-		rec.ReasonCode = ""
-	case e.alive(rec.FromVersion, untouchedTimeout):
-		status = "rolled_back"
-		rec.Recovered = true
-		rec.ReasonCode = reasonInterrupted
-		rec.DataUnchanged = true
-		rec.ErrorMessage = fmt.Sprintf("the update was interrupted at %s; the installed version is running again, nothing was restored", st.Phase)
-	default:
-		rec.ReasonCode = reasonInterrupted
-		rec.ErrorMessage = fmt.Sprintf("the update was interrupted at %s and no version answered after restart", st.Phase)
+	toAlive, fromAlive := e.probeVersion(rec.ToVersion), e.probeVersion(rec.FromVersion)
+	if !toAlive && !fromAlive {
+		if msiCheckFn() != nil {
+			return errors.New("Windows Installer is still active")
+		}
+		_ = e.waitDB()
+		e.startService()
+		_ = e.waitReadyWithTimeout(ctx, "", e.cfg.HealthTimeout)
+		toAlive, fromAlive = e.probeVersion(rec.ToVersion), e.probeVersion(rec.FromVersion)
 	}
-	now := time.Now().UTC()
+	// Never close the run while an installer is active: the outcome is not known yet.
+	if msiCheckFn() != nil {
+		return errors.New("Windows Installer is still active")
+	}
+	e.decideRecovered(&rec, st, toAlive, fromAlive, false)
 	rec.FinishedAt = &now
-	rec.Status = status
 	e.recordRun(rec)
-	if e.saveHistoryStrict() == nil {
-		e.removeState()
+	if err := e.saveHistoryStrict(); err != nil {
+		return fmt.Errorf("save final history (state kept for the next start): %w", err)
 	}
+	e.cleanupAfterState(st.RunID)
+	return nil
+}
+
+// probeVersion answers whether version is served right now; it starts nothing.
+func (e *Engine) probeVersion(version string) bool {
+	return e.alive(version, untouchedTimeout)
+}
+
+// decideRecovered sets the final fields of a run recovered from the state. The old version
+// answering does not prove the database stayed unchanged: only a phase before install does.
+func (e *Engine) decideRecovered(rec *RunRecord, st upgradeState, toAlive, fromAlive, orphan bool) {
+	phase := st.Phase
+	beforeInstall := phase == stepVerify || phase == stepBackup
+	if rec.Step == "" {
+		rec.Step = phase
+	}
+	rec.MigrationsApplied, rec.DBRestored = false, false
+	switch {
+	case toAlive:
+		rec.Status = "succeeded"
+		rec.ReasonCode, rec.Recovered, rec.DataUnchanged = "", false, false
+		rec.ErrorMessage = ""
+		if rec.Step == "" || beforeInstall {
+			rec.Step = stepInstall
+		}
+	case fromAlive && beforeInstall:
+		rec.Status = "rolled_back"
+		rec.Recovered, rec.ReasonCode, rec.DataUnchanged = true, reasonInterrupted, true
+		rec.ErrorMessage = fmt.Sprintf("the update was interrupted at %s; nothing was replaced and %s is running", phase, rec.FromVersion)
+	case fromAlive:
+		// After install began migrations may have run: without proof the data is unchanged
+		// this is a check, never "restored" or "not started".
+		rec.Status = "rolled_back"
+		rec.Recovered, rec.ReasonCode, rec.DataUnchanged = true, reasonInterrupted, false
+		rec.Step = stepInstall
+		rec.ErrorMessage = fmt.Sprintf("the update was interrupted at %s; %s is running again, migrations may have run: check the data before restoring anything", phase, rec.FromVersion)
+	default:
+		rec.Status = "failed"
+		rec.Recovered, rec.ReasonCode, rec.DataUnchanged = false, reasonInterrupted, false
+		if orphan {
+			rec.ErrorMessage = fmt.Sprintf("an update state was found without history for run %s (phase %s) and no version answered; check the server and restore from the backup if needed", st.RunID, phase)
+		} else {
+			rec.ErrorMessage = fmt.Sprintf("the update was interrupted at %s and no version answered after restart; check the server and restore from the backup if needed", phase)
+		}
+	}
+}
+
+// cleanupAfterState removes what the final record replaced: the state, and a pending file
+// that was missing, empty or corrupt when recovery began.
+func (e *Engine) cleanupAfterState(runID string) {
+	if _, ok := readPending(e); !ok {
+		if _, err := os.Lstat(e.pendingPath()); err == nil {
+			_ = os.Remove(e.pendingPath())
+		}
+	}
+	e.removeStateFor(runID)
 }

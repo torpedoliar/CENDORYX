@@ -3,6 +3,7 @@ package updater
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -12,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cendoryx/cendoryx/server/internal/config"
 	"github.com/cendoryx/cendoryx/server/internal/release"
 )
 
@@ -64,22 +64,7 @@ func LoadConfig(path string) (Config, string, error) {
 	}
 	var fileVals map[string]string
 	if path != "" {
-		vals, err := config.ReadBootstrapFile(path)
-		if err != nil && !(errors.Is(err, os.ErrNotExist) && !explicit) {
-			// A power cut during an update can leave the file full of zeros. The updater keeps
-			// the last valid copy next to its state; restore it before giving up.
-			cfgPath, state := path, strings.TrimSpace(os.Getenv("CENDORYX_UPDATER_STATE_DIR"))
-			if state == "" && runtime.GOOS == "windows" {
-				base := os.Getenv("ProgramData")
-				if base == "" {
-					base = `C:\ProgramData`
-				}
-				state = filepath.Join(base, "Cendoryx", "updater-state")
-			}
-			if state != "" && restoreConfigCopy(cfgPath, filepath.Join(state, validConfigName)) == nil {
-				vals, err = config.ReadBootstrapFile(path)
-			}
-		}
+		vals, err := readConfigVals(path)
 		switch {
 		case errors.Is(err, os.ErrNotExist) && !explicit:
 			path = ""
@@ -87,21 +72,8 @@ func LoadConfig(path string) (Config, string, error) {
 			return Config{}, "", err
 		default:
 			fileVals = vals
-			// Keep a copy where the updater can find it after a power cut zeroes this file.
-			if dir := filepath.Dir(path); dir != "" {
-				state := strings.TrimSpace(os.Getenv("CENDORYX_UPDATER_STATE_DIR"))
-				if state == "" && runtime.GOOS == "windows" {
-					base := os.Getenv("ProgramData")
-					if base == "" {
-						base = `C:\ProgramData`
-					}
-					state = filepath.Join(base, "Cendoryx", "updater-state")
-				}
-				if state != "" {
-					if raw, rerr := os.ReadFile(path); rerr == nil {
-						_ = writeFileDurable(filepath.Join(state, validConfigName), raw, 0o600)
-					}
-				}
+			if err := keepConfigCopy(path); err != nil {
+				slog.Warn("could not keep a valid copy of the updater config", "error", err)
 			}
 		}
 	}

@@ -533,9 +533,9 @@ func (e *Engine) conclude(rec RunRecord, status string, cause error) {
 	}
 	if e.saveHistoryStrict() == nil {
 		e.removeJournal()
-	}
-	if e.usesState() {
-		e.removeState()
+		if e.usesState() {
+			e.removeStateFor(rec.ID)
+		}
 	}
 }
 
@@ -545,33 +545,59 @@ func (e *Engine) startRecovery() {
 	if e.cfg.DataDir == "" {
 		return
 	}
-	e.closeStale(e.openRuns()...)
-	if _, err := os.Stat(e.pendingPath()); err == nil {
+	st, hasState := e.loadState()
+	pending, pendingOK := readPending(e)
+	keep := make([]string, 0, 2)
+	if pendingOK {
+		keep = append(keep, pending.RunID)
+	}
+	if hasState {
+		keep = append(keep, st.RunID)
+	}
+	if len(keep) == 0 {
+		keep = e.openRuns()
+	}
+	e.closeStale(keep...)
+
+	if pendingOK {
 		e.removeJournal()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), e.getReconcileTimeout())
 			defer cancel()
 			_ = e.ReconcilePending(ctx)
 		}()
+		// The state names another run than the pending file: that run is finished from state.
+		if hasState && st.RunID != pending.RunID {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), e.getReconcileTimeout())
+				defer cancel()
+				_ = e.recoverState(ctx)
+			}()
+		}
 		return
 	}
 	if e.cfg.Mode != "native" {
 		return
 	}
+	// A valid state is trusted before the generic fallback, even when the data history still
+	// says "running" or the pending file was lost, zeroed or damaged.
+	if hasState {
+		e.busy = true
+		go func() {
+			defer func() {
+				e.mu.Lock()
+				e.busy = false
+				e.mu.Unlock()
+			}()
+			ctx, cancel := context.WithTimeout(context.Background(), e.getReconcileTimeout())
+			defer cancel()
+			_ = e.recoverState(ctx)
+		}()
+		return
+	}
 	_, err := os.Lstat(e.journalPath())
 	hist := e.History()
 	if err != nil && (len(hist) == 0 || hist[0].Status != "running") {
-		if st, ok := e.loadState(); ok && !strings.HasPrefix(st.Phase, "final:") {
-			e.busy = true
-			go func() {
-				defer func() {
-					e.mu.Lock()
-					e.busy = false
-					e.mu.Unlock()
-				}()
-				e.recoverState()
-			}()
-		}
 		return
 	}
 	e.busy = true // set before the HTTP server can take another apply
@@ -588,8 +614,7 @@ func (e *Engine) startRecovery() {
 // openRuns are the records something may still finish: the one msiexec holds, or else the newest
 // and the one the step log names.
 func (e *Engine) openRuns() []string {
-	var pending pendingMSIUpdate
-	if raw, err := os.ReadFile(e.pendingPath()); err == nil && json.Unmarshal(raw, &pending) == nil && pending.RunID != "" {
+	if pending, ok := readPending(e); ok {
 		return []string{pending.RunID}
 	}
 	var open []string

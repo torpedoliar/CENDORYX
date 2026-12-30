@@ -174,6 +174,7 @@ func TestWindowsStateEmptyOrCorruptIsIgnored(t *testing.T) {
 
 // A zero-filled updater.conf is replaced from the valid copy kept with the state.
 func TestZeroedConfigRestoredFromValidCopy(t *testing.T) {
+	t.Cleanup(updater.SetStateTrustForTest(true))
 	t.Setenv("CENDORYX_UPDATER_STATE_DIR", t.TempDir())
 	cfg := `
 CENDORYX_UPDATER_PRODUCT=cendoryx
@@ -204,3 +205,209 @@ CENDORYX_UPDATER_VERSION_URL=http://127.0.0.1:8080/v1/version
 		t.Fatalf("load after zero fill = %+v, %v", got, err)
 	}
 }
+
+func writeStateFile(t *testing.T, cfg updater.Config, st map[string]any) {
+	t.Helper()
+	if err := os.MkdirAll(stateDirOf(cfg), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(st)
+	if err := os.WriteFile(filepath.Join(stateDirOf(cfg), "updater-state.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitRecovery(t *testing.T, cfg updater.Config, eng *updater.Engine) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
+		if _, err := os.Stat(filepath.Join(stateDirOf(cfg), "updater-state.json")); os.IsNotExist(err) && !eng.Busy() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("state recovery did not finish")
+}
+
+// Guard (1): the old version answering after install began does not prove the data is unchanged.
+func TestStateRecoveryAfterInstallDoesNotClaimDataUnchanged(t *testing.T) {
+	t.Cleanup(updater.SetTargetOSForTest("windows"))
+	r := newRig(t)
+	run := updater.RunRecord{ID: "7d1e2f3a-3333-4333-8333-333333333333", Product: release.ProductCendoryx, FromVersion: "0.1.0", ToVersion: "0.2.0", Trigger: "upload", Status: "running", StartedAt: time.Now().UTC(), Step: "install"}
+	r.seedHistory(run)
+	writeStateFile(t, r.cfg, map[string]any{"run_id": run.ID, "product": run.Product, "phase": "install", "from_version": "0.1.0", "to_version": "0.2.0", "trigger": "upload", "started_at": run.StartedAt})
+	back := r.engine()
+	waitRecovery(t, r.cfg, back)
+	h := back.History()
+	if len(h) != 1 || h[0].Status != "rolled_back" || !h[0].Recovered || h[0].DataUnchanged || h[0].Step != "install" {
+		t.Fatalf("history = %+v, want rolled_back with DataUnchanged=false and step install (check, not restored)", h)
+	}
+	if h[0].ErrorMessage == "" || strings.Contains(h[0].ErrorMessage, "nothing was replaced") {
+		t.Fatalf("message = %q", h[0].ErrorMessage)
+	}
+}
+
+// Guard (2): a pending file that is missing, empty or corrupt lets the valid state do the recovery.
+func TestStateRecoveryWhenPendingIsMissingEmptyOrCorrupt(t *testing.T) {
+	t.Cleanup(updater.SetTargetOSForTest("windows"))
+	for name, content := range map[string]*string{
+		"missing": nil,
+		"empty":   ptr(""),
+		"zeros":   ptr(strings.Repeat("\x00", 64)),
+		"corrupt": ptr(`{"run_id":`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			run := updater.RunRecord{ID: "8e2f3a4b-4444-4444-8444-444444444444", Product: release.ProductCendoryx, FromVersion: "0.1.0", ToVersion: "0.2.0", Trigger: "upload", Status: "running", StartedAt: time.Now().UTC(), Step: "install"}
+			r.seedHistory(run)
+			writeStateFile(t, r.cfg, map[string]any{"run_id": run.ID, "product": run.Product, "phase": "install", "from_version": "0.1.0", "to_version": "0.2.0", "trigger": "upload", "started_at": run.StartedAt})
+			pending := filepath.Join(r.cfg.DataDir, "updater-pending.json")
+			if content != nil {
+				if err := os.WriteFile(pending, []byte(*content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			back := r.engine()
+			waitRecovery(t, r.cfg, back)
+			h := back.History()
+			if len(h) != 1 || h[0].Status != "rolled_back" || !h[0].Recovered || h[0].ReasonCode != "interrupted" {
+				t.Fatalf("history = %+v", h)
+			}
+			// The damaged pending file is gone once the run is final.
+			if _, err := os.Stat(pending); !os.IsNotExist(err) {
+				t.Fatalf("damaged pending file left behind: %v", err)
+			}
+		})
+	}
+}
+
+// Guard (2): while Windows Installer is still active the run is not closed and no service started.
+func TestStateRecoveryWaitsWhileMSIActive(t *testing.T) {
+	t.Cleanup(updater.SetTargetOSForTest("windows"))
+	r := newRig(t)
+	// Installer stays active past the short test budget: never idle.
+	t.Cleanup(updater.SetMSICheckForTest(func() error { return os.ErrDeadlineExceeded }))
+	run := updater.RunRecord{ID: "9f3a4b5c-5555-4555-8555-555555555555", Product: release.ProductCendoryx, FromVersion: "0.1.0", ToVersion: "0.2.0", Trigger: "upload", Status: "running", StartedAt: time.Now().UTC(), Step: "install"}
+	r.seedHistory(run)
+	writeStateFile(t, r.cfg, map[string]any{"run_id": run.ID, "product": run.Product, "phase": "install", "from_version": "0.1.0", "to_version": "0.2.0", "trigger": "upload", "started_at": run.StartedAt})
+	back := r.engine()
+	back.SetReconcileTimeoutForTest(300 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	if err := back.RecoverStateForTest(ctx); err == nil {
+		t.Fatal("recovery closed the run while Windows Installer was active")
+	}
+	h := back.History()
+	if len(h) != 1 || h[0].Status != "running" || slicesContains(r.events, "start") || slicesContains(r.events, "stop") {
+		t.Fatalf("history = %+v events = %v", h, r.events)
+	}
+	if _, err := os.Stat(filepath.Join(stateDirOf(r.cfg), "updater-state.json")); err != nil {
+		t.Fatalf("state removed while installer active: %v", err)
+	}
+}
+
+// Guard (3): a state whose run ID is not in the (lost or zeroed) history is settled once,
+// recorded in the rebuilt history, and the next boot does nothing.
+func TestStateOrphanSettledOnceWhenHistoryLost(t *testing.T) {
+	t.Cleanup(updater.SetTargetOSForTest("windows"))
+	r := newRig(t)
+	r.write(filepath.Join(r.cfg.DataDir, "updater-history.json"), strings.Repeat("\x00", 64))
+	started := time.Date(2026, 12, 30, 1, 0, 0, 0, time.UTC)
+	writeStateFile(t, r.cfg, map[string]any{"run_id": "a04b5c6d-6666-4666-8666-666666666666", "product": release.ProductCendoryx, "phase": "install", "from_version": "0.1.0", "to_version": "0.2.0", "trigger": "upload", "started_at": started})
+	first := r.engine()
+	waitRecovery(t, r.cfg, first)
+	h := first.History()
+	if len(h) != 1 || h[0].ID != "a04b5c6d-6666-4666-8666-666666666666" || h[0].Status == "succeeded" || h[0].DataUnchanged {
+		t.Fatalf("history after orphan recovery = %+v", h)
+	}
+	if _, err := os.Stat(filepath.Join(stateDirOf(r.cfg), "updater-state.json")); !os.IsNotExist(err) {
+		t.Fatalf("orphan state left behind: %v", err)
+	}
+	finished := *h[0].FinishedAt
+	events := len(r.events)
+	second := r.engine()
+	for end := time.Now().Add(5 * time.Second); second.Busy() && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	}
+	h2 := second.History()
+	if len(h2) != 1 || h2[0].Status != h[0].Status || !h2[0].FinishedAt.Equal(finished) || len(r.events) != events {
+		t.Fatalf("second boot changed the run: %+v (was %+v)", h2, h)
+	}
+}
+
+// Guard (4): the state stays when the final history cannot be saved, and is removed on the
+// next start once it can.
+func TestStateKeptWhenFinalHistoryWriteFails(t *testing.T) {
+	t.Cleanup(updater.SetTargetOSForTest("windows"))
+	r := newRig(t)
+	run := updater.RunRecord{ID: "b15c6d7e-7777-4777-8777-777777777777", Product: release.ProductCendoryx, FromVersion: "0.1.0", ToVersion: "0.2.0", Trigger: "upload", Status: "running", StartedAt: time.Now().UTC(), Step: "verify"}
+	r.seedHistory(run)
+	writeStateFile(t, r.cfg, map[string]any{"run_id": run.ID, "product": run.Product, "phase": "verify", "from_version": "0.1.0", "to_version": "0.2.0", "trigger": "upload", "started_at": run.StartedAt})
+	// A non-empty folder where the history tmp file must go: the durable write fails without
+	// removing it.
+	hist := filepath.Join(r.cfg.DataDir, "updater-history.json")
+	if err := os.MkdirAll(filepath.Join(hist+".tmp", "hold"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	back := r.engine()
+	back.SetReconcileTimeoutForTest(time.Second)
+	if err := back.RecoverStateForTest(context.Background()); err == nil {
+		t.Fatal("recovery reported success although the history could not be saved")
+	}
+	if _, err := os.Stat(filepath.Join(stateDirOf(r.cfg), "updater-state.json")); err != nil {
+		t.Fatalf("state removed although the final history was not saved: %v", err)
+	}
+	// Once the folder is writable, the next start finishes the run and the state goes.
+	if err := os.RemoveAll(hist + ".tmp"); err != nil {
+		t.Fatal(err)
+	}
+	again := r.engine()
+	waitRecovery(t, r.cfg, again)
+	h := again.History()
+	// The record the history had before was "running"; the recovered verdict is judgeable by
+	// its own fields even without DataUnchanged.
+	if len(h) == 0 || h[0].Status != "rolled_back" || !h[0].Recovered || h[0].ReasonCode != "interrupted" {
+		t.Fatalf("history after writable again = %+v", h)
+	}
+	if _, err := os.Stat(filepath.Join(stateDirOf(r.cfg), "updater-state.json")); !os.IsNotExist(err) {
+		t.Fatalf("state left after the history was saved: %v", err)
+	}
+}
+
+// Config copy: a healthy live file is never rewritten; an untrusted copy is refused; a failed
+// write is reported.
+func TestConfigCopySafety(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("CENDORYX_UPDATER_STATE_DIR", state)
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "updater.conf")
+	body := "CENDORYX_UPDATER_PRODUCT=cendoryx\nCENDORYX_UPDATER_TOKEN=0123456789abcdef\nCENDORYX_UPDATER_LISTEN_ADDR=127.0.0.1:18910\nCENDORYX_UPDATER_DATA_DIR=" + dir + "\nCENDORYX_UPDATER_BIN_DIR=" + dir + "\nCENDORYX_UPDATER_MIGRATIONS_DIR=" + dir + "\\m\nCENDORYX_UPDATER_DATABASE_URL=postgres://u:p@127.0.0.1:5432/d\nCENDORYX_UPDATER_READY_URL=http://127.0.0.1:8080/readyz\nCENDORYX_UPDATER_VERSION_URL=http://127.0.0.1:8080/v1/version\n"
+	_ = os.WriteFile(conf, []byte(body), 0o600)
+	// Healthy config: LoadConfig succeeds but writes no copy when the state folder is not trusted.
+	t.Cleanup(updater.SetStateTrustForTest(false))
+	before, _ := os.Stat(conf)
+	if _, _, err := updater.LoadConfig(conf); err != nil {
+		t.Fatalf("healthy load: %v", err)
+	}
+	after, _ := os.Stat(conf)
+	if !before.ModTime().Equal(after.ModTime()) || before.Size() != after.Size() {
+		t.Fatalf("healthy config rewritten: %v -> %v", before.ModTime(), after.ModTime())
+	}
+	// Zeroed config + untrusted state folder: the copy is not used and the live file not written.
+	_ = os.WriteFile(conf, make([]byte, 128), 0o600)
+	if _, _, err := updater.LoadConfig(conf); err == nil {
+		t.Fatal("zeroed config accepted from an untrusted state folder")
+	}
+	if raw, _ := os.ReadFile(conf); len(raw) != 128 {
+		t.Fatal("untrusted copy rewrote the live config")
+	}
+	// A valid copy that is a link is refused too.
+	t.Cleanup(updater.SetStateTrustForTest(true))
+	real := filepath.Join(t.TempDir(), "real")
+	_ = os.WriteFile(real, []byte(body), 0o600)
+	_ = os.Remove(filepath.Join(state, "updater.conf.valid"))
+	link(t, filepath.Join(real), filepath.Join(state, "updater.conf.valid"))
+	if err := updater.LoadConfigErrorForTest(conf); err == nil {
+		t.Fatal("a linked config copy was used")
+	}
+}
+
+func ptr(s string) *string { return &s }
