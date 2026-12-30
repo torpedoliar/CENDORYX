@@ -337,7 +337,7 @@ function Migrate([string]$appPw) {
     $bpwFile = Join-Path $Root 'backup-role.pw'
     $bpw = if (Test-Path $bpwFile) { (Get-Content $bpwFile -Raw).Trim() } else { '' }
     if (-not $bpw) {
-        $bpw = RandomString 32
+        $bpw = RandomPassword
         [IO.File]::WriteAllText($bpwFile, $bpw, (New-Object Text.UTF8Encoding $false))
     }
     $exists = Scalar 'postgres' "SELECT count(*) FROM pg_roles WHERE rolname = 'cendoryx_backup'"
@@ -355,7 +355,11 @@ function SetConfLine([string]$key, [string]$value) {
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i].StartsWith("$key=") -and $lines[$i] -ne $want) { $lines[$i] = $want; $changed = $true }
     }
-    if ($changed) { [IO.File]::WriteAllText($Conf, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false)) }
+    if ($changed) {
+        # Swapped in one step: a cut in the middle leaves the old file. The file's rights stay.
+        [IO.File]::WriteAllText("$Conf.new", ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
+        [IO.File]::Replace("$Conf.new", $Conf, [NullString]::Value)
+    }
     return $changed
 }
 
@@ -576,10 +580,25 @@ function ImportBasemap([string]$source) {
 
 # SyncBootstrap makes an existing bootstrap file match the chosen ports and the cluster's
 # port; secrets and every other line stay.
+# Up to 0.5.0 the backup role's password was raw base64, and a '/' in it ends the host part of
+# the URL: every backup from the dashboard failed. The URL gets the role's password (Migrate
+# sets the role from the same file) percent-encoded. The password itself does not change, so
+# an older version reads the line too, and there is no moment the two disagree.
+function SyncBackupPassword {
+    $bpwFile = Join-Path $Root 'backup-role.pw'
+    if (-not (Test-Path $bpwFile)) { return }
+    $m = Select-String -Path $Conf -Pattern '^CENDORYX_BACKUP_DATABASE_URL=(postgres://cendoryx_backup:)[^@]*(@.*)$'
+    if (-not $m) { return }
+    $g = $m.Matches[0].Groups
+    $url = $g[1].Value + [uri]::EscapeDataString((Get-Content $bpwFile -Raw).Trim()) + $g[2].Value
+    if (SetConfLine 'CENDORYX_BACKUP_DATABASE_URL' $url) { Log 'bootstrap file: the backup URL now carries the backup role''s password' }
+}
+
 function SyncBootstrap {
     $url = (Select-String -Path $Conf -Pattern '^CENDORYX_DATABASE_URL=(.*)$').Matches[0].Groups[1].Value
     $newUrl = $url -replace '@127\.0\.0\.1:\d+/', "@127.0.0.1:$PgPort/"
     if (SetConfLine 'CENDORYX_DATABASE_URL' $newUrl) { Log "bootstrap file: database port is now $PgPort" }
+    SyncBackupPassword
     if (SetConfLine 'CENDORYX_LISTEN_ADDR' "0.0.0.0:$DashboardPort") { Log "bootstrap file: dashboard port is now $DashboardPort" }
     if (SetConfLine 'CENDORYX_AGENT_LISTEN_ADDR' "0.0.0.0:$AgentPort") { Log "bootstrap file: device port is now $AgentPort" }
     # Add the flag when the operator now declares https; an existing value is theirs.
@@ -646,6 +665,27 @@ function WriteBootstrap([string]$appPw, [string]$backupPw) {
     EnsureUpdaterConfig
 }
 
+# Rollback runs what is in updater-cache as SYSTEM, while the service may write the rest of the
+# data folder: this one belongs to SYSTEM and Administrators only.
+function SecureMsiCache {
+    $cache = Join-Path $DataDir 'updater-cache'
+    $item = Get-Item -LiteralPath $cache -Force -ErrorAction SilentlyContinue
+    # A file or a link planted under the name would send the rights somewhere else.
+    if ($item -and (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) { $item.Delete() }
+    New-Item -ItemType Directory -Force -Path $cache | Out-Null
+    Exec 'icacls.exe' @($cache, '/setowner', '*S-1-5-32-544', '/L') | Out-Null
+    # Drops rights planted on the folder itself; Restrict only replaces the inherited ones.
+    Exec 'icacls.exe' @($cache, '/reset', '/L') | Out-Null
+    Restrict $cache @()
+    # Links inside go (never what they point at); files keep no rights of their own. No /T:
+    # nothing here walks into a folder.
+    Get-ChildItem -Force -LiteralPath $cache | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $_.Delete() }
+    if (Get-ChildItem -Force -LiteralPath $cache) {
+        Exec 'icacls.exe' @((Join-Path $cache '*'), '/setowner', '*S-1-5-32-544', '/C', '/L') | Out-Null
+        Exec 'icacls.exe' @((Join-Path $cache '*'), '/reset', '/C', '/L') | Out-Null
+    }
+}
+
 function SecureFiles {
     New-Item -ItemType Directory -Force -Path $DataDir, $Backups | Out-Null
     Restrict $Root @()
@@ -653,6 +693,7 @@ function SecureFiles {
     Exec 'icacls.exe' @($Root, '/grant', ($ServiceAccount + ':(RX)')) | Out-Null
     Exec 'icacls.exe' @($Conf, '/grant', ($ServiceAccount + ':(R)')) | Out-Null
     Exec 'icacls.exe' @($DataDir, '/grant', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
+    SecureMsiCache
     Exec 'icacls.exe' @($Logs, '/grant', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
     Exec 'icacls.exe' @($PgData, '/grant', '*S-1-5-20:(OI)(CI)M') | Out-Null
     Exec 'icacls.exe' @($Backups, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '/grant:r', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
