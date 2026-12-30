@@ -19,6 +19,7 @@ import (
 var (
 	msiCheckFn     = msiInProgress
 	stateTrustFn   = statePathTrusted
+	stateLockFn    = stateLockHeld
 	stateWaitDelay = 100 * time.Millisecond
 )
 
@@ -238,15 +239,18 @@ func restoreConfigCopy(path, copyPath string) error {
 	return confValid(path)
 }
 
-// waitMSIIdle waits, bounded by ctx, until Windows Installer is not running an installation.
+// waitMSIIdle waits, bounded by ctx, until Windows Installer is not running an installation
+// and the boot recovery task is not finishing this run: while it holds the state lock the
+// installer work and the verdict belong to it, and closing the run now would be too early.
 func waitMSIIdle(ctx context.Context) bool {
+	idle := func() bool { return msiCheckFn() == nil && !stateLockFn() }
 	for {
-		if msiCheckFn() == nil {
+		if idle() {
 			return true
 		}
 		select {
 		case <-ctx.Done():
-			return msiCheckFn() == nil
+			return idle()
 		case <-time.After(stateWaitDelay):
 		}
 	}
@@ -334,7 +338,7 @@ func (e *Engine) recoverStateLocked(ctx context.Context) error {
 	slog.Warn("finishing an interrupted Windows update from state", "run", st.RunID, "phase", st.Phase)
 	toAlive, fromAlive := e.probeVersion(rec.ToVersion), e.probeVersion(rec.FromVersion)
 	if !toAlive && !fromAlive {
-		if msiCheckFn() != nil {
+		if msiCheckFn() != nil || stateLockFn() {
 			return errors.New("Windows Installer is still active")
 		}
 		_ = e.waitDB()
@@ -342,8 +346,9 @@ func (e *Engine) recoverStateLocked(ctx context.Context) error {
 		_ = e.waitReadyWithTimeout(ctx, "", e.cfg.HealthTimeout)
 		toAlive, fromAlive = e.probeVersion(rec.ToVersion), e.probeVersion(rec.FromVersion)
 	}
-	// Never close the run while an installer is active: the outcome is not known yet.
-	if msiCheckFn() != nil {
+	// Never close the run while an installer is active or boot recovery still holds the
+	// state lock: the outcome is not known yet.
+	if msiCheckFn() != nil || stateLockFn() {
 		return errors.New("Windows Installer is still active")
 	}
 	e.decideRecovered(&rec, st, toAlive, fromAlive, false)

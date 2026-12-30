@@ -69,6 +69,13 @@ func SetMSICheckForTest(fn func() error) (restore func()) {
 	return func() { msiCheckFn = prev }
 }
 
+// SetStateLockForTest replaces the boot recovery state-lock probe.
+func SetStateLockForTest(fn func() bool) (restore func()) {
+	prev := stateLockFn
+	stateLockFn = fn
+	return func() { stateLockFn = prev }
+}
+
 // RecoverStateForTest runs the state recovery synchronously.
 func (e *Engine) RecoverStateForTest(ctx context.Context) error { return e.recoverState(ctx) }
 

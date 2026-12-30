@@ -305,6 +305,40 @@ func TestStateRecoveryWaitsWhileMSIActive(t *testing.T) {
 	}
 }
 
+// Boot recovery (recovery.ps1) holds the state lock while it inspects/repairs the run: the
+// service must wait instead of closing the run before the repair has settled.
+func TestStateRecoveryWaitsWhileBootRecoveryHoldsStateLock(t *testing.T) {
+	t.Cleanup(updater.SetTargetOSForTest("windows"))
+	r := newRig(t)
+	locked := true
+	t.Cleanup(updater.SetStateLockForTest(func() bool { return locked }))
+	run := updater.RunRecord{ID: "c26d7e8f-8888-4888-8888-888888888888", Product: release.ProductCendoryx, FromVersion: "0.1.0", ToVersion: "0.2.0", Trigger: "upload", Status: "running", StartedAt: time.Now().UTC(), Step: "install"}
+	r.seedHistory(run)
+	writeStateFile(t, r.cfg, map[string]any{"run_id": run.ID, "product": run.Product, "phase": "install", "from_version": "0.1.0", "to_version": "0.2.0", "trigger": "upload", "started_at": run.StartedAt})
+	back := r.engine()
+	ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+	defer cancel()
+	if err := back.RecoverStateForTest(ctx); err == nil {
+		t.Fatal("recovery closed the run while boot recovery held the state lock")
+	}
+	h := back.History()
+	if len(h) != 1 || h[0].Status != "running" || slicesContains(r.events, "start") || slicesContains(r.events, "stop") {
+		t.Fatalf("history = %+v events = %v", h, r.events)
+	}
+	if _, err := os.Stat(filepath.Join(stateDirOf(r.cfg), "updater-state.json")); err != nil {
+		t.Fatalf("state removed while boot recovery held the lock: %v", err)
+	}
+	// Once boot recovery lets go, the same start closes the run.
+	locked = false
+	if err := back.RecoverStateForTest(context.Background()); err != nil {
+		t.Fatalf("recovery after unlock: %v", err)
+	}
+	h = back.History()
+	if len(h) != 1 || h[0].Status != "rolled_back" || !h[0].Recovered || h[0].ReasonCode != "interrupted" {
+		t.Fatalf("history after unlock = %+v", h)
+	}
+}
+
 // Guard (3): a state whose run ID is not in the (lost or zeroed) history is settled once,
 // recorded in the rebuilt history, and the next boot does nothing.
 func TestStateOrphanSettledOnceWhenHistoryLost(t *testing.T) {
