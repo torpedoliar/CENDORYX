@@ -1,0 +1,163 @@
+# Memperbarui server lewat dashboard (Cendoryx 0.6.0)
+
+Panduan ini dibuat untuk staf kantor dan admin dashboard yang bukan tim IT. Mulai versi **0.6.0**, seluruh pembaruan server dilakukan langsung dari layar dashboard tanpa membuka terminal.
+
+Hasil akhirnya: server memakai versi terbaru dengan data tetap utuh, atau kembali ke versi lama secara aman bila terjadi kendala. Sebelum mulai, siapkan akun **admin server** dan pastikan komputer server tetap menyala sampai selesai.
+
+> **Penting sebelum naik dari 0.5.0 atau 0.4.0 ke 0.6.0:** lompatan ini masih memakai mesin pembaru lama. Buat **cadangan penuh** terlebih dahulu, pastikan ruang kosong disk server minimal **5 GB**, dan jangan mematikan komputer server selama pembaruan berjalan. Jika listrik padam di tengah pembaruan ini, jangan mencoba memasang ulang sendiri; segera hubungi penyedia layanan Anda.
+
+> **Urutan wajib:** penyedia layanan harus memperbarui **License Server ke 0.6.0 terlebih dahulu**, baru server MDM.
+
+> **Catatan pengguna Docker:** jika server Anda berjalan di Docker, layar dashboard hanya menampilkan informasi versi baru dan kontak penyedia layanan (**Pembaruan server ini**). Tidak ada tombol **Periksa**, **Pilih waktu**, unggah berkas, maupun **Pasang lagi**. Hubungi penyedia layanan Anda untuk jadwal pembaruan.
+
+**Status pengujian:** mesin pembaru 0.6.0 sudah diuji di kontainer Linux offline (Ubuntu 24.04 dan Debian 12). Tampilan empat langkah baru di peramban nyata, pembaruan daring dari daftar rilis License Server, pembaruan VM Windows untuk 0.6.0, Windows Server, HP fisik, pendaftaran QR, dan lisensi resmi **belum diuji**. Rincian teknis ada di [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md).
+
+## Yang berubah di 0.6.0
+
+- Pembaruan dipandu **empat langkah**: **Periksa**, **Pilih waktu**, **Berjalan**, dan **Selesai**.
+- Fitur **pasang otomatis tiap malam dihapus**. Mulai 0.6.0, tidak ada versi baru yang terpasang sendiri tanpa persetujuan Anda.
+- Pengaturan **Jam pembaruan** (bawaan 01.00 sampai 04.00 zona waktu lokal, misalnya WIB) menjadi satu-satunya jadwal untuk pilihan **Malam ini**.
+- Jika pembaruan gagal, layar menjelaskan penyebabnya dengan bahasa biasa dan menyediakan tombol **Unduh laporan** yang tidak memuat data HP maupun karyawan.
+- Jika server memakai Windows 0.2.6 sampai 0.5.0 dan cadangan dari dashboard pernah gagal karena sandi berisi garis miring (`/`), masalah itu otomatis diperbaiki saat naik ke 0.6.0.
+
+## Cara membuka halaman pembaruan
+
+1. Masuk ke dashboard MDM memakai akun **admin server**.
+   - **Hasil:** menu utama tampil di layar.
+2. Buka menu **Pengaturan**, pilih **Server**, lalu buka tab **Pembaruan** di kartu **Pengaturan instalasi**. (Pada versi lama sebelum 0.5.0, buka **Pengaturan**, cari kartu **Pengaturan instalasi**, lalu pilih **Pembaruan**.)
+   - **Hasil:** bila ada versi baru, layar menampilkan **Versi \<versi\>**, label **Siap dipasang**, dan daftar perubahan. Bila sudah terbaru, layar menulis **Server Anda sudah versi terbaru.**
+3. Jika yang tampil adalah **Pembaruan keamanan penting**, sebaiknya pasang hari ini.
+4. Untuk menunda, tekan **Nanti saja**. Tidak ada yang berubah di server.
+
+Jika server tidak punya sambungan internet, tekan **Server tidak punya internet?** di layar awal, lalu ikuti bagian **Memasang dari berkas tanpa internet** di bawah.
+
+## Empat langkah memperbarui server (mulai 0.6.0)
+
+### Langkah 1: Periksa
+
+1. Tekan tombol **Perbarui**.
+   - **Hasil:** layar berpindah ke **Periksa sebelum mulai**. Menekan tombol ini belum mengubah apa pun di server.
+2. Tunggu pemeriksaan lima hal berikut selesai:
+   - **Ruang penyimpanan:** apakah ruang kosong server cukup.
+   - **Cadangan:** apakah ada cadangan yang berhasil dibuat dalam 24 jam terakhir. Bila lebih dari sehari, cadangan baru akan dibuat otomatis tepat sebelum pembaruan dimulai.
+   - **Lisensi:** apakah lisensi aktif dan mencakup versi baru ini.
+   - **Koneksi ke pusat pembaruan:** apakah server bisa menjangkau License Server dan jam server sudah benar. (Muncul **Tidak perlu** bila memasang dari berkas.)
+   - **Layanan pembaru:** apakah program pembantu pembaruan siap bekerja.
+3. Periksa warna status tiap baris:
+   - **Siap:** tidak perlu tindakan.
+   - **Belum siap:** tekan **Lihat langkah** di baris itu untuk membereskannya, lalu tekan **Periksa lagi**.
+4. Bila tombol lanjut masih tersembunyi, bereskan baris yang **Belum siap**:
+   - **Ruang penyimpanan penuh:** tekan **Hapus cadangan lama**, baca ringkasannya (3 cadangan terbaru tetap disimpan), lalu tekan **Ya, hapus cadangan lama**.
+   - **Cadangan gagal atau belum ada:** tekan **Buat cadangan sekarang** dan tunggu sampai berhasil. Jika tetap gagal, hubungi penyedia layanan Anda.
+   - **Lisensi habis atau tidak mencakup versi baru:** tekan **Salin nomor pemasangan**, hubungi penyedia layanan Anda untuk perpanjangan, lalu tekan **Periksa lagi** setelah mereka mengabari.
+   - **Koneksi putus:** periksa kabel jaringan atau Wi-Fi komputer server, lalu tekan **Coba sambungkan lagi**. Jika memang tanpa internet, tekan **Pakai cara tanpa internet**.
+   - **Jam server salah:** minta pengelola komputer server membetulkan tanggal dan jam, lalu tekan **Periksa lagi**.
+   - **Layanan pembaru tidak menjawab:** mulai ulang (*Restart*) komputer server dari menu daya, tunggu beberapa menit, lalu buka halaman ini dan tekan **Periksa lagi**. Jika tetap sama, hubungi penyedia layanan Anda.
+5. Setelah semua baris bertuliskan **Siap** (atau **Tidak perlu**), tekan **Lanjut pilih waktu**.
+   - **Hasil:** layar berpindah ke pilihan waktu pemasangan.
+
+### Langkah 2: Pilih waktu
+
+1. Baca kotak **Yang mati selama pembaruan**:
+   - Dashboard tidak bisa dibuka sementara.
+   - Anda tidak bisa mengirim perintah ke HP atau menambah HP baru selama pemasangan.
+   - **HP karyawan tetap bisa dipakai** dan tetap memakai aturan terakhir. HP menyambung lagi sendiri setelah server menyala.
+2. Pilih salah satu waktu:
+   - **Malam ini, 01.00–04.00** (**Disarankan**): server memasang sendiri saat jam kantor sepi. Anda tidak perlu menunggu. Biarkan komputer server tetap menyala.
+   - **Sekarang**: pemasangan dimulai begitu Anda menyetujui.
+   - *(Jam **Malam ini** mengikuti pengaturan **Jam pembaruan**. Bila jam server selisih lebih dari 5 menit saat memasang tanpa internet, pilihan malam ini dikunci sampai jam dibetulkan.)*
+3. Centang **Saya setuju memasang versi \<versi\>.**
+4. Tekan **Setuju dan jadwalkan** (untuk malam ini) atau **Setuju dan mulai** (untuk sekarang).
+   - **Hasil untuk malam ini:** layar menampilkan **Dijadwalkan malam ini**. Anda boleh menutup halaman atau menekan **Ke Beranda**. Selama belum mulai, Anda masih bisa menekan **Ubah waktu** atau **Batalkan jadwal**. Jika server mati melewati akhir jadwal, pemasangan dibatalkan dan Anda diberi pengingat besok pagi (tidak digeser otomatis).
+   - **Hasil untuk sekarang:** layar langsung masuk ke langkah **Berjalan**.
+
+### Langkah 3: Berjalan
+
+1. Layar menampilkan kemajuan lima tahap (**Langkah 1 dari 5** sampai **5 dari 5**):
+   1. **Memeriksa berkas resmi:** memastikan berkas asli dan utuh.
+   2. **Menyimpan cadangan:** menyalin data sebelum apa pun diubah.
+   3. **Memasang versi baru:** dashboard mulai tidak bisa dibuka di tahap ini.
+   4. **Menyesuaikan data:** menyiapkan data untuk versi baru.
+   5. **Menyalakan dan memeriksa:** memastikan server sehat; bila tidak, versi lama dipasang lagi.
+2. **Halaman ini boleh ditutup**, tetapi **jangan mematikan komputer server**.
+3. Saat dashboard mati sementara, layar menampilkan **Server sedang dipasang ulang** dan mencoba menyambung sendiri. **Anda tidak perlu memuat ulang halaman.** Lamanya dashboard mati bergantung pada besar database dan kecepatan disk server.
+   - *(Pada server Windows, layanan pembaru ikut berhenti saat pemasangan berlangsung, jadi tahap akhir baru ditandai selesai sesudah server kembali menyala.)*
+4. Jika layar menunggu lebih dari 30 menit dan berubah menjadi **Belum tersambung lagi**:
+   - Biarkan komputer server tetap menyala.
+   - Jangan memasang ulang apa pun sendiri.
+   - Hubungi penyedia layanan Anda dan sebutkan **nomor pemasangan** yang tampil di layar (format `CDX-XXXX-XXXX`).
+
+### Langkah 4: Selesai
+
+Layar memuat ulang sendiri dan menampilkan salah satu dari lima hasil berikut:
+
+| Judul di layar | Artinya | Data aman? | Yang harus Anda lakukan |
+|---|---|---|---|
+| **Berhasil. Versi \<versi\> sudah terpasang** | Versi baru menyala dan diperiksa sehat. | Ya | Tekan **Ke Beranda**. Anda bisa kembali bekerja seperti biasa. |
+| **Pembaruan tidak jadi dimulai. Tidak ada yang berubah.** | Pemasangan berhenti sebelum apa pun diganti (misalnya ruang penuh, cadangan gagal, berkas ditolak, atau listrik padam saat awal). | Ya (**Data tidak disentuh.**) | Bereskan sebab yang tertulis, lalu tekan **Periksa lagi**. |
+| **Pembaruan gagal, sudah kembali otomatis** | Versi baru bermasalah atau listrik padam di tengah; server sudah mengembalikan program dan data versi lama serta sehat kembali. | Ya | Tidak perlu tindakan. Dashboard bisa dipakai. Versi yang gagal tidak akan dicoba ulang otomatis. |
+| **Pembaruan gagal, sudah kembali. Ada 1 hal yang perlu dicek** | Versi lama sudah hidup lagi, tetapi sistem belum bisa memastikan data kembali penuh (umumnya di Windows sesudah penyesuaian data). | **Tidak dinyatakan aman otomatis**; layar menulis waktu cadangan pra-pembaruan yang tersimpan | Tekan **Buat cadangan sekarang** di kotak **Cek cadangan** dan tunggu sampai tertulis **Berhasil**. Bila ada data yang terasa tidak sesuai, hubungi penyedia layanan Anda. |
+| **Pembaruan gagal dan belum pulih sendiri** | Versi lama belum terbukti hidup atau pemulihan data gagal. | Belum bisa dipastikan | **Jangan memasang ulang atau memulihkan apa pun sendiri.** Biarkan server menyala, lalu hubungi penyedia layanan Anda hari ini dengan menyebutkan **nomor pemasangan**. |
+
+**Jika muncul kotak Laporan kegagalan:**
+- Bila server terhubung ke License Server 0.6.0, laporan dikirim otomatis tanpa data HP, nomor seri, nama perusahaan, atau email karyawan. Jika belum terkirim, server mencoba ulang tiap jam sampai 7 hari.
+- Bila server tanpa internet (atau pengiriman berhenti), tekan **Unduh laporan**, lalu kirim berkas `laporan-pembaruan-<versi>.txt` itu ke penyedia layanan Anda lewat email atau WhatsApp.
+
+## Memasang dari berkas tanpa internet
+
+1. Minta berkas pembaruan resmi dari penyedia layanan Anda. Simpan di komputer yang Anda pakai membuka dashboard (boleh lewat flashdisk).
+2. Di halaman **Pembaruan**, tekan **Server tidak punya internet?**.
+3. Tekan **Pilih berkas pembaruan** (atau tarik berkas ke kotak yang tersedia) dan pilih berkas tadi.
+   - **Hasil:** layar menulis **Memeriksa apakah berkas ini asli dan utuh…** Belum ada yang diubah.
+4. Jika tampil **Berkas asli dan utuh** (**Asli**), tekan **Perbarui** untuk masuk ke **Langkah 1: Periksa** seperti biasa.
+5. Jika tampil **Berkas ini tidak bisa dipakai**, artinya berkas rusak, bukan resmi, salah produk, salah tipe server, atau versinya tidak lebih baru. Tidak ada yang diubah. Salin ulang berkas asli dari penyedia layanan (jangan dibuka atau diubah isinya), lalu tekan **Pilih berkas lain**.
+
+## Kembali ke versi sebelumnya (tombol di dashboard)
+
+Tombol **Pasang lagi v\<versi\>** muncul di bagian **Riwayat pembaruan** jika pembaruan terakhir berhasil dan versi lama masih tersimpan di server.
+
+- Mulai 0.6.0 di Windows, saat naik versi dari 0.4.0 atau 0.5.0, installer mencoba menyimpan paket MSI versi lama agar tombol ini tetap tersedia (selama cache Windows Installer masih ada dan folder aman). Bila tidak tersedia, tombol tidak muncul.
+- Tombol ini mengembalikan **program** versi lama, bukan perubahan database.
+- Bila Anda perlu mengembalikan data juga, hubungi penyedia layanan Anda.
+
+## Pengingat pembaruan
+
+Admin server menerima pengingat di ikon lonceng **Notifikasi** (serta email dan Telegram bila diaktifkan) saat:
+- Ada versi baru tersedia.
+- Pembaruan tertunda 30 hari atau 60 hari.
+- Ada **Pembaruan keamanan penting**.
+- Versi yang terpasang sudah tidak didukung lagi.
+- Jadwal **Malam ini** terlewat karena server mati atau ada syarat yang belum siap.
+
+Pengingat tertutup sendiri setelah server diperbarui.
+
+## Yang perlu Anda ketahui sebelum naik dari 0.5.0 atau 0.4.0
+
+1. Pada lompatan dari 0.5.0 atau 0.4.0 ke 0.6.0, yang menjalankan pemasangan masih **pembaru versi lama**. Layar empat langkah baru muncul **sesudah** 0.6.0 terpasang.
+2. Sebelum memulai:
+   - Pastikan penyedia layanan sudah memperbarui **License Server ke 0.6.0**.
+   - Buat **cadangan penuh** terlebih dahulu di dashboard dan simpan salinannya di luar server.
+   - Pastikan ruang kosong disk server minimal **5 GB**.
+   - Pastikan tidak ada jadwal mati listrik.
+3. **Jika listrik padam di tengah lompatan 0.5.0 atau 0.4.0 ke 0.6.0:** jangan mengulang pemasangan atau memulihkan cadangan sendiri. Biarkan server menyala, catat nomor pemasangan (`CDX-XXXX-XXXX`), dan hubungi penyedia layanan Anda.
+
+## Bagian khusus penyedia layanan: pemulihan bila lompatan 0.5.0/0.4.0 terputus
+
+Bagian ini hanya untuk **penyedia layanan / admin IT** yang memegang akses terminal server pelanggan. Pelanggan non-IT tidak perlu menjalankan langkah ini.
+
+Pada pengujian lompatan **pembaru 0.5.0 ke 0.6.0**, ada dua keadaan saat listrik padam yang membutuhkan tindakan penyedia lewat terminal:
+
+1. **Setelah 0.5.0 sempat gagal karena listrik padam saat cadangan, lalu berhasil naik ke 0.6.0, pembaruan berikutnya ditolak terus (`409 update_running`):**
+   - **Sebab:** catatan percobaan lama di `updater-history.json` masih berstatus `running`, sehingga 0.6.0 menganggap masih ada pembaruan berjalan.
+   - **Tindakan penyedia:** pastikan tidak ada proses `cendoryx-updater` yang sedang memasang apa pun. Cadangkan berkas `updater-history.json` terlebih dahulu, hentikan layanan pembaru sementara, periksa entri lama yang menggantung di `running` (bukan pembaruan aktif) lalu perbarui statusnya ke `failed` dengan alasan terputus, kemudian nyalakan kembali layanan pembaru dan cek tombol **Periksa lagi** di dashboard.
+2. **Listrik padam tepat saat migrasi database pada lompatan 0.5.0 ke 0.6.0:**
+   - **Gejala:** program 0.6.0 sudah terpasang dan HP masih terhubung, tetapi migrasi belum tercatat lengkap dan cadangan dashboard gagal `permission denied for table update_approval`.
+   - **Tindakan penyedia:** jalankan ulang installer/skrip upgrade 0.6.0 agar migrasi dan hak akses peran database diterapkan ulang, bersihkan entri `running` yatim di `updater-history.json` seperti butir 1, lalu uji **Buat cadangan sekarang** dan `/readyz`. Bila data terlihat tidak utuh, pulihkan dari cadangan penuh pra-upgrade sesuai [91-Rollback-dan-Pemulihan.md](../00-Panduan/91-Rollback-dan-Pemulihan.md).
+
+## Masalah yang sudah diketahui
+
+- **Docker:** hanya menampilkan info versi baru dan kontak penyedia; tidak ada pembaruan lewat dashboard.
+- **Folder cadangan pembaruan:** `updater-backups` masih berada di dalam folder data (hak akses dibatasi agar aman; pemindahan ke folder khusus root dijadwalkan sesudah 0.6.0).
+- **Volume PostgreSQL terpisah:** bila database PostgreSQL ditaruh di partisi/volume yang berbeda dari folder data MDM, pemeriksaan ruang disk otomatis belum menghitung volume PostgreSQL tersebut.
+- **Lama dashboard mati:** bergantung pada ukuran database dan kecepatan disk server. Jangan menganggap angka pengujian di PC pengembang sebagai waktu pasti.
+- **Hasil uji Linux dan temuan kecil:** rincian hasil uji Linux (termasuk laporan gagal yang baru terkirim 1 jam kemudian dan syarat ruang `/tmp` Linux yang ketat) dicatat di [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md).

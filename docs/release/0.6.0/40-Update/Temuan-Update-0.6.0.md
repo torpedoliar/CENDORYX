@@ -1,0 +1,87 @@
+# Catatan rilis dan temuan update 0.6.0 (MDM dan License Server)
+
+Catatan ini dibuat pada 2026-12-30 untuk perubahan sejak rilis 0.5.0. Pembacanya adalah admin IT, operator License Server, staf penjualan, dan pengelola layanan yang menyiapkan rilis 0.6.0.
+
+Untuk panduan pelanggan non-IT, buka [Memperbarui server lewat dashboard](63-Update-dari-Web.md). Untuk panduan harian License Server, buka [Panduan operasional lisensi](../00-Panduan/Operasional-Lisensi.md). Catatan versi sebelumnya ada di [Temuan update 0.5.0](../../0.5.0/40-Update/Temuan-Update-0.5.0.md).
+
+> **Status paket 0.6.0:** paket rilis 0.6.0 **belum dibangun**. Angka ukuran berkas, hash SHA-256, `versionCode` APK, dan hasil verifikasi manifest diberi penanda `MENUNGGU-060`.
+
+## Yang baru di 0.6.0
+
+- **Pembaruan dipandu empat langkah di dashboard.** Admin server cukup membuka **Pengaturan**, **Server**, tab **Pembaruan** lalu mengikuti langkah **Periksa**, **Pilih waktu**, **Berjalan**, dan **Selesai** tanpa membuka terminal.
+- **Pilihan waktu dan hapus pasang otomatis tiap malam.** Pengaturan pasang otomatis tiap malam (`updates_window_enabled` / `updates_window_time`) dihapus agar setiap versi selalu memerlukan persetujuan admin. Pilihan **Malam ini** memakai **Jam pembaruan** (`central_maintenance_window`, bawaan 01.00–04.00 zona waktu lokal, misalnya WIB).
+- **Pembaruan lebih aman saat gagal atau listrik padam (mulai mesin pembaru 0.6.0).**
+  - Catatan langkah ditulis ke disk sebelum tiap tahap dimulai (`BinDir/updater-journal.json`).
+  - Di Linux, server dihentikan dulu sebelum cadangan database diambil agar data yang masuk tidak hilang saat pemulihan.
+  - Penggantian biner yang gagal di tengah (misalnya disk penuh) kini mengembalikan biner lama.
+  - Pembaru hanya mencatat `rolled_back` setelah memastikan versi lama sungguh sehat (`/readyz` siap dan `/v1/version` cocok).
+  - Penggantian diri pembaru tidak lagi menyisakan celah tanpa berkas biner, dan pemulihan sesudah listrik padam menyelesaikan penggantian pembaru.
+- **Lima hasil pembaruan yang jelas.** `ok` (berhasil), `not_started` (belum ada yang diubah), `restored` (kembali otomatis, data terbukti aman), `check` (kembali, tetapi data belum terbukti kembali penuh — layar tidak menulis "Data aman", melainkan waktu cadangan pra-pembaruan dan tombol **Buat cadangan sekarang**), dan `help` (belum pulih, hubungi penyedia layanan).
+- **Unggah berkas tanpa internet diperiksa dulu.** Berkas diverifikasi tanda tangan, keutuhan, produk, platform, dan versinya oleh server sebelum disimpan sementara; tidak langsung dipasang dan tidak memanggil pembaru.
+- **Hapus cadangan lama dari layar.** Menyimpan 3 cadangan terbaru, arsip `pre-upgrade` terbaru, dump `pre-update-*` terbaru, dan dump milik pembaruan gagal selama belum ada pembaruan yang berhasil sesudahnya.
+- **Laporan kegagalan yang aman.** Hanya berisi kolom teknis terdaftar (tanpa teks galat PostgreSQL mentah, nomor seri HP, nama perusahaan, email admin, alamat, atau jumlah HP). Dikirim ke License Server 0.6.0 dan dapat diunduh sebagai berkas teks.
+- **Perbaikan bug cadangan Windows (0.2.6–0.5.0).** Bila sandi peran database cadangan berisi garis miring (`/`), cadangan dari layar dan terjadwal di Windows 0.2.6 sampai 0.5.0 gagal (`invalid database DSN format for pg_dump`). Cadangan sebelum pembaruan tidak terdampak; Linux, Docker, dan License Server tidak terdampak. Mulai 0.6.0, URL cadangan dienkode ulang otomatis saat pemasangan atau naik versi tanpa mengganti sandinya dan tanpa langkah admin.
+- **Tombol Rollback Windows (`Pasang lagi v<versi>`).** Saat naik versi dari 0.4.0/0.5.0 lewat MSI baru, paket MSI versi lama disalin dari cache Windows Installer (`LocalPackage`) ke `data\updater-cache\` selama folder aman (bukan *junction*). Tombol tetap hanya muncul sesudah pembaruan dari dashboard.
+- **Verifikasi kode 2FA di awal wizard.** Kode 6 angka diperiksa langsung pada langkah Admin; bila kode kedaluwarsa saat menyelesaikan wizard, hanya isian kode yang diminta ulang.
+- **Kontak bantuan per pelanggan dan catatan rilis terstruktur.** License Server menyediakan isian **Kontak bantuan: nama** dan **Kontak bantuan: telepon**, pencarian nomor pemasangan `CDX-XXXX-XXXX`, penanda `[security]`, dan catatan rilis `[id]`/`[en]` format `Judul | Teks` lewat `cmd/release sign -notes-file -security`.
+- **Pengingat pembaruan di lonceng Notifikasi.** Khusus admin server (`update.available`, `update.overdue_30`, `update.overdue_60`, `update.security`, `update.unsupported`, `update.not_started`). Menggantikan email Inggris "[Cendoryx] Update available".
+- **Unduhan daring lebih kecil.** Server MDM meminta berkas sesuai platform (`?target=`), sehingga tidak mengunduh arsip semua platform.
+- **Docker:** layar dashboard menampilkan versi terpasang, versi baru, daftar perubahan, dan kontak penyedia layanan (**Pembaruan server ini**), tanpa langkah Periksa/Pilih waktu, unggah berkas, atau Rollback.
+
+## Migrasi database baru
+
+- **MDM `0073_update_approval.sql`** (hanya menambah): tabel `update_approval` dan kolom bukti hasil di `update_run` (`data_unchanged`, `recovered`, `reason_code`, `step`, `detail`, `report_sent_at`, `report_attempts`).
+- **License Server `0017_support_and_update_reports.sql`** (hanya menambah): `license_customer.support_name`, `support_phone`, dan tabel `license_update_report`.
+- **Urutan rilis wajib:** License Server **0.6.0** dulu, lalu MDM **0.6.0**.
+- **Lompatan dari 0.5.0 atau 0.4.0 ke 0.6.0:** yang memasang masih pembaru lama; wajib cadangan penuh dan ruang disk kosong minimal **5 GB**, serta jangan matikan server.
+
+## Hasil uji pembaruan Linux (kontainer systemd offline)
+
+Uji dilakukan pada 30 Desember 2026 di kontainer systemd `--network none` (Ubuntu 24.04 dan Debian 12) memakai paket uji bertanda tangan uji (jalur berkas lewat API karena layar K9 belum digabung ke cabang `127c1ec`):
+
+| Skenario | Hasil | Catatan |
+|---|---|---|
+| 0.5.0 → 0.6.0-uji → 0.6.1-uji (Ubuntu 24.04 & Debian 12, kecil & 1.069 MB) | LULUS | Data identik, HP 3/3. Dashboard mati terukur 0,6–7,6 dtk **di NVMe PC pengembang (bukan janji waktu)**. |
+| Sengaja gagal di migrasi dan gagal `/readyz` (dari 0.5.0 dan 0.6.0) | LULUS | Kembali otomatis, data identik, HP 3/3, cadangan sesudahnya berhasil. |
+| Listrik mati di `verify`, `backup`, `install`, `migrate`, `check`, dan `restore` (mesin 0.6.0) | LULUS | Pulih otomatis dalam 13–60 dtk di lab; tidak ada data hilang. |
+| Listrik mati saat pembaru mengganti dirinya (uji ulang `127c1ec`) | LULUS | Sebelum diperbaiki sempat gagal (`203/EXEC`); sesudah perbaikan pulih otomatis dalam 13–15 dtk. |
+| Hasil lama tampil sesaat sesudah berhasil (uji ulang `127c1ec`) | LULUS | Sebelum diperbaiki tampil ±3,4 dtk; sesudah perbaikan `last_result=null` lalu `ok`. |
+| Berkas palsu/rusak/salah platform/salah produk/lebih lama | LULUS | Semua ditolak `422` tanpa mengubah versi maupun data. |
+| Jadwal "malam ini" (tepat waktu, dibatalkan, lewat saat mati, nyala masih di jendela) | LULUS | Semua sesuai kontrak. |
+| Rollback dashboard (0.6.1→0.6.0 dan 0.6.0→0.5.0) lalu Backup sekarang | LULUS | Data identik, HP 3/3, backup `succeeded`. |
+| Laporan gagal ke License Server uji (isi + LS 0.6.0 + LS 0.5.0) | LULUS | Tidak ada teks galat mentah/nomor seri/nama/email yang keluar. |
+| **Listrik mati pada lompatan pembaru 0.5.0 → 0.6.0** (`127c1ec`) | **GAGAL (masih terbuka)** | Sisa run `running` dari 0.5.0 membuat 0.6.0 menolak pembaruan berikutnya (`409 update_running`) sampai dibersihkan lewat terminal oleh penyedia. Listrik mati saat migrasi 0.5.0 juga butuh terminal penyedia. |
+
+## Hasil uji kapasitas (simulasi 10.000 HP pada 0.5.0, 4 vCPU / 8 GB)
+
+Pengukuran dilakukan pada kode 0.5.0 dengan server 4 vCPU / 8 GB (PC pengembang, proxy tiruan, 10.000 HP simulasi):
+
+| Keadaan | Hasil terukur (4 vCPU / 8 GB) |
+|---|---|
+| Pendaftaran 10.000 HP | 77 detik (130 HP/detik), gagal 0. |
+| Pemakaian sehari-hari (10 menit) | Lancar: dashboard ≤ 0,27 dtk, perintah 11–14 ms, CPU `api` ~0,14 inti. |
+| Kebijakan ke semua 10.000 HP (antrean 200/detik) | Lancar: dashboard ≤ 0,26 dtk, sampai ke semua HP dalam ±50 dtk. |
+| Restart `api` | Putus ±5–7 dtk, semua HP tersambung kembali dalam 10,7–11,7 dtk. |
+| Lonjakan ekstrem: semua 10.000 HP check-in serentak | **Tidak lancar:** dashboard macet 1,5–1,9 dtk, perintah 5–13 dtk, 503 sementara; semua HP pulih. |
+| Lonjakan ekstrem + hasil perintah semua 10.000 HP serentak | **Tidak lancar:** dashboard macet 0,8–8 dtk, perintah 8–29 dtk, 503 sementara; semua HP pulih. |
+
+- **Saran kapasitas:** **5.000 HP per server 4 vCPU / 8 GB** (terukur pada uji sebelumnya: serentak ≤ 0,26 dtk; serentak + hasil perintah 0,42–1,11 dtk).
+- **Untuk 10.000 HP:** yang sudah terukur hanya **dua server 4 vCPU / 8 GB** (masing-masing ≤ 5.000 HP). Satu server 8 vCPU / 16 GB masih perkiraan wajar, **belum terbukti** secara sah (PC pengembang menjadi pembatas saat pengujian).
+- **Dugaan pembatas utama:** CPU (puncak 94–98% pada lonjakan 4 vCPU); memori dan disk tulis bukan masalah utama.
+
+## Masalah yang diketahui
+
+- **Sisa run `running` dari pembaru 0.5.0 yang terputus:** membuat 0.6.0 menolak pembaruan berikutnya dengan `409 update_running` sampai entri lama dibersihkan penyedia di `updater-history.json`. Listrik mati tepat saat migrasi oleh pembaru 0.5.0 juga perlu perbaikan penyedia lewat terminal (lihat bagian penyedia di [63-Update-dari-Web.md](63-Update-dari-Web.md)).
+- **Docker:** dashboard hanya menampilkan info (**Pembaruan server ini**), tanpa langkah Periksa/Pilih waktu, unggah berkas, atau Rollback.
+- **Folder `updater-backups`:** masih berada di dalam folder data (hak akses grup baca; pemindahan ke folder milik root ditunda sesudah 0.6.0).
+- **Volume PostgreSQL terpisah:** belum dihitung pemeriksaan ruang disk (`disk`).
+- **Lama dashboard mati:** bertambah sesuai ukuran database (karena mulai 0.6.0 server dihentikan dulu sebelum cadangan) dan kecepatan disk server; **jangan menjanjikan angka waktu**.
+- **Laporan gagal pertama tertunda 1 jam:** sesudah gagal lalu rollback, percobaan kirim pertama menandai waktu coba sebelum run ditutup sehingga baru terkirim 1 jam kemudian (atau setelah restart server).
+- **Syarat ruang `/tmp` Linux:** rumus 4B + 1 GiB sekitar 3× lebih ketat daripada puncak pemakaian nyata (612 MB untuk berkas 214 MB), dan pesan `disk_low` belum menyebut folder mana yang penuh.
+- **Detail ruang disk pada laporan `disk_low`:** bila folder program berada di volume terpisah dan penuh, `detail.disk_free_bytes` masih dibaca dari volume data.
+- **Masalah `customer_update_failed` di License Server:** sudah tampil di lonceng **Notifikasi**, tetapi belum tampil di ringkasan **Beranda**.
+
+## Yang belum diuji (dan penanda paket)
+
+- **Paket akhir 0.6.0:** `MENUNGGU-060` (installer Windows/Linux/Docker, ukuran, `SHA256SUMS.txt`, manifest `r1`, `versionCode` APK, agen Windows).
+- **Belum diuji:** layar empat langkah K9 di peramban nyata pada cabang akhir, pembaruan daring dari daftar rilis License Server, pengujian pembaruan 0.6.0 di VM Windows (termasuk listrik mati dan disk penuh), **HP fisik**, **pendaftaran QR**, **Windows Server**, **lisensi resmi**, `arm64`, paket Linux `online`, reboot server nyata, hilangnya *page cache* akibat listrik padam fisik, beban biasa 1 jam pada 10.000 HP, dan server 8 vCPU / 16 GB yang sah.
