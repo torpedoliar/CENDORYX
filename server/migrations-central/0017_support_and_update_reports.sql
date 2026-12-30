@@ -7,10 +7,12 @@ CREATE TABLE IF NOT EXISTS license_update_report (
     installation_id uuid NOT NULL REFERENCES license_installation(id) ON DELETE CASCADE,
     report_id       text NOT NULL CHECK (length(report_id) BETWEEN 1 AND 64),
     received_at     timestamptz NOT NULL,
-    finished_at     timestamptz NOT NULL,
     report          jsonb NOT NULL,
     PRIMARY KEY (installation_id, report_id)
 );
+
+CREATE INDEX IF NOT EXISTS license_update_report_received
+    ON license_update_report (installation_id, received_at DESC, report_id COLLATE "C" DESC);
 
 -- Existing installs apply migrations without re-running the role script.
 DO $$

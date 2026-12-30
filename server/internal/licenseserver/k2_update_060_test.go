@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -60,7 +61,7 @@ func newEnv060(t *testing.T) env060 {
 	h.handler = NewHandler(Options{
 		Store: h.store, Authority: h.authority, Box: h.box, DataDir: dataDir, ReleaseKeys: ring,
 		SessionTTL: 8 * time.Hour, LoginPolicy: auth.DefaultLoginPolicy, LoginLimiter: ratelimit.New(50, 120),
-		Now: func() time.Time { return h.now },
+		DownloadLimiter: ratelimit.New(1000, 1000), Now: func() time.Time { return h.now },
 	})
 	srv := httptest.NewServer(h.handler)
 	t.Cleanup(srv.Close)
@@ -402,7 +403,7 @@ func TestCustomerUpdateFailedFollowsReportsAndCheckIns(t *testing.T) {
 	now := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
 	at := now.Add(-time.Hour)
 	inst := Installation{ID: "i1", CustomerID: "c1", CustomerName: "Acme", CustomerActive: true, ServerVersion: "0.5.0"}
-	report := StoredUpdateReport{InstallationID: "i1", ReceivedAt: at, FinishedAt: at, Report: restoredReport()}
+	report := StoredUpdateReport{InstallationID: "i1", ReceivedAt: at, Report: restoredReport()}
 	find := func(i Installation, reports ...StoredUpdateReport) *problem {
 		for _, p := range buildProblems(now, problemInput{Installations: []Installation{i}, UpdateReports: reports}) {
 			if p.Kind == problemCustomerUpdateFailed {
@@ -430,6 +431,14 @@ func TestCustomerUpdateFailedFollowsReportsAndCheckIns(t *testing.T) {
 		if p := find(done, report); p != nil {
 			t.Fatalf("server already on %s = %+v", version, p)
 		}
+	}
+	// Restored to an old version after an earlier success: the newer failure is open again.
+	before := ok
+	before.ReceivedAt = at.Add(-2 * time.Hour)
+	back, checkin := inst, at.Add(-time.Hour)
+	back.LastCheckinAt = &checkin
+	if p := find(back, report, before); p == nil {
+		t.Fatal("a failure after an older success is hidden")
 	}
 	// An MDM 0.5.0 sends no report; its check-in says the same.
 	old := inst
@@ -563,23 +572,168 @@ func TestSupportAndReportsPGStore(t *testing.T) {
 	}
 
 	inst := seedA6Installation(t, st, authMgr, owner, "1a2b3c4d-0000-0000-0000-000000000061", now)
-	first := StoredUpdateReport{InstallationID: inst.ID, ReceivedAt: now, FinishedAt: now, Report: restoredReport()}
-	later := first
-	later.Report.ReportID, later.Report.Kind, later.FinishedAt = "run-2", "ok", now.Add(time.Minute)
-	resent := first
-	resent.Report.Kind = "help"
-	for _, r := range []StoredUpdateReport{first, later, resent} {
-		if err := st.InsertUpdateReport(ctx, r); err != nil {
+	checkReportOrderAndCap(t, st, authMgr, inst, func() (n int) {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM license_update_report`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
+		return n
+	})
+}
+
+// checkReportOrderAndCap runs the same report history against a store: the License Server's own
+// receive order decides, a late old failure stays closed, and at most 50 reports are kept.
+func checkReportOrderAndCap(t *testing.T, st Store, authMgr *Authority, inst identity.Identity, rows func() int) {
+	t.Helper()
+	ctx := context.Background()
+	clock := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	srv := httptest.NewServer(NewHandler(Options{
+		Store: st, Authority: authMgr, Box: testBox(t), DataDir: t.TempDir(), SessionTTL: time.Hour,
+		LoginPolicy: auth.DefaultLoginPolicy, LoginLimiter: ratelimit.New(50, 120),
+		DownloadLimiter: ratelimit.New(1000, 1000), Now: func() time.Time { return clock },
+	}))
+	t.Cleanup(srv.Close)
+	send := func(id, kind, to, finished string) time.Time {
+		t.Helper()
+		clock = clock.Add(time.Second)
+		p := restoredReport()
+		p.ReportID, p.Kind, p.ToVersion, p.FinishedAt = id, kind, to, finished
+		if err := SendUpdateReport(ctx, srv.URL, inst, p, clock); err != nil {
+			t.Fatalf("send %s: %v", id, err)
+		}
+		return clock
 	}
-	var rows int
-	var kept string
-	if err := pool.QueryRow(ctx, `SELECT count(*), min(report->>'kind') FILTER (WHERE report_id = 'run-1') FROM license_update_report`).Scan(&rows, &kept); err != nil || rows != 2 || kept != "restored" {
-		t.Fatalf("rows = %d, first copy = %q, %v", rows, kept, err)
+	open := func() (time.Time, bool) {
+		t.Helper()
+		in, err := loadProblemState(ctx, st, clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range buildProblems(clock, in) {
+			if p.Kind == problemCustomerUpdateFailed {
+				return p.Since, true
+			}
+		}
+		return time.Time{}, false
 	}
-	latest, err := st.ListUpdateReports(ctx)
-	if err != nil || len(latest) != 1 || latest[0].InstallationID != inst.ID || latest[0].Report != later.Report || !latest[0].FinishedAt.Equal(later.FinishedAt) {
-		t.Fatalf("latest = %+v %v", latest, err)
+	const early, late = "2026-11-23T08:00:00Z", "2099-01-01T00:00:00Z"
+
+	send("r1", "ok", "0.5.0", late)
+	want := send("r2", "restored", "0.6.0", early)
+	if since, ok := open(); !ok || !since.Equal(want) {
+		t.Fatalf("a report dated in the future hid the next failure: %v %v", since, ok)
+	}
+	send("r3", "ok", "0.6.0", "2026-11-23T09:00:00Z")
+	send("r4", "restored", "0.6.0", early) // queued while offline, arrives after the success
+	if since, ok := open(); ok {
+		t.Fatalf("a late old failure reopened a finished update: %v", since)
+	}
+	want = send("r5", "restored", "0.7.0", early)
+	send("r6", "restored", "0.6.0", early)
+	if since, ok := open(); !ok || !since.Equal(want) {
+		t.Fatalf("a late old failure hid the open one: %v %v", since, ok)
+	}
+
+	for i := range 60 {
+		send(fmt.Sprintf("bulk-%02d", i), "restored", "0.7.0", early)
+	}
+	if n := rows(); n != 50 {
+		t.Fatalf("kept %d reports, want 50", n)
+	}
+	kept, err := st.ListUpdateReports(ctx)
+	if err != nil || len(kept) == 0 || kept[0].Report.ReportID != "bulk-59" || kept[len(kept)-1].Report.ReportID == "r1" {
+		t.Fatalf("newest first, oldest dropped: %d %v", len(kept), err)
+	}
+}
+
+func TestUpdateReportOrderAndCapMemStore(t *testing.T) {
+	e := newEnv060(t)
+	checkReportOrderAndCap(t, e.h.store, e.h.authority, e.inst, func() int { return len(e.h.store.updateReports) })
+}
+
+func TestUpdateReportsAreRateLimited(t *testing.T) {
+	e := newEnv060(t)
+	handler := func() http.Handler {
+		return NewHandler(Options{
+			Store: e.h.store, Authority: e.h.authority, Box: e.h.box, DataDir: e.dataDir, ReleaseKeys: e.ring,
+			SessionTTL: time.Hour, LoginPolicy: auth.DefaultLoginPolicy, LoginLimiter: ratelimit.New(50, 120),
+			DownloadLimiter: ratelimit.New(3, 1), Now: func() time.Time { return e.h.now },
+		})
+	}
+	post := func(h http.Handler, path, ip string, body any) int {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+		req.RemoteAddr = ip + ":4000"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	signed := func(key ed25519.PrivateKey) SignedUpdateReport {
+		p := restoredReport()
+		p.Schema, p.InstanceID, p.KeyFingerprint = updateReportSchema, e.inst.ID, e.inst.Fingerprint
+		p.Timestamp = e.h.now.UTC().Format(time.RFC3339)
+		req, err := SignUpdateReport(p, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return req
+	}
+	const route = "/v1/installations/update-reports"
+	good := signed(e.inst.PrivateKey)
+
+	// One address, whatever it sends.
+	h := handler()
+	for i := range 3 {
+		if code := post(h, route, "192.0.2.1", map[string]any{}); code != http.StatusBadRequest {
+			t.Fatalf("request %d = %d", i, code)
+		}
+	}
+	if code := post(h, route, "192.0.2.1", good); code != http.StatusTooManyRequests {
+		t.Fatalf("fourth from one address = %d", code)
+	}
+
+	// One installation from many addresses; unsigned attempts do not use its allowance.
+	h = handler()
+	_, otherKey, _ := ed25519.GenerateKey(rand.Reader)
+	for i := range 4 {
+		if code := post(h, route, fmt.Sprintf("198.51.100.%d", i), signed(otherKey)); code != http.StatusUnauthorized {
+			t.Fatalf("forged %d = %d", i, code)
+		}
+	}
+	for i := range 3 {
+		if code := post(h, route, fmt.Sprintf("203.0.113.%d", i), good); code != http.StatusOK {
+			t.Fatalf("report %d = %d", i, code)
+		}
+	}
+	if code := post(h, route, "203.0.113.9", good); code != http.StatusTooManyRequests {
+		t.Fatalf("fourth from one installation = %d", code)
+	}
+	// Reports do not use up the download allowance.
+	rel := e.seedPlatformRelease(t, "0.6.0", "linux-amd64")
+	if code := post(h, "/v1/installations/releases/"+rel.ID+"/download", "203.0.113.9", e.signedReleasesRequest(t)); code != http.StatusOK {
+		t.Fatalf("download after reports = %d", code)
+	}
+}
+
+func TestInstallationListMarksFailedUpdate(t *testing.T) {
+	e := newEnv060(t)
+	viewer := e.h.signIn(e.h.viewerEmail, e.h.viewerPass, e.h.viewerTOTP)
+	list := func() string {
+		rec := e.h.do(http.MethodGet, "/v1/installations", nil, viewer)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("installations = %d %s", rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	if strings.Contains(list(), `"update_failed"`) {
+		t.Fatal("marked before any report")
+	}
+	if err := SendUpdateReport(context.Background(), e.srv.URL, e.inst, restoredReport(), e.h.now); err != nil {
+		t.Fatal(err)
+	}
+	if body := list(); !strings.Contains(body, `"update_failed":true`) {
+		t.Fatalf("server detail has no way to say the update failed: %s", body)
 	}
 }

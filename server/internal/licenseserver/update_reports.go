@@ -4,21 +4,28 @@ package licenseserver
 // The columns below are the whole list (contract 0.6.0 §1.8); there is no free error text.
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/release"
 )
 
-const updateReportSchema = 1
+const (
+	updateReportSchema = 1
+	// updateReportsKept bounds what one installation can make the database hold.
+	updateReportsKept = 50
+)
 
 type UpdateReportPayload struct {
 	Schema            int    `json:"schema"`
@@ -54,11 +61,12 @@ type SignedUpdateReport struct {
 	Signature string `json:"signature"`
 }
 
-// StoredUpdateReport is one received report.
+// StoredUpdateReport is one received report. Reports are ordered by ReceivedAt, this server's
+// clock: the times inside a report come from the sender.
 type StoredUpdateReport struct {
-	InstallationID         string
-	ReceivedAt, FinishedAt time.Time
-	Report                 UpdateReportPayload
+	InstallationID string
+	ReceivedAt     time.Time
+	Report         UpdateReportPayload
 }
 
 func SignUpdateReport(p UpdateReportPayload, priv ed25519.PrivateKey) (SignedUpdateReport, error) {
@@ -122,7 +130,22 @@ func badReportColumn(p UpdateReportPayload) string {
 	return ""
 }
 
+// takeReportSlot limits reports in buckets of their own, so they never use up a download allowance.
+func takeReportSlot(w http.ResponseWriter, opts Options, key string) bool {
+	if opts.DownloadLimiter == nil {
+		return true
+	}
+	if ok, retry := opts.DownloadLimiter.Take("report:" + key); !ok {
+		writeRateLimited(w, retry, "too many update reports; try again later")
+		return false
+	}
+	return true
+}
+
 func handleUpdateReport(w http.ResponseWriter, r *http.Request, opts Options) {
+	if !takeReportSlot(w, opts, "ip:"+clientIP(r, opts)) {
+		return
+	}
 	var req SignedUpdateReport
 	// decodeJSON refuses unknown columns, which the signature alone would not.
 	if err := decodeJSON(w, r, &req); err != nil {
@@ -148,16 +171,17 @@ func handleUpdateReport(w http.ResponseWriter, r *http.Request, opts Options) {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", err.Error())
 		return
 	}
+	// Only after the signature, so that nobody else can use up this server's allowance.
+	if !takeReportSlot(w, opts, "inst:"+inst.ID) {
+		return
+	}
 	if column := badReportColumn(req.UpdateReportPayload); column != "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid "+column)
 		return
 	}
-	finished, err := time.Parse(time.RFC3339, req.FinishedAt)
-	if err != nil {
-		finished = now
-	}
 	if err := opts.Store.InsertUpdateReport(r.Context(), StoredUpdateReport{
-		InstallationID: inst.ID, ReceivedAt: now.UTC(), FinishedAt: finished.UTC(), Report: req.UpdateReportPayload,
+		// PostgreSQL keeps microseconds; both stores must order alike.
+		InstallationID: inst.ID, ReceivedAt: now.UTC().Truncate(time.Microsecond), Report: req.UpdateReportPayload,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "error", "failed to store update report")
 		return
@@ -165,22 +189,28 @@ func handleUpdateReport(w http.ResponseWriter, r *http.Request, opts Options) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "report_id": req.ReportID})
 }
 
-// InsertUpdateReport keeps the first copy of a report; a resend changes nothing.
+// InsertUpdateReport keeps the first copy of a report (a resend changes nothing) and drops all
+// but the newest updateReportsKept of that installation.
 func (s *PGStore) InsertUpdateReport(ctx context.Context, r StoredUpdateReport) error {
 	raw, err := json.Marshal(r.Report)
 	if err != nil {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, `INSERT INTO license_update_report (installation_id, report_id, received_at, finished_at, report)
-		VALUES ($1::uuid, $2, $3, $4, $5) ON CONFLICT (installation_id, report_id) DO NOTHING`,
-		r.InstallationID, r.Report.ReportID, r.ReceivedAt, r.FinishedAt, raw)
+	if _, err = s.pool.Exec(ctx, `INSERT INTO license_update_report (installation_id, report_id, received_at, report)
+		VALUES ($1::uuid, $2, $3, $4) ON CONFLICT (installation_id, report_id) DO NOTHING`,
+		r.InstallationID, r.Report.ReportID, r.ReceivedAt, raw); err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `DELETE FROM license_update_report WHERE installation_id = $1::uuid AND report_id IN (
+		SELECT report_id FROM license_update_report WHERE installation_id = $1::uuid
+		ORDER BY received_at DESC, report_id COLLATE "C" DESC OFFSET $2)`, r.InstallationID, updateReportsKept)
 	return err
 }
 
-// ListUpdateReports returns the report of the latest finished update of every installation.
+// ListUpdateReports returns every kept report, per installation, the last received first.
 func (s *PGStore) ListUpdateReports(ctx context.Context) ([]StoredUpdateReport, error) {
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ON (installation_id) installation_id::text, received_at, finished_at, report
-		FROM license_update_report ORDER BY installation_id, finished_at DESC, received_at DESC`)
+	rows, err := s.pool.Query(ctx, `SELECT installation_id::text, received_at, report
+		FROM license_update_report ORDER BY installation_id, received_at DESC, report_id COLLATE "C" DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +219,7 @@ func (s *PGStore) ListUpdateReports(ctx context.Context) ([]StoredUpdateReport, 
 	for rows.Next() {
 		var r StoredUpdateReport
 		var raw []byte
-		if err := rows.Scan(&r.InstallationID, &r.ReceivedAt, &r.FinishedAt, &raw); err != nil {
+		if err := rows.Scan(&r.InstallationID, &r.ReceivedAt, &raw); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(raw, &r.Report); err != nil {
@@ -200,15 +230,35 @@ func (s *PGStore) ListUpdateReports(ctx context.Context) ([]StoredUpdateReport, 
 	return out, rows.Err()
 }
 
+// compareUpdateReports is the order of ListUpdateReports, for MemStore.
+func compareUpdateReports(a, b StoredUpdateReport) int {
+	return cmp.Or(
+		strings.Compare(a.InstallationID, b.InstallationID),
+		b.ReceivedAt.Compare(a.ReceivedAt),
+		strings.Compare(b.Report.ReportID, a.Report.ReportID),
+	)
+}
+
 func (m *MemStore) InsertUpdateReport(_ context.Context, r StoredUpdateReport) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := r.InstallationID + "/" + r.Report.ReportID
-	if _, ok := m.updateReports[key]; !ok {
-		if m.updateReports == nil {
-			m.updateReports = map[string]StoredUpdateReport{}
+	if _, ok := m.updateReports[key]; ok {
+		return nil
+	}
+	if m.updateReports == nil {
+		m.updateReports = map[string]StoredUpdateReport{}
+	}
+	m.updateReports[key] = r
+	var own []StoredUpdateReport
+	for _, have := range m.updateReports {
+		if have.InstallationID == r.InstallationID {
+			own = append(own, have)
 		}
-		m.updateReports[key] = r
+	}
+	slices.SortFunc(own, compareUpdateReports)
+	for _, old := range own[min(len(own), updateReportsKept):] {
+		delete(m.updateReports, old.InstallationID+"/"+old.Report.ReportID)
 	}
 	return nil
 }
@@ -216,15 +266,7 @@ func (m *MemStore) InsertUpdateReport(_ context.Context, r StoredUpdateReport) e
 func (m *MemStore) ListUpdateReports(context.Context) ([]StoredUpdateReport, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	latest := map[string]StoredUpdateReport{}
-	for _, r := range m.updateReports {
-		if have, ok := latest[r.InstallationID]; !ok || r.FinishedAt.After(have.FinishedAt) {
-			latest[r.InstallationID] = r
-		}
-	}
-	out := make([]StoredUpdateReport, 0, len(latest))
-	for _, r := range latest {
-		out = append(out, r)
-	}
+	out := slices.Collect(maps.Values(m.updateReports))
+	slices.SortFunc(out, compareUpdateReports)
 	return out, nil
 }

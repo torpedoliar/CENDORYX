@@ -621,6 +621,11 @@
     return wrap;
   }
 
+  function customerSubtitle(c) {
+    const support = [c.support_name, c.support_phone].filter(Boolean).join(', ');
+    return [c.contact_name, c.contact_email, c.notes, support && 'Kontak bantuan: ' + support].filter(Boolean).join(' · ');
+  }
+
   function renderInstallationDetail() {
     const inst = state.selectedInstallation;
     const panel = $('installation-detail');
@@ -637,6 +642,7 @@
     const meta = $('inst-summary-meta');
     clearEl(meta);
     const conn = connectionStateLabel(inst);
+    if (inst.update_failed) meta.appendChild(el('div', 'notice', 'Pembaruan server gagal: server belum memakai versi baru. Hubungi pelanggan.'));
     const lines = [
       ['Server', inst.server_version || '—'],
       ['Agent', inst.agent_version || '—'],
@@ -1905,7 +1911,7 @@
       const activeCust = state.customers.find((c) => c.id === state.customerFilter);
       if (activeCust && $('section-title')) {
         $('section-title').textContent = activeCust.name;
-        if ($('section-sub')) $('section-sub').textContent = [activeCust.contact_name, activeCust.contact_email, activeCust.notes].filter(Boolean).join(' · ') || ROUTES.customer.sub || '';
+        if ($('section-sub')) $('section-sub').textContent = customerSubtitle(activeCust) || ROUTES.customer.sub || '';
       }
     }
     if (state.wiz && $('tab-wizard') && !$('tab-wizard').classList.contains('hidden') && !state.wiz.result && !state.wiz.instId && !state.wiz.busy) {
@@ -4117,7 +4123,7 @@
     markSubtabs();
     const cust = name === 'customer' ? state.customers.find((c) => c.id === arg) : null;
     $('section-title').textContent = cust ? cust.name : route.title;
-    $('section-sub').textContent = cust ? [cust.contact_name, cust.contact_email, cust.notes].filter(Boolean).join(' · ') || route.sub : route.sub || '';
+    $('section-sub').textContent = cust ? customerSubtitle(cust) || route.sub : route.sub || '';
     // Breadcrumb: group label › parent pages › current page (parents are links).
     const crumb = $('breadcrumb');
     clearEl(crumb);

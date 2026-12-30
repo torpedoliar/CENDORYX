@@ -576,6 +576,15 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusInternalServerError, "error", "failed to list installations")
 			return
 		}
+		reports, err := opts.Store.ListUpdateReports(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list installations")
+			return
+		}
+		byInstallation := reportsByInstallation(reports)
+		for i := range list {
+			_, _, list[i].UpdateFailed = failedCustomerUpdate(list[i], byInstallation[list[i].ID])
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"installations": redactInstallationsSignedFile(list)})
 	}))
 	mux.Handle("GET /v1/customers/{id}/installations", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {

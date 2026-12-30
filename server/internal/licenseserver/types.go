@@ -278,6 +278,7 @@ type Installation struct {
 	LicenseState           string               `json:"license_state"`
 	LastCheckinAt          *time.Time           `json:"last_checkin_at,omitempty"`
 	LastIP                 string               `json:"last_ip,omitempty"`
+	UpdateFailed           bool                 `json:"update_failed,omitempty"` // set in the operator's list
 	DuplicateWarning       bool                 `json:"duplicate_warning"`
 	DuplicateWarningReason string               `json:"duplicate_warning_reason,omitempty"`
 	DuplicateWarningAt     *time.Time           `json:"duplicate_warning_at,omitempty"`
