@@ -337,7 +337,7 @@ function Migrate([string]$appPw) {
     $bpwFile = Join-Path $Root 'backup-role.pw'
     $bpw = if (Test-Path $bpwFile) { (Get-Content $bpwFile -Raw).Trim() } else { '' }
     if (-not $bpw) {
-        $bpw = RandomString 32
+        $bpw = RandomPassword
         [IO.File]::WriteAllText($bpwFile, $bpw, (New-Object Text.UTF8Encoding $false))
     }
     $exists = Scalar 'postgres' "SELECT count(*) FROM pg_roles WHERE rolname = 'cendoryx_backup'"
@@ -355,7 +355,11 @@ function SetConfLine([string]$key, [string]$value) {
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i].StartsWith("$key=") -and $lines[$i] -ne $want) { $lines[$i] = $want; $changed = $true }
     }
-    if ($changed) { [IO.File]::WriteAllText($Conf, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false)) }
+    if ($changed) {
+        # Swapped in one step: a cut in the middle leaves the old file. The file's rights stay.
+        [IO.File]::WriteAllText("$Conf.new", ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
+        [IO.File]::Replace("$Conf.new", $Conf, [NullString]::Value)
+    }
     return $changed
 }
 
@@ -576,10 +580,25 @@ function ImportBasemap([string]$source) {
 
 # SyncBootstrap makes an existing bootstrap file match the chosen ports and the cluster's
 # port; secrets and every other line stay.
+# Up to 0.5.0 the backup role's password was raw base64, and a '/' in it ends the host part of
+# the URL: every backup from the dashboard failed. The URL gets the role's password (Migrate
+# sets the role from the same file) percent-encoded. The password itself does not change, so
+# an older version reads the line too, and there is no moment the two disagree.
+function SyncBackupPassword {
+    $bpwFile = Join-Path $Root 'backup-role.pw'
+    if (-not (Test-Path $bpwFile)) { return }
+    $m = Select-String -Path $Conf -Pattern '^CENDORYX_BACKUP_DATABASE_URL=(postgres://cendoryx_backup:)[^@]*(@.*)$'
+    if (-not $m) { return }
+    $g = $m.Matches[0].Groups
+    $url = $g[1].Value + [uri]::EscapeDataString((Get-Content $bpwFile -Raw).Trim()) + $g[2].Value
+    if (SetConfLine 'CENDORYX_BACKUP_DATABASE_URL' $url) { Log 'bootstrap file: the backup URL now carries the backup role''s password' }
+}
+
 function SyncBootstrap {
     $url = (Select-String -Path $Conf -Pattern '^CENDORYX_DATABASE_URL=(.*)$').Matches[0].Groups[1].Value
     $newUrl = $url -replace '@127\.0\.0\.1:\d+/', "@127.0.0.1:$PgPort/"
     if (SetConfLine 'CENDORYX_DATABASE_URL' $newUrl) { Log "bootstrap file: database port is now $PgPort" }
+    SyncBackupPassword
     if (SetConfLine 'CENDORYX_LISTEN_ADDR' "0.0.0.0:$DashboardPort") { Log "bootstrap file: dashboard port is now $DashboardPort" }
     if (SetConfLine 'CENDORYX_AGENT_LISTEN_ADDR' "0.0.0.0:$AgentPort") { Log "bootstrap file: device port is now $AgentPort" }
     # Add the flag when the operator now declares https; an existing value is theirs.

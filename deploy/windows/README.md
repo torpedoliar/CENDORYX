@@ -96,6 +96,8 @@ Catatan: `setup.ps1` saat diberi `-ProxyIp` / `PROXYIP` membuat dua aturan firew
   4. Saat `CendoryxUpdater` menyala kembali setelah MSI selesai, ia memeriksa `/readyz` dan `/v1/version` dan mencatat status akhir `succeeded` atau `rolled_back`.
 
   `updater-cache\` hanya bisa dibuka SYSTEM dan Administrators. Server yang versinya dipasang manual lewat MSI belum punya MSI versi itu di sana: saat MSI yang lebih baru dipasang (manual atau dari dashboard), sesudah backup berhasil ia menyalin paket versi terpasang dari cache Windows Installer ke `updater-cache\` dan hanya menyisakan versi itu dan versi baru. Tombol Rollback tetap hanya muncul sesudah pembaruan dari dashboard. Bila cache Windows Installer sudah tidak ada, atau `data\` / `updater-cache\` berupa junction, pembaruan tetap jalan, `setup.log` menulis `Rollback will not be offered`, dan tombolnya tidak muncul.
+
+  Server Windows 0.5.0 ke bawah yang cadangan dari layarnya gagal `invalid database DSN format for pg_dump` diperbaiki sendiri saat naik ke 0.6.0; tidak ada langkah admin.
 - **Rollback (Dashboard atau `msiexec` manual):** Klik **Rollback ke v\<versi\>** di halaman **Pembaruan** untuk menurunkan versi memakai MSI `N-1` di `updater-cache\` (didukung karena `cendoryx-server.wxs` menyetel `AllowDowngrades="yes"`). Jika dashboard tidak bisa diakses, jalankan sebagai Administrator:
 
   ```powershell

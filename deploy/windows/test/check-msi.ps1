@@ -3,7 +3,8 @@
 #   2. the MDM and License Server MSIs stop an upgrade when the backup before it fails;
 #   3. no MSI restarts the machine by itself, and a repair stops the services before the files;
 #   4. an MDM upgrade keeps the installed version's package for Rollback, for administrators only,
-#      and never through a link.
+#      and never through a link;
+#   5. the MDM backup role's password works inside its URL, on new and on existing installs.
 # Needs the WiX v4 tool (dotnet tool install --global wix --version 4.0.5) on PATH.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
@@ -310,6 +311,48 @@ Get-Content (Join-Path $Root 'icacls.txt')
     Check 'files already there lose their own rights' ($acl -match 'updater-cache\\\* /reset') True
     Check 'no rights change walks into a folder' ($acl -match ' /T( |\n|$)') False
     Check 'SecureFiles secures the cache' ([bool]((Get-Content -Raw (Join-Path $root 'deploy/windows/setup.ps1')) -match '(?s)function SecureFiles \{.*?\n    SecureMsiCache\r?\n')) True
+
+    # The backup role's password goes into a URL, where '/' ends the host part. A new install
+    # makes one without; an install that holds one is repaired when setup.ps1 runs over it.
+    Set-Content (Join-Path $tmp 'backup.ps1') @'
+param($Script)
+. $Script
+$App = Join-Path $Root 'app'
+New-Item -ItemType Directory -Force -Path (Join-Path $App 'migrations') | Out-Null
+function Psql { }
+function Scalar { '1' }
+function PsqlPassword { }
+$pwFile = Join-Path $Root 'backup-role.pw'
+$bad = 0
+foreach ($i in 1..20) {
+    Remove-Item $pwFile -ErrorAction SilentlyContinue
+    Migrate 'x' | Out-Null
+    if ((Get-Content $pwFile -Raw) -notmatch '^[A-Za-z0-9]{32}$') { $bad++ }
+}
+"fresh=$bad"
+foreach ($case in @{ Name = 'upgrade'; Role = 'ab/cd+ef=gh'; Conf = 'ab/cd+ef=gh' }, @{ Name = 'restore'; Role = 'thisServer1'; Conf = 'ab/otherServer=' }) {
+    [IO.File]::WriteAllText($pwFile, $case.Role)
+    [IO.File]::WriteAllText($Conf, "CENDORYX_DATABASE_URL=postgres://cendoryx_app:apppw@127.0.0.1:$PgPort/cendoryx?sslmode=disable`r`nCENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup:$($case.Conf)@127.0.0.1:$PgPort/cendoryx?sslmode=disable`r`nCENDORYX_MASTER_KEY=a/b+c=`r`n")
+    & icacls.exe $Conf /grant '*S-1-1-0:(R)' | Out-Null
+    SyncBootstrap | Out-Null
+    $text = Get-Content -Raw $Conf
+    $url = [regex]::Match($text, '(?m)^CENDORYX_BACKUP_DATABASE_URL=(\S+)').Groups[1].Value
+    $ok = $false
+    try { $u = [uri]$url; $ok = ([uri]::UnescapeDataString($u.UserInfo) -ceq "cendoryx_backup:$($case.Role)") -and $u.Host -eq '127.0.0.1' } catch { }
+    $other = $text.Contains('CENDORYX_MASTER_KEY=a/b+c=') -and $text.Contains('cendoryx_app:apppw@')
+    $left = Test-Path ($Conf + '.new')
+    $rights = (Get-Acl $Conf).Sddl.Contains(';WD)')
+    "$($case.Name)=$ok other=$other leftover=$left rights=$rights"
+}
+'@
+    $env:CENDORYX_SETUP_TEST_ROOT = Join-Path $tmp 'backup-root'
+    New-Item -ItemType Directory -Force -Path $env:CENDORYX_SETUP_TEST_ROOT | Out-Null
+    try { $pw = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'backup.ps1') -Script (Join-Path $root 'deploy\windows\setup.ps1')) -join "`n" }
+    finally { Remove-Item Env:CENDORYX_SETUP_TEST_ROOT }
+    Check 'new backup role passwords are URL safe' ($pw -match 'fresh=0(\n|$)') True
+    foreach ($case in 'upgrade', 'restore') {
+        Check "${case}: the backup URL holds the role's password, encoded; the rest and the file's rights stay" ($pw -match "$case=True other=True leftover=False rights=True") True
+    }
 
     # A failing backup now stops the upgrade, so it must not fail by itself: an empty data
     # folder, in a fresh Windows PowerShell 5.1 as the MSI starts it.
