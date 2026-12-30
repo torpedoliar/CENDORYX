@@ -419,9 +419,13 @@ func (p *PG) SyncUpdateReminder(ctx context.Context, o UpdateOffer, now time.Tim
 	if err != nil {
 		return fmt.Errorf("list tenants for update reminder: %w", err)
 	}
+	mail, err := p.serverMessageTenant(ctx, tenants)
+	if err != nil {
+		return fmt.Errorf("update reminder recipient: %w", err)
+	}
 	for _, tid := range tenants {
 		if err := p.withTenantWrite(ctx, tid, func(tx pgx.Tx) error {
-			return p.syncTenantUpdateReminder(ctx, tx, tid, o.Installed, target, level, since, now)
+			return p.syncTenantUpdateReminder(ctx, tx, tid, mail, o.Installed, target, level, since, now)
 		}); err != nil {
 			return fmt.Errorf("sync update reminder: %w", err)
 		}
@@ -444,7 +448,7 @@ func (p *PG) SyncUpdateReminder(ctx context.Context, o UpdateOffer, now time.Tim
 
 // syncTenantUpdateReminder applies one sweep to one organisation; level is -1 when this
 // server is not behind.
-func (p *PG) syncTenantUpdateReminder(ctx context.Context, tx pgx.Tx, tenantID, installed, target string, level int, since, now time.Time) error {
+func (p *PG) syncTenantUpdateReminder(ctx context.Context, tx pgx.Tx, tenantID, mail, installed, target string, level int, since, now time.Time) error {
 	// A missed schedule is closed by its own version: it can name an uploaded file that no
 	// release list ever offered.
 	rows, err := tx.Query(ctx, `SELECT id::text, summary FROM alert WHERE type = 'update.not_started' AND status IN ('open', 'acknowledged')`)
@@ -487,7 +491,7 @@ func (p *PG) syncTenantUpdateReminder(ctx context.Context, tx pgx.Tx, tenantID, 
 		return err
 	}
 	l := updateLevels[level]
-	return p.insertUpdateAlert(ctx, tx, tenantID, l.kind, l.severity, l.summary+target, now)
+	return p.insertUpdateAlert(ctx, tx, tenantID, mail, l.kind, l.severity, l.summary+target, now)
 }
 
 // RaiseUpdateNotStarted tells every organisation that an approved update did not start. Call
@@ -497,12 +501,16 @@ func (p *PG) RaiseUpdateNotStarted(ctx context.Context, version string, now time
 	if err != nil {
 		return fmt.Errorf("list tenants for update alert: %w", err)
 	}
+	mail, err := p.serverMessageTenant(ctx, tenants)
+	if err != nil {
+		return fmt.Errorf("update alert recipient: %w", err)
+	}
 	for _, tid := range tenants {
 		if err := p.withTenantWrite(ctx, tid, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, resolveUpdateAlerts+`type = 'update.not_started'`, now.UTC()); err != nil {
 				return err
 			}
-			return p.insertUpdateAlert(ctx, tx, tid, "update.not_started", "warning", "Scheduled update did not start: "+version, now)
+			return p.insertUpdateAlert(ctx, tx, tid, mail, "update.not_started", "warning", "Scheduled update did not start: "+version, now)
 		}); err != nil {
 			return fmt.Errorf("raise update not started: %w", err)
 		}
@@ -510,14 +518,31 @@ func (p *PG) RaiseUpdateNotStarted(ctx context.Context, version string, now time
 	return nil
 }
 
-// insertUpdateAlert is raiseInstanceAlert's write inside the caller's transaction, so closing
-// the old reminder and raising the new one happen together.
-func (p *PG) insertUpdateAlert(ctx context.Context, tx pgx.Tx, tenantID, kind, severity, summary string, now time.Time) error {
+// serverMessageTenant picks the one organisation whose alert row carries the server's own
+// message, the server admin's: one event is one message however many organisations exist.
+func (p *PG) serverMessageTenant(ctx context.Context, tenants []string) (string, error) {
+	tid, err := p.InstanceAuditTenantID(ctx)
+	if errors.Is(err, pgx.ErrNoRows) { // no admin yet
+		if len(tenants) == 0 {
+			return "", nil
+		}
+		return tenants[0], nil
+	}
+	return tid, err
+}
+
+// insertUpdateAlert writes one organisation's update alert inside the caller's transaction,
+// so closing the old reminder and raising the new one happen together. Every organisation
+// gets the row for the server admin's bell; only mail's row is sent out.
+func (p *PG) insertUpdateAlert(ctx context.Context, tx pgx.Tx, tenantID, mail, kind, severity, summary string, now time.Time) error {
 	var alertID string
 	if err := tx.QueryRow(ctx, `INSERT INTO alert (id, tenant_id, device_id, type, severity, status, summary, raised_at)
 		VALUES (gen_random_uuid(), $1::uuid, NULL, $2, $3, 'open', $4, $5) RETURNING id::text`,
 		ids.Normalize(tenantID), kind, severity, summary, now.UTC()).Scan(&alertID); err != nil {
 		return fmt.Errorf("insert %s alert: %w", kind, err)
 	}
-	return queueAlertNotifications(ctx, tx, p.alertDelivery(), tenantID, alertID, kind, severity, summary, now)
+	if tenantID != mail {
+		return nil
+	}
+	return queueServerNotifications(ctx, tx, p.alertDelivery(), tenantID, alertID, kind, severity, summary, now)
 }

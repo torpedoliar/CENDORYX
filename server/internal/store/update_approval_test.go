@@ -253,6 +253,13 @@ func TestUpdateReminder(t *testing.T) {
 		t.Fatalf("bell: server admin sees %d (want 2), ordinary admin %d (want 0)", seen(true), seen(false))
 	}
 
+	for instanceAdmin, want := range map[bool]int{true: 2, false: 0} {
+		page, err := app.ListAlerts(ctx, tenant, AlertFilter{Status: "open", InstanceAdmin: instanceAdmin}, 50, "")
+		if err != nil || len(page.Alerts) != want {
+			t.Fatalf("alert list, server admin %v: %d open alerts, want %d (%v)", instanceAdmin, len(page.Alerts), want, err)
+		}
+	}
+
 	// Installing the offered version closes everything, even when the list cannot be read
 	// and the caller still passes the stored offer.
 	sync1(UpdateOffer{Installed: "0.7.1", Available: "0.7.1"}, day(64))

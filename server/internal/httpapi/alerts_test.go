@@ -79,6 +79,15 @@ func TestListAlertsUsesSessionTenantAndFilters(t *testing.T) {
 	if body.Alerts[0].RaisedAt != "2026-10-31T10:00:00Z" {
 		t.Fatalf("raised_at = %q", body.Alerts[0].RaisedAt)
 	}
+	// Only a server admin's session asks the store for the server's update reminders.
+	if al.gotFilter.InstanceAdmin {
+		t.Fatal("an ordinary session asked for server alerts")
+	}
+	fa.session.InstanceAdmin = true
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if !al.gotFilter.InstanceAdmin {
+		t.Fatal("a server admin session did not ask for server alerts")
+	}
 }
 
 func TestListAlertsRejectsBadStatus(t *testing.T) {
