@@ -8,12 +8,14 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -224,6 +226,84 @@ func TestBackupWorksForTheServiceAccountAfterAnUpdate(t *testing.T) {
 			}
 			if err := backupAsService(t, root, dataDir); err != nil {
 				t.Fatalf("backup as the service account: %v", err)
+			}
+		})
+	}
+}
+
+// The server reads updater-backups (a backup by 0.4.0 archives it) and cannot change it.
+func TestBackupsReadableByTheServiceAccountGroup(t *testing.T) {
+	_, dataDir := serviceTree(t)
+	dumps := filepath.Join(dataDir, "updater-backups")
+	mkdir(t, filepath.Join(dumps, "mig-old-1"), 0o700)
+	mkdir(t, dumps, 0o700)
+	write(t, filepath.Join(dumps, "pre-update.dump"), 0o600)
+	write(t, filepath.Join(dumps, "mig-old-1", "0001_base.sql"), 0o600)
+
+	updater.NewEngine(updater.Config{Product: release.ProductCendoryx, Mode: "native", DataDir: dataDir}, license.KeyRing{}, nil)
+
+	for p, mode := range map[string]os.FileMode{
+		dumps: 0o750, filepath.Join(dumps, "mig-old-1"): 0o750,
+		filepath.Join(dumps, "pre-update.dump"): 0o640, filepath.Join(dumps, "mig-old-1", "0001_base.sql"): 0o640,
+	} {
+		info, err := os.Lstat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := info.Sys().(*syscall.Stat_t)
+		if st.Uid != 0 || st.Gid != serviceUID || info.Mode().Perm() != mode {
+			t.Errorf("%s is %d:%d %o, want 0:%d %o", p, st.Uid, st.Gid, info.Mode().Perm(), serviceUID, mode)
+		}
+	}
+}
+
+// The service owns the data dir, so it may have made updater-backups itself and left it writable.
+// Once the updater uses it the service must not be able to swap what root runs from it.
+func TestClaimedBackupFolderIsClosedToTheService(t *testing.T) {
+	for name, mode := range map[string]os.FileMode{"group writable": 0o770, "world writable": 0o777} {
+		t.Run(name, func(t *testing.T) {
+			linuxTarget(t)
+			_, dataDir := serviceTree(t)
+			r := newRig(t)
+			r.cfg.DataDir = dataDir
+			dumps := filepath.Join(dataDir, "updater-backups")
+			mkdir(t, dumps, mode)
+			if err := os.Chown(dumps, serviceUID, serviceUID); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(dumps, "planted"), 0o666)
+
+			if run := r.apply(r.engine(), "0.2.0"); run.Status != "succeeded" {
+				t.Fatalf("run = %+v", run)
+			}
+			if uid, got := owner(t, dumps); uid != 0 || got&0o022 != 0 {
+				t.Fatalf("updater-backups is %d %o, want root's and closed", uid, got)
+			}
+			if _, err := os.Stat(filepath.Join(dumps, "planted")); !os.IsNotExist(err) {
+				t.Fatalf("what was there before must be moved aside: %v", err)
+			}
+		})
+	}
+}
+
+// Root's own folder left writable: the dump in it may be the service's choice.
+func TestDumpInAWritableFolderIsNotRestored(t *testing.T) {
+	for name, mode := range map[string]os.FileMode{"group writable": 0o770, "world writable": 0o777} {
+		t.Run(name, func(t *testing.T) {
+			linuxTarget(t)
+			r := newRig(t)
+			dumps := filepath.Join(r.cfg.DataDir, "updater-backups")
+			mkdir(t, dumps, mode)
+			rec := updater.RunRecord{ID: "r1", FromVersion: "0.1.0", ToVersion: "0.2.0", Status: "running"}
+			history, _ := json.Marshal([]updater.RunRecord{rec})
+			r.write(filepath.Join(r.cfg.DataDir, "updater-history.json"), string(history))
+			left, _ := json.Marshal(map[string]any{"step": "migrate", "run": rec, "dump": "pre-update-old.dump"})
+			r.write(r.stepLog(), string(left))
+			r.write(filepath.Join(dumps, "pre-update-old.dump"), `{"Data":"stale"}`)
+
+			r.restart()
+			if r.data != "old" || slices.Contains(r.events, "restore") {
+				t.Fatalf("restored from a folder others can write: data %q events %v", r.data, r.events)
 			}
 		})
 	}

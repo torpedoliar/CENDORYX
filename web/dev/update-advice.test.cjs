@@ -11,12 +11,13 @@ const { outputText } = ts.transpileModule(source, {
 });
 const mod = { exports: {} };
 new Function('module', 'exports', 'require', outputText)(mod, mod.exports, () => ({}));
-const { updateAdvice } = mod.exports;
+const { updateAdvice, updateKind } = mod.exports;
 
 // The same table pins the server (server/internal/central/update_advice_test.go).
 const cases = require('./update-advice-cases.json');
 const later = { status: 'succeeded', trigger: 'manual' };
-for (const { name, advice: want, ...run } of cases) {
+for (const { name, advice: want, kind, ...run } of cases) {
+  assert.equal(updateKind(run), kind, `${name} kind`);
   assert.equal(updateAdvice([run], 0), want, name);
   // A later success: nothing to do, and the backup is named as old data.
   const old = run.status === 'succeeded' ? '' : 'superseded';
