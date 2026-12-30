@@ -41,6 +41,12 @@ var installerSourcesFn = installerSources
 // maxUnidentifiedMSIs bounds the cache while the installed version's package is unknown.
 const maxUnidentifiedMSIs = 5
 
+// recoveryVerdictWait bounds the pending check when the boot recovery already left a verdict.
+const recoveryVerdictWait = 15 * time.Second
+
+// errRecoveredPrevious marks a pending run whose previous version a boot recovery saw healthy.
+var errRecoveredPrevious = errors.New("boot recovery left the previous version running")
+
 // SetStartMSIFnForTest overrides Windows MSI launch during cross-OS tests and returns a restore callback.
 func SetStartMSIFnForTest(fn func(msiPath, logPath string, exited func(code int)) error) func() {
 	prev := startMSIFn
@@ -1907,7 +1913,38 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 			}
 		}()
 	}
-	readyErr := e.waitReadyWithTimeout(rctx, pending.ToVersion, e.getReconcileTimeout())
+	// A boot recovery verdict for this run (deploy/windows/recovery.ps1) is a bounded result:
+	// it already repaired or kept a healthy version, so the wait below is short. The verdict
+	// never decides the status by itself: a short wait confirms the version is still healthy;
+	// the checks that follow judge the run (a rolled_back verdict turns the code at the end
+	// into a genuine rollback instead of "update verification failed").
+	waitTimeout := e.getReconcileTimeout()
+	verdict := ""
+	verdictVersion := ""
+	if v, ver, ok := e.recoveryVerdict(pending.RunID); ok && e.usesState() {
+		waitTimeout = recoveryVerdictWait
+		verdict, verdictVersion = v, ver
+		slog.Info("boot recovery verdict", "run", pending.RunID, "verdict", v, "version", ver)
+	}
+	var readyErr error
+	switch verdict {
+	case "ok":
+		readyErr = e.waitReadyWithTimeout(rctx, pending.ToVersion, waitTimeout)
+	case "rolled_back":
+		// The version recovery found healthy (normally the from_version) must still be
+		// there; the rollback status itself is set by the version check below.
+		if verdictVersion != "" {
+			if verr := e.waitReadyWithTimeout(rctx, verdictVersion, waitTimeout); verr == nil {
+				readyErr = errRecoveredPrevious
+			} else {
+				readyErr = verr
+			}
+		} else {
+			readyErr = e.waitReadyWithTimeout(rctx, pending.ToVersion, waitTimeout)
+		}
+	default:
+		readyErr = e.waitReadyWithTimeout(rctx, pending.ToVersion, waitTimeout)
+	}
 	rcancel()
 	wg.Wait()
 
@@ -1930,9 +1967,13 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 	now := time.Now().UTC()
 	rec.FinishedAt = &now
 
+	recoveredPrev := errors.Is(readyErr, errRecoveredPrevious)
 	if readyErr == nil {
 		rec.Status = "succeeded"
 		rec.ErrorMessage = ""
+	} else if recoveredPrev {
+		rec.Status = "rolled_back"
+		rec.ErrorMessage = fmt.Sprintf("the update was interrupted; boot recovery kept %s running (the new version did not answer)", pending.FromVersion)
 	} else {
 		activeVer, verErr := fetchActiveVersion(e.cfg.VersionURL)
 		status := msiStatus(pending.LogPath, exitCode)
@@ -1955,9 +1996,15 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 		}
 	}
 
-	backupFailed := rec.Status != "succeeded" && msiLogMatches(pending.LogPath, backupFailedLine)
+	backupFailed := rec.Status != "succeeded" && !recoveredPrev && msiLogMatches(pending.LogPath, backupFailedLine)
 	if pending.Trigger != "rollback" {
 		e.judgeMSI(&rec, pending, msiStatus(pending.LogPath, exitCode), backupFailed)
+	}
+	if recoveredPrev {
+		// The interrupted install left no exit code; this is the interrupted update, not an
+		// install failure (the data stays unknown: migrations may have run before the cut).
+		rec.ReasonCode = reasonInterrupted
+		rec.Recovered = true
 	}
 	// The dashboard turns this prefix into a sentence the admin can act on.
 	if backupFailed {
@@ -1973,6 +2020,7 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 	_ = os.Remove(e.pendingPath())
 	if e.usesState() {
 		e.removeStateFor(pending.RunID)
+		e.removeRecoveryVerdict(pending.RunID)
 	}
 	return nil
 }

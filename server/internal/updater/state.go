@@ -49,6 +49,10 @@ type upgradeState struct {
 const (
 	stateFileName   = "updater-state.json"
 	validConfigName = "updater.conf.valid"
+	// recoveryVerdictName is what the boot recovery script (deploy/windows/recovery.ps1) left
+	// for the run it finished: verdict ok|rolled_back for a version it saw healthy. Only
+	// trusted, only for the pending run, only to skip the long wait for the other version.
+	recoveryVerdictName = "recovery.json"
 )
 
 // stateDirForEnv is the state folder from the environment or the Windows default.
@@ -256,6 +260,35 @@ func waitMSIIdle(ctx context.Context) bool {
 	}
 }
 
+// recoveryVerdict reads what the boot recovery left for runID: verdict ok|rolled_back and the
+// version it saw healthy. Untrusted or missing file => no verdict.
+func (e *Engine) recoveryVerdict(runID string) (verdict, version string, ok bool) {
+	dir := stateDir(e.cfg)
+	if dir == "" || runID == "" {
+		return "", "", false
+	}
+	path := filepath.Join(dir, recoveryVerdictName)
+	if !stateTrusted(path) {
+		return "", "", false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) == 0 || strings.ContainsRune(string(raw), 0) {
+		return "", "", false
+	}
+	var v struct {
+		RunID   string `json:"run_id"`
+		Verdict string `json:"verdict"`
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(raw, &v) != nil || v.RunID != runID {
+		return "", "", false
+	}
+	if v.Verdict != "ok" && v.Verdict != "rolled_back" {
+		return "", "", false
+	}
+	return v.Verdict, v.Version, true
+}
+
 // recoverState finishes a Windows update recorded in the durable state when the run is not
 // final yet. It is safe to call again: the final history is written first, and the state is
 // removed only after that. While Windows Installer is still working on an installation it
@@ -414,4 +447,29 @@ func (e *Engine) cleanupAfterState(runID string) {
 		}
 	}
 	e.removeStateFor(runID)
+	e.removeRecoveryVerdict(runID)
+}
+
+// removeRecoveryVerdict drops the boot recovery verdict of runID once the run is final; a
+// verdict of another run stays, and an untrusted file is never followed or removed.
+func (e *Engine) removeRecoveryVerdict(runID string) {
+	dir := stateDir(e.cfg)
+	if dir == "" {
+		return
+	}
+	path := filepath.Join(dir, recoveryVerdictName)
+	if !stateTrusted(path) {
+		return
+	}
+	if raw, err := os.ReadFile(path); err == nil {
+		var v struct {
+			RunID string `json:"run_id"`
+		}
+		if json.Unmarshal(raw, &v) == nil && runID != "" && v.RunID != runID {
+			return
+		}
+	}
+	if err := os.Remove(path); err == nil {
+		syncDir(dir)
+	}
 }

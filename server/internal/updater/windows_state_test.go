@@ -339,6 +339,64 @@ func TestStateRecoveryWaitsWhileBootRecoveryHoldsStateLock(t *testing.T) {
 	}
 }
 
+// Boot recovery (deploy/windows/recovery.ps1) left a verdict for the pending run: the service
+// does not wait the long reconcile timeout, and a "rolled_back" verdict records the interrupted
+// rollback instead of "update verification failed".
+func TestPendingHonoursBootRecoveryVerdict(t *testing.T) {
+	t.Cleanup(updater.SetTargetOSForTest("windows"))
+	for _, tc := range []struct{ verdict, want string }{{"ok", "succeeded"}, {"rolled_back", "rolled_back"}} {
+		t.Run(tc.verdict, func(t *testing.T) {
+			r := newRig(t)
+			run := updater.RunRecord{ID: "d37e8f90-9999-4999-8999-999999999999", Product: release.ProductCendoryx, FromVersion: "0.1.0", ToVersion: "0.2.0", Trigger: "upload", Status: "running", StartedAt: time.Now().UTC(), Step: "install"}
+			r.seedHistory(run)
+			if err := os.MkdirAll(stateDirOf(r.cfg), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			pending, _ := json.Marshal(map[string]any{"run_id": run.ID, "product": run.Product, "from_version": "0.1.0", "to_version": "0.2.0", "trigger": "upload", "msi_path": "x.msi", "log_path": "", "started_at": run.StartedAt})
+			if err := os.WriteFile(filepath.Join(r.cfg.DataDir, "updater-pending.json"), pending, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			verVersion := "0.2.0"
+			if tc.verdict == "rolled_back" {
+				verVersion = "0.1.0"
+			}
+			ver := verVersion
+			verdict, _ := json.Marshal(map[string]any{"run_id": run.ID, "verdict": tc.verdict, "version": verVersion})
+			if err := os.WriteFile(filepath.Join(stateDirOf(r.cfg), "recovery.json"), verdict, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.mu.Lock()
+			r.serving = ver
+			r.mu.Unlock()
+			// NewStoppedEngineForTest: no startRecovery goroutine competes for the reconcile lock.
+			eng := updater.NewStoppedEngineForTest(r.cfg, r.keys, r)
+			eng.SetDBForTest(r.db())
+			// The reconcile timeout stays long: a verdict must shorten the wait.
+			eng.SetReconcileTimeoutForTest(10 * time.Minute)
+			start := time.Now()
+			if err := eng.ReconcilePending(context.Background()); err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			if time.Since(start) > 5*time.Second {
+				t.Fatalf("reconcile waited %v despite the boot recovery verdict", time.Since(start))
+			}
+			h := eng.History()
+			if len(h) != 1 || h[0].Status != tc.want {
+				t.Fatalf("history = %+v, want %s", h, tc.want)
+			}
+			if tc.verdict == "rolled_back" && (h[0].ReasonCode != "interrupted" || !h[0].Recovered) {
+				t.Fatalf("rolled_back verdict: reason=%q recovered=%v", h[0].ReasonCode, h[0].Recovered)
+			}
+			if _, err := os.Stat(filepath.Join(stateDirOf(r.cfg), "recovery.json")); !os.IsNotExist(err) {
+				t.Fatalf("verdict left after the run closed: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(r.cfg.DataDir, "updater-pending.json")); !os.IsNotExist(err) {
+				t.Fatalf("pending left after the run closed: %v", err)
+			}
+		})
+	}
+}
+
 // Guard (3): a state whose run ID is not in the (lost or zeroed) history is settled once,
 // recorded in the rebuilt history, and the next boot does nothing.
 func TestStateOrphanSettledOnceWhenHistoryLost(t *testing.T) {
