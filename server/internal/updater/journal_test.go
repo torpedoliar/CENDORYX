@@ -47,6 +47,7 @@ type rig struct {
 	dieIn                         string    // database call that kills the updater, once
 	dbReady                       time.Time // PostgreSQL does not answer before this
 	migrateTakes                  time.Duration
+	updaterBin                    string // the bundle's cendoryx-updater, when it ships one
 }
 
 func newRig(t *testing.T) *rig {
@@ -222,12 +223,16 @@ func (r *rig) engine() *updater.Engine {
 // apply installs 0.2.0, whose binaries hold newBin. It returns even if the updater "died".
 func (r *rig) apply(eng *updater.Engine, newBin string) (run updater.RunRecord) {
 	r.t.Helper()
-	bundle := buildReleaseBundle(r.t, r.priv, release.ProductCendoryx, "0.2.0", map[string][]byte{
+	files := map[string][]byte{
 		exeName("cendoryx"):        []byte(newBin),
 		exeName("cendoryx-admin"):  []byte(newBin),
 		"migrations/0001_base.sql": []byte("-- base"),
 		"migrations/0002_new.sql":  []byte("-- new"),
-	}, nil)
+	}
+	if r.updaterBin != "" {
+		files["cendoryx-updater"] = []byte(r.updaterBin)
+	}
+	bundle := buildReleaseBundle(r.t, r.priv, release.ProductCendoryx, "0.2.0", files, nil)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -634,6 +639,97 @@ func TestStepLogThatPointsElsewhereIsNotFollowed(t *testing.T) {
 				t.Fatal("the link target was touched")
 			}
 		})
+	}
+}
+
+// Nothing but a terminal brings back an updater whose file is gone, so a power cut at any point
+// of its self-replacement must leave the old or the new one under its name.
+func TestUpdaterFileIsNeverMissing(t *testing.T) {
+	t.Cleanup(updater.SetExitFnForTest(func(int) {}))
+	for _, noLinks := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hard links refused=%v", noLinks), func(t *testing.T) {
+			if noLinks {
+				t.Cleanup(updater.SetNoHardLinksForTest())
+			}
+			for cut, died := 1, true; died; cut++ {
+				dir := t.TempDir()
+				dst := filepath.Join(dir, "cendoryx-updater")
+				src := filepath.Join(t.TempDir(), "cendoryx-updater")
+				for path, content := range map[string]string{dst: "old updater", dst + ".old": "older updater", src: "new updater"} {
+					if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				points := 0
+				died = false
+				restore := updater.SetReplacePointForTest(func() {
+					if points++; points == cut {
+						died = true
+						runtime.Goexit()
+					}
+				})
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					if err := updater.SelfUpdateUpdater(dir, src, nil); err != nil {
+						t.Error(err)
+					}
+				}()
+				<-done
+				restore()
+				got, err := os.ReadFile(dst)
+				if err != nil || string(got) != "old updater" && string(got) != "new updater" {
+					t.Fatalf("after a cut at point %d the updater is %q (%v)", cut, got, err)
+				}
+				// The next update can still replace it, whatever was left behind.
+				if err := updater.SelfUpdateUpdater(dir, src, nil); err != nil {
+					t.Fatal(err)
+				}
+				if got, _ := os.ReadFile(dst); string(got) != "new updater" {
+					t.Fatalf("after a cut at point %d the next replacement gave %q", cut, got)
+				}
+				if !died {
+					if old, _ := os.ReadFile(dst + ".old"); string(old) != "new updater" {
+						t.Fatalf(".old = %q, want the file that was replaced", old)
+					}
+					if cut < 3 {
+						t.Fatalf("only %d cut points", cut-1)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The run a power cut left "running" inside the self-replacement closes itself once the updater
+// is back and the new version answers.
+func TestRunCutWhileTheUpdaterReplacesItselfCloses(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only the Linux updater replaces itself")
+	}
+	t.Cleanup(updater.SetExitFnForTest(func(int) {}))
+	for cut, died := 1, true; died; cut++ {
+		r := newRig(t)
+		r.updaterBin = "new updater"
+		r.write(filepath.Join(r.cfg.BinDir, "cendoryx-updater"), "old updater")
+		points := 0
+		died = false
+		restore := updater.SetReplacePointForTest(func() {
+			if points++; points == cut {
+				died = true
+				runtime.Goexit()
+			}
+		})
+		r.apply(r.engine(), "0.2.0")
+		restore()
+		if got := r.read(filepath.Join(r.cfg.BinDir, "cendoryx-updater")); got != "old updater" && got != "new updater" {
+			t.Fatalf("cut %d: updater = %q", cut, got)
+		}
+		if died {
+			if run := r.restart(); run.Status != "succeeded" || run.ReasonCode != "" {
+				t.Fatalf("cut %d: run = %+v", cut, run)
+			}
+		}
 	}
 }
 

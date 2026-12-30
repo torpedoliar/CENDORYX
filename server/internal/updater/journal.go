@@ -227,6 +227,20 @@ func syncDir(dir string) {
 	}
 }
 
+// syncFile puts a file's content and its name on disk.
+func syncFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	syncDir(filepath.Dir(path))
+	return err
+}
+
 // readJournal trusts only what the updater itself wrote: a restore runs from it as root.
 func (e *Engine) readJournal() (*journal, bool) {
 	path := e.journalPath()
@@ -375,6 +389,11 @@ func (e *Engine) backupDB(ctx context.Context, path string) error {
 		return err
 	}
 	_ = os.Chmod(path, 0o640) // whatever the umask, nobody else may write what root restores
+	// On disk before anything is replaced (pg_dump syncs the file, not the folder it is named in).
+	if err := syncFile(path); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
 	if err := ops.Check(ctx, path); err != nil {
 		_ = os.Remove(path)
 		return fmt.Errorf("the dump cannot be read back: %w", err)
@@ -580,8 +599,10 @@ func (e *Engine) recoverInterrupted() {
 		}
 		e.startService()
 		if e.alive(rec.ToVersion, e.cfg.HealthTimeout) {
-			// shortcut: the pilot APK and the updater's own swap are not redone here; the next
-			// update does both.
+			// shortcut: the pilot APK, and the updater's own swap if the cut came before it, are
+			// not redone here (the next update publishes the APK; an updater left behind reads as
+			// updater_outdated and needs the provider). Redo the swap once a verified copy of the
+			// new updater outlives the stage folder.
 			rec.ReasonCode = ""
 			e.conclude(rec, "succeeded", nil)
 			return

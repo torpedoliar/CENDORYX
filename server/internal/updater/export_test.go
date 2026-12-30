@@ -1,6 +1,7 @@
 package updater
 
 import (
+	"errors"
 	"os"
 	"time"
 
@@ -27,6 +28,18 @@ func SetTimeoutsForTest(step, dbStart time.Duration) func() {
 	prevStep, prevDB := stepTimeout, dbStartTimeout
 	stepTimeout, dbStartTimeout = step, dbStart
 	return func() { stepTimeout, dbStartTimeout = prevStep, prevDB }
+}
+
+// SetReplacePointForTest calls cut between the changes the updater makes to its own file.
+func SetReplacePointForTest(cut func()) func() {
+	replacePoint = cut
+	return func() { replacePoint = func() {} }
+}
+
+// SetNoHardLinksForTest makes the updater's self-replacement fall back to a copy.
+func SetNoHardLinksForTest() func() {
+	linkFn = func(string, string) error { return errors.New("hard links not supported") }
+	return func() { linkFn = os.Link }
 }
 
 // SetCopyBinaryHookForTest runs hook before each binary copy; its error fails that copy.
