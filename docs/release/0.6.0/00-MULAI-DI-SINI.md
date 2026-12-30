@@ -6,7 +6,7 @@ Paket 0.6.0 hadir sebagai satu paket standar berisi installer Linux online dan o
 
 > **Status paket 0.6.0:** paket rilis 0.6.0 **belum dibangun**. Nilai ukuran berkas, hash SHA-256, `versionCode` APK, dan hasil verifikasi manifest diberi penanda `MENUNGGU-060`.
 
-**Batas pengujian:** mesin pembaru 0.6.0 sudah diuji di kontainer Linux offline (Ubuntu 24.04 dan Debian 12). Layar pembaruan empat langkah di peramban nyata, pembaruan daring dari daftar rilis License Server, pembaruan VM Windows 0.6.0, **Windows Server**, **HP fisik**, **pendaftaran QR**, dan **lisensi resmi** **belum diuji**. Rincian lengkap dan masalah yang diketahui ada di `40-Update/Temuan-Update-0.6.0.md`.
+**Batas pengujian:** mesin pembaru dan alur dashboard 0.6.0 (jalur berkas) sudah diuji di server Linux offline, termasuk pengiriman laporan gagal ke License Server 0.6.0 uji. Jalur API di VM Windows 11 lulus pada kasus utama dan pembaruan daring, **tetapi gagal parah pada layanan tidak sehat (`503`) sesudah rollback MSI dan mati listrik saat `install`/`check`/sesudah `approve`** (tidak pulih otomatis). Klik layar di Windows nyata, disk penuh di tengah Windows, laporan gagal ke LS di Windows, **Windows Server**, **HP fisik**, **pendaftaran QR**, **lisensi resmi**, dan **paket akhir 0.6.0 (`MENUNGGU-060`)** **belum diuji**. Rincian lengkap dan masalah yang diketahui ada di `40-Update/Temuan-Update-0.6.0.md`.
 
 ## Panduan berdasarkan tugas
 

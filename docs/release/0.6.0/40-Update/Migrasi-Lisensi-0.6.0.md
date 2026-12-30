@@ -86,4 +86,4 @@ Lihat [Operasional lisensi](../00-Panduan/Operasional-Lisensi.md) untuk kontak b
 - **Ke 0.2.9 (bila versi asal Anda 0.2.9):** pasang program 0.2.9 dulu, baru pulihkan cadangan sebelum pembaruan **di License Server dan MDM**. Memulihkan satu sisi saja tidak cukup. Sisa masa tenggang v2 yang hangus tidak kembali.
 - Jangan pernah menghapus bersih (*wipe* atau *purge*) License Server atau MDM; kunci `k1` ikut hilang.
 
-Catatan status uji: jalur pembaruan dan lisensi resmi di 0.6.0 **belum diuji** (paket rilis 0.6.0 belum dibangun). Lihat [Temuan update 0.6.0](Temuan-Update-0.6.0.md).
+Catatan status uji: pembaruan daring dari License Server uji (Windows) dan laporan gagal ke License Server uji (Linux) sudah diuji memakai kunci uji; **paket rilis akhir 0.6.0 (`MENUNGGU-060`), laporan gagal di Windows, Windows Server, dan lisensi resmi belum diuji**. Lihat [Temuan update 0.6.0](Temuan-Update-0.6.0.md).

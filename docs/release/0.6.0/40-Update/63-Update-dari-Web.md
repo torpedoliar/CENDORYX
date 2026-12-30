@@ -8,9 +8,12 @@ Hasil akhirnya: server memakai versi terbaru, atau jika terjadi kendala, layar m
 
 > **Urutan wajib:** penyedia layanan harus memperbarui **License Server ke 0.6.0 terlebih dahulu**, baru server MDM.
 
-> **Catatan pengguna Docker:** jika server Anda berjalan di Docker, layar dashboard hanya menampilkan informasi versi baru dan kontak penyedia layanan (**Pembaruan server ini**). Tidak ada tombol **Periksa**, **Pilih waktu**, unggah berkas, maupun **Rollback**. Hubungi penyedia layanan Anda untuk jadwal pembaruan.
+> **Catatan pengguna Docker:** jika server Anda berjalan di Docker, layar dashboard hanya menampilkan informasi versi baru dan kontak penyedia layanan (**Pembaruan server ini**). Tidak ada tombol **Periksa**, **Pilih waktu**, unggah berkas, maupun **Rollback**. Hubungi penyedia layanan Anda untuk jadwal pembaruan. *(Pada server non-Docker, kontak penyedia dan nomor pemasangan kini juga tampil di layar bantuan, pemeriksaan, halaman menunggu, laporan gagal, riwayat, dan spanduk **Beranda** — tetap tersedia meski License Server sedang tidak terjangkau.)*
 
-**Status pengujian:** alur pembaruan dashboard 0.6.0 sudah **diuji di peramban Chrome terhadap server Linux offline** (Ubuntu 24.04) untuk jalur berkas sukses, gagal migrasi, cek cadangan, unduh laporan, dan lanjut memperbarui dari hasil lama (desktop 1280 px, bahasa Indonesia). Pembaruan daring dari daftar rilis License Server, jadwal malam ini dan batal lewat layar, tombol **Rollback** lewat klik layar, pengiriman laporan ke License Server, tampilan layar sempit/bahasa Inggris di server Linux nyata, **pembaruan VM Windows 0.6.0**, **Windows Server**, **HP fisik**, **pendaftaran QR**, **lisensi resmi**, dan **paket akhir 0.6.0** (`MENUNGGU-060`) **belum diuji**. Rincian teknis ada di [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md).
+**Status pengujian:**
+- **Linux offline (peramban Chrome & API):** jalur berkas sukses, gagal migrasi, cek cadangan, unduh laporan, lanjut memperbarui dari hasil lama, dan pengiriman laporan gagal ke License Server 0.6.0 uji **lulus**. Kontak penyedia serta tombol **Periksa lagi** sesudah hasil tidak jadi mulai lulus uji otomatis layar (`1280` dan `390` px, ID dan EN) serta pemeriksaan server, tetapi belum diulang manual di peramban Linux nyata.
+- **VM Windows 11 (jalur API):** jalur berhasil `0.4.0`/`0.5.0`/`0.6.0`, gagal migrasi, rollback dashboard, jadwal, berkas palsu, dan pembaruan daring dari License Server uji **lulus**. **Namun ada kegagalan parah yang belum dibetulkan:** listrik padam saat MSI menyalin program/menulis konfigurasi/berkas keadaan pembaru, serta layanan tidak sehat (`503`) sesudah rollback MSI, **tidak pulih otomatis** dan memerlukan tindakan penyedia layanan.
+- **Belum diuji:** klik layar pembaruan di Windows nyata, laporan gagal ke License Server di Windows, disk penuh di tengah pemasangan Windows, jadwal/batal dan klik **Rollback** lewat layar Chrome Linux nyata, **Windows Server**, **HP fisik**, **pendaftaran QR**, **lisensi resmi**, dan **paket akhir 0.6.0** (`MENUNGGU-060`). Rincian ada di [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md).
 
 ## Yang berubah di 0.6.0
 
@@ -48,11 +51,11 @@ Jika server tidak punya sambungan internet, tekan **Server tidak punya internet?
    - **Belum siap:** tekan **Lihat langkah** di baris itu untuk membereskannya, lalu tekan **Periksa lagi**.
 4. Bila tombol lanjut masih tersembunyi, bereskan baris yang **Belum siap**:
    - **Ruang penyimpanan penuh:** tekan **Hapus cadangan lama**, baca ringkasannya (3 cadangan terbaru tetap disimpan), lalu tekan **Ya, hapus cadangan lama**.
-   - **Cadangan gagal atau belum ada:** tekan **Buat cadangan sekarang** dan tunggu sampai berhasil. Jika tetap gagal, hubungi penyedia layanan Anda.
-   - **Lisensi habis atau tidak mencakup versi baru:** tekan **Salin nomor pemasangan**, hubungi penyedia layanan Anda untuk perpanjangan, lalu tekan **Periksa lagi** setelah mereka mengabari.
+   - **Cadangan gagal atau belum ada:** tekan **Buat cadangan sekarang** dan tunggu sampai berhasil. Jika tetap gagal (**Cadangan tetap belum berhasil. Hubungi penyedia layanan Anda.**), layar menampilkan kontak penyedia layanan (bila diisi di License Server) dan **Nomor pemasangan** Anda.
+   - **Lisensi habis atau tidak mencakup versi baru:** layar menampilkan **Hubungi penyedia layanan Anda dan minta perpanjangan.**, **Setelah mereka mengabari, tekan Periksa lagi.**, kontak penyedia layanan (bila tersedia), **Nomor pemasangan: `CDX-XXXX-XXXX`**, dan tombol **Salin nomor pemasangan**.
    - **Koneksi putus:** periksa kabel jaringan atau Wi-Fi komputer server, lalu tekan **Coba sambungkan lagi**. Jika memang tanpa internet, tekan **Pakai cara tanpa internet**.
    - **Jam server salah:** minta pengelola komputer server membetulkan tanggal dan jam, lalu tekan **Periksa lagi**.
-   - **Layanan pembaru tidak menjawab:** mulai ulang (*Restart*) komputer server dari menu daya, tunggu beberapa menit, lalu buka halaman ini dan tekan **Periksa lagi**. Jika tetap sama, hubungi penyedia layanan Anda.
+   - **Layanan pembaru tidak menjawab:** mulai ulang (*Restart*) komputer server dari menu daya, tunggu beberapa menit, lalu buka halaman ini dan tekan **Periksa lagi**. Jika tetap sama, layar menampilkan kontak penyedia layanan dan **Nomor pemasangan** Anda.
 5. Setelah semua baris bertuliskan **Siap** (atau **Tidak perlu**), tekan **Lanjut pilih waktu**.
    - **Hasil:** layar berpindah ke pilihan waktu pemasangan.
 
@@ -85,7 +88,7 @@ Jika server tidak punya sambungan internet, tekan **Server tidak punya internet?
 4. Jika layar menunggu lebih dari 30 menit dan berubah menjadi **Belum tersambung lagi**:
    - Biarkan komputer server tetap menyala.
    - Jangan memasang ulang apa pun sendiri.
-   - Hubungi penyedia layanan Anda dan sebutkan **nomor pemasangan** yang tampil di layar (format `CDX-XXXX-XXXX`).
+   - **Hubungi penyedia layanan Anda, sebutkan nomor pemasangan yang tertera di bawah.** Di bawah petunjuk itu tampil blok **Kontak** (bila diisi di License Server, tetap muncul meski License Server mati), **Nomor pemasangan: `CDX-XXXX-XXXX`**, dan tombol **Salin nomor pemasangan**.
 
 ### Langkah 4: Selesai
 
@@ -94,18 +97,20 @@ Layar memuat ulang sendiri dan menampilkan salah satu dari lima hasil berikut:
 | Judul di layar | Artinya | Data aman? | Yang harus Anda lakukan |
 |---|---|---|---|
 | **Berhasil. Versi \<versi\> sudah terpasang** | Versi baru menyala dan diperiksa sehat. | Tidak ada pemulihan yang dibutuhkan | Tekan **Ke Beranda**. Anda bisa kembali bekerja seperti biasa. |
-| **Pembaruan tidak jadi dimulai. Tidak ada yang berubah.** | Pemasangan berhenti sebelum apa pun diganti (misalnya ruang penuh, cadangan gagal, berkas ditolak, atau listrik padam saat awal). | Ya (**Data tidak disentuh.**) | Bereskan sebab yang tertulis, lalu tekan **Periksa lagi**. |
-| **Pembaruan gagal, sudah kembali otomatis** | Versi baru bermasalah atau terputus di tengah; server sudah mengembalikan program versi lama dan sistem membuktikan data kembali atau belum sempat berubah. | Terbukti oleh pemeriksaan sistem | Tidak perlu tindakan. Dashboard bisa dipakai. Versi yang gagal tidak akan dicoba ulang otomatis. |
-| **Pembaruan gagal, sudah kembali. Ada 1 hal yang perlu dicek** | Versi lama sudah hidup lagi, tetapi sistem belum bisa memastikan seluruh data kembali persis seperti sebelum pembaruan. | **Belum terbukti kembali penuh**; layar menulis waktu cadangan sebelum pembaruan yang tersimpan | Tekan **Buat cadangan sekarang** di kotak **Cek cadangan** dan tunggu sampai muncul **Cadangan berhasil dibuat**. Perhatikan: status ini **hanya membuktikan cadangan baru berhasil dibuat**, bukan bukti bahwa seluruh data sudah kembali persis. Jika ada data yang terlihat tidak sesuai, hubungi penyedia layanan Anda. |
-| **Pembaruan gagal dan belum pulih sendiri** | Versi lama belum terbukti hidup atau pemulihan data gagal. | Belum bisa dipastikan | **Jangan memasang ulang atau memulihkan apa pun sendiri.** Biarkan server menyala, lalu hubungi penyedia layanan Anda hari ini dengan menyebutkan **nomor pemasangan**. |
+| **Pembaruan tidak jadi dimulai. Tidak ada yang berubah.** | Pemasangan berhenti sebelum apa pun diganti (misalnya ruang penuh, cadangan gagal, berkas ditolak, atau listrik padam saat awal). | Tidak disentuh (**Data tidak disentuh.**) | Bereskan sebab yang tertulis, lalu tekan **Periksa lagi**. Jika ada penawaran daring (dan percobaan sebelumnya bukan dari unggahan berkas), tombol ini membuka **Periksa sebelum mulai**; jika berasal dari unggahan berkas atau tanpa penawaran, tombol membuka **Pasang dari satu berkas** agar Anda memilih berkas lagi. Tidak ada yang disetujui otomatis; tekan **Kembali** untuk kembali ke layar hasil. |
+| **Pembaruan gagal, sudah kembali otomatis** | Versi baru bermasalah atau terputus di tengah; server mengembalikan program versi lama dan sistem membuktikan data kembali atau belum sempat berubah. | Terbukti oleh pemeriksaan sistem pada kasus itu | Tidak perlu tindakan. Dashboard bisa dipakai. Versi yang gagal tidak akan dicoba ulang otomatis. |
+| **Pembaruan gagal, sudah kembali. Ada 1 hal yang perlu dicek** | Versi lama sudah hidup lagi, tetapi sistem belum bisa memastikan seluruh data kembali persis seperti sebelum pembaruan. | **Belum terbukti kembali penuh**; layar menulis waktu cadangan sebelum pembaruan yang tersimpan | Tekan **Buat cadangan sekarang** di kotak **Cek cadangan** dan tunggu sampai muncul **Cadangan berhasil dibuat**. Perhatikan: status ini **hanya membuktikan cadangan baru berhasil dibuat**, bukan bukti bahwa seluruh data sudah kembali persis. Di bawah rincian sebab tampil blok kontak penyedia dan **Nomor pemasangan**. Jika ada data yang terlihat tidak sesuai (atau cadangan tetap gagal), hubungi penyedia layanan Anda. |
+| **Pembaruan gagal dan belum pulih sendiri** | Versi lama belum terbukti hidup atau pemulihan gagal. | Belum bisa dipastikan | **Jangan memasang ulang atau memulihkan apa pun sendiri.** Biarkan server menyala, lalu **sebutkan nomor pemasangan yang tertera di bawah** kepada penyedia layanan Anda (blok kontak, **Nomor pemasangan**, dan tombol **Salin nomor pemasangan** tampil tepat di bawah langkah; spanduk **Beranda** dan baris **Riwayat pembaruan** juga menampilkan kontak bila tersedia). |
 
 **Jika muncul kotak Laporan kegagalan:**
-- Bila server terhubung ke License Server 0.6.0, laporan dikirim otomatis tanpa data HP, nomor seri, nama perusahaan, atau email karyawan. Jika belum terkirim, server mencoba ulang tiap jam sampai 7 hari.
-- Bila server tanpa internet (atau pengiriman berhenti), tekan **Unduh laporan**, lalu kirim berkas `laporan-pembaruan-<versi>.txt` itu ke penyedia layanan Anda lewat email atau WhatsApp.
+- Bila server terhubung ke License Server 0.6.0, laporan dikirim otomatis tanpa data HP, nomor seri, nama perusahaan, atau email karyawan (terbukti di uji Linux dengan License Server 0.6.0 uji). Jika belum terkirim, server mencoba ulang tiap jam sampai 7 hari. *(Di uji Linux, percobaan kirim pertama tertunda 1 jam.)*
+- Bila server tanpa internet atau pengiriman berhenti (**Laporan tidak bisa dikirim. Unduh berkasnya, lalu kirim ke penyedia layanan Anda.**), tekan **Unduh laporan**, lalu kirim berkas `laporan-pembaruan-<versi>.txt` ke kontak penyedia layanan yang tertera.
+
+**Catatan kontak penyedia layanan:** bila nama atau telepon diisi di License Server, layar menulis **`Kontak: <nama>, <telepon>`** (atau satu bagian saja bila hanya salah satu yang diisi) dan tetap menyimpannya di server sehingga tetap tampil walau License Server mati. Jika kosong, layar tetap menulis **penyedia layanan Anda** tanpa baris kontak.
 
 ## Memperbarui lagi sesudah ada hasil pembaruan
 
-Sesudah pembaruan berakhir dengan hasil **Berhasil**, **Tidak jadi dimulai**, **sudah kembali otomatis**, atau **perlu dicek**, layar hasil menampilkan kartu langkah berikutnya agar Anda bisa memulai pembaruan lain tanpa mengubah apa pun di server:
+Sesudah pembaruan berakhir dengan hasil **Berhasil**, **Tidak jadi dimulai**, **sudah kembali otomatis**, atau **perlu dicek**, layar hasil menampilkan kartu langkah berikutnya agar Anda bisa memulai pembaruan lain tanpa mengubah apa pun di server (untuk hasil **Tidak jadi dimulai**, tersedia pula tombol utama **Periksa lagi** yang langsung membuka layar pemeriksaan atau pemilihan berkas):
 
 - **Jika tersedia versi lebih baru dari License Server:** muncul kartu **Ada versi lebih baru**. Tekan **Lihat versi \<versi\>** untuk membuka penawaran itu, atau **Server tidak punya internet?** bila ingin memasang dari berkas.
 - **Jika tidak ada penawaran daring (misalnya server tanpa internet):** muncul kartu **Pasang dari berkas lain**. Tekan **Server tidak punya internet?** untuk memilih berkas pembaruan baru.
@@ -167,6 +172,7 @@ Pada pengujian lompatan **pembaru 0.5.0 ke 0.6.0**, ada dua keadaan saat listrik
 ## Masalah yang sudah diketahui
 
 - **Docker:** hanya menampilkan info versi baru dan kontak penyedia; tidak ada pembaruan lewat dashboard.
+- **Mati listrik dan gagal layanan di Windows:** pada pengujian VM Windows 11, pemutusan listrik saat MSI menyalin program, saat pemeriksaan sesudah MSI selesai, atau sesaat sesudah persetujuan, serta kasus layanan tidak sehat (`503`) sesudah rollback MSI, **tidak pulih otomatis** dan membutuhkan tindakan penyedia layanan. Jangan memasang ulang sendiri bila layar meminta bantuan.
 - **Folder cadangan pembaruan:** `updater-backups` masih berada di dalam folder data (hak akses dibatasi agar aman; pemindahan ke folder khusus root dijadwalkan sesudah 0.6.0).
 - **Volume PostgreSQL terpisah:** bila database PostgreSQL ditaruh di partisi/volume yang berbeda dari folder data MDM, pemeriksaan ruang disk otomatis belum menghitung volume PostgreSQL tersebut.
 - **Lama dashboard mati:** bergantung pada ukuran database dan kecepatan disk server. Jangan menganggap angka pengujian di PC pengembang sebagai waktu pasti.

@@ -16,7 +16,7 @@ Untuk panduan pelanggan non-IT, buka [Memperbarui server lewat dashboard](63-Upd
   - Penggantian biner yang gagal di tengah (misalnya disk penuh) kini mengembalikan biner lama.
   - Pembaru hanya mencatat `rolled_back` setelah memastikan versi lama sungguh sehat (`/readyz` siap dan `/v1/version` cocok).
   - Penggantian diri pembaru tidak lagi menyisakan celah tanpa berkas biner, dan pemulihan sesudah listrik padam menyelesaikan penggantian pembaru.
-- **Lima hasil pembaruan yang jelas.** `ok` (berhasil), `not_started` (belum ada yang diubah), `restored` (kembali otomatis, data terbukti aman), `check` (kembali, tetapi data belum terbukti kembali penuh — layar tidak menulis "Data aman", melainkan waktu cadangan pra-pembaruan dan tombol **Buat cadangan sekarang**), dan `help` (belum pulih, hubungi penyedia layanan).
+- **Lima hasil pembaruan yang jelas.** `ok` (berhasil), `not_started` (belum ada yang diubah; tombol **Periksa lagi**), `restored` (kembali ke versi lama dan pemeriksaan sistem menyatakan data kembali atau tidak berubah), `check` (kembali, tetapi data belum terbukti kembali penuh — layar tidak menulis "Data aman", melainkan waktu cadangan pra-pembaruan, kontak penyedia, nomor pemasangan, dan tombol **Buat cadangan sekarang**), dan `help` (belum pulih, hubungi penyedia layanan dengan kontak dan nomor pemasangan).
 - **Unggah berkas tanpa internet diperiksa dulu.** Berkas diverifikasi tanda tangan, keutuhan, produk, platform, dan versinya oleh server sebelum disimpan sementara; tidak langsung dipasang dan tidak memanggil pembaru.
 - **Hapus cadangan lama dari layar.** Menyimpan 3 cadangan terbaru, arsip `pre-upgrade` terbaru, dump `pre-update-*` terbaru, dan dump milik pembaruan gagal selama belum ada pembaruan yang berhasil sesudahnya.
 - **Laporan kegagalan yang aman.** Hanya berisi kolom teknis terdaftar (tanpa teks galat PostgreSQL mentah, nomor seri HP, nama perusahaan, email admin, alamat, atau jumlah HP). Dikirim ke License Server 0.6.0 dan dapat diunduh sebagai berkas teks.
@@ -42,14 +42,14 @@ Uji mesin pembaru dilakukan pada 30 Desember 2026 di kontainer systemd `--networ
 | Skenario | Hasil | Catatan |
 |---|---|---|
 | 0.5.0 → 0.6.0-uji → 0.6.1-uji (Ubuntu 24.04 & Debian 12, kecil & 1.069 MB) | LULUS | Data identik, HP 3/3. Dashboard mati terukur 0,6–7,6 dtk **di NVMe PC pengembang (bukan janji waktu)**. |
-| Sengaja gagal di migrasi dan gagal `/readyz` (dari 0.5.0 dan 0.6.0) | LULUS | Kembali otomatis, data identik, HP 3/3, cadangan sesudahnya berhasil. |
+| Sengaja gagal di migrasi dan gagal `/readyz` (dari 0.5.0 dan 0.6.0) | LULUS | Pada kasus uji Linux ini kembali ke versi lama, data identik, HP 3/3, cadangan sesudahnya berhasil. |
 | Listrik mati di `verify`, `backup`, `install`, `migrate`, `check`, dan `restore` (mesin 0.6.0) | LULUS | Pulih otomatis dalam 13–60 dtk di lab; tidak ada data hilang. |
 | Listrik mati saat pembaru mengganti dirinya (uji ulang `127c1ec`) | LULUS | Sebelum diperbaiki sempat gagal (`203/EXEC`); sesudah perbaikan pulih otomatis dalam 13–15 dtk. |
 | Hasil lama tampil sesaat sesudah berhasil (uji ulang `127c1ec`) | LULUS | Sebelum diperbaiki tampil ±3,4 dtk; sesudah perbaikan `last_result=null` lalu `ok`. |
 | Berkas palsu/rusak/salah platform/salah produk/lebih lama | LULUS | Semua ditolak `422` tanpa mengubah versi maupun data. |
 | Jadwal "malam ini" (tepat waktu, dibatalkan, lewat saat mati, nyala masih di jendela) | LULUS | Semua sesuai kontrak. |
 | Rollback dashboard (0.6.1→0.6.0 dan 0.6.0→0.5.0) lalu Backup sekarang | LULUS | Data identik, HP 3/3, backup `succeeded`. |
-| Laporan gagal ke License Server uji (isi + LS 0.6.0 + LS 0.5.0) | LULUS | Tidak ada teks galat mentah/nomor seri/nama/email yang keluar. |
+| Laporan gagal ke License Server uji (isi + LS 0.6.0 + LS 0.5.0) | LULUS | Uji dengan galat PostgreSQL berisi serial uji (`gagalserial-061`): isi terkirim persis kolom terdaftar + tanda tangan, 0 teks galat mentah/serial/nama/email. Diterima LS 0.6.0 (`{status: ok, report_id}`, `license_update_report`, `customer_update_failed`, `report.status=sent`, kontak & `install_code` tampil). LS 0.5.0 mengembalikan `405` tanpa merusak unduhan/check-in. Catatan: percobaan kirim pertama tertunda 1 jam (baru terkirim setelah restart). |
 | **Listrik mati pada lompatan pembaru 0.5.0 → 0.6.0** (`127c1ec`) | **GAGAL (masih terbuka)** | Sisa run `running` dari 0.5.0 membuat 0.6.0 menolak pembaruan berikutnya (`409 update_running`) sampai dibersihkan lewat terminal oleh penyedia. Listrik mati saat migrasi 0.5.0 juga butuh terminal penyedia. |
 
 ### Hasil uji layar dashboard 0.6.0 di peramban Chrome nyata (Linux offline, Ubuntu 24.04)
@@ -60,7 +60,28 @@ Uji mesin pembaru dilakukan pada 30 Desember 2026 di kontainer systemd `--networ
 | Alur sukses 0.6.0 → 0.6.1 lewat layar empat langkah + muat ulang penuh | LULUS | Cek 5 baris, **Berjalan** → **Server sedang dipasang ulang** → muat ulang penuh → **Berhasil. Versi 0.6.1-uji sudah terpasang**, HP 3/3, dashboard mati 1,7 dtk di lab. |
 | Gagal migrasi (`0074`) lewat layar + tombol **Buat cadangan sekarang** + **Unduh laporan** | LULUS | Versi/biner kembali `0.6.0-uji`, `db_restored=true`, `data_unchanged=false` → layar menampilkan bentuk **`check`** (**Ada 1 hal yang perlu dicek**, tanpa "Data aman"). Klik **Buat cadangan sekarang** menampilkan **Cadangan berhasil dibuat** (bukan bukti data kembali penuh). Unduhan laporan hanya berisi kolom terdaftar tanpa teks galat mentah. |
 | Lanjut memperbarui dari hasil lama (K9 `cd43f31`, tanpa ubah DB) | LULUS | Kartu **Pasang dari berkas lain** / **Ada versi lebih baru** muncul untuk hasil aman (`ok`, `not_started`, `restored`, `check`), tidak muncul untuk `help`/aktif/terjadwal; gagal migrasi lalu lanjut unggah paket benar ke `0.6.1-uji-fix` lulus, HP 3/3, dashboard mati 1,0 dtk di lab. |
-| Tes unit, paritas i18n (`3974` kunci), dan e2e layar `1280`/`390` ID/EN (`cd43f31`) | LULUS | Semua fase `new`, `check`, `time`, `run`, `result`, `next`, `upload`, `docker`, `banner`, `access` lulus. |
+| Tes unit, paritas i18n (`3974` kunci), dan e2e layar `1280`/`390` ID/EN (`cd43f31` & `de1e25e`) | LULUS | Semua fase `new`, `check`, `time`, `run`, `result`, `next`, `help`, `upload`, `docker`, `banner`, `access` lulus. |
+| Kontak penyedia + nomor pemasangan & **Periksa lagi** di `not_started` (Putaran 3, `de1e25e`) | LULUS (e2e + server) | `Kontak: <nama>, <telepon>` (kosong = tanpa baris kontak) dan `Nomor pemasangan: CDX-XXXX-XXXX` tampil di hasil `help`/`check`, layar **Periksa** (lisensi, layanan pembaru, cadangan gagal), halaman menunggu > 30 menit, laporan `stopped`, riwayat `manual_recovery_required`, dan spanduk `help` — tetap dikirim server meski LS mati (`TestGuidedUpdatePage`). Tombol **Periksa lagi** pada `not_started` membuka **Periksa sebelum mulai** (tawaran daring) atau **Pasang dari satu berkas** (asal unggah/tanpa tawaran). Lab Chrome Linux nyata tidak diulang pada Putaran 3 (hanya perubahan `web/`). |
+
+## Hasil uji pembaruan Windows (VM Windows 11, jalur API)
+
+Uji dilakukan pada 30 Desember 2026 di VM Windows 11 (`fitur/pembaruan-060`, MSI `0.5.0` dan `0.4.0` resmi + paket uji bertanda tangan uji, 3 HP simulasi, jalur API tanpa layar K9):
+
+| Skenario | Hasil | Catatan |
+|---|---|---|
+| `0.5.0 → 0.6.0-uji`, `0.6.0-uji → 0.6.1-uji`, `0.4.0 → 0.6.0-uji` | LULUS | Data identik, HP 3/3, **Rollback** tersedia; bug sandi cadangan `/` pada `0.4.0` ikut terperbaiki sesudah naik. Dashboard mati terukur 17,7–22,3 dtk **di VM pengembang (bukan janji waktu)**. |
+| Gagal migrasi (`0074`, `gagalmigrasi`) | LULUS | `rolled_back`/`migration_failed`, `kind=check`, `recovered=true`, installer `1603`, data identik (44 tabel), HP 3/3, cadangan sesudahnya berhasil. |
+| **Gagal sehat sesudah mulai (`gagalsehat`, `/readyz` 503)** | **GAGAL (parah, belum dibetulkan)** | MSI `1603` mengembalikan berkas `0.6.0` di disk, tetapi `RunRollbackStart`/`StartAll` tidak me-restart layanan `Cendoryx` & `CendoryxUpdater` yang masih Running (proses `0.6.1` tetap melayani `503`), `recovered=false` → `kind=help` sampai `Restart-Service` manual. Migrasi `0074` sudah mengubah DB (Windows tidak memulihkan DB otomatis). |
+| Listrik mati saat `backup` dan `verify` | LULUS | `not_started`/`interrupted`, `data_unchanged=true`, `recovered=true`, kembali ke `0.6.0-uji`. |
+| Listrik mati saat `migrate` (`psql` lambat) | LULUS dengan catatan | Sesudah menyala, MSI meneruskan `setup.ps1 -Mode install` sampai selesai di `0.6.1-uji` (bukan kembali ke `0.6.0`). |
+| **Listrik mati saat MSI menyalin program (`install`)** | **GAGAL (parah, belum dibetulkan)** | Windows Installer tidak melanjutkan atau memulihkan sendiri: `cendoryx.exe` rusak (`0xC0000005`), `VERSION` nol, layanan `Cendoryx` mati, `kind=help`. Pulih hanya lewat `msiexec /fa` (repair) dengan MSI di cache Windows Installer. |
+| **Listrik mati saat `check` (sesudah MSI selesai)** | **GAGAL (parah, belum dibetulkan)** | `updater.conf` dan `updater-pending.json` seluruhnya nol (tanpa flush/`fsync`), pembaru gagal start, `reachable=false`, riwayat `running` selamanya — perlu terminal. |
+| **Listrik mati ±1 dtk sesudah `approve`** | **GAGAL (parah, belum dibetulkan)** | `updater-history.json` seluruhnya nol (tanpa flush/`fsync`) → riwayat kosong, `rollback_available=false`, `update_run` lama tetap `running`. |
+| Disk penuh ditolak sebelum mulai (`409 checks_failed` / `507`) | LULUS | Tidak ada run, data dan HP `0.6.0-uji` tidak berubah. |
+| Berkas palsu/rusak/Linux/LS/lebih lama, unggah saat `updater-cache` terkunci | LULUS | Semua berkas tidak sah ditolak `422`; unggah saat cache terkunci tetap berhasil. |
+| Jadwal "malam ini" (`ontime`, `cancel`, `missed`, `late`) | LULUS | Semua sesuai kontrak. |
+| Rollback dashboard + cadangan lalu naik lagi | LULUS | Data identik, HP 3/3, cadangan `succeeded`. |
+| Pembaruan daring dari License Server `0.6.0-uji` (`offer`, `now`, versi ditarik) | LULUS | Unduhan daring, pasang ke `0.6.1-uji` (dashboard mati 15,5 dtk di VM), dan rilis ditarik ditolak `blocked`/`release_withdrawn`. |
 
 ## Hasil uji kapasitas (simulasi 10.000 HP pada 0.5.0, 4 vCPU / 8 GB)
 
@@ -82,6 +103,9 @@ Pengukuran dilakukan pada kode 0.5.0 dengan server 4 vCPU / 8 GB (PC pengembang,
 ## Masalah yang diketahui
 
 - **Sisa run `running` dari pembaru 0.5.0 yang terputus:** membuat 0.6.0 menolak pembaruan berikutnya dengan `409 update_running` sampai entri lama dibersihkan penyedia di `updater-history.json`. Listrik mati tepat saat migrasi oleh pembaru 0.5.0 juga perlu perbaikan penyedia lewat terminal (lihat bagian penyedia di [63-Update-dari-Web.md](63-Update-dari-Web.md)).
+- **Kegagalan parah Windows yang belum dibetulkan (bukan janji pemulihan otomatis):**
+  - Listrik padam saat MSI menyalin berkas (`install`), saat `check`, atau ±1 dtk sesudah `approve`: Windows Installer tidak memulihkan/melanjutkan sendiri, dan `updater.conf`/`updater-pending.json`/`updater-history.json` ditulis tanpa `fsync`/flush sehingga dapat seluruhnya nol setelah mati listrik. Memerlukan `msiexec /fa` atau perbaikan terminal.
+  - Layanan tidak sehat sesudah mulai (`503`): `RunRollbackStart`/`StartAll` di `deploy/windows/setup.ps1` tidak me-restart layanan `Cendoryx` dan `CendoryxUpdater` yang masih Running, sehingga biner lama di disk tidak dijalankan sampai restart manual; migrasi database yang sudah jalan juga tidak dipulihkan otomatis di Windows.
 - **Docker:** dashboard hanya menampilkan info (**Pembaruan server ini**), tanpa langkah Periksa/Pilih waktu, unggah berkas, atau Rollback.
 - **Folder `updater-backups`:** masih berada di dalam folder data (hak akses grup baca; pemindahan ke folder milik root ditunda sesudah 0.6.0).
 - **Volume PostgreSQL terpisah:** belum dihitung pemeriksaan ruang disk (`disk`).
@@ -98,4 +122,4 @@ Pengukuran dilakukan pada kode 0.5.0 dengan server 4 vCPU / 8 GB (PC pengembang,
 ## Yang belum diuji (dan penanda paket)
 
 - **Paket akhir 0.6.0:** `MENUNGGU-060` (installer Windows/Linux/Docker, ukuran, `SHA256SUMS.txt`, manifest `r1`, `versionCode` APK, agen Windows).
-- **Belum diuji:** pembaruan daring dari daftar rilis License Server, klik tombol **Rollback** lewat layar dashboard 0.6.0, jadwal/batal lewat layar (hanya e2e API palsu), laporan gagal yang benar-benar terkirim ke License Server dari layar 0.6.0, 390 px dan bahasa Inggris di lab Chrome Linux nyata (baru e2e API palsu), pengujian pembaruan 0.6.0 di VM Windows (termasuk listrik mati dan disk penuh), **HP fisik**, **pendaftaran QR**, **Windows Server**, **lisensi resmi**, `arm64`, paket Linux `online`, reboot server nyata, hilangnya *page cache* akibat listrik padam fisik, beban biasa 1 jam pada 10.000 HP, dan server 8 vCPU / 16 GB yang sah.
+- **Belum diuji:** klik layar pembaruan K9 di peramban Windows nyata, disk penuh di tengah `pg_dump`/migrasi/ganti biner di Windows, laporan gagal ke License Server di Windows, Putaran 3 (`de1e25e`) di lab Chrome Linux nyata (baru e2e ID/EN 1280/390 dan tes server), klik tombol **Rollback** lewat layar dashboard 0.6.0, jadwal/batal lewat layar (baru e2e API palsu dan tes API), 390 px dan bahasa Inggris di lab Chrome Linux nyata (baru e2e API palsu), **HP fisik**, **pendaftaran QR**, **Windows Server**, **lisensi resmi**, `arm64`, paket Linux `online`, reboot server nyata, hilangnya *page cache* akibat listrik padam fisik, beban biasa 1 jam pada 10.000 HP, dan server 8 vCPU / 16 GB yang sah.

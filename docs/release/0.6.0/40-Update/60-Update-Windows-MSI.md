@@ -14,7 +14,7 @@
 
 > **Tombol Rollback Windows:** saat MSI 0.6.0 dipasang di atas 0.4.0 atau 0.5.0, installer mencoba menyalin paket MSI versi lama dari cache Windows Installer ke `data\updater-cache\` (bila folder aman dan cache tersedia), sehingga tombol **Rollback ke v\<versi\>** di dashboard tetap tersedia sesudah pembaruan dari dashboard.
 
-Catatan status uji 0.6.0: **pembaruan paket 0.6.0 di Windows belum diuji** (paket rilis 0.6.0 belum dibangun, `MENUNGGU-060`). **Windows Server**, asal 0.3.0/0.2.9 di Windows, dan lisensi resmi juga **belum diuji**. Berkas MSI belum ditandatangani Authenticode, sehingga SHA-256 wajib dicocokkan.
+Catatan status uji 0.6.0: jalur API pembaruan pada **VM Windows 11** sudah diuji (jalur berhasil `0.4.0`/`0.5.0`/`0.6.0`, gagal migrasi, rollback dashboard, jadwal, berkas palsu, dan pembaruan daring dari License Server uji **lulus**), **tetapi ditemukan kegagalan parah yang belum dibetulkan**: (1) listrik padam saat MSI menyalin program, saat pemeriksaan sesudah MSI selesai, atau sesaat sesudah persetujuan tidak pulih otomatis (berkas dapat rusak/nol dan memerlukan `msiexec /fa` atau terminal), dan (2) gagal sehat (`503`) sesudah rollback MSI tidak me-restart layanan yang masih berjalan sehingga perlu restart manual (Windows tidak memulihkan DB otomatis). **Paket rilis akhir 0.6.0 (`MENUNGGU-060`), klik layar dashboard di Windows, disk penuh di tengah pemasangan Windows, laporan gagal ke License Server di Windows, Windows Server, asal 0.3.0/0.2.9 di Windows, dan lisensi resmi belum diuji.** Berkas MSI belum ditandatangani Authenticode, sehingga SHA-256 wajib dicocokkan.
 
 ## 1. Prasyarat
 
@@ -377,7 +377,7 @@ Format lisensi sama di 0.3.0 dan 0.5.0. MDM 0.3.0 tidak mengenal **Kode Koneksi*
 }
 ```
 
-Status uji rollback: **rollback 0.6.0 di Windows belum diuji** (`MENUNGGU-060`). **Windows Server** dan asal 0.3.0/0.2.9 di Windows juga belum diuji. Rincian batas mundur dan prosedur lengkap ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.6.0.md](Migrasi-Lisensi-0.6.0.md).
+Status uji rollback: rollback dashboard `0.6.1 → 0.6.0` di VM Windows 11 lulus pada jalur API (paket uji); rollback **paket rilis akhir 0.6.0 (`MENUNGGU-060`)**, **Windows Server**, dan asal 0.3.0/0.2.9 di Windows belum diuji. Rincian batas mundur dan temuan kegagalan rollback saat layanan tidak sehat (`503`) ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md`, [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md), dan [Migrasi-Lisensi-0.6.0.md](Migrasi-Lisensi-0.6.0.md).
 
 ## 8. Masalah umum
 
