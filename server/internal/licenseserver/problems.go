@@ -2,9 +2,11 @@ package licenseserver
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/license"
+	"github.com/cendoryx/cendoryx/server/internal/release"
 )
 
 // One compiler of "what is wrong right now", read by /v1/overview and /v1/notifications.
@@ -22,6 +24,8 @@ const (
 	problemNoServer            = "no_server"
 	problemBackupFailed        = "backup_failed"
 	problemUpdateFailed        = "update_failed"
+	// A customer's MDM server did not finish its update.
+	problemCustomerUpdateFailed = "customer_update_failed"
 
 	severityCritical = "critical"
 	severityWarning  = "warning"
@@ -48,6 +52,8 @@ var problemKinds = map[string]struct {
 	problemNoServer:            {Category: "customer"},
 	problemBackupFailed:        {Category: "server", Owner: true},
 	problemUpdateFailed:        {Category: "server", Owner: true},
+
+	problemCustomerUpdateFailed: {Category: "installation"},
 }
 
 type problem struct {
@@ -78,8 +84,9 @@ type problemInput struct {
 	Installations []Installation
 	RegCodes      []RegistrationCode
 	Tasks         []AttentionTask
-	Backups       []BackupRun // newest first
-	Updates       []UpdateRun // newest first
+	Backups       []BackupRun          // newest first
+	Updates       []UpdateRun          // newest first
+	UpdateReports []StoredUpdateReport // per server, the last received first
 }
 
 // stateProblems are the problems of customers, servers and licenses, per server in list order
@@ -92,6 +99,7 @@ func stateProblems(now time.Time, in problemInput) []problem {
 	var out []problem
 	hasServer := map[string]bool{}
 	byInstallation := map[string]problem{}
+	reports := reportsByInstallation(in.UpdateReports)
 	for _, inst := range in.Installations {
 		hasServer[inst.CustomerID] = true
 		name := inst.Name
@@ -159,6 +167,9 @@ func stateProblems(now time.Time, in problemInput) []problem {
 			}
 			add(problemDuplicateIdentity, severityCritical, since, inst.DuplicateWarningAt, 0)
 		}
+		if severity, since, ok := failedCustomerUpdate(inst, reports[inst.ID]); ok {
+			add(problemCustomerUpdateFailed, severity, since, &since, 0)
+		}
 		if inst.LastCheckinAt != nil && now.Sub(*inst.LastCheckinAt) > overviewSilentAfter {
 			add(problemSilent, severityWarning, inst.LastCheckinAt.Add(overviewSilentAfter), inst.LastCheckinAt,
 				int(now.Sub(*inst.LastCheckinAt).Hours()/24))
@@ -213,6 +224,58 @@ func stateProblems(now time.Time, in problemInput) []problem {
 	return out
 }
 
+// reportsByInstallation keeps each installation's reports in the order given.
+func reportsByInstallation(reports []StoredUpdateReport) map[string][]StoredUpdateReport {
+	out := map[string][]StoredUpdateReport{}
+	for _, r := range reports {
+		out[r.InstallationID] = append(out[r.InstallationID], r)
+	}
+	return out
+}
+
+// failedCustomerUpdate judges a server by its update reports (the last received first); a server
+// without any (MDM 0.5.0) by the status in its check-in. A failure is over once the server runs
+// the target version, so one that arrives late does not reopen it.
+func failedCustomerUpdate(inst Installation, reports []StoredUpdateReport) (severity string, since time.Time, ok bool) {
+	reached := func(have, target string) bool {
+		c, known := release.CompareSemver(have, target)
+		return known && c >= 0
+	}
+	for _, r := range reports {
+		if r.Report.Kind == "ok" || reached(inst.ServerVersion, r.Report.ToVersion) {
+			continue
+		}
+		// A success report counts as well when it came after the failure, or when the server
+		// has not checked in since.
+		if slices.ContainsFunc(reports, func(done StoredUpdateReport) bool {
+			return done.Report.Kind == "ok" && reached(done.Report.ToVersion, r.Report.ToVersion) &&
+				(!done.ReceivedAt.Before(r.ReceivedAt) || inst.LastCheckinAt == nil || done.ReceivedAt.After(*inst.LastCheckinAt))
+		}) {
+			continue
+		}
+		if r.Report.Kind == "check" || r.Report.Kind == "help" {
+			return severityCritical, r.ReceivedAt, true
+		}
+		return severityWarning, r.ReceivedAt, true
+	}
+	if len(reports) > 0 || reached(inst.ServerVersion, inst.LastUpdateVersion) {
+		return "", since, false
+	}
+	switch inst.LastUpdateStatus {
+	case "failed":
+		severity = severityCritical
+	case "rolled_back":
+		severity = severityWarning
+	default:
+		return "", since, false
+	}
+	since = inst.CreatedAt
+	if inst.LastUpdateAt != nil {
+		since = *inst.LastUpdateAt
+	}
+	return severity, since, true
+}
+
 // runProblem reads a backup or update history (newest first): the newest finished run that
 // failed is the open problem; a failure followed by a success is the resolved one.
 func runProblem(kind string, now time.Time, n int, run func(int) (status string, finished *time.Time)) []problem {
@@ -255,6 +318,9 @@ func loadProblemState(ctx context.Context, st Store, now time.Time) (in problemI
 	if in.Installations, err = st.ListInstallations(ctx, now); err != nil {
 		return in, err
 	}
-	in.RegCodes, err = st.ListRegistrationCodes(ctx)
+	if in.RegCodes, err = st.ListRegistrationCodes(ctx); err != nil {
+		return in, err
+	}
+	in.UpdateReports, err = st.ListUpdateReports(ctx)
 	return in, err
 }

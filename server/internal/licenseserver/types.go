@@ -236,6 +236,8 @@ type Customer struct {
 	ContactName       string    `json:"contact_name"`
 	ContactEmail      string    `json:"contact_email"`
 	Notes             string    `json:"notes"`
+	SupportName       string    `json:"support_name"`
+	SupportPhone      string    `json:"support_phone"`
 	Active            bool      `json:"active"`
 	InstallationCount int       `json:"installation_count"`
 	CreatedAt         time.Time `json:"created_at"`
@@ -247,7 +249,16 @@ type CustomerInput struct {
 	ContactName  string `json:"contact_name"`
 	ContactEmail string `json:"contact_email"`
 	Notes        string `json:"notes"`
-	Active       *bool  `json:"active,omitempty"`
+	// The provider's help contact shown on the customer's MDM; omitted keeps it.
+	SupportName  *string `json:"support_name,omitempty"`
+	SupportPhone *string `json:"support_phone,omitempty"`
+	Active       *bool   `json:"active,omitempty"`
+}
+
+// SupportContact is who a customer calls; part of the releases answer.
+type SupportContact struct {
+	Name  string `json:"name"`
+	Phone string `json:"phone"`
 }
 
 type Installation struct {
@@ -267,6 +278,7 @@ type Installation struct {
 	LicenseState           string               `json:"license_state"`
 	LastCheckinAt          *time.Time           `json:"last_checkin_at,omitempty"`
 	LastIP                 string               `json:"last_ip,omitempty"`
+	UpdateFailed           bool                 `json:"update_failed,omitempty"` // set in the operator's list
 	DuplicateWarning       bool                 `json:"duplicate_warning"`
 	DuplicateWarningReason string               `json:"duplicate_warning_reason,omitempty"`
 	DuplicateWarningAt     *time.Time           `json:"duplicate_warning_at,omitempty"`
@@ -1560,6 +1572,7 @@ type InstallationReleasesResponse struct {
 	Term             string                `json:"term,omitempty"`
 	Edition          string                `json:"edition,omitempty"`
 	Releases         []AvailableReleaseDTO `json:"releases"`
+	Support          *SupportContact       `json:"support,omitempty"`
 }
 
 func SignInstallationReleasesRequest(p InstallationReleasesPayload, priv ed25519.PrivateKey) (SignedInstallationReleasesRequest, error) {
@@ -1574,25 +1587,30 @@ func SignInstallationReleasesRequest(p InstallationReleasesPayload, priv ed25519
 }
 
 func VerifyInstallationReleasesRequest(req SignedInstallationReleasesRequest, pubB64, storedFingerprint string, now time.Time) error {
-	normID := ids.Normalize(req.InstanceID)
+	return verifyInstallationSignature(req.InstanceID, req.KeyFingerprint, req.Timestamp, req.InstallationReleasesPayload, req.Signature, pubB64, storedFingerprint, now)
+}
+
+// verifyInstallationSignature checks a payload an installation signed with its registered key.
+func verifyInstallationSignature(instanceID, fingerprint, timestamp string, payload any, signature, pubB64, storedFingerprint string, now time.Time) error {
+	normID := ids.Normalize(instanceID)
 	if !ids.IsUUID(normID) {
 		return errors.New("instance_id must be a canonical UUID")
 	}
-	if !strings.EqualFold(strings.TrimSpace(req.KeyFingerprint), strings.TrimSpace(storedFingerprint)) {
+	if !strings.EqualFold(strings.TrimSpace(fingerprint), strings.TrimSpace(storedFingerprint)) {
 		return fmt.Errorf("%w: key fingerprint mismatch", ErrInvalidSignature)
 	}
-	if err := checkTimestamp(req.Timestamp, now, CheckInSkew); err != nil {
+	if err := checkTimestamp(timestamp, now, CheckInSkew); err != nil {
 		return err
 	}
 	rawPub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubB64))
 	if err != nil || len(rawPub) != ed25519.PublicKeySize {
 		return errors.New("stored installation public key is invalid")
 	}
-	canonical, err := json.Marshal(req.InstallationReleasesPayload)
+	canonical, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	return verifyEd25519Sig(ed25519.PublicKey(rawPub), canonical, req.Signature)
+	return verifyEd25519Sig(ed25519.PublicKey(rawPub), canonical, signature)
 }
 
 // TrustCapsPayload carries signed MDM authority-key trust capabilities in X-Cendoryx-Trust-Caps.

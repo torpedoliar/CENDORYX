@@ -3,10 +3,13 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,38 +25,57 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/updater"
 )
 
-// UpdateStore persists installation update history in public.update_run (Task 16).
+// UpdateStore persists the installation's update history, approvals and reminders.
 type UpdateStore interface {
 	InsertUpdateRun(ctx context.Context, run store.UpdateRun) (store.UpdateRun, error)
 	FinishUpdateRun(ctx context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time) error
+	FinishUpdateRunWithEvidence(ctx context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time, migrationsApplied, dbRestored bool) error
+	RecordUpdateRunEvidence(ctx context.Context, id string, e store.UpdateRunEvidence) error
+	MarkUpdateRunReport(ctx context.Context, id string, sent bool, at time.Time) error
 	SetUpdaterRunID(ctx context.Context, id, updaterRunID, toVersion string) error
 	MarkUpdateRunNotified(ctx context.Context, id string, notifiedAt time.Time) error
 	ListUpdateRuns(ctx context.Context, limit int) ([]store.UpdateRun, error)
+
+	CreateUpdateApproval(ctx context.Context, a store.UpdateApproval) (store.UpdateApproval, error)
+	LatestUpdateApproval(ctx context.Context) (*store.UpdateApproval, error)
+	TransitionUpdateApproval(ctx context.Context, id, from, to, reasonCode string) (bool, error)
+
+	UpdateAvailability(ctx context.Context) (string, time.Time, error)
+	SyncUpdateReminder(ctx context.Context, o store.UpdateOffer, now time.Time) error
+	RaiseUpdateNotStarted(ctx context.Context, version string, now time.Time) error
+	NoticeLocation(ctx context.Context, tenantID string) *time.Location
+
+	ListInstanceSettings(ctx context.Context) (map[string][]byte, error)
+	PutInstanceSettings(ctx context.Context, values map[string][]byte, updatedBy string, audit store.SettingsAudit, onlyIfAbsent bool, now time.Time) (int, error)
 }
 
-// updateRunEvidenceStore is implemented by *store.PG: finishing a reconciled run also records
-// whether the updater migrated the database or restored it, which a post-restart upgrade task
-// needs to decide between a plain failure and manual recovery.
-type updateRunEvidenceStore interface {
-	FinishUpdateRunWithEvidence(ctx context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time, migrationsApplied, dbRestored bool) error
-}
-
+// registerUpdatesRoutes: every route is for the server admin only, and every write is
+// origin-checked. Approval is the only way an update starts (contract 0.6.0 2).
 func registerUpdatesRoutes(mux *http.ServeMux, opts Options) {
 	if opts.Auth == nil {
 		return
 	}
-	mux.Handle("GET /v1/instance/updates", requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
-		handleGetInstanceUpdates(w, r, opts, s)
-	}))
-	mux.Handle("POST /v1/instance/updates/apply", requireWriteOrigin(requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
-		handleApplyInstanceUpdate(w, r, opts, s)
-	}), opts))
-	mux.Handle("POST /v1/instance/updates/upload", requireWriteOrigin(requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
-		handleUploadInstanceUpdate(w, r, opts, s)
-	}), opts))
-	mux.Handle("POST /v1/instance/updates/rollback", requireWriteOrigin(requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
-		handleRollbackInstanceUpdate(w, r, opts, s)
-	}), opts))
+	sweepStaging(opts)
+	type handler func(http.ResponseWriter, *http.Request, Options, store.Session)
+	route := func(pattern string, h handler) {
+		var next http.Handler = requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+			h(w, r, opts, s)
+		})
+		if !strings.HasPrefix(pattern, "GET ") {
+			next = requireWriteOrigin(next, opts)
+		}
+		mux.Handle(pattern, next)
+	}
+	route("GET /v1/instance/updates", handleGetInstanceUpdates)
+	route("GET /v1/instance/updates/checks", handleUpdateChecks)
+	route("POST /v1/instance/updates/approval", handleApproveUpdate)
+	route("DELETE /v1/instance/updates/approval", handleCancelUpdateApproval)
+	route("POST /v1/instance/updates/bundle", handleStageUpdateBundle)
+	route("DELETE /v1/instance/updates/bundle", handleDropUpdateBundle)
+	route("GET /v1/instance/updates/reports/{run_id}", handleDownloadUpdateReport)
+	route("GET /v1/instance/updates/old-backups", handleListOldBackups)
+	route("POST /v1/instance/updates/old-backups/delete", handleDeleteOldBackups)
+	route("POST /v1/instance/updates/rollback", handleRollbackInstanceUpdate)
 }
 
 func resolveLicenseServerURL(ctx context.Context, opts Options) string {
@@ -138,6 +160,10 @@ func diskUpdateRun(dr updater.RunRecord) store.UpdateRun {
 	if dr.Status == "rolled_back" {
 		rbReason = dr.ErrorMessage
 	}
+	var detail json.RawMessage
+	if dr.Detail != nil {
+		detail, _ = json.Marshal(dr.Detail)
+	}
 	return store.UpdateRun{
 		ID:             dr.ID,
 		Product:        dr.Product,
@@ -153,6 +179,13 @@ func diskUpdateRun(dr updater.RunRecord) store.UpdateRun {
 
 		MigrationsApplied: dr.MigrationsApplied,
 		DBRestored:        dr.DBRestored,
+		UpdateRunEvidence: store.UpdateRunEvidence{
+			Step:          dr.Step,
+			ReasonCode:    dr.ReasonCode,
+			Detail:        detail,
+			Recovered:     dr.Recovered,
+			DataUnchanged: dr.DataUnchanged,
+		},
 	}
 }
 
@@ -186,6 +219,343 @@ func filterReleasesWithEffectiveLicense(rels []licenseserver.AvailableReleaseDTO
 	return out
 }
 
+type updateOfferDTO struct {
+	ReleaseID  string        `json:"release_id"`
+	Version    string        `json:"version"`
+	Security   bool          `json:"security"`
+	Notes      release.Notes `json:"notes"`
+	SizeBytes  int64         `json:"size_bytes"`
+	Since      *time.Time    `json:"since"`
+	Days       int           `json:"days"`
+	Level      string        `json:"level"` // info | warn | danger
+	Eligible   bool          `json:"eligible"`
+	ReasonCode string        `json:"reason_code"`
+}
+
+type runProgressDTO struct {
+	ID        string     `json:"id"`
+	ToVersion string     `json:"to_version"`
+	Step      string     `json:"step"`
+	StepAt    *time.Time `json:"step_at"`
+	StartedAt time.Time  `json:"started_at"`
+}
+
+// lastResultDTO is the newest finished attempt. Nothing in it is error text, a path or a secret.
+type lastResultDTO struct {
+	RunID       string       `json:"run_id"`
+	Kind        string       `json:"kind"` // ok | not_started | restored | check | help
+	FromVersion string       `json:"from_version"`
+	ToVersion   string       `json:"to_version"`
+	FinishedAt  *time.Time   `json:"finished_at"`
+	ReasonCode  string       `json:"reason_code"`
+	Facts       resultFacts  `json:"facts"`
+	Report      *reportState `json:"report"`
+}
+
+type resultFacts struct {
+	Step              string     `json:"step"`
+	MigrationsApplied bool       `json:"migrations_applied"`
+	DBRestored        bool       `json:"db_restored"`
+	DataUnchanged     bool       `json:"data_unchanged"`
+	Recovered         bool       `json:"recovered"`
+	BackupAt          *time.Time `json:"backup_at"`
+}
+
+// releaseCatalog is the License Server's release list as this installation may use it.
+type releaseCatalog struct {
+	URL      string
+	Releases []licenseserver.AvailableReleaseDTO
+	Err      string // the old license_server_error field
+	Code     string // "" | unreachable | clock_wrong
+}
+
+const settingUpdateSupport = "updates.support"
+
+// clockSkewReason is what a License Server answers when this server's clock is off.
+const clockSkewReason = "timestamp outside allowed skew"
+
+func releaseErrorCode(err error) string {
+	var he *licenseserver.ServerHTTPError
+	if errors.As(err, &he) && strings.Contains(he.Reason, clockSkewReason) || strings.Contains(err.Error(), clockSkewReason) {
+		return "clock_wrong"
+	}
+	return "unreachable"
+}
+
+// fetchReleaseCatalog reads the list within 12 seconds, applies the local license, and keeps
+// the vendor's contact so it can still be shown when the License Server is down.
+func fetchReleaseCatalog(ctx context.Context, opts Options, tenantID string) releaseCatalog {
+	cat := releaseCatalog{URL: resolveLicenseServerURL(ctx, opts)}
+	if cat.URL == "" || opts.Identity == nil {
+		cat.Code = "unreachable"
+		return cat
+	}
+	curVer := effectiveBuildInfo(opts).Version
+	fetchCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	resp, err := licenseserver.FetchAvailableReleasesWithTrustCaps(fetchCtx, cat.URL, opts.Identity.Current(), release.ProductCendoryx, curVer, opts.Now(), licenseserver.TrustCapsSpec{
+		Ring:            opts.LicenseKeys,
+		Source:          opts.LicenseTrustSource,
+		OverrideIgnored: opts.LicenseOverrideIgnored,
+	})
+	if err != nil {
+		cat.Err, cat.Code = err.Error(), releaseErrorCode(err)
+		return cat
+	}
+	_, lp, effNow, blockReason := resolveEffectiveUpdateLicense(ctx, opts, tenantID)
+	cat.Releases = filterReleasesWithEffectiveLicense(resp.Releases, curVer, lp, effNow, blockReason)
+	saveSupportContact(ctx, opts, resp.Support)
+	return cat
+}
+
+func loadSupportContact(ctx context.Context, opts Options) *licenseserver.SupportContact {
+	if opts.UpdateStore == nil {
+		return nil
+	}
+	rows, err := opts.UpdateStore.ListInstanceSettings(ctx)
+	if err != nil {
+		return nil
+	}
+	var c licenseserver.SupportContact
+	if json.Unmarshal(rows[settingUpdateSupport], &c) != nil || c == (licenseserver.SupportContact{}) {
+		return nil
+	}
+	return &c
+}
+
+func saveSupportContact(ctx context.Context, opts Options, c *licenseserver.SupportContact) {
+	if opts.UpdateStore == nil {
+		return
+	}
+	var next licenseserver.SupportContact
+	if c != nil {
+		next = *c
+	}
+	var cur licenseserver.SupportContact
+	if p := loadSupportContact(ctx, opts); p != nil {
+		cur = *p
+	}
+	if next == cur {
+		return
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return
+	}
+	if _, err := opts.UpdateStore.PutInstanceSettings(ctx, map[string][]byte{settingUpdateSupport: raw}, "system:update-check", store.SettingsAudit{}, false, opts.Now()); err != nil {
+		slog.Warn("save support contact failed", "error", err)
+	}
+}
+
+// installCode is what a customer reads out on the phone; the License Server searches it.
+func installCode(opts Options) string {
+	if opts.Identity == nil {
+		return ""
+	}
+	id := strings.ToUpper(ids.Normalize(opts.Identity.Current().ID))
+	if len(id) < 8 {
+		return ""
+	}
+	return "CDX-" + id[:4] + "-" + id[4:8]
+}
+
+func updatesChannel(opts Options) string {
+	if opts.InstanceSettings == nil {
+		return "stable"
+	}
+	return opts.InstanceSettings.Current().UpdatesChannel
+}
+
+// installable lists the releases that are newer than cur on this channel and can be applied to it.
+func installable(rels []licenseserver.AvailableReleaseDTO, channel, cur string) []licenseserver.AvailableReleaseDTO {
+	var out []licenseserver.AvailableReleaseDTO
+	for _, rel := range rels {
+		if channel == "stable" && rel.Channel != "stable" {
+			continue
+		}
+		if c, ok := release.CompareSemver(rel.Version, cur); ok && c <= 0 || !ok && rel.Version == cur {
+			continue
+		}
+		if c, ok := release.CompareSemver(cur, rel.MinFromVersion); ok && c < 0 {
+			continue
+		}
+		out = append(out, rel)
+	}
+	return out
+}
+
+// pickOffer is the newest release the license allows, or else the newest one it refuses, so
+// the screen can say why.
+func pickOffer(rels []licenseserver.AvailableReleaseDTO, channel, cur string) *licenseserver.AvailableReleaseDTO {
+	list := installable(rels, channel, cur)
+	if best := pickBestEligibleRelease(list, channel, cur); best != nil {
+		return best
+	}
+	var best *licenseserver.AvailableReleaseDTO
+	for i := range list {
+		if best == nil {
+			best = &list[i]
+		} else if c, ok := release.CompareSemver(list[i].Version, best.Version); ok && c > 0 {
+			best = &list[i]
+		}
+	}
+	return best
+}
+
+// versionSupported: the installed major.minor is one of the two newest stable lines. A list
+// that cannot tell counts as supported.
+func versionSupported(rels []licenseserver.AvailableReleaseDTO, cur string) bool {
+	curMajor, curMinor, _, _, ok := release.ParseSemver(cur)
+	if !ok {
+		return true
+	}
+	var lines [][2]int
+	for _, rel := range rels {
+		major, minor, _, _, ok := release.ParseSemver(rel.Version)
+		if ok && rel.Channel == "stable" && !slices.Contains(lines, [2]int{major, minor}) {
+			lines = append(lines, [2]int{major, minor})
+		}
+	}
+	if len(lines) < 2 {
+		return true
+	}
+	slices.SortFunc(lines, func(a, b [2]int) int { return slices.Compare(b[:], a[:]) })
+	return slices.Compare([]int{curMajor, curMinor}, lines[1][:]) >= 0
+}
+
+func releaseNotes(raw string) release.Notes {
+	n, err := release.ParseNotes(raw)
+	if err != nil {
+		item := release.NoteItem{Text: raw}
+		return release.Notes{ID: []release.NoteItem{item}, EN: []release.NoteItem{item}}
+	}
+	return n
+}
+
+// securityPending: any release still to be installed is tagged as a security fix, so skipping
+// past one does not lose the urgency.
+func securityPending(rels []licenseserver.AvailableReleaseDTO, channel, cur string) bool {
+	return slices.ContainsFunc(installable(rels, channel, cur), func(r licenseserver.AvailableReleaseDTO) bool {
+		return releaseNotes(r.ReleaseNotes).Security
+	})
+}
+
+func buildUpdateOffer(ctx context.Context, opts Options, cat releaseCatalog) *updateOfferDTO {
+	curVer := effectiveBuildInfo(opts).Version
+	channel := updatesChannel(opts)
+	rel := pickOffer(cat.Releases, channel, curVer)
+	if rel == nil {
+		return nil
+	}
+	o := &updateOfferDTO{
+		ReleaseID: rel.ID, Version: rel.Version, Notes: releaseNotes(rel.ReleaseNotes),
+		SizeBytes: platformBytes(rel.Artifacts), Eligible: rel.Eligible,
+		Security: securityPending(cat.Releases, channel, curVer),
+	}
+	if !rel.Eligible {
+		o.ReasonCode = ineligibleCode(rel.IneligibleReason)
+	}
+	if opts.UpdateStore != nil {
+		if _, since, err := opts.UpdateStore.UpdateAvailability(ctx); err == nil && !since.IsZero() {
+			o.Since, o.Days = &since, int(opts.Now().Sub(since).Hours()/24)
+		}
+	}
+	switch {
+	case o.Security || !versionSupported(cat.Releases, curVer) || o.Days >= 60:
+		o.Level = "danger"
+	case o.Days >= 30:
+		o.Level = "warn"
+	default:
+		o.Level = "info"
+	}
+	return o
+}
+
+func runOutcome(r store.UpdateRun) central.UpdateRunOutcome {
+	return central.UpdateRunOutcome{
+		Status:           r.Status,
+		Trigger:          r.Trigger,
+		DatabaseMigrated: r.MigrationsApplied,
+		DatabaseRestored: r.DBRestored,
+		Reason:           firstNonEmpty(r.ErrorMessage, r.RollbackReason),
+		BackupRef:        r.BackupPath,
+		Step:             r.Step,
+		ReasonCode:       r.ReasonCode,
+		Recovered:        r.Recovered,
+		DataUnchanged:    r.DataUnchanged,
+	}
+}
+
+// backupTakenAt is when the backup of a run was written, or nil when the file is not there:
+// the screen must not promise a backup that is gone.
+func backupTakenAt(opts Options, path string) *time.Time {
+	name := filepath.Base(path)
+	if path == "" || name == "." || name == ".." {
+		return nil
+	}
+	dirs := []string{serverBackupDir(opts)}
+	if opts.DataDir != "" {
+		dirs = append(dirs, filepath.Join(opts.DataDir, "updater-backups"))
+	}
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		if st, err := os.Lstat(filepath.Join(dir, name)); err == nil && st.Mode().IsRegular() {
+			at := st.ModTime().UTC()
+			return &at
+		}
+	}
+	return nil
+}
+
+// openRunMaxAge outlasts the longest update (an hour each to save and restore the database,
+// ten minutes for the rest); an open row older than this is not shown as running.
+const openRunMaxAge = 3 * time.Hour
+
+// openRunProgress stands in for the updater while it restarts, or is busy before it has
+// written its record: without it the screen would think nothing is going on. An idle updater
+// that does not know the run means the row is stale.
+func openRunProgress(opts Options, health updater.HealthStatus, runs []store.UpdateRun) *runProgressDTO {
+	if len(runs) == 0 || runs[0].Status != "running" || !health.Configured || (health.Reachable && !health.Busy) {
+		return nil
+	}
+	r := runs[0]
+	if opts.Now().Sub(r.StartedAt) > openRunMaxAge {
+		return nil
+	}
+	step := r.Step
+	// This server already answers as the new version: only the updater's check is left.
+	if step == "" && r.ToVersion == effectiveBuildInfo(opts).Version {
+		step = "check"
+	}
+	return &runProgressDTO{ID: r.ID, ToVersion: r.ToVersion, Step: step, StartedAt: r.StartedAt}
+}
+
+// lastUpdateResult takes runs newest first and the approval that is still waiting or starting,
+// if any. An older outcome is never given while a newer attempt or approval is unfinished: the
+// screen would read it as the newer one's.
+func lastUpdateResult(opts Options, runs []store.UpdateRun, approval *store.UpdateApproval) *lastResultDTO {
+	for _, r := range runs {
+		if !isTerminalUpdateStatus(r.Status) || approvalActive(approval) && r.StartedAt.Before(approval.StartAt) {
+			return nil
+		}
+		out := &lastResultDTO{
+			RunID: r.ID, Kind: central.UpdateKind(runOutcome(r)), FromVersion: r.FromVersion, ToVersion: r.ToVersion,
+			FinishedAt: r.FinishedAt, ReasonCode: knownReason(r.ReasonCode),
+			Facts: resultFacts{
+				Step: knownStep(r.Step), MigrationsApplied: r.MigrationsApplied, DBRestored: r.DBRestored,
+				DataUnchanged: r.DataUnchanged, Recovered: r.Recovered, BackupAt: backupTakenAt(opts, r.BackupPath),
+			},
+		}
+		if reportable(r) {
+			out.Report = reportStateOf(r, opts.Now())
+		}
+		return out
+	}
+	return nil
+}
+
 func handleGetInstanceUpdates(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
 	curVer := effectiveBuildInfo(opts).Version
 	uc := updater.NewClient(opts.UpdaterURL, opts.UpdaterToken)
@@ -206,26 +576,10 @@ func handleGetInstanceUpdates(w http.ResponseWriter, r *http.Request, opts Optio
 	if opts.UpdateStore != nil {
 		dbRuns, _ = opts.UpdateStore.ListUpdateRuns(r.Context(), 30)
 	}
+	history := mergeMDMUpdateRuns(dbRuns, diskRuns)
 
-	serverURL := resolveLicenseServerURL(r.Context(), opts)
-	_, lp, effNow, blockReason := resolveEffectiveUpdateLicense(r.Context(), opts, s.TenantID)
-	var releases []licenseserver.AvailableReleaseDTO
-	var licenseServerError string
-	if serverURL != "" && opts.Identity != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-		resp, err := licenseserver.FetchAvailableReleasesWithTrustCaps(ctx, serverURL, opts.Identity.Current(), release.ProductCendoryx, curVer, opts.Now(), licenseserver.TrustCapsSpec{
-			Ring:            opts.LicenseKeys,
-			Source:          opts.LicenseTrustSource,
-			OverrideIgnored: opts.LicenseOverrideIgnored,
-		})
-		cancel()
-		if err != nil {
-			licenseServerError = err.Error()
-		} else {
-			releases = filterReleasesWithEffectiveLicense(resp.Releases, curVer, lp, effNow, blockReason)
-		}
-	}
-
+	cat := fetchReleaseCatalog(r.Context(), opts, s.TenantID)
+	_, lp, _, _ := resolveEffectiveUpdateLicense(r.Context(), opts, s.TenantID)
 	var maintUntil *time.Time
 	var term, edition string
 	if lp != nil {
@@ -234,188 +588,53 @@ func handleGetInstanceUpdates(w http.ResponseWriter, r *http.Request, opts Optio
 		edition = lp.Edition
 	}
 
+	var approval *store.UpdateApproval
+	if opts.UpdateStore != nil {
+		a, err := opts.UpdateStore.LatestUpdateApproval(r.Context())
+		if err != nil {
+			writeStoreError(w, "read update approval", err)
+			return
+		}
+		// A consent to a version that is installed by now has nothing left to say.
+		if a != nil && (a.Status == "scheduled" || a.Status == "starting" || newerThan(a.Version, curVer)) {
+			approval = a
+		}
+	}
+
+	var run *runProgressDTO
+	for _, h := range diskRuns {
+		if h.Status == "running" {
+			run = &runProgressDTO{ID: h.ID, ToVersion: h.ToVersion, Step: h.Step, StepAt: h.StepAt, StartedAt: h.StartedAt}
+		}
+	}
+
+	if run == nil {
+		run = openRunProgress(opts, health, history)
+	}
+
+	start, deadline, zone := updateWindow(r.Context(), opts, s.TenantID)
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"current_version":      curVer,
-		"license_server_url":   serverURL,
-		"license_server_error": licenseServerError,
+		"license_server_url":   cat.URL,
+		"license_server_error": cat.Err,
 		"maintenance_until":    maintUntil,
 		"license_term":         term,
 		"license_edition":      edition,
 		"updater":              health,
-		"releases":             releases,
-		"history":              mergeMDMUpdateRuns(dbRuns, diskRuns),
+		"releases":             cat.Releases,
+		"history":              history,
+
+		"server_time":  opts.Now().UTC().Format(time.RFC3339),
+		"install_code": installCode(opts),
+		"support":      loadSupportContact(r.Context(), opts),
+		"offer":        buildUpdateOffer(r.Context(), opts, cat),
+		"supported":    versionSupported(cat.Releases, curVer),
+		"approval":     approval,
+		"window":       map[string]any{"start_at": start, "deadline_at": deadline, "timezone": zone},
+		"run":          run,
+		"last_result":  lastUpdateResult(opts, history, approval),
 	})
-}
-
-func handleApplyInstanceUpdate(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
-	if rc := http.NewResponseController(w); rc != nil {
-		_ = rc.SetWriteDeadline(time.Now().Add(11 * time.Minute))
-	}
-	uc := updater.NewClient(opts.UpdaterURL, opts.UpdaterToken)
-	if !uc.Configured() {
-		writeJSON(w, http.StatusServiceUnavailable, statusResponse{Status: "updater_unconfigured", Reason: "updater service is not configured"})
-		return
-	}
-	serverURL := resolveLicenseServerURL(r.Context(), opts)
-	if serverURL == "" || opts.Identity == nil {
-		writeJSON(w, http.StatusConflict, statusResponse{Status: "license_server_unavailable", Reason: "license server connection and installation identity are required"})
-		return
-	}
-	var req struct {
-		ReleaseID string `json:"release_id"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "release_id is required"})
-		return
-	}
-	relID := ids.Normalize(req.ReleaseID)
-	if !ids.IsUUID(relID) {
-		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "valid release_id is required"})
-		return
-	}
-	_, lp, _, blockReason := resolveEffectiveUpdateLicense(r.Context(), opts, s.TenantID)
-	if blockReason != "" {
-		writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: blockReason})
-		return
-	}
-	run, code, status, reason := triggerInstanceUpdateFromRelease(r.Context(), opts, uc, serverURL, relID, "manual", s.Email, lp)
-	if status != "" {
-		writeJSON(w, code, statusResponse{Status: status, Reason: reason})
-		return
-	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"status": "running", "run": run})
-}
-
-func triggerInstanceUpdateFromRelease(ctx context.Context, opts Options, uc *updater.Client, serverURL, relID, trigger, actorEmail string, lp *license.Payload) (store.UpdateRun, int, string, string) {
-	tmpFile, err := os.CreateTemp("", "cdx-inst-upd-*.tar.gz")
-	if err != nil {
-		return store.UpdateRun{}, http.StatusInternalServerError, "storage_error", "cannot allocate bundle staging file"
-	}
-	tmpPath := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer os.Remove(tmpPath)
-
-	curVer := effectiveBuildInfo(opts).Version
-	now := opts.Now()
-	if err := licenseserver.DownloadReleaseBundle(ctx, serverURL, opts.Identity.Current(), relID, curVer, tmpPath, now); err != nil {
-		return store.UpdateRun{}, http.StatusForbidden, "download_denied", err.Error()
-	}
-
-	f, err := os.Open(tmpPath)
-	if err != nil {
-		return store.UpdateRun{}, http.StatusInternalServerError, "storage_error", "cannot open staged bundle"
-	}
-	defer f.Close()
-
-	var run store.UpdateRun
-	if opts.UpdateStore != nil {
-		run, _ = opts.UpdateStore.InsertUpdateRun(ctx, store.UpdateRun{
-			Product:     release.ProductCendoryx,
-			FromVersion: curVer,
-			ToVersion:   "",
-			Trigger:     trigger,
-			Status:      "running",
-			TriggeredBy: actorEmail,
-			StartedAt:   now,
-		})
-	}
-
-	updRun, applyErr := uc.Apply(ctx, updater.ApplyParams{
-		Filename:       "cendoryx-update.tar.gz",
-		Bundle:         f,
-		Trigger:        trigger,
-		CurrentVersion: curVer,
-		LicensePayload: lp,
-		Async:          true,
-	})
-	if applyErr != nil {
-		if opts.UpdateStore != nil && run.ID != "" {
-			if updRun.ID != "" || updRun.ToVersion != "" {
-				_ = opts.UpdateStore.SetUpdaterRunID(ctx, run.ID, updRun.ID, updRun.ToVersion)
-			}
-			_ = opts.UpdateStore.FinishUpdateRun(ctx, run.ID, "failed", updRun.ToVersion, "", "", applyErr.Error(), opts.Now())
-		}
-		return run, http.StatusUnprocessableEntity, "update_rejected", applyErr.Error()
-	}
-	run.UpdaterRunID = updRun.ID
-	if updRun.ToVersion != "" {
-		run.ToVersion = updRun.ToVersion
-	}
-	if opts.UpdateStore != nil && run.ID != "" && (updRun.ID != "" || updRun.ToVersion != "") {
-		_ = opts.UpdateStore.SetUpdaterRunID(ctx, run.ID, updRun.ID, updRun.ToVersion)
-	}
-	return run, 0, "", ""
-}
-
-func handleUploadInstanceUpdate(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
-	if rc := http.NewResponseController(w); rc != nil {
-		_ = rc.SetReadDeadline(time.Now().Add(10 * time.Minute))
-		_ = rc.SetWriteDeadline(time.Now().Add(11 * time.Minute))
-	}
-	uc := updater.NewClient(opts.UpdaterURL, opts.UpdaterToken)
-	if !uc.Configured() {
-		writeJSON(w, http.StatusServiceUnavailable, statusResponse{Status: "updater_unconfigured", Reason: "updater service is not configured"})
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1024<<20)
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "multipart bundle upload required"})
-		return
-	}
-	defer r.MultipartForm.RemoveAll()
-	f, hdr, err := r.FormFile("bundle")
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "bundle file field is required"})
-		return
-	}
-	defer f.Close()
-
-	curVer := effectiveBuildInfo(opts).Version
-	now := opts.Now()
-	_, lp, _, blockReason := resolveEffectiveUpdateLicense(r.Context(), opts, s.TenantID)
-	if blockReason != "" {
-		writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: blockReason})
-		return
-	}
-
-	var run store.UpdateRun
-	if opts.UpdateStore != nil {
-		run, _ = opts.UpdateStore.InsertUpdateRun(r.Context(), store.UpdateRun{
-			Product:     release.ProductCendoryx,
-			FromVersion: curVer,
-			ToVersion:   "",
-			Trigger:     "upload",
-			Status:      "running",
-			TriggeredBy: s.Email,
-			StartedAt:   now,
-		})
-	}
-	updRun, applyErr := uc.Apply(r.Context(), updater.ApplyParams{
-		Filename:       hdr.Filename,
-		Bundle:         f,
-		Trigger:        "upload",
-		CurrentVersion: curVer,
-		LicensePayload: lp,
-		Async:          true,
-	})
-	if applyErr != nil {
-		if opts.UpdateStore != nil && run.ID != "" {
-			if updRun.ID != "" || updRun.ToVersion != "" {
-				_ = opts.UpdateStore.SetUpdaterRunID(r.Context(), run.ID, updRun.ID, updRun.ToVersion)
-			}
-			_ = opts.UpdateStore.FinishUpdateRun(r.Context(), run.ID, "failed", updRun.ToVersion, "", "", applyErr.Error(), opts.Now())
-		}
-		writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "update_rejected", Reason: applyErr.Error()})
-		return
-	}
-	run.UpdaterRunID = updRun.ID
-	if updRun.ToVersion != "" {
-		run.ToVersion = updRun.ToVersion
-	}
-	if opts.UpdateStore != nil && run.ID != "" && (updRun.ID != "" || updRun.ToVersion != "") {
-		_ = opts.UpdateStore.SetUpdaterRunID(r.Context(), run.ID, updRun.ID, updRun.ToVersion)
-	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"status": "running", "run": run})
 }
 
 func handleRollbackInstanceUpdate(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
@@ -461,74 +680,33 @@ func handleRollbackInstanceUpdate(w http.ResponseWriter, r *http.Request, opts O
 	writeJSON(w, http.StatusAccepted, map[string]any{"status": "running", "run": run})
 }
 
-// StartUpdateScheduler polls every 30s to reconcile completed updater runs, notify about
-// new eligible releases, and apply updates during the configured maintenance window.
+// StartUpdateScheduler runs every 30s: it records finished updater runs, starts the approved
+// update when its time comes, keeps the one update reminder current and sends failure reports.
+// Without an updater (Docker) only the reminder does anything.
 func StartUpdateScheduler(ctx context.Context, opts Options) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
 	uc := updater.NewClient(opts.UpdaterURL, opts.UpdaterToken)
-	if !uc.Configured() {
-		return
+	var lastReminder, lastReport time.Time
+	tick := func() {
+		reconcileUpdateRuns(ctx, opts)
+		runApprovalTick(ctx, opts, uc)
+		syncUpdateReminder(ctx, opts, &lastReminder)
+		sendUpdateReports(ctx, opts, &lastReport)
 	}
-	reconcileUpdateRuns(ctx, opts)
-	var lastReleaseCheck time.Time
-	checkAvailableReleaseNotifications(ctx, opts, &lastReleaseCheck)
-
+	tick()
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
-	lastDay := ""
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			reconcileUpdateRuns(ctx, opts)
-			if opts.InstanceSettings == nil || opts.Identity == nil {
-				continue
-			}
-			checkAvailableReleaseNotifications(ctx, opts, &lastReleaseCheck)
-			runScheduledUpdateTick(ctx, opts, uc, &lastDay)
+			tick()
+		case <-updateKick:
+			runApprovalTick(ctx, opts, uc)
 		}
-	}
-}
-
-func runScheduledUpdateTick(ctx context.Context, opts Options, uc *updater.Client, lastDay *string) {
-	snap := opts.InstanceSettings.Current()
-	if !snap.UpdatesWindowEnabled {
-		return
-	}
-	nowLocal := opts.Now().Local()
-	day := nowLocal.Format("2006-01-02")
-	if day == *lastDay || nowLocal.Format("15:04") != snap.UpdatesWindowTime {
-		return
-	}
-	*lastDay = day
-	serverURL := resolveLicenseServerURL(ctx, opts)
-	if serverURL == "" {
-		return
-	}
-	curVer := effectiveBuildInfo(opts).Version
-	resp, err := licenseserver.FetchAvailableReleasesWithTrustCaps(ctx, serverURL, opts.Identity.Current(), release.ProductCendoryx, curVer, opts.Now(), licenseserver.TrustCapsSpec{
-		Ring:            opts.LicenseKeys,
-		Source:          opts.LicenseTrustSource,
-		OverrideIgnored: opts.LicenseOverrideIgnored,
-	})
-	if err != nil {
-		return
-	}
-	_, lp, effNow, blockReason := resolveEffectiveUpdateLicense(ctx, opts, "")
-	if blockReason != "" {
-		slog.Warn("scheduled cendoryx update skipped due to license state", "reason", blockReason)
-		return
-	}
-	rels := filterReleasesWithEffectiveLicense(resp.Releases, curVer, lp, effNow, "")
-	best := pickBestEligibleRelease(rels, snap.UpdatesChannel, "")
-	if best == nil {
-		return
-	}
-	if _, _, code, msg := triggerInstanceUpdateFromRelease(ctx, opts, uc, serverURL, best.ID, "scheduled", "scheduler", lp); code != "" {
-		slog.Warn("scheduled cendoryx update skipped/failed", "code", code, "reason", msg)
 	}
 }
 
@@ -560,61 +738,32 @@ func pickBestEligibleRelease(rels []licenseserver.AvailableReleaseDTO, channel, 
 	return best
 }
 
-func checkAvailableReleaseNotifications(ctx context.Context, opts Options, lastCheck *time.Time) {
-	if opts.InstanceSettings == nil || opts.Identity == nil {
+// syncUpdateReminder hands the store what the release list says now, at most once an hour.
+// The store raises, escalates and closes the one reminder, which the alert module delivers.
+func syncUpdateReminder(ctx context.Context, opts Options, lastCheck *time.Time) {
+	if opts.UpdateStore == nil || opts.Identity == nil {
 		return
-	}
-	if opts.Now == nil {
-		opts.Now = time.Now
 	}
 	now := opts.Now()
-	if lastCheck != nil && !lastCheck.IsZero() && now.Sub(*lastCheck) < time.Hour {
+	if !lastCheck.IsZero() && now.Sub(*lastCheck) < time.Hour && !now.Before(*lastCheck) {
 		return
 	}
-	serverURL := resolveLicenseServerURL(ctx, opts)
-	if serverURL == "" {
-		return
-	}
-	if lastCheck != nil {
-		*lastCheck = now
-	}
+	*lastCheck = now
 	curVer := effectiveBuildInfo(opts).Version
-	fetchCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	resp, err := licenseserver.FetchAvailableReleasesWithTrustCaps(fetchCtx, serverURL, opts.Identity.Current(), release.ProductCendoryx, curVer, now, licenseserver.TrustCapsSpec{
-		Ring:            opts.LicenseKeys,
-		Source:          opts.LicenseTrustSource,
-		OverrideIgnored: opts.LicenseOverrideIgnored,
-	})
-	cancel()
-	if err != nil {
-		return
-	}
-	_, lp, effNow, blockReason := resolveEffectiveUpdateLicense(ctx, opts, "")
-	if blockReason != "" {
-		return
-	}
-	rels := filterReleasesWithEffectiveLicense(resp.Releases, curVer, lp, effNow, "")
-	snap := opts.InstanceSettings.Current()
-	best := pickBestEligibleRelease(rels, snap.UpdatesChannel, curVer)
-	if best == nil {
-		return
-	}
-	if snap.UpdatesLastNotifiedVersion != "" {
-		if c, okCmp := release.CompareSemver(best.Version, snap.UpdatesLastNotifiedVersion); okCmp {
-			if c <= 0 {
-				return
-			}
-		} else if best.Version == snap.UpdatesLastNotifiedVersion {
-			return
+	offer := store.UpdateOffer{Installed: curVer}
+	cat := fetchReleaseCatalog(ctx, opts, "")
+	// A blocked license says nothing about what is newer: leave the offer as it was last seen.
+	if _, _, _, blocked := resolveEffectiveUpdateLicense(ctx, opts, ""); cat.Code == "" && blocked == "" {
+		channel := updatesChannel(opts)
+		offer.Available = curVer
+		if best := pickBestEligibleRelease(installable(cat.Releases, channel, curVer), channel, curVer); best != nil {
+			offer.Available = best.Version
+			offer.Security = securityPending(cat.Releases, channel, curVer)
+			offer.Unsupported = !versionSupported(cat.Releases, curVer)
 		}
 	}
-	subject := fmt.Sprintf("[Cendoryx] Update available: %s", best.Version)
-	body := fmt.Sprintf("A new Cendoryx update (%s, channel %s) is available. Current version: %s.", best.Version, best.Channel, curVer)
-	if sendUpdateNotification(ctx, opts, snap, subject, body) {
-		ver := best.Version
-		if _, err := opts.InstanceSettings.Apply(ctx, settings.Patch{UpdatesLastNotifiedVersion: &ver}, "system:update-notifier", store.SettingsAudit{}); err != nil {
-			slog.Warn("save last notified release version failed", "version", ver, "error", err)
-		}
+	if err := opts.UpdateStore.SyncUpdateReminder(ctx, offer, now); err != nil {
+		slog.Warn("update reminder failed", "error", err)
 	}
 }
 
@@ -647,6 +796,10 @@ func finalizeCentralUpgrade(ctx context.Context, opts Options, dbRun store.Updat
 		DatabaseRestored: hr.DBRestored || dbRun.DBRestored,
 		Reason:           hr.ErrorMessage,
 		BackupRef:        firstNonEmpty(hr.BackupFile, dbRun.BackupPath),
+		Step:             firstNonEmpty(hr.Step, dbRun.Step),
+		ReasonCode:       firstNonEmpty(hr.ReasonCode, dbRun.ReasonCode),
+		Recovered:        hr.Recovered || dbRun.Recovered,
+		DataUnchanged:    hr.DataUnchanged || dbRun.DataUnchanged,
 	}
 	if _, err := fin.FinalizeAsyncUpgrade(ctx, ids.Normalize(taskID), updaterRunID, out, hr.ToVersion, hr.ErrorMessage); err != nil {
 		slog.Warn("finalize central upgrade task failed", "task_id", taskID, "error", err)
@@ -711,25 +864,15 @@ func reconcileUpdateRuns(ctx context.Context, opts Options) {
 		}
 
 		if dbRun.Status == "running" {
-			finished := false
-			if ev, ok := opts.UpdateStore.(updateRunEvidenceStore); ok {
-				// Persist what the updater actually did first: the task resolution below
-				// reads it back to tell a plain failure from manual recovery.
-				if err := ev.FinishUpdateRunWithEvidence(ctx, dbRun.ID, hr.Status, toVer, hr.BackupFile, rbReason, hr.ErrorMessage, finishedAt, hr.MigrationsApplied, hr.DBRestored); err != nil {
-					slog.Warn("reconcile finish update run failed", "run_id", dbRun.ID, "error", err)
-				} else {
-					finished = true
-					dbRun.MigrationsApplied = dbRun.MigrationsApplied || hr.MigrationsApplied
-					dbRun.DBRestored = dbRun.DBRestored || hr.DBRestored
-				}
-			} else if err := opts.UpdateStore.FinishUpdateRun(ctx, dbRun.ID, hr.Status, toVer, hr.BackupFile, rbReason, hr.ErrorMessage, finishedAt); err != nil {
+			// Persist what the updater actually did first: the task resolution below reads it
+			// back to tell a plain failure from manual recovery.
+			if err := opts.UpdateStore.FinishUpdateRunWithEvidence(ctx, dbRun.ID, hr.Status, toVer, hr.BackupFile, rbReason, hr.ErrorMessage, finishedAt, hr.MigrationsApplied, hr.DBRestored); err != nil {
 				slog.Warn("reconcile finish update run failed", "run_id", dbRun.ID, "error", err)
-			} else {
-				finished = true
-			}
-			if !finished {
 				continue
 			}
+			recordRunEvidence(ctx, opts, uc, dbRun.ID, hr)
+			dbRun.MigrationsApplied = dbRun.MigrationsApplied || hr.MigrationsApplied
+			dbRun.DBRestored = dbRun.DBRestored || hr.DBRestored
 			// A central upgrade task stays 'executing' until this point: the updater's
 			// terminal record is what proves the swap finished, so finalize the task now
 			// instead of leaving it executing forever.
@@ -749,8 +892,9 @@ func reconcileUpdateRuns(ctx context.Context, opts Options) {
 				"trigger":      trigger,
 				"status":       hr.Status,
 			}
-			if hr.ErrorMessage != "" {
-				details["error"] = hr.ErrorMessage
+			// A code, never the error text: PostgreSQL errors can quote phone serials.
+			if hr.ReasonCode != "" {
+				details["reason_code"] = hr.ReasonCode
 			}
 			if err := opts.Audit.RecordAdminAudit(ctx, tenantID, actorForUpdateRun(dbRun), "instance.update."+hr.Status, details, finishedAt); err != nil {
 				slog.Warn("record update audit failed", "run_id", dbRun.ID, "error", err)
@@ -772,7 +916,17 @@ func reconcileUpdateRuns(ctx context.Context, opts Options) {
 
 		if opts.InstanceSettings != nil && opts.Notify != nil {
 			snap := opts.InstanceSettings.Current()
-			subject, body := formatUpdateRunNotification(product, fromVer, toVer, trigger, hr.Status, hr.ErrorMessage)
+			subject, body := formatRollbackNotification(product, fromVer, toVer, hr.Status)
+			if trigger != "rollback" {
+				done := dbRun
+				done.Status, done.Trigger, done.ErrorMessage = hr.Status, trigger, hr.ErrorMessage
+				done.Step, done.ReasonCode, done.Recovered, done.DataUnchanged = hr.Step, hr.ReasonCode, hr.Recovered, hr.DataUnchanged
+				var loc *time.Location
+				if opts.UpdateStore != nil {
+					loc = opts.UpdateStore.NoticeLocation(ctx, tenantID)
+				}
+				subject, body = store.UpdateResultMessage(central.UpdateKind(runOutcome(done)), fromVer, toVer, finishedAt, loc)
+			}
 			sendUpdateNotification(ctx, opts, snap, subject, body)
 		}
 
@@ -857,16 +1011,32 @@ func actorForUpdateRun(dbRun store.UpdateRun) store.AuditActor {
 	}
 }
 
-func formatUpdateRunNotification(product, fromVer, toVer, trigger, status, errMsg string) (string, string) {
+// recordRunEvidence keeps the updater's account of a run, plus the database size for a report.
+func recordRunEvidence(ctx context.Context, opts Options, uc *updater.Client, id string, hr updater.RunRecord) {
+	e := diskUpdateRun(hr).UpdateRunEvidence
+	if hr.Status != "succeeded" && uc != nil {
+		if rep, err := uc.Preflight(ctx, 1); err == nil && rep.DBSizeBytes > 0 {
+			var d map[string]any
+			if json.Unmarshal(e.Detail, &d) != nil {
+				d = map[string]any{}
+			}
+			d["db_size_bytes"] = rep.DBSizeBytes
+			e.Detail, _ = json.Marshal(d)
+		}
+	}
+	if err := opts.UpdateStore.RecordUpdateRunEvidence(ctx, id, e); err != nil {
+		slog.Warn("record update run evidence failed", "run_id", id, "error", err)
+	}
+}
+
+// formatRollbackNotification words a manual rollback, without the updater's error text.
+func formatRollbackNotification(product, fromVer, toVer, status string) (string, string) {
 	if product == "" {
 		product = release.ProductCendoryx
 	}
 	verSpan := strings.TrimSpace(fromVer) + " -> " + strings.TrimSpace(toVer)
-	subject := fmt.Sprintf("[Cendoryx] Update %s (%s)", status, verSpan)
-	body := fmt.Sprintf("Product: %s\nStatus: %s\nVersion: %s\nTrigger: %s", product, status, verSpan, trigger)
-	if strings.TrimSpace(errMsg) != "" {
-		body += "\nDetails: " + strings.TrimSpace(errMsg)
-	}
+	subject := fmt.Sprintf("[Cendoryx] Rollback %s (%s)", status, verSpan)
+	body := fmt.Sprintf("Product: %s\nStatus: %s\nVersion: %s", product, status, verSpan)
 	return subject, body
 }
 

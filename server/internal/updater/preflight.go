@@ -145,7 +145,7 @@ func preUpgradeDataBytes(dataDir string) uint64 {
 			return nil
 		}
 		if filepath.Dir(path) == filepath.Clean(dataDir) && slices.ContainsFunc(
-			[]string{"backups", "maps-cache", "updater-cache", "updater-logs"},
+			[]string{"backups", "maps-cache", "updater-cache", "updater-logs", "update-staging"},
 			func(s string) bool { return strings.EqualFold(s, d.Name()) }) {
 			if d.IsDir() {
 				return filepath.SkipDir

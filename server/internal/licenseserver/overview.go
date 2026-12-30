@@ -43,7 +43,8 @@ type Overview struct {
 	Activity       []AuditEntry        `json:"activity"`
 }
 
-// OverviewAttention is one "Perlu perhatian" row. Kind: expiring | pending_pickup | silent | registration_expired.
+// OverviewAttention is one "Perlu perhatian" row. Kind: expiring | pending_pickup | silent |
+// registration_expired | customer_update_failed.
 // Severity: danger | warn. Days is the license days left (expiring) or days silent (silent).
 type OverviewAttention struct {
 	Kind             string     `json:"kind"`
@@ -57,7 +58,7 @@ type OverviewAttention struct {
 	At               *time.Time `json:"at,omitempty"`
 }
 
-func buildOverview(now time.Time, customers []Customer, insts []Installation, regCodes []RegistrationCode, audit []AuditEntry) Overview {
+func buildOverview(now time.Time, customers []Customer, insts []Installation, regCodes []RegistrationCode, reports []StoredUpdateReport, audit []AuditEntry) Overview {
 	var o Overview
 	o.GeneratedAt = now
 	o.Delivery = map[string]int{"belum_terbit": 0, "terbit_belum_diambil": 0, "terpasang": 0, "dicabut": 0}
@@ -94,13 +95,13 @@ func buildOverview(now time.Time, customers []Customer, insts []Installation, re
 
 	// The rows the console asks the server for; it counts the other kinds itself.
 	var items []OverviewAttention
-	for _, p := range stateProblems(now, problemInput{Customers: customers, Installations: insts, RegCodes: regCodes}) {
+	for _, p := range stateProblems(now, problemInput{Customers: customers, Installations: insts, RegCodes: regCodes, UpdateReports: reports}) {
 		switch p.Kind {
 		case problemExpiring:
 			o.Licenses.Expiring30d++
 		case problemPendingPickup:
 			o.Licenses.PendingPickup++
-		case problemSilent, problemRegistrationExpired:
+		case problemSilent, problemRegistrationExpired, problemCustomerUpdateFailed:
 		default:
 			continue
 		}
@@ -155,6 +156,6 @@ func registerOverviewRoute(mux *http.ServeMux, opts Options) {
 			writeError(w, http.StatusInternalServerError, "error", "failed to build overview")
 			return
 		}
-		writeJSON(w, http.StatusOK, buildOverview(now, in.Customers, in.Installations, in.RegCodes, audit))
+		writeJSON(w, http.StatusOK, buildOverview(now, in.Customers, in.Installations, in.RegCodes, in.UpdateReports, audit))
 	}))
 }

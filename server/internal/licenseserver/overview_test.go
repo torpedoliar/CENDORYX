@@ -40,7 +40,7 @@ func TestBuildOverviewAggregates(t *testing.T) {
 		{CodePrefix: "CDX-REG-cccc", CustomerID: "c1", ExpiresAt: now.Add(-30 * day)},                  // too old
 		{CodePrefix: "CDX-REG-dddd", CustomerID: "c1", ExpiresAt: now.Add(day)},                        // still valid
 	}
-	o := buildOverview(now, customers, insts, reg, make([]AuditEntry, 12))
+	o := buildOverview(now, customers, insts, reg, nil, make([]AuditEntry, 12))
 
 	if o.Customers.Total != 3 || o.Customers.Active != 2 || o.Customers.Inactive != 1 {
 		t.Fatalf("customers = %+v", o.Customers)
@@ -73,7 +73,7 @@ func TestBuildOverviewAggregates(t *testing.T) {
 }
 
 func TestBuildOverviewEmptyHasStableShape(t *testing.T) {
-	o := buildOverview(time.Now(), nil, nil, nil, nil)
+	o := buildOverview(time.Now(), nil, nil, nil, nil, nil)
 	raw, _ := json.Marshal(o)
 	var m map[string]any
 	_ = json.Unmarshal(raw, &m)

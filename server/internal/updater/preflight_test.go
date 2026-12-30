@@ -106,7 +106,7 @@ func TestCheckDiskSumsFoldersPerVolume(t *testing.T) {
 
 	// Windows: the pre-upgrade zip takes the data dir without what setup.ps1 skips.
 	const f = 1500 * mb
-	for name, size := range map[string]uint64{"maps/a.bin": f, "backups/old.zip": mb, "updater-cache/x.msi": mb} {
+	for name, size := range map[string]uint64{"maps/a.bin": f, "backups/old.zip": mb, "updater-cache/x.msi": mb, "update-staging/staged-bundle": mb} {
 		p := filepath.Join(cfg.DataDir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 			t.Fatal(err)

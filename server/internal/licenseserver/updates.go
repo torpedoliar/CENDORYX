@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,6 +32,9 @@ func registerUpdateRoutes(mux *http.ServeMux, opts Options) {
 	})
 	mux.HandleFunc("POST /v1/installations/releases/{id}/download", func(w http.ResponseWriter, r *http.Request) {
 		handleInstallationReleaseDownload(w, r, opts)
+	})
+	mux.HandleFunc("POST /v1/installations/update-reports", func(w http.ResponseWriter, r *http.Request) {
+		handleUpdateReport(w, r, opts)
 	})
 	mux.Handle("PUT /v1/installations/{id}/pin", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
 		handleSetInstallationPin(w, r, opts, actor)
@@ -286,6 +290,12 @@ func handleInstallationReleases(w http.ResponseWriter, r *http.Request, opts Opt
 		}
 		return out.Releases[i].ReleasedAt.After(out.Releases[j].ReleasedAt)
 	})
+	// The contact is a courtesy: the catalog is answered without it when it cannot be read.
+	if c, err := opts.Store.GetCustomer(r.Context(), inst.CustomerID); err != nil {
+		slog.Warn("failed to load support contact", "instance_id", inst.ID, "error", err)
+	} else if c.SupportName != "" || c.SupportPhone != "" {
+		out.Support = &SupportContact{Name: c.SupportName, Phone: c.SupportPhone}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -338,7 +348,16 @@ func handleInstallationReleaseDownload(w http.ResponseWriter, r *http.Request, o
 		return
 	}
 	extendTransferDeadlines(w, releaseTransferTimeout)
-	bundleFile, err := stageReleaseTarGz(r.Context(), opts, rec, m)
+	// ?target= narrows the bundle to the platform that will install it. Without one, or when the
+	// release has nothing for it, every platform is sent, as to an MDM 0.5.0.
+	stage := func() (*os.File, error) { return stageReleaseTarGz(r.Context(), opts, rec, m) }
+	if target := r.URL.Query().Get("target"); slices.Contains(installationBundleTargets, target) {
+		if selected := filterArtifactsForTarget(m.Artifacts, target); len(selected) > 0 {
+			m.Artifacts = selected
+			stage = func() (*os.File, error) { return stageFilteredReleaseTarGz(r.Context(), opts, rec, m, target) }
+		}
+	}
+	bundleFile, err := stage()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "bundle_error", err.Error())
 		return

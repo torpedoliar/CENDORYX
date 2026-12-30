@@ -52,10 +52,12 @@ try {
         $data = Join-Path $tmp ($case[1] + '-data')
         NewFile "$data\pki\ca.pem"
         NewFile "$data\updater-logs\msi-1.log"
+        if ($case[0] -eq 'setup.ps1') { NewFile "$data\update-staging\staged-bundle" }
         NewFile "$data\updater-logs\msi-2.log"
         Lock "$data\updater-logs\msi-2.log" 'ReadWrite'
         $names = Pack $case[0] $case[1] $data
         Check "$($case[0]): a held msiexec log does not stop the backup" ($names -contains 'pki/ca.pem' -and -not ($names -like '*msi-*'))
+        Check "$($case[0]): an uploaded update file stays out of the backup" (-not ($names -like 'update-staging*'))
         Unlock
         Lock "$data\pki\ca.pem" 'None'
         Check "$($case[0]): an unreadable data file fails the backup" ($null -eq (Pack $case[0] $case[1] $data))

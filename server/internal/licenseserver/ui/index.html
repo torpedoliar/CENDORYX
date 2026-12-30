@@ -499,34 +499,44 @@
           </section>
 
           <!-- TAB: PELANGGAN -->
-          <section id="tab-customers" class="tab-panel hidden">
-            <div class="card hidden" id="customer-add-card">
-              <div class="row-between">
-                <h2>Tambah Pelanggan</h2>
-                <button type="button" id="customer-add-close" class="btn small">Tutup</button>
-              </div>
-              <form id="customer-form" class="grid-form">
-                <div class="field">
-                  <label for="cust-name">Nama pelanggan</label>
-                  <input id="cust-name" type="text" placeholder="mis. PT Sinar Logam" required />
-                </div>
-                <div class="field">
-                  <label for="cust-contact">Nama kontak</label>
-                  <input id="cust-contact" type="text" placeholder="mis. Budi Santoso" />
-                </div>
-                <div class="field">
-                  <label for="cust-email">Email kontak</label>
-                  <input id="cust-email" type="email" placeholder="it@perusahaan.id" />
-                </div>
-                <div class="field">
-                  <label for="cust-notes">Catatan</label>
-                  <input id="cust-notes" type="text" placeholder="Lokasi pabrik / site" />
-                </div>
-                <div class="row-actions">
-                  <button type="submit" class="btn primary">Simpan Pelanggan</button>
-                </div>
-              </form>
+          <div class="card hidden" id="customer-add-card">
+            <div class="row-between">
+              <h2 id="customer-form-title">Tambah Pelanggan</h2>
+              <button type="button" id="customer-add-close" class="btn small">Tutup</button>
             </div>
+            <p id="cust-support-hint" class="muted">Kontak bantuan adalah pihak Anda yang dihubungi pelanggan. Tampil di dashboard MDM mereka.</p>
+            <form id="customer-form" class="grid-form">
+              <div class="field">
+                <label for="cust-name">Nama pelanggan</label>
+                <input id="cust-name" type="text" placeholder="mis. PT Sinar Logam" required />
+              </div>
+              <div class="field">
+                <label for="cust-contact">Nama kontak</label>
+                <input id="cust-contact" type="text" placeholder="mis. Budi Santoso" />
+              </div>
+              <div class="field">
+                <label for="cust-email">Email kontak</label>
+                <input id="cust-email" type="email" placeholder="it@perusahaan.id" />
+              </div>
+              <div class="field">
+                <label for="cust-notes">Catatan</label>
+                <input id="cust-notes" type="text" placeholder="Lokasi pabrik / site" />
+              </div>
+              <div class="field">
+                <label for="cust-support-name">Kontak bantuan: nama</label>
+                <input id="cust-support-name" type="text" maxlength="100" placeholder="mis. Tim Bantuan" aria-describedby="cust-support-hint" />
+              </div>
+              <div class="field">
+                <label for="cust-support-phone">Kontak bantuan: telepon</label>
+                <input id="cust-support-phone" type="tel" maxlength="40" placeholder="mis. 0812 3456 7890" aria-describedby="cust-support-hint" />
+              </div>
+              <div class="row-actions">
+                <button type="submit" class="btn primary">Simpan Pelanggan</button>
+              </div>
+            </form>
+          </div>
+
+          <section id="tab-customers" class="tab-panel hidden">
             <div class="card">
               <div class="row-between toolbar">
                 <input id="customer-search" type="search" class="search-input" placeholder="Cari nama, kontak, atau catatan…" aria-label="Cari pelanggan" />
@@ -555,7 +565,10 @@
               <div class="card">
                 <div class="row-between">
                   <h2>Server MDM <span id="ctab-n-installs" class="ctab-n">0</span></h2>
-                  <button type="button" id="koneksi-open" class="btn small write-op">Buat Kode Koneksi</button>
+                  <div class="row-actions">
+                    <button type="button" id="customer-edit-open" class="btn small write-op">Ubah data pelanggan</button>
+                    <button type="button" id="koneksi-open" class="btn small write-op">Buat Kode Koneksi</button>
+                  </div>
                 </div>
                 <div id="installations-by-customer" class="customer-groups"></div>
                 <div class="notice info mt-sm"><strong>Arti status penyaluran.</strong> <b>Belum terbit:</b> belum ada lisensi. <b>Belum diambil:</b> lisensi sudah dibuat, server MDM belum terhubung untuk mengambilnya. <b>Terpasang di MDM:</b> MDM sudah memakai lisensi. <b>Dibatalkan:</b> lisensi tidak berlaku lagi.</div>
