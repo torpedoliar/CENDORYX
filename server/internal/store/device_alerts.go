@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/license"
+	"github.com/cendoryx/cendoryx/server/internal/release"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -300,4 +302,222 @@ func haversineMeters(lat1, lng1, lat2, lng2 float64) float64 {
 	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
 		math.Cos(lat1*rad)*math.Cos(lat2*rad)*math.Sin(dLng/2)*math.Sin(dLng/2)
 	return 2 * r * math.Asin(math.Sqrt(a))
+}
+
+// UpdateOffer is what the release list says now, seen from the installed version. Available
+// is the newest version offered (the installed one when there is nothing newer) and empty
+// when the list could not be read.
+type UpdateOffer struct {
+	Installed, Available  string
+	Security, Unsupported bool
+}
+
+// System keys in instance_settings: the newest version on offer, and since when this server
+// has been behind.
+const (
+	settingUpdateAvailableVersion = "updates.available_version"
+	settingUpdateAvailableSince   = "updates.available_since"
+)
+
+// The update reminder, mildest first. The summary ends with the offered version.
+var updateLevels = []struct{ kind, severity, summary string }{
+	{"update.available", "info", "Update available: "},
+	{"update.overdue_30", "warning", "Update overdue by 30 days: "},
+	{"update.overdue_60", "critical", "Update overdue by 60 days: "},
+	{"update.security", "critical", "Security update available: "},
+	{"update.unsupported", "critical", "Installed version no longer supported, update to: "},
+}
+
+const resolveUpdateAlerts = `UPDATE alert SET status = 'resolved', resolved_at = $1,
+	acknowledged_at = COALESCE(acknowledged_at, $1)
+	WHERE status IN ('open', 'acknowledged') AND `
+
+func newerVersion(a, b string) bool {
+	c, ok := release.CompareSemver(a, b)
+	return ok && c > 0
+}
+
+// UpdateAvailability returns the version on offer and when this server first saw that it was
+// behind; an empty version means it knows of nothing newer.
+func (p *PG) UpdateAvailability(ctx context.Context) (string, time.Time, error) {
+	return readUpdateAvailability(ctx, p.pool)
+}
+
+func readUpdateAvailability(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (string, time.Time, error) {
+	var version, since string
+	if err := q.QueryRow(ctx, `SELECT COALESCE(max(value #>> '{}') FILTER (WHERE key = $1), ''),
+		       COALESCE(max(value #>> '{}') FILTER (WHERE key = $2), '')
+		  FROM instance_settings WHERE key IN ($1, $2)`,
+		settingUpdateAvailableVersion, settingUpdateAvailableSince).Scan(&version, &since); err != nil {
+		return "", time.Time{}, fmt.Errorf("read update availability: %w", err)
+	}
+	at, err := time.Parse(time.RFC3339Nano, since)
+	if version == "" || err != nil {
+		return version, time.Time{}, nil
+	}
+	return version, at, nil
+}
+
+// SyncUpdateReminder keeps at most one update reminder open in every organisation: it raises
+// the level the offer calls for, closes the milder one, and closes all of them once the
+// offered version is installed. A level is raised once per count and never steps down, so a
+// reminder an admin closed by hand does not come back and send the same message again.
+func (p *PG) SyncUpdateReminder(ctx context.Context, o UpdateOffer, now time.Time) error {
+	if _, ok := release.CompareSemver(o.Installed, o.Installed); !ok {
+		return nil // a development build has nothing to compare
+	}
+	now = now.UTC().Truncate(time.Microsecond) // as the database will return it
+	lock, err := p.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin update reminder: %w", err)
+	}
+	defer func() { _ = lock.Rollback(ctx) }()
+	// One sweep at a time. A second one leaves instead of waiting on a pool connection.
+	var locked bool
+	if err := lock.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('cendoryx.update-reminder', 0))`).Scan(&locked); err != nil || !locked {
+		return err
+	}
+	stored, since, err := readUpdateAvailability(ctx, lock)
+	if err != nil {
+		return err
+	}
+	target := o.Available
+	if target == "" {
+		target = stored
+	}
+	if target == "" {
+		target = o.Installed // nothing newer has ever been seen
+	}
+	// Catching up with what was on offer ends that count; a later version starts a new one.
+	if stored != "" && !newerVersion(stored, o.Installed) {
+		since = time.Time{}
+	}
+	behind := newerVersion(target, o.Installed)
+	if behind && since.IsZero() {
+		since = now
+	}
+
+	level := -1
+	if behind {
+		days := int(now.Sub(since).Hours() / 24)
+		switch {
+		case o.Unsupported:
+			level = 4
+		case o.Security:
+			level = 3
+		case days >= 60:
+			level = 2
+		case days >= 30:
+			level = 1
+		default:
+			level = 0
+		}
+	}
+	tenants, err := p.ExpiryTenants(ctx)
+	if err != nil {
+		return fmt.Errorf("list tenants for update reminder: %w", err)
+	}
+	for _, tid := range tenants {
+		if err := p.withTenantWrite(ctx, tid, func(tx pgx.Tx) error {
+			return p.syncTenantUpdateReminder(ctx, tx, tid, o.Installed, target, level, since, now)
+		}); err != nil {
+			return fmt.Errorf("sync update reminder: %w", err)
+		}
+	}
+
+	// Stored last: a sweep that failed half way decides the same way next time.
+	version, sinceText := "", ""
+	if behind {
+		version, sinceText = target, since.Format(time.RFC3339Nano)
+	}
+	if _, err := lock.Exec(ctx, `INSERT INTO instance_settings (key, value, updated_by, updated_at)
+		VALUES ($1, to_jsonb($2::text), 'system', $5), ($3, to_jsonb($4::text), 'system', $5)
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
+		WHERE instance_settings.value IS DISTINCT FROM EXCLUDED.value`,
+		settingUpdateAvailableVersion, version, settingUpdateAvailableSince, sinceText, now); err != nil {
+		return fmt.Errorf("store update availability: %w", err)
+	}
+	return lock.Commit(ctx)
+}
+
+// syncTenantUpdateReminder applies one sweep to one organisation; level is -1 when this
+// server is not behind.
+func (p *PG) syncTenantUpdateReminder(ctx context.Context, tx pgx.Tx, tenantID, installed, target string, level int, since, now time.Time) error {
+	// A missed schedule is closed by its own version: it can name an uploaded file that no
+	// release list ever offered.
+	rows, err := tx.Query(ctx, `SELECT id::text, summary FROM alert WHERE type = 'update.not_started' AND status IN ('open', 'acknowledged')`)
+	if err != nil {
+		return err
+	}
+	var caughtUp []string
+	var id, summary string
+	if _, err := pgx.ForEachRow(rows, []any{&id, &summary}, func() error {
+		if _, version, _ := strings.Cut(summary, ": "); !newerVersion(version, installed) {
+			caughtUp = append(caughtUp, id)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if len(caughtUp) > 0 {
+		if _, err := tx.Exec(ctx, resolveUpdateAlerts+`id = ANY($2::uuid[])`, now, caughtUp); err != nil {
+			return err
+		}
+	}
+	kinds := make([]string, len(updateLevels))
+	for i, l := range updateLevels {
+		kinds[i] = l.kind
+	}
+	if level < 0 {
+		_, err := tx.Exec(ctx, resolveUpdateAlerts+`type = ANY($2)`, now, kinds)
+		return err
+	}
+	// Left over from a count that ended.
+	if _, err := tx.Exec(ctx, resolveUpdateAlerts+`type = ANY($2) AND raised_at < $3`, now, kinds, since); err != nil {
+		return err
+	}
+	var raised bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM alert WHERE type = ANY($1) AND raised_at >= $2)`,
+		kinds[level:], since).Scan(&raised); err != nil || raised {
+		return err
+	}
+	if _, err := tx.Exec(ctx, resolveUpdateAlerts+`type = ANY($2)`, now, kinds); err != nil {
+		return err
+	}
+	l := updateLevels[level]
+	return p.insertUpdateAlert(ctx, tx, tenantID, l.kind, l.severity, l.summary+target, now)
+}
+
+// RaiseUpdateNotStarted tells every organisation that an approved update did not start. Call
+// it once, after winning the transition to missed or blocked.
+func (p *PG) RaiseUpdateNotStarted(ctx context.Context, version string, now time.Time) error {
+	tenants, err := p.ExpiryTenants(ctx)
+	if err != nil {
+		return fmt.Errorf("list tenants for update alert: %w", err)
+	}
+	for _, tid := range tenants {
+		if err := p.withTenantWrite(ctx, tid, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, resolveUpdateAlerts+`type = 'update.not_started'`, now.UTC()); err != nil {
+				return err
+			}
+			return p.insertUpdateAlert(ctx, tx, tid, "update.not_started", "warning", "Scheduled update did not start: "+version, now)
+		}); err != nil {
+			return fmt.Errorf("raise update not started: %w", err)
+		}
+	}
+	return nil
+}
+
+// insertUpdateAlert is raiseInstanceAlert's write inside the caller's transaction, so closing
+// the old reminder and raising the new one happen together.
+func (p *PG) insertUpdateAlert(ctx context.Context, tx pgx.Tx, tenantID, kind, severity, summary string, now time.Time) error {
+	var alertID string
+	if err := tx.QueryRow(ctx, `INSERT INTO alert (id, tenant_id, device_id, type, severity, status, summary, raised_at)
+		VALUES (gen_random_uuid(), $1::uuid, NULL, $2, $3, 'open', $4, $5) RETURNING id::text`,
+		ids.Normalize(tenantID), kind, severity, summary, now.UTC()).Scan(&alertID); err != nil {
+		return fmt.Errorf("insert %s alert: %w", kind, err)
+	}
+	return queueAlertNotifications(ctx, tx, p.alertDelivery(), tenantID, alertID, kind, severity, summary, now)
 }

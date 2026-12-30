@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -29,6 +30,19 @@ type UpdateRun struct {
 	// (or was rolled back): an upgrade task left mid-flight is never auto-downgraded after them.
 	MigrationsApplied bool `json:"migrations_applied,omitempty"`
 	DBRestored        bool `json:"db_restored,omitempty"`
+	UpdateRunEvidence
+	ReportSentAt   *time.Time `json:"report_sent_at,omitempty"`
+	ReportAttempts int        `json:"report_attempts,omitempty"`
+}
+
+// UpdateRunEvidence is what the updater says about how far an attempt got. Detail holds the
+// few technical values a failure report may carry and is never served with the run.
+type UpdateRunEvidence struct {
+	Step          string          `json:"step,omitempty"`
+	ReasonCode    string          `json:"reason_code,omitempty"`
+	Detail        json.RawMessage `json:"-"`
+	Recovered     bool            `json:"recovered,omitempty"`
+	DataUnchanged bool            `json:"data_unchanged,omitempty"`
 }
 
 // InsertUpdateRun inserts a new update_run row and returns it with generated id.
@@ -87,6 +101,40 @@ func (p *PG) FinishUpdateRunWithEvidence(ctx context.Context, id, status, toVers
 	return nil
 }
 
+// RecordUpdateRunEvidence stores the updater's evidence on a run. Empty values keep what is
+// there and the two proofs are sticky, like the evidence of FinishUpdateRunWithEvidence.
+func (p *PG) RecordUpdateRunEvidence(ctx context.Context, id string, e UpdateRunEvidence) error {
+	if !ids.IsUUID(id) {
+		return errors.New("update run id must be a UUID")
+	}
+	if _, err := p.pool.Exec(ctx, `UPDATE public.update_run
+		SET step = COALESCE(NULLIF($2, ''), step), reason_code = COALESCE(NULLIF($3, ''), reason_code),
+			detail = COALESCE(NULLIF($4, '')::jsonb, detail),
+			recovered = recovered OR $5, data_unchanged = data_unchanged OR $6
+		WHERE id = $1::uuid`,
+		ids.Normalize(id), e.Step, e.ReasonCode, string(e.Detail), e.Recovered, e.DataUnchanged,
+	); err != nil {
+		return fmt.Errorf("record update run evidence: %w", err)
+	}
+	return nil
+}
+
+// MarkUpdateRunReport counts one attempt to send the failure report; sent stops the retries.
+func (p *PG) MarkUpdateRunReport(ctx context.Context, id string, sent bool, at time.Time) error {
+	if !ids.IsUUID(id) {
+		return errors.New("update run id must be a UUID")
+	}
+	if _, err := p.pool.Exec(ctx, `UPDATE public.update_run
+		SET report_attempts = report_attempts + 1,
+			report_sent_at = COALESCE(report_sent_at, CASE WHEN $2 THEN $3::timestamptz END)
+		WHERE id = $1::uuid`,
+		ids.Normalize(id), sent, at.UTC(),
+	); err != nil {
+		return fmt.Errorf("mark update run report: %w", err)
+	}
+	return nil
+}
+
 // SetUpdaterRunID records the updater daemon's run ID (and target version if known) on an update_run row.
 func (p *PG) SetUpdaterRunID(ctx context.Context, id, updaterRunID, toVersion string) error {
 	if !ids.IsUUID(id) {
@@ -140,7 +188,8 @@ func (p *PG) ListUpdateRuns(ctx context.Context, limit int) ([]UpdateRun, error)
 	}
 	rows, err := p.pool.Query(ctx, `SELECT id::text, product, from_version, to_version, trigger, status,
 		backup_path, rollback_reason, error_message, triggered_by, updater_run_id, started_at, finished_at, notified_at,
-		migrations_applied, db_restored
+		migrations_applied, db_restored,
+		step, reason_code, detail, recovered, data_unchanged, report_sent_at, report_attempts
 		FROM public.update_run
 		ORDER BY started_at DESC, id DESC
 		LIMIT $1`, limit)
@@ -153,7 +202,8 @@ func (p *PG) ListUpdateRuns(ctx context.Context, limit int) ([]UpdateRun, error)
 		var r UpdateRun
 		if err := rows.Scan(&r.ID, &r.Product, &r.FromVersion, &r.ToVersion, &r.Trigger, &r.Status,
 			&r.BackupPath, &r.RollbackReason, &r.ErrorMessage, &r.TriggeredBy, &r.UpdaterRunID, &r.StartedAt, &r.FinishedAt, &r.NotifiedAt,
-			&r.MigrationsApplied, &r.DBRestored); err != nil {
+			&r.MigrationsApplied, &r.DBRestored,
+			&r.Step, &r.ReasonCode, &r.Detail, &r.Recovered, &r.DataUnchanged, &r.ReportSentAt, &r.ReportAttempts); err != nil {
 			return nil, fmt.Errorf("scan update run: %w", err)
 		}
 		out = append(out, r)

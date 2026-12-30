@@ -104,6 +104,29 @@ func alertMessage(ctx context.Context, tx pgx.Tx, alertID, alertType, severity, 
 			what = hp + " melaporkan hapus data gagal. Ini belum pasti, karena reset masih bisa berjalan sesaat kemudian."
 			todo = "Periksa HP itu. Bila datanya masih ada, kirim ulang perintah hapus data, atau reset manual lalu pilih Lepas perangkat."
 		}
+	case "update.available", "update.overdue_30", "update.overdue_60", "update.security", "update.unsupported", "update.not_started":
+		_, version, _ := strings.Cut(summary, ": ") // the one value taken from the summary
+		version = plainText(version)
+		todo = "Buka halaman Pembaruan di dashboard, lalu setujui waktu pemasangannya."
+		switch alertType {
+		case "update.available":
+			title = "Pembaruan Cendoryx " + version + " tersedia"
+			what = "Versi baru server Cendoryx (" + version + ") sudah tersedia."
+		case "update.overdue_30", "update.overdue_60":
+			days := strings.TrimPrefix(alertType, "update.overdue_")
+			title = "Pembaruan Cendoryx belum dipasang " + days + " hari"
+			what = "Sudah " + days + " hari ada versi baru yang belum dipasang. Versi terbaru: " + version + "."
+		case "update.security":
+			title = "Pembaruan keamanan Cendoryx " + version
+			what = "Versi " + version + " memperbaiki masalah keamanan dan belum dipasang."
+		case "update.unsupported":
+			title = "Versi Cendoryx ini tidak didukung lagi"
+			what = "Versi server yang terpasang sudah tidak didukung. Versi terbaru: " + version + "."
+		case "update.not_started":
+			title = "Pembaruan terjadwal tidak jadi dimulai"
+			what = "Pembaruan ke versi " + version + " yang sudah dijadwalkan tidak jadi dimulai."
+			todo = "Buka halaman Pembaruan di dashboard untuk melihat sebabnya, lalu setujui lagi."
+		}
 	case "backup.failed":
 		title = "Backup data gagal"
 		what = "Backup data server Cendoryx gagal dibuat."
@@ -141,6 +164,42 @@ func alertMessage(ctx context.Context, tx pgx.Tx, alertID, alertType, severity, 
 	body := what + "\n\nYang perlu dilakukan: " + todo +
 		"\n\nOrganisasi: " + plainText(org) + "\nWaktu: " + clock(now)
 	return subject, body, nil
+}
+
+// UpdateResultMessage words the outcome of one update attempt. kind is the verdict of
+// updateAdvice; the updater's error text is never quoted. Only not_started and restored may
+// say the data is safe: nothing proves it for the others.
+func UpdateResultMessage(kind, fromVersion, toVersion string, at time.Time, loc *time.Location) (subject, body string) {
+	from, to := plainText(fromVersion), plainText(toVersion)
+	prefix := "[Cendoryx] MENDESAK: "
+	title := "Pembaruan ke versi " + to + " gagal, perlu bantuan"
+	what := "Pembaruan dari versi " + from + " ke " + to + " gagal, dan server belum terbukti berjalan normal."
+	todo := "Hubungi penyedia layanan Anda sekarang. Jangan menjalankan pembaruan lagi."
+	switch kind {
+	case "ok":
+		prefix = "[Cendoryx] "
+		title = "Pembaruan ke versi " + to + " berhasil"
+		what = "Server Cendoryx sudah diperbarui dari versi " + from + " ke " + to + "."
+		todo = "Muat ulang halaman dashboard yang masih terbuka."
+	case "not_started":
+		prefix = "[Cendoryx] "
+		title = "Pembaruan ke versi " + to + " tidak jadi dimulai"
+		what = "Pembaruan ke versi " + to + " tidak jadi dimulai. Tidak ada yang berubah, data tidak disentuh."
+		todo = "Buka halaman Pembaruan di dashboard untuk melihat sebabnya, lalu setujui lagi."
+	case "restored":
+		prefix = "[Cendoryx] "
+		title = "Pembaruan ke versi " + to + " gagal, server sudah kembali"
+		what = "Pembaruan ke versi " + to + " gagal. Server kembali ke versi " + from + " dan data aman."
+		todo = "Hubungi penyedia layanan Anda sebelum mencoba lagi."
+	case "check":
+		title = "Pembaruan ke versi " + to + " gagal, perlu dicek"
+		what = "Pembaruan ke versi " + to + " gagal. Server kembali ke versi " + from + ", tetapi data belum terbukti kembali seperti semula."
+		todo = "Periksa data di dashboard, lalu hubungi penyedia layanan Anda."
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	return prefix + title, what + "\n\nYang perlu dilakukan: " + todo + "\n\nWaktu: " + at.In(loc).Format("02/01/2006 15:04 MST")
 }
 
 // plainText keeps a name typed by someone else on one line of a plain-text message: no line
