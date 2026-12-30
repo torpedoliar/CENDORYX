@@ -26,6 +26,11 @@
     <!-- Windows Installer restarts a quiet installation by itself when a file was in use. The
          server's restart is the administrator's call: the exit code is 3010 instead. -->
     <Property Id="REBOOT" Value="ReallySuppress" />
+    <!-- Always rewrite this product's own files on an upgrade, repair or rollback. They are
+         unversioned executables and scripts: after a failed update, Windows Installer's own
+         rollback restores the old files but records the new version's hash against the
+         component, so the next MSI would see the restored file as modified and skip it. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Cendoryx License Server" />

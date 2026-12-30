@@ -85,6 +85,7 @@ try {
         function Value([string]$sql) { [string](Column $db $sql) }
         function Condition([string]$action) { Value "SELECT ``Condition`` FROM ``InstallExecuteSequence`` WHERE ``Action``='$action'" }
         Check "$name never restarts by itself" (Value "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='REBOOT'") 'ReallySuppress'
+        Check "$name always rewrites its unversioned files (a rollback-restored exe must not be skipped)" (Value "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='REINSTALLMODE'") 'amus'
         $actions = @(Column $db 'SELECT `Action` FROM `InstallExecuteSequence`')
         Check "$name schedules no restart" (@($actions -match 'Reboot').Count) 0
         $stop = Seq 'RunRepairStop'
