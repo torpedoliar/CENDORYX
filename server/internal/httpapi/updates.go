@@ -155,6 +155,13 @@ func mergeMDMUpdateRuns(dbRuns []store.UpdateRun, diskRuns []updater.RunRecord) 
 	return out
 }
 
+// runDetail reads the updater's facts of a run; a record without them answers zero values.
+func runDetail(r store.UpdateRun) updater.RunDetail {
+	var d updater.RunDetail
+	_ = json.Unmarshal(r.Detail, &d)
+	return d
+}
+
 func diskUpdateRun(dr updater.RunRecord) store.UpdateRun {
 	rbReason := ""
 	if dr.Status == "rolled_back" {
@@ -259,6 +266,8 @@ type resultFacts struct {
 	DataUnchanged     bool       `json:"data_unchanged"`
 	Recovered         bool       `json:"recovered"`
 	BackupAt          *time.Time `json:"backup_at"`
+	// DiskFolder says where the disk was full: data, program, temp or database.
+	DiskFolder string `json:"disk_folder,omitempty"`
 }
 
 // releaseCatalog is the License Server's release list as this installation may use it.
@@ -546,6 +555,7 @@ func lastUpdateResult(opts Options, runs []store.UpdateRun, approval *store.Upda
 			Facts: resultFacts{
 				Step: knownStep(r.Step), MigrationsApplied: r.MigrationsApplied, DBRestored: r.DBRestored,
 				DataUnchanged: r.DataUnchanged, Recovered: r.Recovered, BackupAt: backupTakenAt(opts, r.BackupPath),
+				DiskFolder: runDetail(r).DiskFolder,
 			},
 		}
 		if reportable(r) {
@@ -602,10 +612,8 @@ func handleGetInstanceUpdates(w http.ResponseWriter, r *http.Request, opts Optio
 	}
 
 	var run *runProgressDTO
-	for _, h := range diskRuns {
-		if h.Status == "running" {
-			run = &runProgressDTO{ID: h.ID, ToVersion: h.ToVersion, Step: h.Step, StepAt: h.StepAt, StartedAt: h.StartedAt}
-		}
+	if h := activeRun(health, opts.Now()); h != nil && health.Reachable {
+		run = &runProgressDTO{ID: h.ID, ToVersion: h.ToVersion, Step: h.Step, StepAt: h.StepAt, StartedAt: h.StartedAt}
 	}
 
 	if run == nil {
@@ -914,7 +922,9 @@ func reconcileUpdateRuns(ctx context.Context, opts Options) {
 			}
 		}
 
-		if opts.InstanceSettings != nil && opts.Notify != nil {
+		// A record closed only because a later attempt replaced it is no news.
+		quiet := hr.Detail != nil && hr.Detail.Superseded
+		if opts.InstanceSettings != nil && opts.Notify != nil && !quiet {
 			snap := opts.InstanceSettings.Current()
 			subject, body := formatRollbackNotification(product, fromVer, toVer, hr.Status)
 			if trigger != "rollback" {
