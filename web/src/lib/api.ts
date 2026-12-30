@@ -139,6 +139,8 @@ export class ApiError extends Error {
   readonly preflight?: ApiKioskPreflight
   readonly issues?: ApiProvisioningIssue[]
   readonly requestId?: string
+  /** The parsed JSON body, for conflicts that carry structured data (e.g. update approval). */
+  readonly data?: Record<string, unknown>
   constructor(
     status: number,
     message: string,
@@ -147,6 +149,7 @@ export class ApiError extends Error {
     preflight?: ApiKioskPreflight,
     issues?: ApiProvisioningIssue[],
     requestId?: string,
+    data?: Record<string, unknown>,
   ) {
     super(message)
     this.name = "ApiError"
@@ -157,6 +160,7 @@ export class ApiError extends Error {
     this.preflight = preflight
     this.issues = issues
     this.requestId = requestId
+    this.data = data
   }
 }
 
@@ -183,9 +187,11 @@ async function readApiErrorBody(res: Response): Promise<ApiError> {
   let code: string | undefined
   let preflight: ApiKioskPreflight | undefined
   let issues: ApiProvisioningIssue[] | undefined
+  let data: Record<string, unknown> | undefined
   const requestId = res.headers.get("X-Request-Id")?.trim() || undefined
   try {
     const body = await res.json()
+    if (body && typeof body === "object") data = body as Record<string, unknown>
     if (body && typeof body.reason === "string") reason = body.reason
     if (body && typeof body.status === "string") code = body.status
     if (body && typeof body.retry_after_seconds === "number") retryAfterSeconds = body.retry_after_seconds
@@ -194,7 +200,7 @@ async function readApiErrorBody(res: Response): Promise<ApiError> {
   } catch {
     // keep the status-only reason
   }
-  return new ApiError(res.status, reason, retryAfterSeconds, code, preflight, issues, requestId)
+  return new ApiError(res.status, reason, retryAfterSeconds, code, preflight, issues, requestId, data)
 }
 
 export type ApiCustodySession = {
@@ -2296,6 +2302,11 @@ export type ApiUpdateRun = {
   /** The updater migrated the database (or restored it): an automatic downgrade is unsafe. */
   migrations_applied?: boolean
   db_restored?: boolean
+  /** Recorded by updater 0.6.0 (contract 1.5); older records have none of these. */
+  step?: string
+  reason_code?: string
+  recovered?: boolean
+  data_unchanged?: boolean
 }
 
 export type ApiInstanceUpdatesResponse = {
@@ -2308,7 +2319,77 @@ export type ApiInstanceUpdatesResponse = {
   updater: ApiUpdaterHealth
   releases: ApiAvailableRelease[]
   history: ApiUpdateRun[]
+  /* Contract 0.6.0 (KONTRAK.md 1.1). Absent from servers older than 0.6.0. */
+  server_time?: string
+  install_code?: string
+  support?: { name?: string; phone?: string } | null
+  offer?: ApiUpdateOffer | null
+  supported?: boolean
+  approval?: ApiUpdateApproval | null
+  window?: { start_at: string; deadline_at: string; timezone: string }
+  run?: { id: string; to_version: string; step?: string; step_at?: string; started_at: string } | null
+  last_result?: ApiUpdateResult | null
 }
+
+export type ApiUpdateNoteItem = { title?: string; text?: string }
+
+export type ApiUpdateOffer = {
+  release_id: string
+  version: string
+  security: boolean
+  notes: { id?: ApiUpdateNoteItem[]; en?: ApiUpdateNoteItem[] } | null
+  size_bytes: number
+  since?: string | null
+  days: number
+  level: "info" | "warn" | "danger" | string
+  eligible: boolean
+  reason_code?: string
+}
+
+export type ApiUpdateApproval = {
+  id: string
+  version: string
+  source: "server" | "file" | string
+  status: "scheduled" | "starting" | "started" | "cancelled" | "missed" | "blocked" | string
+  start_at: string
+  deadline_at: string
+  timezone: string
+  approved_by: string
+  reason_code?: string
+}
+
+export type ApiUpdateResultFacts = {
+  step?: string
+  migrations_applied?: boolean
+  db_restored?: boolean
+  data_unchanged?: boolean
+  recovered?: boolean
+  backup_at?: string | null
+}
+
+export type ApiUpdateResult = {
+  run_id: string
+  kind: "ok" | "not_started" | "restored" | "check" | "help" | string
+  from_version: string
+  to_version: string
+  finished_at?: string | null
+  reason_code?: string
+  facts?: ApiUpdateResultFacts
+  report?: { status: "sent" | "pending" | "stopped" | string; sent_at?: string | null } | null
+}
+
+export type ApiUpdateCheck = {
+  id: "disk" | "backup" | "license" | "connection" | "updater" | string
+  status: "ready" | "blocked" | "not_needed" | string
+  reason_code?: string
+  values?: Record<string, unknown>
+}
+
+export type ApiOldBackup = { name: string; bytes: number; at: string }
+
+export type ApiOldBackups = { deletable: ApiOldBackup[]; kept: ApiOldBackup[]; free_after_bytes: number }
+
+export type ApiStagedBundle = { version: string; sha256: string; security?: boolean; notes?: unknown; has_android?: boolean }
 
 export async function fetchInstanceUpdates(
   base: string,
@@ -2362,4 +2443,80 @@ export async function rollbackInstanceUpdate(
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as { status: string; run?: ApiUpdateRun }
+}
+
+/* ── Guided update (contract 0.6.0, KONTRAK.md 1.1-1.9) ───────────────── */
+
+export async function fetchUpdateChecks(
+  base: string,
+  source: "server" | "file",
+  opts: { signal?: AbortSignal; credentials?: RequestCredentials } = {},
+): Promise<{ items: ApiUpdateCheck[] }> {
+  const res = await fetchWithDeadline(base + "/v1/instance/updates/checks?source=" + source, opts.signal, opts.credentials ?? "include")
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as { items: ApiUpdateCheck[] }
+}
+
+export async function approveUpdate(
+  base: string,
+  body: { version: string; release_id?: string; bundle_sha256?: string; when: "now" | "window"; accept: true },
+  credentials: RequestCredentials = "include",
+): Promise<{ approval: ApiUpdateApproval }> {
+  const res = await fetchWithDeadlineInit(base + "/v1/instance/updates/approval", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials,
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as { approval: ApiUpdateApproval }
+}
+
+export async function cancelUpdateApproval(base: string, credentials: RequestCredentials = "include"): Promise<void> {
+  const res = await fetchWithDeadlineInit(base + "/v1/instance/updates/approval", { method: "DELETE", headers: { Accept: "application/json" }, credentials })
+  if (!res.ok) throw await readApiError(res)
+}
+
+export async function stageUpdateBundle(base: string, file: File, credentials: RequestCredentials = "include"): Promise<ApiStagedBundle> {
+  const fd = new FormData()
+  fd.append("bundle", file)
+  const res = await fetch(base + "/v1/instance/updates/bundle", {
+    method: "POST",
+    credentials,
+    headers: { Accept: "application/json" },
+    body: fd,
+    signal: AbortSignal.timeout(600_000),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiStagedBundle
+}
+
+export async function dropUpdateBundle(base: string, credentials: RequestCredentials = "include"): Promise<void> {
+  const res = await fetchWithDeadlineInit(base + "/v1/instance/updates/bundle", { method: "DELETE", headers: { Accept: "application/json" }, credentials })
+  if (!res.ok && res.status !== 409) throw await readApiError(res)
+}
+
+export async function fetchOldBackups(base: string, opts: { signal?: AbortSignal; credentials?: RequestCredentials } = {}): Promise<ApiOldBackups> {
+  const res = await fetchWithDeadline(base + "/v1/instance/updates/old-backups", opts.signal, opts.credentials ?? "include")
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiOldBackups
+}
+
+export async function deleteOldBackups(base: string, names: string[], credentials: RequestCredentials = "include"): Promise<{ results: { name: string; deleted: boolean }[] }> {
+  const res = await fetchWithDeadlineInit(base + "/v1/instance/updates/old-backups/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials,
+    body: JSON.stringify({ names }),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as { results: { name: string; deleted: boolean }[] }
+}
+
+/** The failure report as plain text (contract 1.8); null when the server has none. */
+export async function fetchUpdateReport(base: string, runId: string, credentials: RequestCredentials = "include"): Promise<string | null> {
+  const res = await fetch(base + "/v1/instance/updates/reports/" + encodeURIComponent(runId), { credentials, headers: { Accept: "text/plain" } })
+  if (res.status === 404) return null
+  if (!res.ok) throw await readApiError(res)
+  return await res.text()
 }

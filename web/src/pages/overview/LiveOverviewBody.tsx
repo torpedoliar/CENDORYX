@@ -24,6 +24,7 @@ import { spotlight } from '../../lib/spot'
 import { noticeDeadline, noticeIcon, noticeTitle, noticeWhere } from '../../app/noticeText'
 import { useNotifications } from '../../app/useNotifications'
 import { LiveOverviewStrip } from './LiveOverviewStrip'
+import { UpdateBanner } from '../settings/update/UpdateBanner'
 import { OverviewTabs } from '../../app/AppTabs'
 
 /** Where a checklist step sends the admin; the typed router rejects a union target. */
@@ -236,6 +237,8 @@ export function LiveOverviewBody() {
         subtitle={tenantName ? t('overview.subtitle', { tenant: tenantName }) : ''}
       />
       <div className="mb-4"><OverviewTabs /></div>
+
+      {live && instanceAdmin && <div className="mb-4 px-4 sm:px-6"><UpdateBanner base={base} instanceAdmin={instanceAdmin} /></div>}
 
       <div className="mb-4 px-4 sm:px-6">
         <Card className="overflow-hidden" data-testid="todo-card">

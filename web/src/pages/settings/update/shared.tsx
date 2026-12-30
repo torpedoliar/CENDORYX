@@ -1,0 +1,202 @@
+import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import { CircleCheck, CircleX, Clock, type LucideIcon } from 'lucide-react'
+import { Badge, Button, Card, IconTile, Led, cx, type LedTone, type Tone } from '../../../components/ui'
+import {
+  fetchInstanceBackups, runInstanceBackup,
+  type ApiInstanceUpdatesResponse, type ApiUpdateNoteItem, type ApiUpdateOffer,
+} from '../../../lib/api'
+import { backupOutcome } from '../../../lib/backupOutcome'
+import { dayKey } from '../../../lib/notifications'
+import { fmtDate, fmtTime } from '../../../lib/format'
+
+export type Lang = 'en' | 'id'
+export const langOf = (lng: string): Lang => (lng === 'en' ? 'en' : 'id')
+
+/** A safety-yellow fill is fine; its words use the darker safety ink (DESIGN.md). */
+const ledOf: Record<Tone, LedTone> = { ok: 'online', danger: 'danger', warn: 'warning', info: 'info', neutral: 'offline' }
+
+/** Status is always a lamp plus a word, never colour alone. */
+export function StatusBadge({ tone = 'neutral', busy, className, children }: { tone?: Tone; busy?: boolean; className?: string; children: ReactNode }) {
+  return (
+    <Badge tone={tone} className={className}>
+      <Led tone={busy ? 'busy' : ledOf[tone]} size={7} />
+      {children}
+    </Badge>
+  )
+}
+
+export function Tile({ tone = 'neutral', icon: Icon, sm }: { tone?: Tone; icon: LucideIcon; sm?: boolean }) {
+  return (
+    <IconTile tone={tone} size={sm ? 'sm' : 'md'}>
+      <Icon className={sm ? 'size-4' : 'size-[18px]'} aria-hidden />
+    </IconTile>
+  )
+}
+
+export function CardHead({ tone = 'neutral', icon, title, extra, as: H = 'h3' }: { tone?: Tone; icon: LucideIcon; title: ReactNode; extra?: ReactNode; as?: 'h2' | 'h3' }) {
+  return (
+    <div className="card-head">
+      <Tile tone={tone} icon={icon} />
+      <H className="min-w-0 flex-1">{title}</H>
+      {extra}
+    </div>
+  )
+}
+
+export type BannerTone = 'danger' | 'warn' | 'info' | 'ok'
+const bannerStyle: Record<BannerTone, { box: string; text: string }> = {
+  danger: { box: 'border-danger/30 bg-danger-soft', text: 'text-danger' },
+  warn: { box: 'border-safety/50 bg-safety-soft', text: 'text-safety-ink' },
+  info: { box: 'border-line bg-info-soft', text: 'text-info' },
+  ok: { box: 'border-line bg-ok-soft', text: 'text-ok' },
+}
+
+/** One message above a card: an icon, a bold title, plain lines, optional buttons. */
+export function Banner({ tone, icon: Icon, title, children, actions, role = 'status' }: {
+  tone: BannerTone
+  icon: LucideIcon
+  title: ReactNode
+  children?: ReactNode
+  actions?: ReactNode
+  role?: 'status' | 'alert'
+}) {
+  const s = bannerStyle[tone]
+  return (
+    <div role={role} className={cx('flex flex-wrap items-center gap-3 rounded-card border px-4 py-3', s.box)}>
+      <Icon className={cx('size-5 shrink-0', s.text)} aria-hidden />
+      <div className="min-w-0 flex-1 basis-[220px]">
+        <p className={cx('text-[15px] font-bold', s.text)}>{title}</p>
+        {children && <div className="text-[14px] text-ink">{children}</div>}
+      </div>
+      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+    </div>
+  )
+}
+
+/** What is down while the server is reinstalled (contract 1.5, sample "Yang mati"). */
+export function DowntimeCard() {
+  const { t } = useTranslation()
+  return (
+    <Card>
+      <CardHead icon={Clock} tone="warn" title={t('instance.updates.g.downtime.title')} />
+      <div className="space-y-3 p-4 sm:p-5">
+        <p className="text-[15px] font-semibold">{t('instance.updates.g.downtime.lead')}</p>
+        <ul className="space-y-2 text-[14px]">
+          <li className="flex gap-2.5">
+            <CircleX className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden />
+            <span>{t('instance.updates.g.downtime.dash')}</span>
+          </li>
+          <li className="flex gap-2.5">
+            <CircleX className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden />
+            <span>{t('instance.updates.g.downtime.cmd')}</span>
+          </li>
+          <li className="flex gap-2.5">
+            <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />
+            <span><strong>{t('instance.updates.g.downtime.phonesBold')}</strong>{t('instance.updates.g.downtime.phones')}</span>
+          </li>
+          <li className="flex gap-2.5">
+            <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />
+            <span>{t('instance.updates.g.downtime.reconnect')}</span>
+          </li>
+        </ul>
+      </div>
+    </Card>
+  )
+}
+
+/** Size for people: "0,4 GB", "5,8 GB", "512 MB". */
+export function fmtBytes(n: unknown, lang: Lang): string {
+  const v = Number(n)
+  if (!Number.isFinite(v) || v < 0) return '—'
+  const units: [number, string][] = [[1e9, 'GB'], [1e6, 'MB'], [1e3, 'KB']]
+  const hit = units.find(([u]) => v >= u)
+  const num = new Intl.NumberFormat(lang === 'id' ? 'id-ID' : 'en-US', { maximumFractionDigits: 1 })
+  return hit ? `${num.format(v / hit[0])} ${hit[1]}` : `${num.format(v)} B`
+}
+
+export function safeTz(tz?: string): string {
+  const z = tz || 'Asia/Jakarta'
+  try { new Intl.DateTimeFormat('en', { timeZone: z }).format(0); return z } catch { return 'Asia/Jakarta' }
+}
+
+/** "01.00" in Indonesian, "01:00" in English, in the given zone. */
+export function hhmm(iso: string, tz: string | undefined, lang: Lang): string {
+  const ts = Date.parse(iso)
+  if (!Number.isFinite(ts)) return '—'
+  const s = new Intl.DateTimeFormat('en-GB', { timeZone: safeTz(tz), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ts)
+  return lang === 'id' ? s.replace(':', '.') : s
+}
+
+const ZONES: Record<string, string> = { 'Asia/Jakarta': 'WIB', 'Asia/Makassar': 'WITA', 'Asia/Jayapura': 'WIT' }
+export const tzLabel = (tz?: string): string => ZONES[tz ?? ''] ?? (tz ? tz.replace(/_/g, ' ') : 'WIB')
+
+/** The window end: the approval deadline sits 30 minutes before the end (contract 1.3). */
+export const windowEnd = (deadlineAt: string): string => new Date(Date.parse(deadlineAt) + 30 * 60_000).toISOString()
+
+export function windowFrom(startAt: string, deadlineAt: string, tz: string | undefined, lang: Lang): { from: string; to: string; tz: string } {
+  return { from: hhmm(startAt, tz, lang), to: hhmm(windowEnd(deadlineAt), tz, lang), tz: tzLabel(tz) }
+}
+
+/** Tonight's window from GET /v1/instance/updates: {start_at, deadline_at, timezone}. */
+export function windowHours(u: ApiInstanceUpdatesResponse, lang: Lang): { from: string; to: string; tz: string } {
+  const w = u.window
+  const start = w?.start_at || new Date().toISOString()
+  const end = w?.deadline_at ? windowEnd(w.deadline_at) : start
+  const tz = w?.timezone || 'Asia/Jakarta'
+  return { from: hhmm(start, tz, lang), to: hhmm(end, tz, lang), tz: tzLabel(tz) }
+}
+
+/** Release notes in the reader's language, with the other language as the fallback. */
+export function notesOf(offer: Pick<ApiUpdateOffer, 'notes'>, lang: Lang): ApiUpdateNoteItem[] {
+  const n = offer.notes
+  if (!n) return []
+  const first = lang === 'en' ? n.en : n.id
+  const second = lang === 'en' ? n.id : n.en
+  const list = first && first.length ? first : second && second.length ? second : []
+  return list.filter((x) => x && (x.title || x.text))
+}
+
+/** "today at 01.09" or "on 30 Dec 2026 at 01.09" in the dashboard's WIB clock. */
+export function whenText(iso: string | null | undefined, t: (k: string, o?: Record<string, unknown>) => string): string {
+  const ts = iso ? Date.parse(iso) : NaN
+  if (!Number.isFinite(ts)) return ''
+  return dayKey(ts) === dayKey(Date.now())
+    ? t('instance.updates.g.common.today', { time: fmtTime(ts) })
+    : t('instance.updates.g.common.onDate', { date: fmtDate(ts), time: fmtTime(ts) })
+}
+
+/** From a version older than 0.5.0 the older updater steps run (contract 3). */
+export function isLegacy(from: string): boolean {
+  const m = /^(\d+)\.(\d+)/.exec(from || '')
+  return !!m && Number(m[1]) === 0 && Number(m[2]) < 5
+}
+
+/** Runs one manual backup and reads the outcome from the backup list (the POST may answer 202). */
+export async function runBackupAndWait(base: string): Promise<'ok' | 'fail'> {
+  const before = await fetchInstanceBackups(base, { credentials: 'include' })
+  const known = new Set(before.runs.map((r) => r.id))
+  const res = await runInstanceBackup(base, 'include')
+  if (res.run) return res.run.status === 'succeeded' ? 'ok' : 'fail'
+  for (let i = 0; i < 150; i++) {
+    await new Promise((r) => setTimeout(r, 2000))
+    const list = await fetchInstanceBackups(base, { credentials: 'include' })
+    const out = backupOutcome(list, known)
+    if (out.state === 'succeeded') return 'ok'
+    if (out.state === 'failed') return 'fail'
+  }
+  return 'fail'
+}
+
+/** Copies text; false when the browser refuses (clipboard needs a secure origin). */
+export async function copyText(s: string): Promise<boolean> {
+  try {
+    if (!navigator.clipboard) return false
+    await navigator.clipboard.writeText(s)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export { Button, Card, cx }
