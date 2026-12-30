@@ -3,16 +3,22 @@ package updater
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
+	"github.com/cendoryx/cendoryx/server/internal/backup"
 	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 )
 
 func NewHTTPHandler(eng *Engine, token string) http.Handler {
+	// A successful update restarts the updater, so this is also the cleanup after one.
+	eng.PruneOldDumps()
 	mux := http.NewServeMux()
 	auth := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +51,7 @@ func NewHTTPHandler(eng *Engine, token string) http.Handler {
 	}))
 
 	mux.HandleFunc("POST /v1/apply", auth(func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, 1024<<20)
+		r.Body = http.MaxBytesReader(w, r.Body, maxBundleBytes)
 		ct := r.Header.Get("Content-Type")
 		if !strings.HasPrefix(strings.ToLower(ct), "multipart/form-data") {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"status": "invalid_request", "reason": "multipart bundle upload required"})
@@ -98,6 +104,11 @@ func NewHTTPHandler(eng *Engine, token string) http.Handler {
 			lic = &lp
 		}
 
+		if run, err := eng.refuseForDisk(r.Context(), n, trigger, curVer); err != nil {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"status": run.Status, "reason": err.Error(), "run": run})
+			return
+		}
+
 		if r.FormValue("async") == "1" {
 			run, applyErr := eng.StartBundleAsync(r.Context(), tmpFile, n, hdr.Filename, trigger, curVer, lic)
 			if applyErr != nil {
@@ -108,6 +119,7 @@ func NewHTTPHandler(eng *Engine, token string) http.Handler {
 				writeJSON(w, code, map[string]any{"status": run.Status, "reason": applyErr.Error(), "run": run})
 				return
 			}
+			go eng.pruneWhenIdle()
 			writeJSON(w, http.StatusAccepted, map[string]any{"status": run.Status, "run": run})
 			return
 		}
@@ -121,7 +133,62 @@ func NewHTTPHandler(eng *Engine, token string) http.Handler {
 			writeJSON(w, code, map[string]any{"status": run.Status, "reason": applyErr.Error(), "run": run})
 			return
 		}
+		eng.PruneOldDumps()
 		writeJSON(w, http.StatusOK, map[string]any{"status": run.Status, "run": run})
+	}))
+
+	// The two reads below never stop the server or start anything.
+	mux.HandleFunc("GET /v1/preflight", auth(func(w http.ResponseWriter, r *http.Request) {
+		n, err := strconv.ParseInt(r.URL.Query().Get("bundle_bytes"), 10, 64)
+		if err != nil || n <= 0 || n > maxBundleBytes {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"status": "invalid_request", "reason": "bundle_bytes must be 1..1073741824"})
+			return
+		}
+		rep, err := eng.CheckDisk(r.Context(), uint64(n), 0)
+		if err != nil {
+			slog.Warn("disk check", "error", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"status": "error", "reason": "disk check failed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, rep)
+	}))
+
+	mux.HandleFunc("GET /v1/old-backups", auth(func(w http.ResponseWriter, r *http.Request) {
+		deletable, kept, err := eng.OldDumps()
+		var free uint64
+		if err == nil {
+			free, err = freeDiskBytes(existingFolder(eng.cfg.DataDir))
+		}
+		if err != nil {
+			slog.Warn("list old update backups", "error", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"status": "error", "reason": "cannot list update backups"})
+			return
+		}
+		for _, a := range deletable {
+			free += uint64(a.Bytes)
+		}
+		writeJSON(w, http.StatusOK, OldBackups{Deletable: deletable, Kept: kept, FreeAfterBytes: free})
+	}))
+
+	mux.HandleFunc("POST /v1/old-backups/delete", auth(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Names []string `json:"names"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil || len(req.Names) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"status": "invalid_request", "reason": "names is required"})
+			return
+		}
+		results, err := eng.DeleteOldDumps(req.Names)
+		if errors.Is(err, backup.ErrNotDeletable) {
+			writeJSON(w, http.StatusConflict, map[string]string{"status": "not_deletable", "reason": err.Error()})
+			return
+		}
+		if err != nil {
+			slog.Warn("delete old update backups", "error", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"status": "error", "reason": "cannot delete update backups"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"results": results})
 	}))
 
 	mux.HandleFunc("POST /v1/rollback", auth(func(w http.ResponseWriter, r *http.Request) {

@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -196,12 +197,12 @@ func TestRunnerSuccessEncryptedAndRetention(t *testing.T) {
 		},
 		Now: func() time.Time { return now },
 	}
-	r.RetentionCountOverride = 2
+	r.RetentionCountOverride = 2 // below MinKeptArchives
 	r.DirOverride = bkDir
 	r.PassphraseOverride = "secret-pass"
 
 	var lastRun store.BackupRun
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 4; i++ {
 		now = now.Add(time.Minute)
 		run, err := r.RunNow(context.Background(), "manual", "admin:test@example.com")
 		if err != nil {
@@ -214,8 +215,8 @@ func TestRunnerSuccessEncryptedAndRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 2 {
-		t.Fatalf("retention kept %d files, want 2", len(files))
+	if len(files) != MinKeptArchives {
+		t.Fatalf("retention kept %d files, want %d", len(files), MinKeptArchives)
 	}
 
 	fullPath := filepath.Join(bkDir, lastRun.FileName)
@@ -483,5 +484,90 @@ func TestRestoreScriptAllowsOnlyEnvBootstrapKeys(t *testing.T) {
 	}
 	if got := strings.Fields(m[1]); !slices.Equal(got, envBootstrapKeys) {
 		t.Fatalf("restore.sh dashboard_keys = %v, envBootstrapKeys = %v", got, envBootstrapKeys)
+	}
+}
+
+// F9: a retention count of 1 used to remove the last archive taken before an upgrade.
+func TestRetentionKeepsThreeNewestAndTheLastPreUpgrade(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	old := []string{"cendoryx-pre-upgrade-20261001T000000Z.zip", "cendoryx-pre-upgrade-20261101T000000Z.zip",
+		"cendoryx-scheduled-20261102T000000Z.zip", "cendoryx-scheduled-20261103T000000Z.zip", "cendoryx-scheduled-20261104T000000Z.zip"}
+	for i, name := range old {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		at := base.Add(time.Duration(i) * time.Hour)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &Runner{DefaultDir: dir, DumpFunc: func(_ context.Context, out string) error { return os.WriteFile(out, []byte("PGDMP"), 0o600) }}
+	r.RetentionCountOverride = 1
+	run, err := r.RunNow(context.Background(), "manual", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		left = append(left, e.Name())
+	}
+	want := []string{run.FileName, old[1], old[3], old[4]}
+	slices.Sort(want)
+	if !slices.Equal(left, want) {
+		t.Fatalf("left %v, want %v", left, want)
+	}
+}
+
+func TestDeleteOldBackupsTakesOnlyOldArchivesByName(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "backups")
+	if err := os.MkdirAll(filepath.Join(dir, "cendoryx-folder.zip"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	put := func(path string, hour int) {
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		at := base.Add(time.Duration(hour) * time.Hour)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := "cendoryx-scheduled-1.zip"
+	put(filepath.Join(dir, old), 1)
+	for i := 2; i <= 4; i++ {
+		put(filepath.Join(dir, fmt.Sprintf("cendoryx-scheduled-%d.zip", i)), i)
+	}
+	put(filepath.Join(dir, "notes.txt"), 0)
+	outside := filepath.Join(root, "cendoryx-outside.zip")
+	put(outside, 0)
+	link := "cendoryx-link.zip"
+	if err := os.Symlink(outside, filepath.Join(dir, link)); err != nil && runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
+
+	deletable, kept, err := OldBackups(dir)
+	if err != nil || len(deletable) != 1 || deletable[0].Name != old || len(kept) != 3 {
+		t.Fatalf("deletable %+v kept %+v %v", deletable, kept, err)
+	}
+	for _, bad := range []string{link, "notes.txt", "cendoryx-folder.zip", "cendoryx-scheduled-4.zip",
+		"../cendoryx-outside.zip", outside, "./" + old, `..\cendoryx-outside.zip`} {
+		if _, err := DeleteOldBackups(dir, []string{old, bad}); !errors.Is(err, ErrNotDeletable) {
+			t.Errorf("%q: err = %v", bad, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, old)); err != nil {
+		t.Fatalf("a refused request removed %s: %v", old, err)
+	}
+	res, err := DeleteOldBackups(dir, []string{old})
+	if err != nil || len(res) != 1 || !res[0].Deleted {
+		t.Fatalf("delete %+v %v", res, err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatal(err)
 	}
 }
