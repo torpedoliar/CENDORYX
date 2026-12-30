@@ -51,8 +51,14 @@
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Stop-Service CendoryxLicenseUpdater, CendoryxLicenseServer, CendoryxLicenseServerPG -Force -ErrorAction SilentlyContinue; $app = '[INSTALLFOLDER]'; Get-Process | Where-Object { $_.Path -like ($app + '*') } | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue&quot;" />
     <CustomAction Id="RunRepairStop" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
 
+    <!-- Rollback runs after the installed version's files are back. The failed version's two
+         services may still be running from memory: an installed setup-license-server.ps1 from an
+         older release only starts what is Stopped, and a process still runs the failed binary it
+         was started from. Stopping them here lets the installed files start; Postgres and other
+         services stay up. setup-license-server.ps1 -Mode start starts the installed version and
+         checks it. -->
     <SetProperty Id="RunRollbackStart" Sequence="execute" Before="RunRollbackStart"
-      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode start" />
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Stop-Service CendoryxLicenseUpdater, CendoryxLicenseServer -Force; $app = '[INSTALLFOLDER]'; Get-Process | Where-Object { $_.Path -like ($app + '*') } | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue; &amp; '[INSTALLFOLDER]setup-license-server.ps1' -Mode start&quot;" />
     <CustomAction Id="RunRollbackStart" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
 
     <SetProperty Id="RunUninstall" Sequence="execute" Before="RunUninstall"

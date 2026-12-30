@@ -4,7 +4,9 @@
 #   3. no MSI restarts the machine by itself, and a repair stops the services before the files;
 #   4. an MDM upgrade keeps the installed version's package for Rollback, for administrators only,
 #      and never through a link;
-#   5. the MDM backup role's password works inside its URL, on new and on existing installs.
+#   5. the MDM backup role's password works inside its URL, on new and on existing installs;
+#   6. an MSI rollback stops the failed version's services and starts the installed version
+#      again, and only reports success once that version answers ready with its own version.
 # Needs the WiX v4 tool (dotnet tool install --global wix --version 4.0.5) on PATH.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
@@ -102,6 +104,19 @@ try {
         $services = @([regex]::Matches((Get-Content -Raw (Join-Path $root "deploy/windows/$($package.Script)")), "(?m)^\`$(?:Pg|Updater)?Service = '([^']+)'") | ForEach-Object { $_.Groups[1].Value })
         $stopped = [regex]::Match($command, '^Stop-Service (.*?) -Force').Groups[1].Value -split ', '
         Check "$name repair stop names every service of $($package.Script)" (@($services | Where-Object { $stopped -notcontains $_ }).Count -eq 0 -and $services.Count -eq 3) True
+        # RunRollbackStart runs after the installed version's files are back. The failed
+        # version's two services may still run from memory (an installed script from an older
+        # release only starts what is Stopped), so the command stops them first; the database
+        # is left running.
+        $line = Value "SELECT ``Target`` FROM ``CustomAction`` WHERE ``Action``='SetRunRollbackStart'"
+        $command = [regex]::Match($line, '-Command "(.*)"$').Groups[1].Value
+        $errors = $null
+        [void][Management.Automation.Language.Parser]::ParseInput($command, [ref]$null, [ref]$errors)
+        $stopLine = 'Stop-Service ' + $services[2] + ', ' + $services[1] + ' -Force;'
+        Check "$name rollback start command parses" ($command -ne '' -and -not $errors) True
+        Check "$name rollback start braces keep their text" ($command -notmatch '\{[^}]*\[') True
+        Check "$name rollback start stops the failed version's services, not the database" ($command.StartsWith($stopLine) -and -not $command.Contains($services[0])) True
+        Check "$name rollback start runs the installed script in start mode" ($command -match ('(?s)& ''\[INSTALLFOLDER\]' + [regex]::Escape($package.Script) + ''' -Mode start$')) True
         [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
     }
 
@@ -379,6 +394,98 @@ SanitizeLog "LINE 1: ...ASSWORD E'$($doubled.Replace('\', '\\'))' x; '$doubled';
         try { $masked = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'mask.ps1') -Script (Join-Path $root "deploy\windows\$name")) -join "`n" }
         finally { Remove-Item Env:CENDORYX_SETUP_TEST_ROOT, Env:CENDORYX_LS_TEST_ROOT }
         Check "$name masks a password with quotes" ($masked -match 'end$' -and $masked -notmatch 'Zq|kW9|other') True
+    }
+
+    # --- MSI rollback (-Mode start): the failed version's services do not stay running --------
+    # The services are a table, the server's HTTP answers are canned, and Start-Sleep does not
+    # wait, so the unhealthy and never-ready cases run in a moment. Nothing installed is touched.
+    Set-Content (Join-Path $tmp 'rollback.ps1') @'
+param($Script, [string]$State, [int]$ListenAt)
+$ErrorActionPreference = 'Stop'
+. $Script
+$App = Join-Path $Root 'app'
+New-Item -ItemType Directory -Force -Path $App | Out-Null
+Set-Content -Path (Join-Path $App 'VERSION') -Value '0.6.0-uji' -NoNewline
+if ($Script -like '*license-server*') { $line = "CENDORYX_CENTRAL_LISTEN_ADDR=0.0.0.0:$ListenAt" } else { $line = "CENDORYX_LISTEN_ADDR=0.0.0.0:$ListenAt" }
+Set-Content -Path $Conf -Value $line
+$script:svc = @{ $PgService = 'Running'; $Service = 'Running'; $UpdaterService = 'Running' }
+$script:ready = $true
+$script:serving = '0.6.0-uji'
+$script:afterReady = $true
+$script:afterServing = '0.6.0-uji'
+switch ($State) {
+    'unhealthy' { $script:ready = $false; $script:serving = '0.6.1-uji' }
+    'mismatch' { $script:ready = $false; $script:serving = '0.6.1-uji'; $script:afterReady = $true; $script:afterServing = '0.6.1-uji' }
+    'notready' { $script:ready = $false; $script:serving = '0.6.1-uji'; $script:afterReady = $false }
+    'stopped' { $script:svc[$Service] = 'Stopped'; $script:svc[$UpdaterService] = 'Stopped'; $script:ready = $false; $script:serving = '0.6.1-uji' }
+    'pgstopped' { $script:svc[$PgService] = 'Stopped'; $script:svc[$Service] = 'Stopped'; $script:svc[$UpdaterService] = 'Stopped'; $script:ready = $false; $script:serving = '0.6.1-uji' }
+}
+$script:calls = New-Object Collections.ArrayList
+$script:waited = $false
+function Get-Service { param([string]$Name) if ($script:svc.ContainsKey($Name)) { [pscustomobject]@{ Name = $Name; Status = $script:svc[$Name] } } }
+function Stop-Service { param([string]$Name, [switch]$Force) [void]$script:calls.Add("stop $Name"); $script:svc[$Name] = 'Stopped' }
+function Start-Service { param([string]$Name) [void]$script:calls.Add("start $Name"); $script:svc[$Name] = 'Running'; if ($Name -eq $Service) { $script:ready = $script:afterReady; $script:serving = $script:afterServing } }
+function WaitPostgres { $script:waited = $true }
+function Start-Sleep { param($Seconds) }
+function Invoke-WebRequest {
+    param([Parameter(Position = 0)][string]$Uri, [switch]$UseBasicParsing, [int]$TimeoutSec)
+    if (-not $script:ready) { throw 'The remote server returned an error: (503) Service Unavailable.' }
+    if ($Uri -like '*/readyz') { return [pscustomobject]@{ StatusCode = 200; Content = '{"status":"ready"}' } }
+    if ($Uri -like '*/v1/version') { return [pscustomobject]@{ StatusCode = 200; Content = ('{"version":"' + $script:serving + '"}') } }
+    throw "unexpected request $Uri"
+}
+$script:failure = ''
+try { DoRollbackStart } catch { $script:failure = $_.Exception.Message }
+"calls=$($script:calls -join ',')"
+"waited=$($script:waited)"
+"error=$($script:failure)"
+"svc=$Service|$PgService|$UpdaterService"
+"log=$((Get-Content -Path $LogFile -ErrorAction SilentlyContinue) -join ' | ')"
+'@
+    foreach ($case in @(@{ Script = 'setup.ps1'; Env = 'CENDORYX_SETUP_TEST_ROOT'; Port = 18080; Tag = 'MDM' }, @{ Script = 'setup-license-server.ps1'; Env = 'CENDORYX_LS_TEST_ROOT'; Port = 18081; Tag = 'License Server' })) {
+        $text = Get-Content -Raw (Join-Path $root "deploy/windows/$($case.Script)")
+        Check "$($case.Tag): start mode runs the rollback check" ([bool]($text -match '(?m)^\s*''start'' \{ DoRollbackStart \}\s*$')) True
+        $rbRoot = Join-Path $tmp ('rollback-' + $case.Tag.Replace(' ', ''))
+        New-Item -ItemType Directory -Force -Path $rbRoot | Out-Null
+        foreach ($state in 'unhealthy', 'healthy', 'stopped', 'pgstopped', 'mismatch', 'notready') {
+            Remove-Item (Join-Path $rbRoot 'logs\setup.log') -Force -ErrorAction SilentlyContinue
+            Set-Item -Path "Env:$($case.Env)" -Value $rbRoot
+            try { $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'rollback.ps1') -Script (Join-Path $root "deploy/windows/$($case.Script)") -State $state -ListenAt $case.Port) -join "`n" }
+            finally { Remove-Item "Env:$($case.Env)" }
+            $calls = [regex]::Match($out, '(?m)^calls=(.*)$').Groups[1].Value
+            $waited = [regex]::Match($out, '(?m)^waited=(.*)$').Groups[1].Value
+            $errorText = [regex]::Match($out, '(?m)^error=(.*)$').Groups[1].Value
+            $logText = [regex]::Match($out, '(?m)^log=(.*)$').Groups[1].Value
+            $svc, $pg, $upd = ([regex]::Match($out, '(?m)^svc=(.*)$').Groups[1].Value -split '\|')
+            $restart = "stop $upd,stop $svc,start $svc,start $upd"
+            $who = 'Cendoryx'; if ($case.Tag -ne 'MDM') { $who = 'License Server' }
+            $okLine = "rollback: $who 0.6.0-uji is answering on port $($case.Port)"
+            $label = "$($case.Tag): rollback $state"
+            switch ($state) {
+                'unhealthy' {
+                    Check "$label stops the failed services and starts the installed version" $calls $restart
+                    Check "$label verifies health and version before reporting recovery" ($errorText -eq '' -and $logText -match [regex]::Escape($okLine)) True
+                }
+                'healthy' {
+                    Check "$label leaves a healthy installed version alone" $calls ''
+                    Check "$label reports the running version" ($errorText -eq '' -and $logText -match [regex]::Escape($okLine)) True
+                }
+                'stopped' {
+                    Check "$label starts services a failed migration left stopped" $calls "start $svc,start $upd"
+                    Check "$label reports the running version" ($errorText -eq '' -and $logText -match [regex]::Escape($okLine)) True
+                }
+                'pgstopped' {
+                    Check "$label starts the database before the services" $calls "start $pg,start $svc,start $upd"
+                    Check "$label waits for the database and reports the version" ($waited -eq 'True' -and $errorText -eq '' -and $logText -match [regex]::Escape($okLine)) True
+                }
+                'mismatch' {
+                    Check "$label does not report another version as recovered" ($calls -eq $restart -and $errorText -match 'reports version 0\.6\.1-uji, but 0\.6\.0-uji is installed' -and $logText -notmatch 'answering') True
+                }
+                'notready' {
+                    Check "$label fails when the restored server never answers ready" ($calls -eq $restart -and $errorText -match "is not ready after the restart" -and $logText -match 'ERROR rollback: .*is not ready after the restart') True
+                }
+            }
+        }
     }
 } finally {
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()

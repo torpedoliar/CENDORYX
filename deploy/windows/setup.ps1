@@ -11,7 +11,7 @@
 #   setup.ps1 -Mode uninstall [-Purge]
 #   setup.ps1 -Mode restore -Backup C:\path\cendoryx-backup.zip
 #   setup.ps1 -Mode backup         (writes ProgramData\Cendoryx\backups\cendoryx-manual-*.zip)
-#   setup.ps1 -Mode start          (MSI rollback: start the services again)
+#   setup.ps1 -Mode start          (MSI rollback: stop the failed version's services, start the installed one, check it)
 #
 # Layout: Program Files\Cendoryx\{cendoryx.exe, cendoryx-admin.exe, pgsql\, migrations\,
 # app-role.sql}; ProgramData\Cendoryx\{cendoryx.conf, data\, pgdata\, logs\, backups\}.
@@ -771,12 +771,17 @@ function EnsureRetentionTask {
     Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
 }
 
-function WaitReady {
+function ListenPort {
     $port = $DashboardPort
     if (Test-Path $Conf) {
         $m = Select-String -Path $Conf -Pattern '^CENDORYX_LISTEN_ADDR=.*:(\d+)$'
         if ($m) { $port = [int]$m.Matches[0].Groups[1].Value }
     }
+    return $port
+}
+
+function WaitReady {
+    $port = ListenPort
     for ($i = 0; $i -lt 60; $i++) {
         try {
             $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$port/readyz"
@@ -785,6 +790,51 @@ function WaitReady {
         Start-Sleep -Seconds 1
     }
     return $false
+}
+
+# LiveVersion is the version of the server answering on $port, or '' when it is not ready.
+function LiveVersion([int]$port) {
+    try {
+        $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$port/readyz"
+        if ($r.StatusCode -ne 200) { return '' }
+        $v = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$port/v1/version"
+        if ($v.StatusCode -ne 200) { return '' }
+        return (([string](($v.Content | ConvertFrom-Json).version)).Trim() -replace '^v')
+    } catch { return '' }
+}
+
+# DoRollbackStart runs when an MSI upgrade or repair fails and the old files are back
+# (RunRollbackStart). Cendoryx and CendoryxUpdater of the failed version may still be running
+# from memory, holding the restored files and answering 503, so they are stopped and started
+# again from the installed files. An installed version that already answers ready is left
+# alone; the database and other services are never stopped.
+function DoRollbackStart {
+    $want = ''
+    $verFile = Join-Path $App 'VERSION'
+    if (Test-Path $verFile) { $want = ((Get-Content -Raw $verFile).Trim() -replace '^v') }
+    $port = ListenPort
+    $got = LiveVersion $port
+    if ($got -and (-not $want -or $got -eq $want)) {
+        $upd = Get-Service $UpdaterService -ErrorAction SilentlyContinue
+        if ($upd -and $upd.Status -ne 'Running') { Start-Service $UpdaterService }
+    } else {
+        $upd = Get-Service $UpdaterService -ErrorAction SilentlyContinue
+        if ($upd -and $upd.Status -ne 'Stopped') { Stop-Service $UpdaterService -Force }
+        $svc = Get-Service $Service -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service $Service -Force }
+        if (Get-Service $PgService -ErrorAction SilentlyContinue) {
+            if ((Get-Service $PgService).Status -ne 'Running') { Start-Service $PgService }
+            WaitPostgres
+        }
+        if (Get-Service $Service -ErrorAction SilentlyContinue) { Start-Service $Service }
+        if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
+        if (-not (WaitReady)) { Fail "rollback: the server on port $port is not ready after the restart" }
+        $got = LiveVersion $port
+        if ($got -and $want -and $got -ne $want) { Fail "rollback: the server reports version $got, but $want is installed" }
+        if (-not $got) { Fail "rollback: the server on port $port does not report its version" }
+        Log 'the services of the failed version were stopped; the installed version is running again'
+    }
+    Log "rollback: Cendoryx $got is answering on port $port"
 }
 
 function StartAll {
@@ -1111,7 +1161,7 @@ try {
         'uninstall' { DoUninstall }
         'restore' { DoRestore }
         'backup' { DoBackup 'manual' | Out-Null }
-        'start' { StartAll }
+        'start' { DoRollbackStart }
     }
     exit 0
 } catch {

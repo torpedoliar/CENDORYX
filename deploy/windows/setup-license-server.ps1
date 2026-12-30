@@ -540,12 +540,17 @@ function EnsureFirewall {
     }
 }
 
-function WaitReady {
+function ListenPort {
     $p = $Port
     if (Test-Path $Conf) {
         $m = Select-String -Path $Conf -Pattern '^CENDORYX_CENTRAL_LISTEN_ADDR=.*:(\d+)$'
         if ($m) { $p = [int]$m.Matches[0].Groups[1].Value }
     }
+    return $p
+}
+
+function WaitReady {
+    $p = ListenPort
     for ($i = 0; $i -lt 60; $i++) {
         try {
             $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$p/readyz"
@@ -554,6 +559,51 @@ function WaitReady {
         Start-Sleep -Seconds 1
     }
     return $false
+}
+
+# LiveVersion is the version of the server answering on $p, or '' when it is not ready.
+function LiveVersion([int]$p) {
+    try {
+        $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$p/readyz"
+        if ($r.StatusCode -ne 200) { return '' }
+        $v = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$p/v1/version"
+        if ($v.StatusCode -ne 200) { return '' }
+        return (([string](($v.Content | ConvertFrom-Json).version)).Trim() -replace '^v')
+    } catch { return '' }
+}
+
+# DoRollbackStart runs when an MSI upgrade or repair fails and the old files are back
+# (RunRollbackStart). CendoryxLicenseServer and CendoryxLicenseUpdater of the failed version
+# may still be running from memory, holding the restored files, so they are stopped and started
+# again from the installed files. An installed version that already answers ready is left
+# alone; the database and other services are never stopped.
+function DoRollbackStart {
+    $want = ''
+    $verFile = Join-Path $App 'VERSION'
+    if (Test-Path $verFile) { $want = ((Get-Content -Raw $verFile).Trim() -replace '^v') }
+    $p = ListenPort
+    $got = LiveVersion $p
+    if ($got -and (-not $want -or $got -eq $want)) {
+        $upd = Get-Service $UpdaterService -ErrorAction SilentlyContinue
+        if ($upd -and $upd.Status -ne 'Running') { Start-Service $UpdaterService }
+    } else {
+        $upd = Get-Service $UpdaterService -ErrorAction SilentlyContinue
+        if ($upd -and $upd.Status -ne 'Stopped') { Stop-Service $UpdaterService -Force }
+        $svc = Get-Service $Service -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service $Service -Force }
+        if (Get-Service $PgService -ErrorAction SilentlyContinue) {
+            if ((Get-Service $PgService).Status -ne 'Running') { Start-Service $PgService }
+            WaitPostgres
+        }
+        if (Get-Service $Service -ErrorAction SilentlyContinue) { Start-Service $Service }
+        if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
+        if (-not (WaitReady)) { Fail "rollback: License Server on port $p is not ready after the restart" }
+        $got = LiveVersion $p
+        if ($got -and $want -and $got -ne $want) { Fail "rollback: License Server reports version $got, but $want is installed" }
+        if (-not $got) { Fail "rollback: License Server on port $p does not report its version" }
+        Log 'the services of the failed version were stopped; the installed version is running again'
+    }
+    Log "rollback: License Server $got is answering on port $p"
 }
 
 function StartAll {
@@ -1074,7 +1124,7 @@ try {
         'uninstall' { DoUninstall }
         'restore' { DoRestore }
         'backup' { DoBackup 'manual' | Out-Null }
-        'start' { StartAll }
+        'start' { DoRollbackStart }
     }
     exit 0
 } catch {
