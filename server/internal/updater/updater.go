@@ -168,6 +168,9 @@ func newEngine(cfg Config, keys license.KeyRing, svc ServiceController) *Engine 
 		reconcileTimeout: 10 * time.Minute,
 	}
 	e.loadHistory()
+	if e.usesState() {
+		_ = e.saveConfigCopy() // first start keeps the copy; later starts refresh it
+	}
 	if e.cfg.DataDir != "" {
 		// A 0.4.0 updater publishes the agent APK as root and only then replaces itself with
 		// this one, so this start is where that gets repaired.
@@ -232,24 +235,27 @@ func (e *Engine) loadHistory() {
 	}
 }
 
-func (e *Engine) saveHistoryLocked() {
+func (e *Engine) saveHistoryLocked() { _ = e.saveHistory() }
+
+// saveHistory writes the history durably and says whether it is on disk.
+func (e *Engine) saveHistory() error {
 	if e.cfg.DataDir == "" {
-		return
+		return nil
 	}
-	_ = os.MkdirAll(e.cfg.DataDir, 0o750)
 	if len(e.history) > 50 {
 		e.history = e.history[:50]
 	}
 	b, err := json.MarshalIndent(e.history, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
-	tmp := e.historyPath() + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		_ = os.Rename(tmp, e.historyPath())
-		e.adoptServiceFiles(e.historyPath()) // the dashboard backup archives it
-		e.shareBackups()
+	if err := writeFileDurable(e.historyPath(), b, 0o600); err != nil {
+		slog.Warn("save update history", "error", err)
+		return err
 	}
+	e.adoptServiceFiles(e.historyPath()) // the dashboard backup archives it
+	e.shareBackups()
+	return nil
 }
 
 // shareBackups lets the server's group read updater-backups; a server rolled back to 0.4.0
@@ -274,6 +280,24 @@ func (e *Engine) adoptServiceFiles(paths ...string) {
 	}
 }
 
+// noteWindowsState keeps the durable Windows state in step with the run. A final status is
+// written after the history, and the state file is only removed once it is saved.
+func (e *Engine) noteWindowsState(rec RunRecord) {
+	if !e.usesState() {
+		return
+	}
+	st := e.stateFor(rec, rec.Step)
+	if st.Phase == "" {
+		st.Phase = stepVerify
+	}
+	if rec.Status != "running" {
+		st.Phase = "final:" + rec.Status
+	}
+	if err := e.saveState(st); err != nil {
+		slog.Warn("save update state", "error", err)
+	}
+}
+
 func (e *Engine) recordRun(rec RunRecord) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -281,11 +305,13 @@ func (e *Engine) recordRun(rec RunRecord) {
 		if e.history[i].ID == rec.ID {
 			e.history[i] = rec
 			e.saveHistoryLocked()
+			e.noteWindowsState(rec)
 			return
 		}
 	}
 	e.history = append([]RunRecord{rec}, e.history...)
 	e.saveHistoryLocked()
+	e.noteWindowsState(rec)
 }
 
 type preparedBundle struct {
@@ -330,6 +356,14 @@ func (e *Engine) prepareBundleLocked(ctx context.Context, r io.ReaderAt, size in
 
 	if e.keys.Len() == 0 {
 		return fail(reasonUnknown, release.ErrNoReleaseKey)
+	}
+	if e.usesState() {
+		if err := e.saveConfigCopy(); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fail(reasonUnknown, fmt.Errorf("save a copy of the config before updating: %w", err))
+		}
+		if err := e.saveState(e.stateFor(rec, stepVerify)); err != nil {
+			return fail(reasonUnknown, fmt.Errorf("save update state before updating: %w", err))
+		}
 	}
 	stageDir, err := os.MkdirTemp("", "cdx-upd-*")
 	if err != nil {
@@ -395,6 +429,7 @@ func (e *Engine) executePrepared(ctx context.Context, p *preparedBundle) (RunRec
 				e.dropStagedUpdater()
 			}
 			e.removeJournal()
+			e.removeState()
 		}
 		return rec, err
 	}
@@ -1616,22 +1651,11 @@ func msiCachePath(dataDir, ver string) string {
 }
 
 func writeJSONAtomic(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return writeFileDurable(path, b, 0o600)
 }
 
 func cacheWindowsMSI(dataDir, srcMSI, toVersion, fromVersion string) (string, error) {
@@ -1781,6 +1805,12 @@ func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(st
 	if err := writeJSONAtomic(e.pendingPath(), pending); err != nil {
 		return abort(onVolume(folderData, fmt.Errorf("write pending state: %w", err)))
 	}
+	if update && e.usesState() {
+		if err := e.saveState(e.stateFor(*rec, stepInstall)); err != nil {
+			_ = os.Remove(e.pendingPath())
+			return abort(fmt.Errorf("save update state: %w", err))
+		}
+	}
 	e.removeJournal() // from here updater-pending.json is the record
 	recorded := make(chan struct{})
 	defer close(recorded) // the final status must be written after "running"
@@ -1792,6 +1822,7 @@ func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(st
 	}
 	if err := startMSIFn(msiPath, logPath, exited); err != nil {
 		_ = os.Remove(e.pendingPath())
+		e.removeState()
 		return abort(fmt.Errorf("start msiexec: %w", err))
 	}
 	rec.Status = "running"
@@ -1929,9 +1960,21 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 
 	e.addInstallerCause(&rec)
 
-	_ = os.Remove(e.pendingPath())
 	e.recordRun(rec)
+	if err := e.saveHistoryStrict(); err != nil {
+		return fmt.Errorf("save final history (pending kept for the next start): %w", err)
+	}
+	_ = os.Remove(e.pendingPath())
+	e.removeState()
 	return nil
+}
+
+// saveHistoryStrict saves the in-memory history and reports a write error, for the final
+// record of an update: nothing is removed before it is on disk.
+func (e *Engine) saveHistoryStrict() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.saveHistory()
 }
 
 // judgeMSI records what an update through msiexec left behind.

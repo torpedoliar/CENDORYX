@@ -1211,6 +1211,7 @@ func TestReconcilePendingMSI(t *testing.T) {
 		ReadyURL:   srv.URL + "/readyz",
 		VersionURL: srv.URL + "/v1/version",
 		Mode:       "native",
+		StateDir:   filepath.Join(dataOK, "state"),
 	}
 	engOK := updater.NewEngine(cfgOK, kr, nil)
 	engOK.SetReconcileTimeoutForTest(500 * time.Millisecond)
@@ -1339,6 +1340,7 @@ func TestWindowsMSIRollbackAvailableAndStart(t *testing.T) {
 		ReadyURL:   srv.URL + "/readyz",
 		VersionURL: srv.URL + "/v1/version",
 		Mode:       "native",
+		StateDir:   filepath.Join(dataDir, "state"),
 	}
 	eng := updater.NewEngine(cfg, kr, nil)
 	eng.SetSkipDBForTest(true)

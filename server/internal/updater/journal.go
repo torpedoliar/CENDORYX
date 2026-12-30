@@ -208,31 +208,13 @@ func (e *Engine) writeJournal(j *journal) error {
 		return err
 	}
 	path := e.journalPath()
-	tmp := path + ".tmp"
-	_ = os.Remove(tmp)
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(b)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
+	if err := writeFileDurable(path, b, 0o640); err != nil {
 		folder := folderProgram
 		if filepath.Dir(path) != e.cfg.BinDir {
 			folder = folderData
 		}
 		return onVolume(folder, fmt.Errorf("write step log: %w", err))
 	}
-	syncDir(filepath.Dir(path))
 	return nil
 }
 
@@ -549,7 +531,12 @@ func (e *Engine) conclude(rec RunRecord, status string, cause error) {
 	if status != "succeeded" {
 		e.dropStagedUpdater()
 	}
-	e.removeJournal()
+	if e.saveHistoryStrict() == nil {
+		e.removeJournal()
+	}
+	if e.usesState() {
+		e.removeState()
+	}
 }
 
 // startRecovery finishes, once, what a power cut or a kill left half done. A Windows MSI run that
@@ -574,6 +561,17 @@ func (e *Engine) startRecovery() {
 	_, err := os.Lstat(e.journalPath())
 	hist := e.History()
 	if err != nil && (len(hist) == 0 || hist[0].Status != "running") {
+		if st, ok := e.loadState(); ok && !strings.HasPrefix(st.Phase, "final:") {
+			e.busy = true
+			go func() {
+				defer func() {
+					e.mu.Lock()
+					e.busy = false
+					e.mu.Unlock()
+				}()
+				e.recoverState()
+			}()
+		}
 		return
 	}
 	e.busy = true // set before the HTTP server can take another apply
@@ -629,7 +627,7 @@ func (e *Engine) closeStale(keep ...string) {
 		changed = true
 	}
 	if changed {
-		e.saveHistoryLocked()
+		e.saveHistory()
 	}
 }
 

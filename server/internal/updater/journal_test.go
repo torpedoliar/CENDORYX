@@ -78,6 +78,7 @@ func newRig(t *testing.T) *rig {
 		DataDir: filepath.Join(root, "data"), BinDir: filepath.Join(root, "bin"), MigrationsDir: filepath.Join(root, "mig"),
 		DatabaseURL: "fake", ReadyURL: srv.URL + "/readyz", VersionURL: srv.URL + "/v1/version",
 		HealthTimeout: time.Second,
+		StateDir:      filepath.Join(root, "state"),
 	}
 	for _, d := range []string{r.cfg.DataDir, r.cfg.BinDir, r.cfg.MigrationsDir} {
 		if err := os.MkdirAll(d, 0o750); err != nil {
