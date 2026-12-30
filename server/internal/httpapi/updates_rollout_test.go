@@ -1799,3 +1799,103 @@ func TestFileOfAnIncomparableVersionIsRefused(t *testing.T) {
 		t.Fatalf("upload = %d %s", rr.Code, rr.Body.String())
 	}
 }
+
+// Seen on real Linux: for a few seconds after a successful update the run is still open (the
+// server was stopped before it learned the updater's run ID) and the updater is restarting.
+func TestOlderResultIsNotShownWhileANewerAttemptIsOpen(t *testing.T) {
+	g := newGuided(t, true)
+	finished := g.now.Add(-time.Hour)
+	failed := store.UpdateRun{
+		ID: "00000000-0000-0000-0000-0000000000a1", Product: "cendoryx", FromVersion: "0.5.4", ToVersion: "0.5.5",
+		Trigger: "manual", Status: "rolled_back", UpdaterRunID: "upd-old", StartedAt: g.now.Add(-61 * time.Minute), FinishedAt: &finished,
+		UpdateRunEvidence: store.UpdateRunEvidence{Step: "check", ReasonCode: "not_healthy", Recovered: true, DataUnchanged: true},
+	}
+	open := store.UpdateRun{
+		ID: "00000000-0000-0000-0000-0000000000a2", Product: "cendoryx", FromVersion: "0.5.4", ToVersion: "0.5.5",
+		Trigger: "manual", Status: "running", StartedAt: g.now.Add(-time.Minute),
+	}
+	page := func() (last *lastResultDTO, run *runProgressDTO) {
+		t.Helper()
+		var p struct {
+			Last *lastResultDTO  `json:"last_result"`
+			Run  *runProgressDTO `json:"run"`
+		}
+		rr := g.do(http.MethodGet, "/v1/instance/updates", "")
+		if err := json.Unmarshal(rr.Body.Bytes(), &p); err != nil || rr.Code != http.StatusOK {
+			t.Fatalf("GET = %d %s", rr.Code, rr.Body.String())
+		}
+		return p.Last, p.Run
+	}
+
+	g.st.runs = []store.UpdateRun{open, failed}
+	g.up.down = true
+	last, run := page()
+	if last != nil {
+		t.Fatalf("while restarting: last_result = %+v, want none", last)
+	}
+	if run == nil || run.ID != open.ID || run.ToVersion != "0.5.5" || run.Step != "check" {
+		t.Fatalf("while restarting: run = %+v, want the open run at its last step", run)
+	}
+
+	g.up.down = false
+	g.up.history = []updater.RunRecord{{ID: "upd-new", Product: "cendoryx", FromVersion: "0.5.4", ToVersion: "0.5.5",
+		Trigger: "manual", Status: "succeeded", StartedAt: open.StartedAt.Add(time.Second), FinishedAt: &g.now}}
+	if last, run = page(); last == nil || last.Kind != "ok" || run != nil {
+		t.Fatalf("once the updater answers: last_result = %+v run = %+v", last, run)
+	}
+
+	// A row nobody will ever finish must not keep the screen on "running".
+	g.up.history = nil
+	if last, run = page(); last != nil || run != nil {
+		t.Fatalf("idle updater without the run: last_result = %+v run = %+v", last, run)
+	}
+	g.up.down = true
+	g.st.runs[0].StartedAt = g.now.Add(-24 * time.Hour)
+	g.st.runs[1].StartedAt = g.now.Add(-25 * time.Hour)
+	if _, run = page(); run != nil {
+		t.Fatalf("a day-old open row: run = %+v, want none", run)
+	}
+}
+
+func TestOlderResultIsNotShownWhileANewerApprovalIsActive(t *testing.T) {
+	g := newGuided(t, true)
+	finished := g.now.Add(-time.Hour)
+	g.st.runs = []store.UpdateRun{{
+		ID: "00000000-0000-0000-0000-0000000000a1", Product: "cendoryx", FromVersion: "0.5.5", ToVersion: "0.6.0",
+		Trigger: "manual", Status: "rolled_back", UpdaterRunID: "upd-old", StartedAt: g.now.Add(-61 * time.Minute), FinishedAt: &finished,
+	}}
+	lastResult := func() string {
+		t.Helper()
+		var p map[string]json.RawMessage
+		rr := g.do(http.MethodGet, "/v1/instance/updates", "")
+		if err := json.Unmarshal(rr.Body.Bytes(), &p); err != nil {
+			t.Fatal(err)
+		}
+		return string(p["last_result"])
+	}
+	g.mustApprove("window")
+	if got := lastResult(); got != "null" {
+		t.Fatalf("scheduled: last_result = %s", got)
+	}
+	a, _ := g.st.LatestUpdateApproval(context.Background())
+	g.st.TransitionUpdateApproval(context.Background(), a.ID, "scheduled", "cancelled", "")
+	if got := lastResult(); !strings.Contains(got, "0.6.0") {
+		t.Fatalf("after cancel: last_result = %s", got)
+	}
+	// Downloading: no run row yet.
+	g.mustApprove("now")
+	a, _ = g.st.LatestUpdateApproval(context.Background())
+	g.st.TransitionUpdateApproval(context.Background(), a.ID, "scheduled", "starting", "")
+	if got := lastResult(); got != "null" {
+		t.Fatalf("starting: last_result = %s", got)
+	}
+	// The approval's own finished run is its result, even before the approval is settled.
+	done := g.now.Add(time.Minute)
+	g.st.runs = append([]store.UpdateRun{{
+		ID: "00000000-0000-0000-0000-0000000000a2", Product: "cendoryx", FromVersion: "0.5.5", ToVersion: "0.6.0",
+		Trigger: "manual", Status: "failed", UpdaterRunID: "upd-new", StartedAt: g.now.Add(time.Second), FinishedAt: &done,
+	}}, g.st.runs...)
+	if got := lastResult(); !strings.Contains(got, "0000000000a2") {
+		t.Fatalf("own run finished: last_result = %s", got)
+	}
+}

@@ -509,11 +509,36 @@ func backupTakenAt(opts Options, path string) *time.Time {
 	return nil
 }
 
-// lastUpdateResult takes runs newest first.
-func lastUpdateResult(opts Options, runs []store.UpdateRun) *lastResultDTO {
+// openRunMaxAge outlasts the longest update (an hour each to save and restore the database,
+// ten minutes for the rest); an open row older than this is not shown as running.
+const openRunMaxAge = 3 * time.Hour
+
+// openRunProgress stands in for the updater while it restarts, or is busy before it has
+// written its record: without it the screen would think nothing is going on. An idle updater
+// that does not know the run means the row is stale.
+func openRunProgress(opts Options, health updater.HealthStatus, runs []store.UpdateRun) *runProgressDTO {
+	if len(runs) == 0 || runs[0].Status != "running" || !health.Configured || (health.Reachable && !health.Busy) {
+		return nil
+	}
+	r := runs[0]
+	if opts.Now().Sub(r.StartedAt) > openRunMaxAge {
+		return nil
+	}
+	step := r.Step
+	// This server already answers as the new version: only the updater's check is left.
+	if step == "" && r.ToVersion == effectiveBuildInfo(opts).Version {
+		step = "check"
+	}
+	return &runProgressDTO{ID: r.ID, ToVersion: r.ToVersion, Step: step, StartedAt: r.StartedAt}
+}
+
+// lastUpdateResult takes runs newest first and the approval that is still waiting or starting,
+// if any. An older outcome is never given while a newer attempt or approval is unfinished: the
+// screen would read it as the newer one's.
+func lastUpdateResult(opts Options, runs []store.UpdateRun, approval *store.UpdateApproval) *lastResultDTO {
 	for _, r := range runs {
-		if !isTerminalUpdateStatus(r.Status) {
-			continue
+		if !isTerminalUpdateStatus(r.Status) || approvalActive(approval) && r.StartedAt.Before(approval.StartAt) {
+			return nil
 		}
 		out := &lastResultDTO{
 			RunID: r.ID, Kind: central.UpdateKind(runOutcome(r)), FromVersion: r.FromVersion, ToVersion: r.ToVersion,
@@ -583,6 +608,10 @@ func handleGetInstanceUpdates(w http.ResponseWriter, r *http.Request, opts Optio
 		}
 	}
 
+	if run == nil {
+		run = openRunProgress(opts, health, history)
+	}
+
 	start, deadline, zone := updateWindow(r.Context(), opts, s.TenantID)
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -604,7 +633,7 @@ func handleGetInstanceUpdates(w http.ResponseWriter, r *http.Request, opts Optio
 		"approval":     approval,
 		"window":       map[string]any{"start_at": start, "deadline_at": deadline, "timezone": zone},
 		"run":          run,
-		"last_result":  lastUpdateResult(opts, history),
+		"last_result":  lastUpdateResult(opts, history, approval),
 	})
 }
 
