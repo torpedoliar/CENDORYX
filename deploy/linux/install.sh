@@ -724,7 +724,7 @@ backup() {
   chmod 0755 "$tmp"
   as_pg pg_dump -Fc -d "$DB" >"$tmp/db.dump"
   cp -a "$CONF" "$tmp/cendoryx.conf"
-  tar -C "$DATA_DIR" --exclude=./backups --exclude=./maps --exclude=./maps-cache --exclude=./updater-cache -czf "$tmp/data.tar.gz" .
+  tar -C "$DATA_DIR" --exclude=./backups --exclude=./maps --exclude=./maps-cache --exclude=./updater-cache --exclude=./update-staging -czf "$tmp/data.tar.gz" .
   tar -C "$tmp" -czf "$out" db.dump cendoryx.conf data.tar.gz
   chmod 0600 "$out"
   rm -rf "$tmp"

@@ -33,6 +33,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/notify"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
+	"github.com/cendoryx/cendoryx/server/internal/release"
 	"github.com/cendoryx/cendoryx/server/internal/remote"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 	"github.com/cendoryx/cendoryx/server/internal/settings"
@@ -404,6 +405,15 @@ func run(ctx context.Context) {
 			opts.UpdaterToken = cfg.UpdaterToken
 			opts.UpdateStore = reader
 			opts.CentralURL = cfg.CentralURL
+			// An uploaded update file is verified in this process before anything is scheduled
+			// (contract 0.6.0 1.4), with the same keys the updater trusts.
+			opts.DataDir = cfg.DataDir
+			releaseKeys, err := release.ResolveKeyRing(os.Getenv("CENDORYX_RELEASE_PUBLIC_KEYS"))
+			if err != nil {
+				slog.Error("invalid release public key configuration", "error", err)
+				os.Exit(2)
+			}
+			opts.ReleaseKeys = releaseKeys
 			go backupRunner.StartScheduler(ctx)
 			live.OnChange(func(s settings.Snapshot) {
 				opts.LoginLimiter.Reconfigure(s.LoginIPBurst, float64(s.LoginIPPerMinute))
