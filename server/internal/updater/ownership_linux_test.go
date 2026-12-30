@@ -286,20 +286,20 @@ func TestClaimedBackupFolderIsClosedToTheService(t *testing.T) {
 	}
 }
 
-// Root's own folder left writable: the step log and dump in it may be the service's choice.
-func TestStepLogInAWritableFolderIsNotTrusted(t *testing.T) {
+// Root's own folder left writable: the dump in it may be the service's choice.
+func TestDumpInAWritableFolderIsNotRestored(t *testing.T) {
 	for name, mode := range map[string]os.FileMode{"group writable": 0o770, "world writable": 0o777} {
 		t.Run(name, func(t *testing.T) {
 			linuxTarget(t)
 			r := newRig(t)
-			dumps := filepath.Dir(r.stepLog())
+			dumps := filepath.Join(r.cfg.DataDir, "updater-backups")
 			mkdir(t, dumps, mode)
 			rec := updater.RunRecord{ID: "r1", FromVersion: "0.1.0", ToVersion: "0.2.0", Status: "running"}
 			history, _ := json.Marshal([]updater.RunRecord{rec})
 			r.write(filepath.Join(r.cfg.DataDir, "updater-history.json"), string(history))
-			left, _ := json.Marshal(map[string]any{"step": "migrate", "run": rec, "dump": "old.dump"})
+			left, _ := json.Marshal(map[string]any{"step": "migrate", "run": rec, "dump": "pre-update-old.dump"})
 			r.write(r.stepLog(), string(left))
-			r.write(filepath.Join(dumps, "old.dump"), `{"Data":"stale"}`)
+			r.write(filepath.Join(dumps, "pre-update-old.dump"), `{"Data":"stale"}`)
 
 			r.restart()
 			if r.data != "old" || slices.Contains(r.events, "restore") {

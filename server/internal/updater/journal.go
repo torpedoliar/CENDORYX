@@ -1,8 +1,9 @@
 package updater
 
 // The step log of a native update. It is written and fsynced BEFORE each step, so a power cut or
-// a kill leaves a record the next start finishes the run from, once. It lives in updater-backups:
-// root's folder, which the server can read but not change and its own backup skips.
+// a kill leaves a record the next start finishes the run from, once. Recovery acts on it as root
+// or SYSTEM, so it lives beside the programs, which only they can write, and what it names is
+// checked before anything is touched.
 
 import (
 	"context"
@@ -170,9 +171,17 @@ func (e *Engine) startService() {
 
 func (e *Engine) backupDir() string { return filepath.Join(e.cfg.DataDir, "updater-backups") }
 
-func (e *Engine) journalPath() string { return filepath.Join(e.backupDir(), "journal.json") }
+// journalPath is in the program folder, outside the data dir the service owns. updater-backups is
+// the fallback when there is no program folder of the updater's own.
+func (e *Engine) journalPath() string {
+	if e.cfg.BinDir != "" && ownedByUpdater(e.cfg.BinDir) {
+		return filepath.Join(e.cfg.BinDir, "updater-journal.json")
+	}
+	return filepath.Join(e.backupDir(), "journal.json")
+}
 
 func (e *Engine) writeJournal(j *journal) error {
+	// The dump and the kept migrations go into updater-backups, so it is ready before any step.
 	dir := e.backupDir()
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
@@ -184,7 +193,8 @@ func (e *Engine) writeJournal(j *journal) error {
 	if err != nil {
 		return err
 	}
-	tmp := e.journalPath() + ".tmp"
+	path := e.journalPath()
+	tmp := path + ".tmp"
 	_ = os.Remove(tmp)
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
 	if err != nil {
@@ -198,13 +208,13 @@ func (e *Engine) writeJournal(j *journal) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp, e.journalPath())
+		err = os.Rename(tmp, path)
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("write step log: %w", err)
 	}
-	syncDir(dir)
+	syncDir(filepath.Dir(path))
 	return nil
 }
 
@@ -219,10 +229,11 @@ func syncDir(dir string) {
 
 // readJournal trusts only what the updater itself wrote: a restore runs from it as root.
 func (e *Engine) readJournal() (*journal, bool) {
-	if !ownedByUpdater(e.backupDir()) || !ownedByUpdater(e.journalPath()) {
+	path := e.journalPath()
+	if !ownedByUpdater(filepath.Dir(path)) || !ownedByUpdater(path) {
 		return nil, false
 	}
-	raw, err := os.ReadFile(e.journalPath())
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, false
 	}
@@ -233,12 +244,52 @@ func (e *Engine) readJournal() (*journal, bool) {
 	return &j, true
 }
 
+var (
+	dumpName      = regexp.MustCompile(`^pre-update-[0-9A-Za-z]+\.dump$`)
+	migBackupName = regexp.MustCompile(`^mig-old-[0-9A-Za-z-]+$`)
+)
+
+// plainOrAbsent reports that path is of this kind itself (a link or a junction is not) or missing.
+func plainOrAbsent(path string, kind os.FileMode) bool {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	return err == nil && info.Mode().Type() == kind
+}
+
+// checkJournal refuses a log that points anywhere an update does not write: recovery removes,
+// renames and restores what it names, so these are names, never addresses.
+func (e *Engine) checkJournal(j *journal) error {
+	known := targetBinaryNames(e.cfg.Product)
+	for _, name := range j.Bins {
+		if !slices.Contains(known, name) {
+			return fmt.Errorf("unknown program %q", name)
+		}
+	}
+	if t := j.TempDir; t != "" && (t != filepath.Clean(t) || filepath.Dir(t) != filepath.Clean(os.TempDir()) ||
+		!strings.HasPrefix(filepath.Base(t), "cdx-upd-") || !plainOrAbsent(t, os.ModeDir)) {
+		return fmt.Errorf("unexpected temporary folder %q", t)
+	}
+	if (j.Dump != "" || j.MigBackup != "") && !plainOrAbsent(e.backupDir(), os.ModeDir) {
+		return errors.New("updater-backups is not a folder")
+	}
+	if j.Dump != "" && (!dumpName.MatchString(j.Dump) || !plainOrAbsent(filepath.Join(e.backupDir(), j.Dump), 0)) {
+		return fmt.Errorf("unexpected dump %q", j.Dump)
+	}
+	if j.MigBackup != "" && (!migBackupName.MatchString(j.MigBackup) || !plainOrAbsent(filepath.Join(e.backupDir(), j.MigBackup), os.ModeDir)) {
+		return fmt.Errorf("unexpected migration backup %q", j.MigBackup)
+	}
+	return nil
+}
+
 func (e *Engine) removeJournal() {
 	if e.cfg.DataDir == "" {
 		return
 	}
-	if err := os.Remove(e.journalPath()); err == nil {
-		syncDir(e.backupDir())
+	path := e.journalPath()
+	if err := os.Remove(path); err == nil {
+		syncDir(filepath.Dir(path))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		slog.Warn("remove step log", "error", err)
 	}
@@ -483,10 +534,21 @@ func (e *Engine) recoverInterrupted() {
 			return
 		}
 	}
-	if dir := filepath.Clean(j.TempDir); filepath.Dir(dir) == filepath.Clean(os.TempDir()) && strings.HasPrefix(filepath.Base(dir), "cdx-upd-") {
-		_ = os.RemoveAll(dir)
-	}
 	rec := j.Run
+	if err := e.checkJournal(j); err != nil {
+		// Nothing the log names is touched: a person has to look. The log stays until the next start.
+		slog.Error("the step log of an interrupted update cannot be followed", "run", rec.ID, "error", err)
+		e.startService()
+		now := time.Now().UTC()
+		rec.Status, rec.FinishedAt = "failed", &now
+		rec.ReasonCode, rec.Recovered, rec.DataUnchanged = reasonInterrupted, false, false
+		rec.ErrorMessage = fmt.Sprintf("the update was interrupted and its step log cannot be trusted (%v); nothing was restored", err)
+		e.recordRun(rec)
+		return
+	}
+	if j.TempDir != "" {
+		_ = os.RemoveAll(j.TempDir)
+	}
 	step := j.Step
 	if e.effectiveOS() == "windows" && step != stepVerify {
 		// msiexec was never launched (there is no pending file), so nothing was replaced.
@@ -501,7 +563,7 @@ func (e *Engine) recoverInterrupted() {
 	switch step {
 	case stepVerify, stepBackup:
 		if j.Dump != "" {
-			_ = os.Remove(filepath.Join(e.backupDir(), filepath.Base(j.Dump)))
+			_ = os.Remove(filepath.Join(e.backupDir(), j.Dump))
 			rec.BackupFile = ""
 		}
 		_ = e.waitDB() // a slow PostgreSQL must not read as a server that stayed down

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -249,9 +250,8 @@ func (r *rig) restart() updater.RunRecord {
 	return h[0]
 }
 
-func (r *rig) stepLog() string {
-	return filepath.Join(r.cfg.DataDir, "updater-backups", "journal.json")
-}
+// stepLog is beside the programs, outside the data dir the service owns.
+func (r *rig) stepLog() string { return filepath.Join(r.cfg.BinDir, "updater-journal.json") }
 
 func (r *rig) dumpFiles() []string {
 	m, _ := filepath.Glob(filepath.Join(r.cfg.DataDir, "updater-backups", "*.dump"))
@@ -530,6 +530,110 @@ func TestBinaryThatCannotBeRestoredIsNotRecovered(t *testing.T) {
 	run := r.apply(eng, "bad")
 	if run.Status != "failed" || run.Recovered || !strings.Contains(run.ErrorMessage, "program restore failed") {
 		t.Fatalf("run = %+v", run)
+	}
+}
+
+// link makes a symbolic link, or on Windows (where that needs a privilege) a junction, which
+// only points at folders.
+func link(t *testing.T, target, path string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", path, target).CombinedOutput(); err != nil {
+		t.Fatalf("junction: %v %s", err, out)
+	}
+}
+
+// Recovery runs as root or SYSTEM on what the step log names. Anything but a known program and a
+// plain entry in its own folder means nothing is restored and a person has to look.
+func TestStepLogThatPointsElsewhereIsNotFollowed(t *testing.T) {
+	linuxTarget(t)
+	const dump = "pre-update-20261230T000000Z.dump"
+	for name, bend := range map[string]func(t *testing.T, r *rig, victim string, log map[string]any){
+		"unknown program": func(_ *testing.T, r *rig, _ string, log map[string]any) {
+			r.write(filepath.Join(r.cfg.BinDir, "other.old"), "planted")
+			log["bins"] = []string{"other"}
+		},
+		"program outside its folder": func(_ *testing.T, r *rig, _ string, log map[string]any) {
+			r.write(filepath.Join(r.cfg.MigrationsDir, "0001_base.sql.old"), "planted")
+			log["bins"] = []string{"../mig/0001_base.sql"}
+		},
+		"temp folder elsewhere": func(_ *testing.T, _ *rig, victim string, log map[string]any) {
+			log["temp_dir"] = victim
+		},
+		"temp folder is a link": func(t *testing.T, _ *rig, victim string, log map[string]any) {
+			path := filepath.Join(os.TempDir(), fmt.Sprintf("cdx-upd-test-%d", time.Now().UnixNano()))
+			link(t, victim, path)
+			t.Cleanup(func() { _ = os.Remove(path) })
+			log["temp_dir"] = path
+		},
+		"dump outside its folder": func(_ *testing.T, _ *rig, _ string, log map[string]any) {
+			log["dump"] = "../" + dump
+		},
+		"dump is a link": func(t *testing.T, r *rig, victim string, log map[string]any) {
+			path := filepath.Join(r.cfg.DataDir, "updater-backups", "pre-update-linked.dump")
+			target := victim
+			if runtime.GOOS != "windows" {
+				target = filepath.Join(victim, "keep")
+			}
+			link(t, target, path)
+			log["dump"] = "pre-update-linked.dump"
+		},
+		"migration backup outside its folder": func(_ *testing.T, _ *rig, _ string, log map[string]any) {
+			log["mig_backup"] = "../mig-old-1"
+		},
+		"migration backup is a link": func(t *testing.T, r *rig, victim string, log map[string]any) {
+			link(t, victim, filepath.Join(r.cfg.DataDir, "updater-backups", "mig-old-linked"))
+			log["mig_backup"] = "mig-old-linked"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			victim := filepath.Join(t.TempDir(), "victim")
+			dumps := filepath.Join(r.cfg.DataDir, "updater-backups")
+			for _, d := range []string{victim, dumps} {
+				if err := os.MkdirAll(d, 0o750); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.write(filepath.Join(victim, "keep"), "planted")
+			r.write(filepath.Join(dumps, dump), `{"Data":"stale"}`)
+			for _, n := range []string{"cendoryx", "cendoryx-admin"} {
+				r.write(filepath.Join(r.cfg.BinDir, exeName(n)+".old"), "0.0.9")
+			}
+			rec := updater.RunRecord{ID: "r1", FromVersion: "0.1.0", ToVersion: "0.2.0", Status: "running", Step: "migrate"}
+			history, _ := json.Marshal([]updater.RunRecord{rec})
+			r.write(filepath.Join(r.cfg.DataDir, "updater-history.json"), string(history))
+			log := map[string]any{"step": "migrate", "run": rec, "dump": dump,
+				"bins": []string{exeName("cendoryx"), exeName("cendoryx-admin")}}
+			bend(t, r, victim, log)
+			raw, _ := json.Marshal(log)
+			r.write(r.stepLog(), string(raw))
+
+			run := r.restart()
+			if run.Status != "failed" || run.Recovered || run.ReasonCode != "interrupted" {
+				t.Fatalf("run = %+v", run)
+			}
+			if r.data != "old" || slices.Contains(r.events, "restore") || slices.Contains(r.events, "stop") {
+				t.Fatalf("restored anyway: data %q events %v", r.data, r.events)
+			}
+			if r.bins() != [2]string{"0.1.0", "0.1.0"} || r.read(filepath.Join(r.cfg.BinDir, exeName("cendoryx")+".old")) != "0.0.9" {
+				t.Fatalf("programs changed: %v", r.bins())
+			}
+			if got := r.read(filepath.Join(r.cfg.MigrationsDir, "0001_base.sql")); got != "-- base" {
+				t.Fatalf("migrations changed: %q", got)
+			}
+			if _, err := os.Stat(filepath.Join(r.cfg.MigrationsDir, "keep")); !os.IsNotExist(err) {
+				t.Fatal("a linked folder was copied into the migrations")
+			}
+			if r.read(filepath.Join(victim, "keep")) != "planted" {
+				t.Fatal("the link target was touched")
+			}
+		})
 	}
 }
 
