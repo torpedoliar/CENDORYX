@@ -103,8 +103,12 @@ Layar memuat ulang sendiri dan menampilkan salah satu dari lima hasil berikut:
 | **Pembaruan gagal dan belum pulih sendiri** | Versi lama belum terbukti hidup atau pemulihan gagal. | Belum bisa dipastikan | **Jangan memasang ulang atau memulihkan apa pun sendiri.** Biarkan server menyala, lalu **sebutkan nomor pemasangan yang tertera di bawah** kepada penyedia layanan Anda (blok kontak, **Nomor pemasangan**, dan tombol **Salin nomor pemasangan** tampil tepat di bawah langkah; spanduk **Beranda** dan baris **Riwayat pembaruan** juga menampilkan kontak bila tersedia). |
 
 **Jika muncul kotak Laporan kegagalan:**
-- Bila server terhubung ke License Server 0.6.0, laporan dikirim otomatis tanpa data HP, nomor seri, nama perusahaan, atau email karyawan (terbukti di uji Linux dengan License Server 0.6.0 uji). Jika belum terkirim, server mencoba ulang tiap jam sampai 7 hari. *(Di uji Linux, percobaan kirim pertama tertunda 1 jam.)*
-- Bila server tanpa internet atau pengiriman berhenti (**Laporan tidak bisa dikirim. Unduh berkasnya, lalu kirim ke penyedia layanan Anda.**), tekan **Unduh laporan**, lalu kirim berkas `laporan-pembaruan-<versi>.txt` ke kontak penyedia layanan yang tertera.
+- Teks status yang tampil mengikuti keadaan laporan di server:
+  - **Sudah terkirim (`sent`):** **Laporan sudah dikirim ke penyedia layanan Anda, tanpa data HP atau karyawan.**
+  - **Belum terkirim (`pending`, termasuk server tanpa internet):** **Laporan belum terkirim. Dicoba lagi tiap jam sampai 7 hari.**
+  - **Berhenti dikirim (`stopped`):** **Laporan tidak bisa dikirim. Unduh berkasnya, lalu kirim ke penyedia layanan Anda.** *(Baris **Kontak** penyedia layanan ditampilkan di bawah kalimat ini bila diisi di License Server.)*
+- Tombol **Unduh laporan** aktif bila data laporan sudah tersedia; bila berkas belum ada di server, layar menampilkan **Laporan belum tersedia.** Jika berhasil diunduh, berkas tersimpan sebagai `laporan-pembaruan-<versi>.txt` dan dapat dikirim ke penyedia layanan Anda.
+- *(Pada uji Linux lama sebelum koreksi pengiriman, percobaan kirim pertama tertunda 1 jam; perilaku sesudah koreksi kode belum diukur ulang menyeluruh.)*
 
 **Catatan kontak penyedia layanan:** bila nama atau telepon diisi di License Server, layar menulis **`Kontak: <nama>, <telepon>`** (atau satu bagian saja bila hanya salah satu yang diisi) dan tetap menyimpannya di server sehingga tetap tampil walau License Server mati. Jika kosong, layar tetap menulis **penyedia layanan Anda** tanpa baris kontak.
 
@@ -160,11 +164,11 @@ Pengingat tertutup sendiri setelah server diperbarui.
 
 Bagian ini hanya untuk **penyedia layanan / admin IT** yang memegang akses terminal server pelanggan. Pelanggan non-IT tidak perlu menjalankan langkah ini.
 
-Pada pengujian lompatan **pembaru 0.5.0 ke 0.6.0**, ada dua keadaan saat listrik padam yang membutuhkan tindakan penyedia lewat terminal:
+Pada pengujian lompatan **pembaru 0.5.0 ke 0.6.0**, ada dua keadaan saat listrik padam yang perlu diperhatikan penyedia:
 
-1. **Setelah 0.5.0 sempat gagal karena listrik padam saat cadangan, lalu berhasil naik ke 0.6.0, pembaruan berikutnya ditolak terus (`409 update_running`):**
-   - **Sebab:** catatan percobaan lama di `updater-history.json` masih berstatus `running`, sehingga 0.6.0 menganggap masih ada pembaruan berjalan.
-   - **Tindakan penyedia:** pastikan tidak ada proses `cendoryx-updater` yang sedang memasang apa pun. Cadangkan berkas `updater-history.json` terlebih dahulu, hentikan layanan pembaru sementara, periksa entri lama yang menggantung di `running` (bukan pembaruan aktif) lalu perbarui statusnya ke `failed` dengan alasan terputus, kemudian nyalakan kembali layanan pembaru dan cek tombol **Periksa lagi** di dashboard.
+1. **Setelah 0.5.0 sempat gagal karena listrik padam saat cadangan, lalu berhasil naik ke 0.6.0, pembaruan berikutnya sempat ditolak (`409 update_running`) pada build sebelum koreksi (`127c1ec`):**
+   - **Status terbaru:** pada biner koreksi (`038eeae`), pengujian ulang kasus 3b di lab Linux (`0.5.0` terputus → `0.6.0` → `0.6.1`) **berhasil** karena riwayat `running` lama yang tidak dikerjakan ditutup saat layanan menyala (`detail.superseded`).
+   - **Bila masih ditemui pada build sebelum koreksi:** pastikan tidak ada proses `cendoryx-updater` yang sedang memasang apa pun. Cadangkan berkas `updater-history.json` terlebih dahulu, hentikan layanan pembaru sementara, periksa entri lama yang menggantung di `running` (bukan pembaruan aktif) lalu perbarui statusnya ke `failed` dengan alasan terputus, kemudian nyalakan kembali layanan pembaru dan cek tombol **Periksa lagi** di dashboard.
 2. **Listrik padam tepat saat migrasi database pada lompatan 0.5.0 ke 0.6.0:**
    - **Gejala:** program 0.6.0 sudah terpasang dan HP masih terhubung, tetapi migrasi belum tercatat lengkap dan cadangan dashboard gagal `permission denied for table update_approval`.
    - **Tindakan penyedia:** jalankan ulang installer/skrip upgrade 0.6.0 agar migrasi dan hak akses peran database diterapkan ulang, bersihkan entri `running` yatim di `updater-history.json` seperti butir 1, lalu uji **Buat cadangan sekarang** dan `/readyz`. Bila data terlihat tidak utuh, pulihkan dari cadangan penuh pra-upgrade sesuai [91-Rollback-dan-Pemulihan.md](../00-Panduan/91-Rollback-dan-Pemulihan.md).

@@ -377,7 +377,7 @@ Format lisensi sama di 0.3.0 dan 0.5.0. MDM 0.3.0 tidak mengenal **Kode Koneksi*
 }
 ```
 
-Status uji rollback: rollback dashboard `0.6.1 → 0.6.0` di VM Windows 11 lulus pada jalur API (paket uji); rollback **paket rilis akhir 0.6.0 (`MENUNGGU-060`)**, **Windows Server**, dan asal 0.3.0/0.2.9 di Windows belum diuji. Rincian batas mundur dan temuan kegagalan rollback saat layanan tidak sehat (`503`) ada di `../00-Panduan/91-Rollback-dan-Pemulihan.md`, [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md), dan [Migrasi-Lisensi-0.6.0.md](Migrasi-Lisensi-0.6.0.md).
+Status uji rollback: rollback dashboard `0.6.1 → 0.6.0` di VM Windows 11 lulus pada jalur API (paket uji); rollback **paket rilis akhir 0.6.0 (`MENUNGGU-060`)**, **Windows Server**, dan asal 0.3.0/0.2.9 di Windows belum diuji. Rincian kegagalan rollback Windows saat layanan tidak sehat (`503`) dan mati listrik ada di [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md) (bagian *Hasil uji pembaruan Windows* dan *Masalah yang diketahui*). Untuk prosedur pemulihan manual umum lihat `../00-Panduan/91-Rollback-dan-Pemulihan.md`, dan untuk batas mundur lisensi lihat [Migrasi-Lisensi-0.6.0.md](Migrasi-Lisensi-0.6.0.md).
 
 ## 8. Masalah umum
 
