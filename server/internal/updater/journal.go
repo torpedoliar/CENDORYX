@@ -73,6 +73,8 @@ type journal struct {
 	Dump      string    `json:"dump,omitempty"` // file name in updater-backups
 	Bins      []string  `json:"bins,omitempty"`
 	MigBackup string    `json:"mig_backup,omitempty"` // folder name in updater-backups
+	// UpdaterSHA256 is what the new updater staged beside the running one must still be.
+	UpdaterSHA256 string `json:"updater_sha256,omitempty"`
 	// MigrationsBegun is set before the first migration may run.
 	MigrationsBegun bool     `json:"migrations_begun,omitempty"`
 	RestoreDB       bool     `json:"restore_db,omitempty"`
@@ -227,6 +229,20 @@ func syncDir(dir string) {
 	}
 }
 
+// syncFile puts a file's content and its name on disk.
+func syncFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	syncDir(filepath.Dir(path))
+	return err
+}
+
 // readJournal trusts only what the updater itself wrote: a restore runs from it as root.
 func (e *Engine) readJournal() (*journal, bool) {
 	path := e.journalPath()
@@ -375,6 +391,11 @@ func (e *Engine) backupDB(ctx context.Context, path string) error {
 		return err
 	}
 	_ = os.Chmod(path, 0o640) // whatever the umask, nobody else may write what root restores
+	// On disk before anything is replaced (pg_dump syncs the file, not the folder it is named in).
+	if err := syncFile(path); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
 	if err := ops.Check(ctx, path); err != nil {
 		_ = os.Remove(path)
 		return fmt.Errorf("the dump cannot be read back: %w", err)
@@ -484,6 +505,9 @@ func (e *Engine) conclude(rec RunRecord, status string, cause error) {
 		rec.ErrorMessage = cause.Error()
 	}
 	e.recordRun(rec)
+	if status != "succeeded" {
+		e.dropStagedUpdater()
+	}
 	e.removeJournal()
 }
 
@@ -580,10 +604,15 @@ func (e *Engine) recoverInterrupted() {
 		}
 		e.startService()
 		if e.alive(rec.ToVersion, e.cfg.HealthTimeout) {
-			// shortcut: the pilot APK and the updater's own swap are not redone here; the next
-			// update does both.
+			// A cut before the updater's own rename would leave it behind the server, which blocks
+			// the next update (updater_outdated), so the swap is finished here.
+			// shortcut: the pilot APK is not published again; the next update does it.
 			rec.ReasonCode = ""
+			replaced := e.installStaged(j)
 			e.conclude(rec, "succeeded", nil)
+			if replaced {
+				exitFn(3)
+			}
 			return
 		}
 		j.RestoreDB = rec.MigrationsApplied
