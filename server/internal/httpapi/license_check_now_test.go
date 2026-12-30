@@ -64,7 +64,8 @@ func TestCheckNowResultAndStatusDTO(t *testing.T) {
 	if out.Result != "unreachable" || out.Message == "" || out.At == "" {
 		t.Fatalf("outcome = %s", rr.Body.String())
 	}
-	if strings.Contains(rr.Body.String(), down.URL) || strings.Contains(rr.Body.String(), "503") {
+	// Without the timestamp: its fraction of a second can spell 503.
+	if strings.Contains(rr.Body.String(), down.URL) || strings.Contains(strings.ReplaceAll(strings.ToLower(rr.Body.String()), out.At, ""), "503") {
 		t.Fatalf("outcome leaks internals: %s", rr.Body.String())
 	}
 	dto := f.getLicense(t)

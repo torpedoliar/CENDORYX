@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
@@ -96,7 +97,20 @@ func handleGetAlert(w http.ResponseWriter, r *http.Request, opts Options, s stor
 		writeStoreError(w, "read alert", err)
 		return
 	}
+	if !mayReadAlert(w, s, a) {
+		return
+	}
 	writeJSON(w, http.StatusOK, alertFor(s, a))
+}
+
+// mayReadAlert keeps the server's update reminders (update.*) to the server admin; the list
+// hides them in the store, and these are the routes that reach one by id.
+func mayReadAlert(w http.ResponseWriter, s store.Session, a store.Alert) bool {
+	if s.InstanceAdmin || !strings.HasPrefix(a.Type, "update.") {
+		return true
+	}
+	writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "only an instance admin can see server update alerts"})
+	return false
 }
 
 // alertFor is the alert as this role may see it: an employee number needs custody.read.
@@ -118,6 +132,20 @@ func handleAcknowledgeAlert(w http.ResponseWriter, r *http.Request, opts Options
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	if !s.InstanceAdmin {
+		// Read first: an acknowledgement writes, and the server's own alerts are not theirs.
+		a, err := opts.Alerts.GetAlert(ctx, tenantID, id)
+		switch {
+		case errors.Is(err, store.ErrAlertNotFound):
+			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "alert not found"})
+			return
+		case err != nil:
+			writeStoreError(w, "read alert", err)
+			return
+		case !mayReadAlert(w, s, a):
+			return
+		}
+	}
 	a, err := opts.Alerts.AcknowledgeAlert(ctx, tenantID, id, opts.Now(), store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID})
 	if err != nil {
 		switch {

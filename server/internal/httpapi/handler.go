@@ -225,7 +225,10 @@ type Options struct {
 	UpdaterURL   string
 	UpdaterToken string
 	UpdateStore  UpdateStore
-	CentralURL   string
+	// DataDir holds the uploaded update file (updater-cache); ReleaseKeys verify it.
+	DataDir     string
+	ReleaseKeys license.KeyRing
+	CentralURL  string
 	// CentralTasks is the MDM side of the central console task queue (Item 258, Task 10).
 	CentralTasks CentralTasks
 	// TaskInstallationID is the installation CentralTasks lists; nil when it is not mounted.
