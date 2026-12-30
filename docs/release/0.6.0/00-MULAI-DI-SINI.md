@@ -78,7 +78,7 @@ Ukuran dan hash SHA-256 tiap installer tercantum di `01-INSTALLER/RINGKASAN-ARTE
 - **Pasang otomatis tiap malam dihapus.** Setiap versi selalu membutuhkan persetujuan admin.
 - **Lompatan dari 0.5.0 atau 0.4.0 ke 0.6.0** masih memakai mesin pembaru lama: buat cadangan penuh dulu, sisakan ruang disk kosong minimal **5 GB**, dan jangan matikan server.
 - **Perbaikan bug cadangan Windows (0.2.6–0.5.0)** untuk sandi peran database cadangan yang berisi `/`.
-- **Tombol Rollback Windows (`Pasang lagi v<versi>`)** menyimpan MSI lama dari cache Windows Installer ke `updater-cache\` saat naik versi (bila cache masih ada dan folder aman).
+- **Tombol Rollback Windows (`Rollback ke v<versi>`)** menyimpan MSI lama dari cache Windows Installer ke `updater-cache\` saat naik versi (bila cache masih ada dan folder aman).
 - **Kontak bantuan per pelanggan, pencarian `CDX-XXXX-XXXX`, laporan pembaruan gagal, dan catatan rilis `[id]`/`[en]` + `-security`** di License Server.
 - **Docker** hanya menampilkan info versi baru dan kontak penyedia di dashboard.
 

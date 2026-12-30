@@ -50,7 +50,7 @@ Buka PowerShell sebagai Administrator, ganti `<versi-sebelumnya>` dengan angka v
 
 Arti kode keluar: **`0`** berhasil, **`3010`** berhasil tetapi perlu *restart*; selain itu **berhenti dan jangan lanjut**.
 
-Sebagai alternatif tanpa perintah, Anda dapat mengklik tombol **Pasang lagi v\<versi\>** di bagian **Riwayat pembaruan** pada dashboard MDM jika tombol tersebut tersedia. Mulai 0.6.0 di Windows, installer baru menyalin paket MSI versi lama dari cache Windows Installer ke `updater-cache\` saat naik versi (selama cache masih ada dan folder aman). Bila tidak tersedia, gunakan cara mundur manual di `../40-Update/60-Update-Windows-MSI.md` bagian 7. **Di Linux native, tepat sesudah kembali ke 0.4.0**, periksa backup dashboard; bila gagal `permission denied`, jalankan `sudo chown -R cendoryx:cendoryx /var/lib/cendoryx`, lalu tekan **Backup sekarang**.
+Sebagai alternatif tanpa perintah, Anda dapat mengklik tombol **Rollback ke v\<versi\>** di bagian **Riwayat pembaruan** pada dashboard MDM jika tombol tersebut tersedia. Mulai 0.6.0 di Windows, installer baru menyalin paket MSI versi lama dari cache Windows Installer ke `updater-cache\` saat naik versi (selama cache masih ada dan folder aman). Bila tidak tersedia, gunakan cara mundur manual di `../40-Update/60-Update-Windows-MSI.md` bagian 7. **Di Linux native, tepat sesudah kembali ke 0.4.0**, periksa backup dashboard; bila gagal `permission denied`, jalankan `sudo chown -R cendoryx:cendoryx /var/lib/cendoryx`, lalu tekan **Backup sekarang**.
 
 ### Linux
 

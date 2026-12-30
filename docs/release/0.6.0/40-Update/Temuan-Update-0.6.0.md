@@ -21,7 +21,7 @@ Untuk panduan pelanggan non-IT, buka [Memperbarui server lewat dashboard](63-Upd
 - **Hapus cadangan lama dari layar.** Menyimpan 3 cadangan terbaru, arsip `pre-upgrade` terbaru, dump `pre-update-*` terbaru, dan dump milik pembaruan gagal selama belum ada pembaruan yang berhasil sesudahnya.
 - **Laporan kegagalan yang aman.** Hanya berisi kolom teknis terdaftar (tanpa teks galat PostgreSQL mentah, nomor seri HP, nama perusahaan, email admin, alamat, atau jumlah HP). Dikirim ke License Server 0.6.0 dan dapat diunduh sebagai berkas teks.
 - **Perbaikan bug cadangan Windows (0.2.6–0.5.0).** Bila sandi peran database cadangan berisi garis miring (`/`), cadangan dari layar dan terjadwal di Windows 0.2.6 sampai 0.5.0 gagal (`invalid database DSN format for pg_dump`). Cadangan sebelum pembaruan tidak terdampak; Linux, Docker, dan License Server tidak terdampak. Mulai 0.6.0, URL cadangan dienkode ulang otomatis saat pemasangan atau naik versi tanpa mengganti sandinya dan tanpa langkah admin.
-- **Tombol Rollback Windows (`Pasang lagi v<versi>`).** Saat naik versi dari 0.4.0/0.5.0 lewat MSI baru, paket MSI versi lama disalin dari cache Windows Installer (`LocalPackage`) ke `data\updater-cache\` selama folder aman (bukan *junction*). Tombol tetap hanya muncul sesudah pembaruan dari dashboard.
+- **Tombol Rollback Windows (`Rollback ke v<versi>`).** Saat naik versi dari 0.4.0/0.5.0 lewat MSI baru, paket MSI versi lama disalin dari cache Windows Installer (`LocalPackage`) ke `data\updater-cache\` selama folder aman (bukan *junction*). Tombol tetap hanya muncul sesudah pembaruan dari dashboard.
 - **Verifikasi kode 2FA di awal wizard.** Kode 6 angka diperiksa langsung pada langkah Admin; bila kode kedaluwarsa saat menyelesaikan wizard, hanya isian kode yang diminta ulang.
 - **Kontak bantuan per pelanggan dan catatan rilis terstruktur.** License Server menyediakan isian **Kontak bantuan: nama** dan **Kontak bantuan: telepon**, pencarian nomor pemasangan `CDX-XXXX-XXXX`, penanda `[security]`, dan catatan rilis `[id]`/`[en]` format `Judul | Teks` lewat `cmd/release sign -notes-file -security`.
 - **Pengingat pembaruan di lonceng Notifikasi.** Khusus admin server (`update.available`, `update.overdue_30`, `update.overdue_60`, `update.security`, `update.unsupported`, `update.not_started`). Menggantikan email Inggris "[Cendoryx] Update available".
@@ -35,9 +35,9 @@ Untuk panduan pelanggan non-IT, buka [Memperbarui server lewat dashboard](63-Upd
 - **Urutan rilis wajib:** License Server **0.6.0** dulu, lalu MDM **0.6.0**.
 - **Lompatan dari 0.5.0 atau 0.4.0 ke 0.6.0:** yang memasang masih pembaru lama; wajib cadangan penuh dan ruang disk kosong minimal **5 GB**, serta jangan matikan server.
 
-## Hasil uji pembaruan Linux (kontainer systemd offline)
+## Hasil uji pembaruan Linux (API dan peramban Chrome nyata)
 
-Uji dilakukan pada 30 Desember 2026 di kontainer systemd `--network none` (Ubuntu 24.04 dan Debian 12) memakai paket uji bertanda tangan uji (jalur berkas lewat API karena layar K9 belum digabung ke cabang `127c1ec`):
+Uji mesin pembaru dilakukan pada 30 Desember 2026 di kontainer systemd `--network none` (Ubuntu 24.04 dan Debian 12) memakai paket uji bertanda tangan uji (jalur berkas lewat API):
 
 | Skenario | Hasil | Catatan |
 |---|---|---|
@@ -51,6 +51,16 @@ Uji dilakukan pada 30 Desember 2026 di kontainer systemd `--network none` (Ubunt
 | Rollback dashboard (0.6.1→0.6.0 dan 0.6.0→0.5.0) lalu Backup sekarang | LULUS | Data identik, HP 3/3, backup `succeeded`. |
 | Laporan gagal ke License Server uji (isi + LS 0.6.0 + LS 0.5.0) | LULUS | Tidak ada teks galat mentah/nomor seri/nama/email yang keluar. |
 | **Listrik mati pada lompatan pembaru 0.5.0 → 0.6.0** (`127c1ec`) | **GAGAL (masih terbuka)** | Sisa run `running` dari 0.5.0 membuat 0.6.0 menolak pembaruan berikutnya (`409 update_running`) sampai dibersihkan lewat terminal oleh penyedia. Listrik mati saat migrasi 0.5.0 juga butuh terminal penyedia. |
+
+### Hasil uji layar dashboard 0.6.0 di peramban Chrome nyata (Linux offline, Ubuntu 24.04)
+
+| Skenario | Hasil | Bukti utama |
+|---|---|---|
+| 0.5.0 → 0.6.0-uji dari dashboard 0.5.0 (Unggah & Terapkan) | LULUS | `/v1/version=0.6.0-uji`, migrasi 70→71 (`0073`), HP 3/3, dashboard mati 0,6 dtk di lab. Tampilan JS 0.5.0 tetap tampil sampai halaman dimuat ulang. |
+| Alur sukses 0.6.0 → 0.6.1 lewat layar empat langkah + muat ulang penuh | LULUS | Cek 5 baris, **Berjalan** → **Server sedang dipasang ulang** → muat ulang penuh → **Berhasil. Versi 0.6.1-uji sudah terpasang**, HP 3/3, dashboard mati 1,7 dtk di lab. |
+| Gagal migrasi (`0074`) lewat layar + tombol **Buat cadangan sekarang** + **Unduh laporan** | LULUS | Versi/biner kembali `0.6.0-uji`, `db_restored=true`, `data_unchanged=false` → layar menampilkan bentuk **`check`** (**Ada 1 hal yang perlu dicek**, tanpa "Data aman"). Klik **Buat cadangan sekarang** menampilkan **Cadangan berhasil dibuat** (bukan bukti data kembali penuh). Unduhan laporan hanya berisi kolom terdaftar tanpa teks galat mentah. |
+| Lanjut memperbarui dari hasil lama (K9 `cd43f31`, tanpa ubah DB) | LULUS | Kartu **Pasang dari berkas lain** / **Ada versi lebih baru** muncul untuk hasil aman (`ok`, `not_started`, `restored`, `check`), tidak muncul untuk `help`/aktif/terjadwal; gagal migrasi lalu lanjut unggah paket benar ke `0.6.1-uji-fix` lulus, HP 3/3, dashboard mati 1,0 dtk di lab. |
+| Tes unit, paritas i18n (`3974` kunci), dan e2e layar `1280`/`390` ID/EN (`cd43f31`) | LULUS | Semua fase `new`, `check`, `time`, `run`, `result`, `next`, `upload`, `docker`, `banner`, `access` lulus. |
 
 ## Hasil uji kapasitas (simulasi 10.000 HP pada 0.5.0, 4 vCPU / 8 GB)
 
@@ -75,13 +85,17 @@ Pengukuran dilakukan pada kode 0.5.0 dengan server 4 vCPU / 8 GB (PC pengembang,
 - **Docker:** dashboard hanya menampilkan info (**Pembaruan server ini**), tanpa langkah Periksa/Pilih waktu, unggah berkas, atau Rollback.
 - **Folder `updater-backups`:** masih berada di dalam folder data (hak akses grup baca; pemindahan ke folder milik root ditunda sesudah 0.6.0).
 - **Volume PostgreSQL terpisah:** belum dihitung pemeriksaan ruang disk (`disk`).
-- **Lama dashboard mati:** bertambah sesuai ukuran database (karena mulai 0.6.0 server dihentikan dulu sebelum cadangan) dan kecepatan disk server; **jangan menjanjikan angka waktu**.
+- **Lama dashboard mati:** pada Linux mulai 0.6.0, dashboard berhenti sejak tahap **Menyimpan cadangan** (bukan baru saat pemasangan) agar data tidak hilang bila pemulihan diperlukan; lamanya bergantung ukuran database dan kecepatan disk server. **Jangan menjanjikan angka waktu**.
+- **Teks layar tahap berhenti di Linux:** teks di layar tahap 3 masih menyebut dashboard mulai berhenti di tahap 3, padahal pada Linux 0.6.0 dashboard sudah berhenti sejak tahap 2 (**Menyimpan cadangan**).
+- **Perbedaan kalimat Riwayat vs banner hasil gagal (`check`):** saat `db_restored=true` dan `data_unchanged=false`, layar utama dengan tepat memakai bentuk `check` (tanpa "Data aman"), tetapi baris keterangan di **Riwayat pembaruan** teramati masih menulis "Program dan data sudah kembali ke versi sebelumnya. Tidak perlu tindakan."
+- **Beranda mendahulukan hasil terakhir:** sesudah `result` ada, spanduk **Beranda** tetap menampilkan hasil terakhir di atas tawaran baru; admin membuka **Pengaturan**, **Server**, **Pembaruan** untuk memakai kartu langkah berikutnya (`cd43f31`).
+- **Layar 0.5.0 tidak memuat ulang sendiri:** sesudah naik dari 0.5.0 ke 0.6.0 lewat dashboard 0.5.0, peramban perlu dimuat ulang agar tampilan 0.6.0 muncul.
+- **Pesan lokasi disk penuh:** pada K9 `cd43f31`, pesan sudah menyebut jenis disk (**Disk tempat data**, **Disk tempat program**, **Disk tempat berkas sementara**, **Disk database**), tetapi `detail.disk_free_bytes` saat penuh di folder program pada mesin lama masih dapat terbaca dari volume data.
 - **Laporan gagal pertama tertunda 1 jam:** sesudah gagal lalu rollback, percobaan kirim pertama menandai waktu coba sebelum run ditutup sehingga baru terkirim 1 jam kemudian (atau setelah restart server).
-- **Syarat ruang `/tmp` Linux:** rumus 4B + 1 GiB sekitar 3× lebih ketat daripada puncak pemakaian nyata (612 MB untuk berkas 214 MB), dan pesan `disk_low` belum menyebut folder mana yang penuh.
-- **Detail ruang disk pada laporan `disk_low`:** bila folder program berada di volume terpisah dan penuh, `detail.disk_free_bytes` masih dibaca dari volume data.
+- **Syarat ruang `/tmp` Linux:** rumus 4B + 1 GiB sekitar 3× lebih ketat daripada puncak pemakaian nyata (612 MB untuk berkas 214 MB).
 - **Masalah `customer_update_failed` di License Server:** sudah tampil di lonceng **Notifikasi**, tetapi belum tampil di ringkasan **Beranda**.
 
 ## Yang belum diuji (dan penanda paket)
 
 - **Paket akhir 0.6.0:** `MENUNGGU-060` (installer Windows/Linux/Docker, ukuran, `SHA256SUMS.txt`, manifest `r1`, `versionCode` APK, agen Windows).
-- **Belum diuji:** layar empat langkah K9 di peramban nyata pada cabang akhir, pembaruan daring dari daftar rilis License Server, pengujian pembaruan 0.6.0 di VM Windows (termasuk listrik mati dan disk penuh), **HP fisik**, **pendaftaran QR**, **Windows Server**, **lisensi resmi**, `arm64`, paket Linux `online`, reboot server nyata, hilangnya *page cache* akibat listrik padam fisik, beban biasa 1 jam pada 10.000 HP, dan server 8 vCPU / 16 GB yang sah.
+- **Belum diuji:** pembaruan daring dari daftar rilis License Server, klik tombol **Rollback** lewat layar dashboard 0.6.0, jadwal/batal lewat layar (hanya e2e API palsu), laporan gagal yang benar-benar terkirim ke License Server dari layar 0.6.0, 390 px dan bahasa Inggris di lab Chrome Linux nyata (baru e2e API palsu), pengujian pembaruan 0.6.0 di VM Windows (termasuk listrik mati dan disk penuh), **HP fisik**, **pendaftaran QR**, **Windows Server**, **lisensi resmi**, `arm64`, paket Linux `online`, reboot server nyata, hilangnya *page cache* akibat listrik padam fisik, beban biasa 1 jam pada 10.000 HP, dan server 8 vCPU / 16 GB yang sah.

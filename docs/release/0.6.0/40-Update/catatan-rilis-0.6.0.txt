@@ -1,15 +1,15 @@
 [id]
 Pembaruan dipandu empat langkah | Pembaruan server kini lewat dashboard: periksa, pilih waktu, berjalan, dan selesai tanpa membuka terminal.
 Pilihan waktu pembaruan | Anda dapat memilih memasang malam ini pada jam kantor sepi atau sekarang. Fitur pasang otomatis tiap malam dihapus agar setiap versi selalu butuh persetujuan Anda.
-Pemulihan lebih aman saat gagal | Jika pembaruan gagal atau listrik padam, server mengembalikan versi lama dan memberi tahu langkah yang perlu dilakukan. Laporan gagal bisa diunduh tanpa data HP atau karyawan.
+Pemulihan dan laporan saat gagal | Jika pembaruan gagal atau terputus di tengah, server berusaha kembali ke versi lama lalu menjelaskan langkah berikutnya. Laporan gagal bisa diunduh tanpa data HP atau karyawan.
 Perbaikan cadangan Windows | Server Windows 0.2.6 sampai 0.5.0 yang cadangannya gagal karena sandi berisi garis miring kini otomatis diperbaiki saat naik ke 0.6.0.
-Tombol pasang ulang versi sebelumnya | Di Windows, tombol pasang lagi kini tetap tersedia sesudah naik versi lewat dashboard bila paket lama masih tersimpan di server.
+Tombol Rollback di Windows | Di Windows, tombol Rollback ke versi sebelumnya kini tetap tersedia sesudah naik versi lewat dashboard bila paket lama masih tersimpan di server.
 Kontak bantuan di layar | Dashboard menampilkan nomor pemasangan dan kontak penyedia layanan Anda saat butuh bantuan.
 
 [en]
 Four-step guided updates | Server updates now run inside the dashboard: check, choose time, running, and done without opening a terminal.
 Choose when to install | Install tonight during quiet hours or right now. Nightly automatic installation has been removed so every version requires your approval.
-Safer recovery on failure | If an update fails or power goes out, the server restores the previous version and explains what to do next. Failure reports can be downloaded without device or employee data.
+Recovery guidance and failure report | If an update fails or is interrupted, the server tries to return to the previous version and explains the next step. Failure reports can be downloaded without device or employee data.
 Windows backup fix | Windows servers from 0.2.6 to 0.5.0 whose backups failed due to a slash in the password are repaired automatically when upgrading to 0.6.0.
-Rollback button on Windows | On Windows, the reinstall previous version button stays available after a dashboard update when the older installer is still cached on the server.
+Rollback button on Windows | On Windows, the Rollback button stays available after a dashboard update when the older installer is still cached on the server.
 Support contact on screen | The dashboard shows your installation code and your service provider contact details when you need help.

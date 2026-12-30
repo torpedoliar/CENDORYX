@@ -12,7 +12,7 @@
 
 > **Perbaikan otomatis cadangan Windows (0.2.6–0.5.0):** bila sandi peran database cadangan berisi garis miring (`/`), cadangan dari layar dan terjadwal di Windows versi 0.2.6 sampai 0.5.0 gagal (`invalid database DSN format for pg_dump`). Masalah ini diperbaiki otomatis saat naik ke 0.6.0 tanpa langkah admin.
 
-> **Tombol Rollback Windows:** saat MSI 0.6.0 dipasang di atas 0.4.0 atau 0.5.0, installer mencoba menyalin paket MSI versi lama dari cache Windows Installer ke `data\updater-cache\` (bila folder aman dan cache tersedia), sehingga tombol **Pasang lagi v\<versi\>** di dashboard tetap tersedia sesudah pembaruan dari dashboard.
+> **Tombol Rollback Windows:** saat MSI 0.6.0 dipasang di atas 0.4.0 atau 0.5.0, installer mencoba menyalin paket MSI versi lama dari cache Windows Installer ke `data\updater-cache\` (bila folder aman dan cache tersedia), sehingga tombol **Rollback ke v\<versi\>** di dashboard tetap tersedia sesudah pembaruan dari dashboard.
 
 Catatan status uji 0.6.0: **pembaruan paket 0.6.0 di Windows belum diuji** (paket rilis 0.6.0 belum dibangun, `MENUNGGU-060`). **Windows Server**, asal 0.3.0/0.2.9 di Windows, dan lisensi resmi juga **belum diuji**. Berkas MSI belum ditandatangani Authenticode, sehingga SHA-256 wajib dicocokkan.
 

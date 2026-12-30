@@ -2,15 +2,15 @@
 
 Panduan ini dibuat untuk staf kantor dan admin dashboard yang bukan tim IT. Mulai versi **0.6.0**, seluruh pembaruan server dilakukan langsung dari layar dashboard tanpa membuka terminal.
 
-Hasil akhirnya: server memakai versi terbaru dengan data tetap utuh, atau kembali ke versi lama secara aman bila terjadi kendala. Sebelum mulai, siapkan akun **admin server** dan pastikan komputer server tetap menyala sampai selesai.
+Hasil akhirnya: server memakai versi terbaru, atau jika terjadi kendala, layar menjelaskan apakah server sudah kembali ke versi lama atau memerlukan bantuan penyedia layanan. Sebelum mulai, siapkan akun **admin server** dan pastikan komputer server tetap menyala sampai selesai.
 
 > **Penting sebelum naik dari 0.5.0 atau 0.4.0 ke 0.6.0:** lompatan ini masih memakai mesin pembaru lama. Buat **cadangan penuh** terlebih dahulu, pastikan ruang kosong disk server minimal **5 GB**, dan jangan mematikan komputer server selama pembaruan berjalan. Jika listrik padam di tengah pembaruan ini, jangan mencoba memasang ulang sendiri; segera hubungi penyedia layanan Anda.
 
 > **Urutan wajib:** penyedia layanan harus memperbarui **License Server ke 0.6.0 terlebih dahulu**, baru server MDM.
 
-> **Catatan pengguna Docker:** jika server Anda berjalan di Docker, layar dashboard hanya menampilkan informasi versi baru dan kontak penyedia layanan (**Pembaruan server ini**). Tidak ada tombol **Periksa**, **Pilih waktu**, unggah berkas, maupun **Pasang lagi**. Hubungi penyedia layanan Anda untuk jadwal pembaruan.
+> **Catatan pengguna Docker:** jika server Anda berjalan di Docker, layar dashboard hanya menampilkan informasi versi baru dan kontak penyedia layanan (**Pembaruan server ini**). Tidak ada tombol **Periksa**, **Pilih waktu**, unggah berkas, maupun **Rollback**. Hubungi penyedia layanan Anda untuk jadwal pembaruan.
 
-**Status pengujian:** mesin pembaru 0.6.0 sudah diuji di kontainer Linux offline (Ubuntu 24.04 dan Debian 12). Tampilan empat langkah baru di peramban nyata, pembaruan daring dari daftar rilis License Server, pembaruan VM Windows untuk 0.6.0, Windows Server, HP fisik, pendaftaran QR, dan lisensi resmi **belum diuji**. Rincian teknis ada di [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md).
+**Status pengujian:** alur pembaruan dashboard 0.6.0 sudah **diuji di peramban Chrome terhadap server Linux offline** (Ubuntu 24.04) untuk jalur berkas sukses, gagal migrasi, cek cadangan, unduh laporan, dan lanjut memperbarui dari hasil lama (desktop 1280 px, bahasa Indonesia). Pembaruan daring dari daftar rilis License Server, jadwal malam ini dan batal lewat layar, tombol **Rollback** lewat klik layar, pengiriman laporan ke License Server, tampilan layar sempit/bahasa Inggris di server Linux nyata, **pembaruan VM Windows 0.6.0**, **Windows Server**, **HP fisik**, **pendaftaran QR**, **lisensi resmi**, dan **paket akhir 0.6.0** (`MENUNGGU-060`) **belum diuji**. Rincian teknis ada di [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md).
 
 ## Yang berubah di 0.6.0
 
@@ -24,7 +24,7 @@ Hasil akhirnya: server memakai versi terbaru dengan data tetap utuh, atau kembal
 
 1. Masuk ke dashboard MDM memakai akun **admin server**.
    - **Hasil:** menu utama tampil di layar.
-2. Buka menu **Pengaturan**, pilih **Server**, lalu buka tab **Pembaruan** di kartu **Pengaturan instalasi**. (Pada versi lama sebelum 0.5.0, buka **Pengaturan**, cari kartu **Pengaturan instalasi**, lalu pilih **Pembaruan**.)
+2. Buka menu **Pengaturan**, pilih **Server**, lalu buka tab **Pembaruan** di kartu **Pengaturan instalasi**. (Pada versi lama sebelum 0.5.0, buka **Pengaturan**, cari kartu **Pengaturan instalasi**, lalu pilih **Pembaruan**. Sesudah naik dari **0.5.0** ke **0.6.0**, muat ulang halaman peramban agar tampilan 0.6.0 muncul.)
    - **Hasil:** bila ada versi baru, layar menampilkan **Versi \<versi\>**, label **Siap dipasang**, dan daftar perubahan. Bila sudah terbaru, layar menulis **Server Anda sudah versi terbaru.**
 3. Jika yang tampil adalah **Pembaruan keamanan penting**, sebaiknya pasang hari ini.
 4. Untuk menunda, tekan **Nanti saja**. Tidak ada yang berubah di server.
@@ -38,7 +38,7 @@ Jika server tidak punya sambungan internet, tekan **Server tidak punya internet?
 1. Tekan tombol **Perbarui**.
    - **Hasil:** layar berpindah ke **Periksa sebelum mulai**. Menekan tombol ini belum mengubah apa pun di server.
 2. Tunggu pemeriksaan lima hal berikut selesai:
-   - **Ruang penyimpanan:** apakah ruang kosong server cukup.
+   - **Ruang penyimpanan:** apakah ruang kosong server cukup. Jika belum cukup, pesan menyebutkan disk mana yang kurang (**Disk tempat data**, **Disk tempat program**, **Disk tempat berkas sementara**, atau **Disk database**).
    - **Cadangan:** apakah ada cadangan yang berhasil dibuat dalam 24 jam terakhir. Bila lebih dari sehari, cadangan baru akan dibuat otomatis tepat sebelum pembaruan dimulai.
    - **Lisensi:** apakah lisensi aktif dan mencakup versi baru ini.
    - **Koneksi ke pusat pembaruan:** apakah server bisa menjangkau License Server dan jam server sudah benar. (Muncul **Tidak perlu** bila memasang dari berkas.)
@@ -75,10 +75,10 @@ Jika server tidak punya sambungan internet, tekan **Server tidak punya internet?
 
 1. Layar menampilkan kemajuan lima tahap (**Langkah 1 dari 5** sampai **5 dari 5**):
    1. **Memeriksa berkas resmi:** memastikan berkas asli dan utuh.
-   2. **Menyimpan cadangan:** menyalin data sebelum apa pun diubah.
-   3. **Memasang versi baru:** dashboard mulai tidak bisa dibuka di tahap ini.
+   2. **Menyimpan cadangan:** menyalin data sebelum apa pun diubah. **Di Linux (mulai mesin pembaru 0.6.0), dashboard mulai berhenti sejak tahap ini** (meski teks di layar menyebut tahap 3) agar data yang masuk selama pencadangan tidak hilang bila pemulihan diperlukan.
+   3. **Memasang versi baru:** mengganti berkas program. Pada lompatan dari 0.5.0/0.4.0 dan di Windows, dashboard mulai tidak bisa dibuka pada tahap ini.
    4. **Menyesuaikan data:** menyiapkan data untuk versi baru.
-   5. **Menyalakan dan memeriksa:** memastikan server sehat; bila tidak, versi lama dipasang lagi.
+   5. **Menyalakan dan memeriksa:** memastikan server sehat; bila tidak, server berusaha mengembalikan versi lama.
 2. **Halaman ini boleh ditutup**, tetapi **jangan mematikan komputer server**.
 3. Saat dashboard mati sementara, layar menampilkan **Server sedang dipasang ulang** dan mencoba menyambung sendiri. **Anda tidak perlu memuat ulang halaman.** Lamanya dashboard mati bergantung pada besar database dan kecepatan disk server.
    - *(Pada server Windows, layanan pembaru ikut berhenti saat pemasangan berlangsung, jadi tahap akhir baru ditandai selesai sesudah server kembali menyala.)*
@@ -93,15 +93,25 @@ Layar memuat ulang sendiri dan menampilkan salah satu dari lima hasil berikut:
 
 | Judul di layar | Artinya | Data aman? | Yang harus Anda lakukan |
 |---|---|---|---|
-| **Berhasil. Versi \<versi\> sudah terpasang** | Versi baru menyala dan diperiksa sehat. | Ya | Tekan **Ke Beranda**. Anda bisa kembali bekerja seperti biasa. |
+| **Berhasil. Versi \<versi\> sudah terpasang** | Versi baru menyala dan diperiksa sehat. | Tidak ada pemulihan yang dibutuhkan | Tekan **Ke Beranda**. Anda bisa kembali bekerja seperti biasa. |
 | **Pembaruan tidak jadi dimulai. Tidak ada yang berubah.** | Pemasangan berhenti sebelum apa pun diganti (misalnya ruang penuh, cadangan gagal, berkas ditolak, atau listrik padam saat awal). | Ya (**Data tidak disentuh.**) | Bereskan sebab yang tertulis, lalu tekan **Periksa lagi**. |
-| **Pembaruan gagal, sudah kembali otomatis** | Versi baru bermasalah atau listrik padam di tengah; server sudah mengembalikan program dan data versi lama serta sehat kembali. | Ya | Tidak perlu tindakan. Dashboard bisa dipakai. Versi yang gagal tidak akan dicoba ulang otomatis. |
-| **Pembaruan gagal, sudah kembali. Ada 1 hal yang perlu dicek** | Versi lama sudah hidup lagi, tetapi sistem belum bisa memastikan data kembali penuh (umumnya di Windows sesudah penyesuaian data). | **Tidak dinyatakan aman otomatis**; layar menulis waktu cadangan pra-pembaruan yang tersimpan | Tekan **Buat cadangan sekarang** di kotak **Cek cadangan** dan tunggu sampai tertulis **Berhasil**. Bila ada data yang terasa tidak sesuai, hubungi penyedia layanan Anda. |
+| **Pembaruan gagal, sudah kembali otomatis** | Versi baru bermasalah atau terputus di tengah; server sudah mengembalikan program versi lama dan sistem membuktikan data kembali atau belum sempat berubah. | Terbukti oleh pemeriksaan sistem | Tidak perlu tindakan. Dashboard bisa dipakai. Versi yang gagal tidak akan dicoba ulang otomatis. |
+| **Pembaruan gagal, sudah kembali. Ada 1 hal yang perlu dicek** | Versi lama sudah hidup lagi, tetapi sistem belum bisa memastikan seluruh data kembali persis seperti sebelum pembaruan. | **Belum terbukti kembali penuh**; layar menulis waktu cadangan sebelum pembaruan yang tersimpan | Tekan **Buat cadangan sekarang** di kotak **Cek cadangan** dan tunggu sampai muncul **Cadangan berhasil dibuat**. Perhatikan: status ini **hanya membuktikan cadangan baru berhasil dibuat**, bukan bukti bahwa seluruh data sudah kembali persis. Jika ada data yang terlihat tidak sesuai, hubungi penyedia layanan Anda. |
 | **Pembaruan gagal dan belum pulih sendiri** | Versi lama belum terbukti hidup atau pemulihan data gagal. | Belum bisa dipastikan | **Jangan memasang ulang atau memulihkan apa pun sendiri.** Biarkan server menyala, lalu hubungi penyedia layanan Anda hari ini dengan menyebutkan **nomor pemasangan**. |
 
 **Jika muncul kotak Laporan kegagalan:**
 - Bila server terhubung ke License Server 0.6.0, laporan dikirim otomatis tanpa data HP, nomor seri, nama perusahaan, atau email karyawan. Jika belum terkirim, server mencoba ulang tiap jam sampai 7 hari.
 - Bila server tanpa internet (atau pengiriman berhenti), tekan **Unduh laporan**, lalu kirim berkas `laporan-pembaruan-<versi>.txt` itu ke penyedia layanan Anda lewat email atau WhatsApp.
+
+## Memperbarui lagi sesudah ada hasil pembaruan
+
+Sesudah pembaruan berakhir dengan hasil **Berhasil**, **Tidak jadi dimulai**, **sudah kembali otomatis**, atau **perlu dicek**, layar hasil menampilkan kartu langkah berikutnya agar Anda bisa memulai pembaruan lain tanpa mengubah apa pun di server:
+
+- **Jika tersedia versi lebih baru dari License Server:** muncul kartu **Ada versi lebih baru**. Tekan **Lihat versi \<versi\>** untuk membuka penawaran itu, atau **Server tidak punya internet?** bila ingin memasang dari berkas.
+- **Jika tidak ada penawaran daring (misalnya server tanpa internet):** muncul kartu **Pasang dari berkas lain**. Tekan **Server tidak punya internet?** untuk memilih berkas pembaruan baru.
+- Tidak ada yang dipasang, disetujui, atau diulang otomatis. Anda tetap diminta melewati pemeriksaan dan persetujuan.
+- Kartu ini **tidak tampil** bila hasil terakhir adalah **Pembaruan gagal dan belum pulih sendiri**, atau saat ada pembaruan lain yang sedang berjalan atau terjadwal.
+- *(Pada **Beranda**, spanduk tetap mendahulukan hasil pembaruan terakhir; buka menu **Pengaturan**, **Server**, tab **Pembaruan** untuk melihat kartu langkah berikutnya.)*
 
 ## Memasang dari berkas tanpa internet
 
@@ -114,7 +124,7 @@ Layar memuat ulang sendiri dan menampilkan salah satu dari lima hasil berikut:
 
 ## Kembali ke versi sebelumnya (tombol di dashboard)
 
-Tombol **Pasang lagi v\<versi\>** muncul di bagian **Riwayat pembaruan** jika pembaruan terakhir berhasil dan versi lama masih tersimpan di server.
+Tombol **Rollback ke v\<versi\>** muncul di bagian **Riwayat pembaruan** jika pembaruan terakhir berhasil dan versi lama masih tersimpan di server.
 
 - Mulai 0.6.0 di Windows, saat naik versi dari 0.4.0 atau 0.5.0, installer mencoba menyimpan paket MSI versi lama agar tombol ini tetap tersedia (selama cache Windows Installer masih ada dan folder aman). Bila tidak tersedia, tombol tidak muncul.
 - Tombol ini mengembalikan **program** versi lama, bukan perubahan database.
