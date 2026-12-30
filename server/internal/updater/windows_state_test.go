@@ -397,6 +397,45 @@ func TestPendingHonoursBootRecoveryVerdict(t *testing.T) {
 	}
 }
 
+// The boot task may acquire the state lock after the service starts reconciling; the verdict
+// written later must still shorten the wait instead of waiting the full reconcile timeout.
+func TestPendingLateBootRecoveryVerdictShortensWait(t *testing.T) {
+	t.Cleanup(updater.SetTargetOSForTest("windows"))
+	r := newRig(t)
+	run := updater.RunRecord{ID: "d37e8f90-8888-4888-8888-888888888888", Product: release.ProductCendoryx, FromVersion: "0.1.0", ToVersion: "0.2.0", Trigger: "upload", Status: "running", StartedAt: time.Now().UTC(), Step: "install"}
+	r.seedHistory(run)
+	if err := os.MkdirAll(stateDirOf(r.cfg), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	pending, _ := json.Marshal(map[string]any{"run_id": run.ID, "product": run.Product, "from_version": "0.1.0", "to_version": "0.2.0", "trigger": "upload", "msi_path": "x.msi", "log_path": "", "started_at": run.StartedAt})
+	if err := os.WriteFile(filepath.Join(r.cfg.DataDir, "updater-pending.json"), pending, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verdictPath := filepath.Join(stateDirOf(r.cfg), "recovery.json")
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		verdict, _ := json.Marshal(map[string]any{"run_id": run.ID, "verdict": "rolled_back", "version": "0.1.0"})
+		_ = os.WriteFile(verdictPath, verdict, 0o600)
+	}()
+	eng := updater.NewStoppedEngineForTest(r.cfg, r.keys, r)
+	eng.SetDBForTest(r.db())
+	eng.SetReconcileTimeoutForTest(10 * time.Minute)
+	start := time.Now()
+	if err := eng.ReconcilePending(context.Background()); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("reconcile waited %v despite the late boot recovery verdict", time.Since(start))
+	}
+	h := eng.History()
+	if len(h) != 1 || h[0].Status != "rolled_back" || h[0].ReasonCode != "interrupted" || !h[0].Recovered {
+		t.Fatalf("history = %+v, want rolled_back/interrupted/recovered", h)
+	}
+	if _, err := os.Stat(verdictPath); !os.IsNotExist(err) {
+		t.Fatalf("verdict left after the run closed: %v", err)
+	}
+}
+
 // Guard (3): a state whose run ID is not in the (lost or zeroed) history is settled once,
 // recorded in the rebuilt history, and the next boot does nothing.
 func TestStateOrphanSettledOnceWhenHistoryLost(t *testing.T) {

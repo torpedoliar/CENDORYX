@@ -1917,33 +1917,50 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 	// it already repaired or kept a healthy version, so the wait below is short. The verdict
 	// never decides the status by itself: a short wait confirms the version is still healthy;
 	// the checks that follow judge the run (a rolled_back verdict turns the code at the end
-	// into a genuine rollback instead of "update verification failed").
-	waitTimeout := e.getReconcileTimeout()
+	// into a genuine rollback instead of "update verification failed"). The boot task may
+	// still be holding the state lock when the service starts, so the verdict is polled.
+	waitUntil := time.Now().Add(e.getReconcileTimeout())
 	verdict := ""
 	verdictVersion := ""
-	if v, ver, ok := e.recoveryVerdict(pending.RunID); ok && e.usesState() {
-		waitTimeout = recoveryVerdictWait
-		verdict, verdictVersion = v, ver
-		slog.Info("boot recovery verdict", "run", pending.RunID, "verdict", v, "version", ver)
-	}
 	var readyErr error
-	switch verdict {
-	case "ok":
-		readyErr = e.waitReadyWithTimeout(rctx, pending.ToVersion, waitTimeout)
-	case "rolled_back":
-		// The version recovery found healthy (normally the from_version) must still be
-		// there; the rollback status itself is set by the version check below.
-		if verdictVersion != "" {
-			if verr := e.waitReadyWithTimeout(rctx, verdictVersion, waitTimeout); verr == nil {
-				readyErr = errRecoveredPrevious
-			} else {
-				readyErr = verr
+	for {
+		if verdict == "" && e.usesState() {
+			if v, ver, ok := e.recoveryVerdict(pending.RunID); ok {
+				verdict, verdictVersion = v, ver
+				waitUntil = time.Now().Add(recoveryVerdictWait)
+				slog.Info("boot recovery verdict", "run", pending.RunID, "verdict", v, "version", ver)
 			}
-		} else {
-			readyErr = e.waitReadyWithTimeout(rctx, pending.ToVersion, waitTimeout)
 		}
-	default:
-		readyErr = e.waitReadyWithTimeout(rctx, pending.ToVersion, waitTimeout)
+		left := time.Until(waitUntil)
+		if left <= 0 || rctx.Err() != nil {
+			if readyErr == nil {
+				readyErr = rctx.Err()
+				if readyErr == nil {
+					readyErr = context.DeadlineExceeded
+				}
+			}
+			break
+		}
+		want, rolledBack := pending.ToVersion, false
+		if verdict == "rolled_back" && verdictVersion != "" {
+			// The version recovery found healthy (normally the from_version) must still be
+			// there; the rollback status itself is set by the version check below.
+			want, rolledBack = verdictVersion, true
+		}
+		slice := left
+		if slice > time.Second {
+			slice = time.Second
+		}
+		sctx, scancel := context.WithTimeout(rctx, slice)
+		werr := e.waitReadyWithTimeout(sctx, want, slice)
+		scancel()
+		if werr == nil {
+			if rolledBack {
+				readyErr = errRecoveredPrevious
+			}
+			break
+		}
+		readyErr = werr
 	}
 	rcancel()
 	wg.Wait()
