@@ -148,6 +148,22 @@ try {
         Check "$name installer copies recovery.ps1 to ProgramData and registers a SYSTEM startup task" ([bool]($srcText -match '(?s)function EnsureRecoveryTask \{.*?Copy-Item -LiteralPath \$src -Destination \(Join-Path \$RecoveryDir ''recovery\.ps1''\).*?New-ScheduledTaskTrigger -AtStartup.*?UserId ''SYSTEM''.*?Register-ScheduledTask -TaskName \$RecoveryTask')) True
         Check "$name install and restore register the boot recovery task" ([regex]::Matches($srcText, '(?s)(EnsureRetentionTask\s+)?EnsureRecoveryTask\s+Start-Service \$Service').Count) 2
         Check "$name uninstall removes the boot recovery task and its copy" ([bool]($srcText -match '(?s)Unregister-ScheduledTask -TaskName \$RecoveryTask.*?Remove-Item -LiteralPath \$RecoveryDir')) True
+        # The boot recovery task, MSI lock action and updater must agree on the state folder.
+        # The lock command is "$r = Join-Path $env:ProgramData 'Root'; $d = Join-Path $r 'updater-state'";
+        # the setup script has "$Root = Join-Path $env:ProgramData 'Root'" and "$StateDir = Join-Path $Root 'updater-state'".
+        # $line loses the wxs line (a SetProperty can span lines); read the raw wxs for the lock command.
+        $wxsText = Get-Content -Raw (Join-Path $root "deploy/windows/$name")
+        $lockCmd = [regex]::Match($wxsText, '(?s)<SetProperty Id="RunLockState".*?Value="([^"]*)"').Groups[1].Value
+        $lockData = @([regex]::Matches($lockCmd, 'Join-Path \$env:ProgramData ''([^'']+)''') | ForEach-Object { $_.Groups[1].Value } | Select-Object -First 1) + @([regex]::Match($lockCmd, 'Join-Path \$r ''([^'']+)''').Groups[1].Value)
+        $taskState = [regex]::Match($srcText, '\$StateDir\s*=\s*Join-Path \$Root ''([^'']+)''').Groups[1].Value
+        $rootChild = [regex]::Match($srcText, '\$Root\s*=\s*Join-Path \$env:ProgramData ''([^'']+)''').Groups[1].Value
+        Check "$name boot task reads the state folder locked before InstallFiles" ($rootChild -ne '' -and $taskState -ne '' -and (($lockData -join '/') -eq "$rootChild/$taskState")) True
+        if ($package.Script -eq 'setup-license-server.ps1') {
+            Check "$name updater writes CENDORYX_UPDATER_STATE_DIR equal to the recovery StateDir" ([bool]($srcText -match '(?s)CENDORYX_UPDATER_STATE_DIR=\$StateDir')) True
+        }
+        if ($package.Script -eq 'setup.ps1') {
+            Check "$name lock state folder is the updater default StateDir (ProgramData/Cendoryx/updater-state)" (($lockData -join '/') -eq 'Cendoryx/updater-state') True
+        }
         [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
     }
 

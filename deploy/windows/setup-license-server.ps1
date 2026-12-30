@@ -455,7 +455,9 @@ function EnsureUpdaterConfig {
         "CENDORYX_UPDATER_DATABASE_URL=postgres://postgres:${spw}@127.0.0.1:${PgPort}/${Db}?sslmode=disable",
         "CENDORYX_UPDATER_TARGET_SERVICE=$Service",
         "CENDORYX_UPDATER_READY_URL=http://127.0.0.1:$Port/readyz",
-        "CENDORYX_UPDATER_VERSION_URL=http://127.0.0.1:$Port/v1/version"
+        "CENDORYX_UPDATER_VERSION_URL=http://127.0.0.1:$Port/v1/version",
+        # Must equal $StateDir: the MSI lock action and the boot recovery task use that folder.
+        "CENDORYX_UPDATER_STATE_DIR=$StateDir"
     )
     [IO.File]::WriteAllText($UpdaterConf, ($ulines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
 }
