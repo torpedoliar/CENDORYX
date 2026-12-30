@@ -35,6 +35,7 @@ type MemStore struct {
 	nextActivityID    int64
 	remoteTasks       map[string]RemoteTask
 	notificationReads map[string]map[string]time.Time // operator id -> group key
+	updateReports     map[string]StoredUpdateReport   // installation id/report id
 	licenses          map[string]IssuedLicense
 	licenseSeq        map[string]int64
 	licenseSets       map[string][]LicenseSetRecord
@@ -491,6 +492,8 @@ func (m *MemStore) CreateCustomer(_ context.Context, in CustomerInput, actorID, 
 		ContactName:  strings.TrimSpace(in.ContactName),
 		ContactEmail: strings.TrimSpace(in.ContactEmail),
 		Notes:        strings.TrimSpace(in.Notes),
+		SupportName:  trimmedOr(in.SupportName, ""),
+		SupportPhone: trimmedOr(in.SupportPhone, ""),
 		Active:       true,
 		CreatedAt:    now,
 		UpdatedAt:    now,
@@ -513,6 +516,7 @@ func (m *MemStore) UpdateCustomer(_ context.Context, id string, in CustomerInput
 	c.ContactName = strings.TrimSpace(in.ContactName)
 	c.ContactEmail = strings.TrimSpace(in.ContactEmail)
 	c.Notes = strings.TrimSpace(in.Notes)
+	c.SupportName, c.SupportPhone = trimmedOr(in.SupportName, c.SupportName), trimmedOr(in.SupportPhone, c.SupportPhone)
 	if in.Active != nil {
 		c.Active = *in.Active
 	}

@@ -56,6 +56,8 @@ type Store interface {
 
 	// Notification bell: remote tasks that ended badly, and each operator's read marks.
 	ListAttentionTasks(ctx context.Context, now time.Time) ([]AttentionTask, error)
+	InsertUpdateReport(ctx context.Context, r StoredUpdateReport) error
+	ListUpdateReports(ctx context.Context) ([]StoredUpdateReport, error)
 	ListNotificationReads(ctx context.Context, operatorID string) (map[string]time.Time, error)
 	MarkNotificationsRead(ctx context.Context, operatorID string, marks map[string]time.Time) error
 
@@ -607,7 +609,7 @@ func (s *PGStore) ClearLoginFailures(ctx context.Context, keyHash []byte) error 
 }
 
 func (s *PGStore) ListCustomers(ctx context.Context) ([]Customer, error) {
-	rows, err := s.pool.Query(ctx, `SELECT c.id::text, c.name, c.contact_name, c.contact_email, c.notes, c.active,
+	rows, err := s.pool.Query(ctx, `SELECT c.id::text, c.name, c.contact_name, c.contact_email, c.notes, c.support_name, c.support_phone, c.active,
 			COALESCE((SELECT count(*) FROM license_installation i WHERE i.customer_id = c.id), 0)::int,
 			c.created_at, c.updated_at
 		FROM license_customer c ORDER BY c.created_at DESC, c.name`)
@@ -618,7 +620,7 @@ func (s *PGStore) ListCustomers(ctx context.Context) ([]Customer, error) {
 	out := []Customer{}
 	for rows.Next() {
 		var c Customer
-		if err := rows.Scan(&c.ID, &c.Name, &c.ContactName, &c.ContactEmail, &c.Notes, &c.Active, &c.InstallationCount, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.ContactName, &c.ContactEmail, &c.Notes, &c.SupportName, &c.SupportPhone, &c.Active, &c.InstallationCount, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -628,11 +630,11 @@ func (s *PGStore) ListCustomers(ctx context.Context) ([]Customer, error) {
 
 func (s *PGStore) GetCustomer(ctx context.Context, id string) (Customer, error) {
 	var c Customer
-	err := s.pool.QueryRow(ctx, `SELECT c.id::text, c.name, c.contact_name, c.contact_email, c.notes, c.active,
+	err := s.pool.QueryRow(ctx, `SELECT c.id::text, c.name, c.contact_name, c.contact_email, c.notes, c.support_name, c.support_phone, c.active,
 			COALESCE((SELECT count(*) FROM license_installation i WHERE i.customer_id = c.id), 0)::int,
 			c.created_at, c.updated_at
 		FROM license_customer c WHERE c.id = $1::uuid`, id).
-		Scan(&c.ID, &c.Name, &c.ContactName, &c.ContactEmail, &c.Notes, &c.Active, &c.InstallationCount, &c.CreatedAt, &c.UpdatedAt)
+		Scan(&c.ID, &c.Name, &c.ContactName, &c.ContactEmail, &c.Notes, &c.SupportName, &c.SupportPhone, &c.Active, &c.InstallationCount, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Customer{}, ErrNotFound
 	}
@@ -647,11 +649,12 @@ func (s *PGStore) CreateCustomer(ctx context.Context, in CustomerInput, actorID,
 	defer tx.Rollback(ctx)
 	id := newUUIDString()
 	var c Customer
-	err = tx.QueryRow(ctx, `INSERT INTO license_customer (id, name, contact_name, contact_email, notes, active, created_at, updated_at)
-		VALUES ($1::uuid, $2, $3, $4, $5, true, $6, $6)
-		RETURNING id::text, name, contact_name, contact_email, notes, active, 0, created_at, updated_at`,
-		id, strings.TrimSpace(in.Name), strings.TrimSpace(in.ContactName), strings.TrimSpace(in.ContactEmail), strings.TrimSpace(in.Notes), now).
-		Scan(&c.ID, &c.Name, &c.ContactName, &c.ContactEmail, &c.Notes, &c.Active, &c.InstallationCount, &c.CreatedAt, &c.UpdatedAt)
+	err = tx.QueryRow(ctx, `INSERT INTO license_customer (id, name, contact_name, contact_email, notes, support_name, support_phone, active, created_at, updated_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, true, $8, $8)
+		RETURNING id::text, name, contact_name, contact_email, notes, support_name, support_phone, active, 0, created_at, updated_at`,
+		id, strings.TrimSpace(in.Name), strings.TrimSpace(in.ContactName), strings.TrimSpace(in.ContactEmail), strings.TrimSpace(in.Notes),
+		trimmedOr(in.SupportName, ""), trimmedOr(in.SupportPhone, ""), now).
+		Scan(&c.ID, &c.Name, &c.ContactName, &c.ContactEmail, &c.Notes, &c.SupportName, &c.SupportPhone, &c.Active, &c.InstallationCount, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return Customer{}, mapPGErr(err)
 	}
@@ -684,11 +687,13 @@ func (s *PGStore) UpdateCustomer(ctx context.Context, id string, in CustomerInpu
 	}
 	var c Customer
 	err = tx.QueryRow(ctx, `UPDATE license_customer
-		SET name = $2, contact_name = $3, contact_email = $4, notes = $5, active = $6, updated_at = $7
+		SET name = $2, contact_name = $3, contact_email = $4, notes = $5, active = $6, updated_at = $7,
+			support_name = $8, support_phone = $9
 		WHERE id = $1::uuid
-		RETURNING id::text, name, contact_name, contact_email, notes, active, created_at, updated_at`,
-		id, name, strings.TrimSpace(in.ContactName), strings.TrimSpace(in.ContactEmail), strings.TrimSpace(in.Notes), active, now).
-		Scan(&c.ID, &c.Name, &c.ContactName, &c.ContactEmail, &c.Notes, &c.Active, &c.CreatedAt, &c.UpdatedAt)
+		RETURNING id::text, name, contact_name, contact_email, notes, support_name, support_phone, active, created_at, updated_at`,
+		id, name, strings.TrimSpace(in.ContactName), strings.TrimSpace(in.ContactEmail), strings.TrimSpace(in.Notes), active, now,
+		trimmedOr(in.SupportName, cur.SupportName), trimmedOr(in.SupportPhone, cur.SupportPhone)).
+		Scan(&c.ID, &c.Name, &c.ContactName, &c.ContactEmail, &c.Notes, &c.SupportName, &c.SupportPhone, &c.Active, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return Customer{}, mapPGErr(err)
 	}
@@ -700,6 +705,14 @@ func (s *PGStore) UpdateCustomer(ctx context.Context, id string, in CustomerInpu
 		return Customer{}, err
 	}
 	return c, nil
+}
+
+// trimmedOr is the trimmed value, or keep when the request left it out.
+func trimmedOr(v *string, keep string) string {
+	if v == nil {
+		return keep
+	}
+	return strings.TrimSpace(*v)
 }
 
 const installationSelectCols = `i.id::text, i.customer_id::text, c.name, c.active, i.name, i.platform, i.region,

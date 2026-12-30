@@ -35,6 +35,7 @@
     silent: ['installation', 'wifiOff', (n) => `Server ${n} terputus`, (c) => `${c} server terputus`, () => 'Tidak terhubung 7 hari atau lebih.'],
     task_failed: ['installation', 'clipboard', (n) => `Tugas gagal di server ${n}`, (c) => `Tugas gagal di ${c} server`, () => 'Periksa riwayat tugas di server ini.'],
     task_ended: ['installation', 'clipboard', (n) => `Tugas di server ${n} tidak jalan`, (c) => `Tugas tidak jalan di ${c} server`, () => 'Ditolak pelanggan atau lewat batas waktu.'],
+    customer_update_failed: ['installation', 'refresh', (n) => `Pembaruan server ${n} gagal`, (c) => `Pembaruan gagal di ${c} server`, () => 'Server belum memakai versi baru. Hubungi pelanggan.'],
     registration_expired: ['customer', 'key', (n) => `Kode Koneksi ${n} kedaluwarsa`, (c) => `${c} Kode Koneksi kedaluwarsa`, () => 'Server pelanggan belum tersambung.'],
     no_server: ['customer', 'server', (n) => `${n} belum punya server MDM`, (c) => `${c} pelanggan belum punya server MDM`, () => 'Pelanggan belum bisa memakai produk.'],
     backup_failed: ['server', 'database', () => 'Backup server lisensi gagal', () => 'Backup server lisensi gagal', () => 'Data sejak backup berhasil terakhir berisiko hilang.'],

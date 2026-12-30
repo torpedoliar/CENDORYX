@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
@@ -409,6 +410,10 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid_request", "contact_name (<= 200) and contact_email (<= 254) length exceeded")
 			return
 		}
+		if utf8.RuneCountInString(trimmedOr(req.SupportName, "")) > 100 || utf8.RuneCountInString(trimmedOr(req.SupportPhone, "")) > 40 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "support_name (<= 100) and support_phone (<= 40) length exceeded")
+			return
+		}
 		c, err := opts.Store.CreateCustomer(r.Context(), req, actor.ID, actor.Email, opts.now())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "error", "failed to create customer")
@@ -437,6 +442,10 @@ func NewHandler(opts Options) http.Handler {
 		}
 		if len(req.ContactName) > 200 || len(req.ContactEmail) > 254 {
 			writeError(w, http.StatusBadRequest, "invalid_request", "contact_name (<= 200) and contact_email (<= 254) length exceeded")
+			return
+		}
+		if utf8.RuneCountInString(trimmedOr(req.SupportName, "")) > 100 || utf8.RuneCountInString(trimmedOr(req.SupportPhone, "")) > 40 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "support_name (<= 100) and support_phone (<= 40) length exceeded")
 			return
 		}
 		c, err := opts.Store.UpdateCustomer(r.Context(), id, req, actor.ID, actor.Email, opts.now())
@@ -566,6 +575,15 @@ func NewHandler(opts Options) http.Handler {
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "error", "failed to list installations")
 			return
+		}
+		reports, err := opts.Store.ListUpdateReports(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list installations")
+			return
+		}
+		byInstallation := reportsByInstallation(reports)
+		for i := range list {
+			_, _, list[i].UpdateFailed = failedCustomerUpdate(list[i], byInstallation[list[i].ID])
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"installations": redactInstallationsSignedFile(list)})
 	}))
