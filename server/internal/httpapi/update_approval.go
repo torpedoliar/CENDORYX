@@ -33,7 +33,8 @@ const (
 )
 
 // approvalMu makes "nobody approved since I started checking" and the insert one step, so an
-// approval that was made and already used in between cannot be repeated by a second tab.
+// approval that was made and already used in between cannot be repeated by a second tab. The
+// staged file only changes under it too, so an approval never names a file that is gone.
 var approvalMu sync.Mutex
 
 // unsettledStart: the hand-over broke without an answer, so the updater may be working. The
@@ -212,6 +213,12 @@ func handleApproveUpdate(w http.ResponseWriter, r *http.Request, opts Options, s
 	if latest != nil && (prev == nil || latest.ID != prev.ID) {
 		writeApprovalConflict(w, "already_approved", map[string]any{"approval": latest})
 		return
+	}
+	if source == "file" { // it may have been replaced or removed while the checks ran
+		if m, ok := readStaged(opts); !ok || m.SHA256 != a.BundleSHA256 || m.Version != a.Version {
+			writeApprovalConflict(w, "version_changed", nil)
+			return
+		}
 	}
 	created, err := opts.UpdateStore.CreateUpdateApproval(ctx, a)
 	if errors.Is(err, store.ErrUpdateAlreadyApproved) {

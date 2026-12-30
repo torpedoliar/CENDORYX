@@ -775,6 +775,8 @@ type guidedUpdater struct {
 	hangUp   bool   // the apply is taken, then the connection drops without an answer
 	bundle   []byte
 	fileName string
+
+	onPreflight func()
 }
 
 type guidedLS struct {
@@ -851,6 +853,9 @@ func newGuided(t *testing.T, instanceAdmin bool, tweak ...func(*Options)) *guide
 		case "/v1/health":
 			_ = json.NewEncoder(w).Encode(map[string]any{"version": up.version, "busy": up.busy, "history": up.history, "mode": "native"})
 		case "/v1/preflight":
+			if up.onPreflight != nil {
+				up.onPreflight()
+			}
 			_ = json.NewEncoder(w).Encode(up.disk)
 		case "/v1/apply":
 			up.applies++
@@ -1338,10 +1343,15 @@ func TestGuidedUpdatesAreForTheServerAdminOnly(t *testing.T) {
 		{"POST", "/v1/instance/updates/bundle"}, {"DELETE", "/v1/instance/updates/bundle"},
 		{"GET", "/v1/instance/updates/reports/" + id}, {"GET", "/v1/instance/updates/old-backups"},
 		{"POST", "/v1/instance/updates/old-backups/delete"}, {"POST", "/v1/instance/updates/rollback"},
-		{"GET", "/v1/alerts/" + id}, {"POST", "/v1/alerts/" + id + "/acknowledge"},
 	} {
 		if rr := g.do(c[0], c[1], "{}"); rr.Code != http.StatusForbidden {
 			t.Errorf("%s %s = %d %s, want 403", c[0], c[1], rr.Code, rr.Body.String())
+		}
+	}
+	// A server alert does not exist for anyone else.
+	for _, c := range [][2]string{{"GET", "/v1/alerts/" + id}, {"POST", "/v1/alerts/" + id + "/acknowledge"}} {
+		if rr := g.do(c[0], c[1], ""); rr.Code != http.StatusNotFound {
+			t.Errorf("%s %s = %d %s, want 404", c[0], c[1], rr.Code, rr.Body.String())
 		}
 	}
 	if alerts.acked != 0 || g.up.calls != 0 || len(g.st.approvals) != 0 {
@@ -1572,5 +1582,220 @@ func TestGuidedUpdateOnPostgres(t *testing.T) {
 	runs, err := pg.ListUpdateRuns(ctx, 5)
 	if err != nil || len(runs) != 1 || runs[0].ReportSentAt == nil || runs[0].NotifiedAt == nil {
 		t.Fatalf("runs = %+v err=%v", runs, err)
+	}
+}
+
+// ---- Guard findings on 0aa14d8 ----
+
+func multipartBundle(content []byte) (string, []byte) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("bundle", "update.zip")
+	_, _ = fw.Write(content)
+	_ = mw.Close()
+	return mw.FormDataContentType(), buf.Bytes()
+}
+
+// slowUpload sends half of an upload and returns once the handler has read it.
+func (g *guided) slowUpload(content []byte) (finish func() *httptest.ResponseRecorder, cut func() *httptest.ResponseRecorder) {
+	ct, body := multipartBundle(content)
+	pr, pw := io.Pipe()
+	req := httptest.NewRequest(http.MethodPost, "/v1/instance/updates/bundle", pr)
+	req.ContentLength = int64(len(body))
+	req.Header.Set("Content-Type", ct)
+	req.Header.Set("Origin", "http://localhost:5173")
+	req.AddCookie(g.cookie)
+	rr, done := httptest.NewRecorder(), make(chan struct{})
+	go func() {
+		defer close(done)
+		g.h.ServeHTTP(rr, req)
+		_ = pr.Close()
+	}()
+	if _, err := pw.Write(body[:len(body)/2]); err != nil {
+		g.t.Fatal(err)
+	}
+	end := func(rest []byte, err error) *httptest.ResponseRecorder {
+		_, _ = pw.Write(rest)
+		_ = pw.CloseWithError(err)
+		<-done
+		return rr
+	}
+	return func() *httptest.ResponseRecorder { return end(body[len(body)/2:], nil) },
+		func() *httptest.ResponseRecorder { return end(nil, io.ErrUnexpectedEOF) }
+}
+
+func shaOf(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func (g *guided) approveFile(version string, content []byte, when string) *httptest.ResponseRecorder {
+	return g.do(http.MethodPost, "/v1/instance/updates/approval",
+		`{"version":"`+version+`","bundle_sha256":"`+shaOf(content)+`","when":"`+when+`","accept":true}`)
+}
+
+func (g *guided) wantStaged(content []byte) {
+	g.t.Helper()
+	if s, ok := readStaged(g.opts); !ok || s.SHA256 != shaOf(content) {
+		g.t.Fatalf("staged = %v %+v, want %s", ok, s.Version, shaOf(content))
+	}
+}
+
+func stagingLeftovers(t *testing.T, dataDir string) []string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(dataDir, "update-staging", "staging-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+func TestUploadIsStagedOutsideTheMsiCache(t *testing.T) {
+	g := newGuided(t, true)
+	// On Windows the service may not write updater-cache; a file in its place stands for that.
+	if err := os.WriteFile(filepath.Join(g.opts.DataDir, "updater-cache"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rr := g.upload(g.bundle(g.signer, "0.6.0")); rr.Code != http.StatusOK {
+		t.Fatalf("upload = %d %s", rr.Code, rr.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(g.opts.DataDir, "update-staging", "staged-bundle")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUploadNeedsRoomOnTheDataVolume(t *testing.T) {
+	old := stagingDiskUsage
+	defer func() { stagingDiskUsage = old }()
+	stagingDiskUsage = func(string) (uint64, uint64, error) { return 10 << 30, 1 << 30, nil }
+	g := newGuided(t, true)
+	rr := g.upload(g.bundle(g.signer, "0.6.0"))
+	if rr.Code != http.StatusInsufficientStorage || !strings.Contains(rr.Body.String(), "disk_low") {
+		t.Fatalf("upload = %d %s", rr.Code, rr.Body.String())
+	}
+	if _, ok := readStaged(g.opts); ok || len(stagingLeftovers(t, g.opts.DataDir)) != 0 {
+		t.Fatal("something was staged")
+	}
+}
+
+func TestOnlyOneUploadAtATime(t *testing.T) {
+	g := newGuided(t, true)
+	content := g.bundle(g.signer, "0.6.0")
+	finish, _ := g.slowUpload(content)
+	second := g.upload(content)
+	first := finish()
+	if second.Code != http.StatusConflict || !strings.Contains(second.Body.String(), "upload_running") {
+		t.Fatalf("second upload = %d %s", second.Code, second.Body.String())
+	}
+	if first.Code != http.StatusOK {
+		t.Fatalf("first upload = %d %s", first.Code, first.Body.String())
+	}
+	// A cut upload leaves nothing and frees the turn.
+	_, cut := g.slowUpload(content)
+	if rr := cut(); rr.Code == http.StatusOK || len(stagingLeftovers(t, g.opts.DataDir)) != 0 {
+		t.Fatalf("cut upload = %d, leftovers %v", rr.Code, stagingLeftovers(t, g.opts.DataDir))
+	}
+	if rr := g.upload(content); rr.Code != http.StatusOK {
+		t.Fatalf("upload after a cut = %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestServerStartSweepsStagingLeftovers(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"staging-123/upload", "staging-456/files/s.zip", "staged-bundle"} {
+		p := filepath.Join(dir, "update-staging", filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("half"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g := newGuided(t, true, func(o *Options) { o.DataDir = dir })
+	if left, err := os.ReadDir(filepath.Join(dir, "update-staging")); err != nil || len(left) != 0 {
+		t.Fatalf("left after start = %v %v", left, err)
+	}
+	// A complete, verified file survives a restart.
+	content := g.bundle(g.signer, "0.6.0")
+	if rr := g.upload(content); rr.Code != http.StatusOK {
+		t.Fatalf("upload = %d %s", rr.Code, rr.Body.String())
+	}
+	New(g.opts)
+	g.wantStaged(content)
+}
+
+func TestScheduledFileIsNotReplacedOrRemoved(t *testing.T) {
+	g := newGuided(t, true)
+	a, b := g.bundle(g.signer, "0.6.0"), g.bundle(g.signer, "0.6.1")
+	g.upload(a)
+	if rr := g.approveFile("0.6.0", a, "window"); rr.Code != http.StatusAccepted {
+		t.Fatalf("approve = %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := g.upload(b); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "already_approved") {
+		t.Fatalf("upload over a scheduled file = %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := g.do(http.MethodDelete, "/v1/instance/updates/bundle", ""); rr.Code != http.StatusConflict {
+		t.Fatalf("delete a scheduled file = %d %s", rr.Code, rr.Body.String())
+	}
+	g.wantStaged(a)
+	g.do(http.MethodDelete, "/v1/instance/updates/approval", "")
+	if rr := g.upload(b); rr.Code != http.StatusOK {
+		t.Fatalf("upload after cancel = %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestApprovalMadeDuringAnUploadKeepsItsFile(t *testing.T) {
+	g := newGuided(t, true)
+	a, b := g.bundle(g.signer, "0.6.0"), g.bundle(g.signer, "0.6.1")
+	g.upload(a)
+	finish, _ := g.slowUpload(b)
+	if rr := g.approveFile("0.6.0", a, "window"); rr.Code != http.StatusAccepted {
+		t.Fatalf("approve = %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := finish(); rr.Code != http.StatusConflict {
+		t.Fatalf("upload = %d %s, want 409", rr.Code, rr.Body.String())
+	}
+	g.wantStaged(a)
+	if len(stagingLeftovers(t, g.opts.DataDir)) != 0 {
+		t.Fatal("the refused upload was kept")
+	}
+}
+
+func TestFileReplacedDuringApprovalChecksIsNotApproved(t *testing.T) {
+	g := newGuided(t, true)
+	a, b := g.bundle(g.signer, "0.6.0"), g.bundle(g.signer, "0.6.1")
+	g.upload(a)
+	var once sync.Once
+	g.up.onPreflight = func() { once.Do(func() { g.upload(b) }) }
+	rr := g.approveFile("0.6.0", a, "window")
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "version_changed") || len(g.st.approvals) != 0 {
+		t.Fatalf("approve = %d %s approvals=%+v", rr.Code, rr.Body.String(), g.st.approvals)
+	}
+}
+
+// Run with -race: whatever the order, an approval never points at a file that is gone.
+func TestUploadDeleteAndApprovalRace(t *testing.T) {
+	g := newGuided(t, true)
+	a, b := g.bundle(g.signer, "0.6.0"), g.bundle(g.signer, "0.6.1")
+	for range 25 {
+		g.do(http.MethodDelete, "/v1/instance/updates/approval", "")
+		g.upload(a)
+		var wg sync.WaitGroup
+		wg.Go(func() { g.upload(b) })
+		wg.Go(func() { g.upload(a) })
+		wg.Go(func() { g.do(http.MethodDelete, "/v1/instance/updates/bundle", "") })
+		wg.Go(func() { g.approveFile("0.6.0", a, "window") })
+		wg.Wait()
+		if latest, _ := g.st.LatestUpdateApproval(context.Background()); latest != nil && latest.Status == "scheduled" {
+			g.wantStaged(a)
+		}
+	}
+}
+
+func TestFileOfAnIncomparableVersionIsRefused(t *testing.T) {
+	g := newGuided(t, true, func(o *Options) { o.BuildInfo = &buildinfo.Info{Version: "dev"} })
+	rr := g.upload(g.bundle(g.signer, "0.6.0"))
+	if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "bundle_not_newer") {
+		t.Fatalf("upload = %d %s", rr.Code, rr.Body.String())
 	}
 }

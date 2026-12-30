@@ -104,12 +104,13 @@ func handleGetAlert(w http.ResponseWriter, r *http.Request, opts Options, s stor
 }
 
 // mayReadAlert keeps the server's update reminders (update.*) to the server admin; the list
-// hides them in the store, and these are the routes that reach one by id.
+// hides them in the store, and these are the routes that reach one by id. To anyone else such
+// an id does not exist.
 func mayReadAlert(w http.ResponseWriter, s store.Session, a store.Alert) bool {
 	if s.InstanceAdmin || !strings.HasPrefix(a.Type, "update.") {
 		return true
 	}
-	writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "only an instance admin can see server update alerts"})
+	writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "alert not found"})
 	return false
 }
 

@@ -5,6 +5,7 @@ package httpapi
 // its apply route would be ignored by a 0.5.0 updater, which would then install.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -18,12 +19,21 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/backup"
 	"github.com/cendoryx/cendoryx/server/internal/release"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
-// maxStagedBundle is the upload limit, the same as the updater's.
-const maxStagedBundle = 1 << 30
+const (
+	// maxStagedBundle is the upload limit, the same as the updater's.
+	maxStagedBundle = 1 << 30
+	// stagingFolder is in the data dir, so the service can write it; backups leave it out
+	// (backup.packDataDir, preflight.go, setup.ps1, install.sh). Nothing trusts what is in
+	// it: the updater gets the file through its apply route and checks the signature itself.
+	stagingFolder = "update-staging"
+	// stagingReserve stays free on the data volume, as the updater's own check keeps it.
+	stagingReserve = 1 << 30
+)
 
 // stagedBundle describes the one verified file that waits for approval.
 type stagedBundle struct {
@@ -42,13 +52,18 @@ func (s stagedBundle) filename() string {
 	return "cendoryx-update.tar.gz"
 }
 
-var stagedMu sync.Mutex
+// stagedMu guards the pair of files. uploadMu lets one upload at a time fill the disk. A change
+// to the pair also holds approvalMu, taken first.
+var stagedMu, uploadMu sync.Mutex
+
+// Test hook.
+var stagingDiskUsage = backup.DiskUsage
 
 func stagedDir(opts Options) string {
 	if opts.DataDir == "" {
 		return ""
 	}
-	return filepath.Join(opts.DataDir, "updater-cache")
+	return filepath.Join(opts.DataDir, stagingFolder)
 }
 
 func stagedPath(opts Options) string { return filepath.Join(stagedDir(opts), "staged-bundle") }
@@ -83,13 +98,57 @@ func dropStaged(opts Options) {
 	}
 }
 
-// fileInUse: an approved file is being handed to the updater right now.
-func fileInUse(r *http.Request, opts Options) bool {
-	if opts.UpdateStore == nil {
-		return false
+// sweepStaging removes what an interrupted upload left behind. It runs while the routes are
+// registered, before any request.
+func sweepStaging(opts Options) {
+	dir := stagedDir(opts)
+	if dir == "" {
+		return
 	}
-	a, err := opts.UpdateStore.LatestUpdateApproval(r.Context())
-	return err == nil && a != nil && a.Source == "file" && a.Status == "starting"
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		slog.Warn("read update staging", "error", err)
+		return
+	}
+	_, complete := readStaged(opts)
+	for _, e := range entries {
+		if complete && (e.Name() == "staged-bundle" || e.Name() == "staged-bundle.json") {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			slog.Warn("remove update staging leftover", "error", err)
+		}
+	}
+}
+
+// stagedHolder is the approval that still needs the staged file, or nil.
+func stagedHolder(ctx context.Context, opts Options) (*store.UpdateApproval, error) {
+	if opts.UpdateStore == nil {
+		return nil, nil
+	}
+	a, err := opts.UpdateStore.LatestUpdateApproval(ctx)
+	if err != nil || !approvalActive(a) || a.Source != "file" {
+		return nil, err
+	}
+	return a, nil
+}
+
+// refuseStaged answers when the staged file must stay as it is; it reports whether it did.
+func refuseStaged(w http.ResponseWriter, holder *store.UpdateApproval, err error) bool {
+	switch {
+	case err != nil:
+		writeStoreError(w, "read update approval", err)
+	case holder == nil:
+		return false
+	case holder.Status == "starting":
+		writeApprovalConflict(w, "update_running", nil)
+	default:
+		writeApprovalConflict(w, "already_approved", map[string]any{"approval": holder})
+	}
+	return true
 }
 
 func handleStageUpdateBundle(w http.ResponseWriter, r *http.Request, opts Options, _ store.Session) {
@@ -105,8 +164,21 @@ func handleStageUpdateBundle(w http.ResponseWriter, r *http.Request, opts Option
 		refuse(http.StatusServiceUnavailable, "unavailable", "this server has no data folder for update files")
 		return
 	}
-	if fileInUse(r, opts) {
-		writeApprovalConflict(w, "update_running", nil)
+	if !uploadMu.TryLock() {
+		writeApprovalConflict(w, "upload_running", nil)
+		return
+	}
+	defer uploadMu.Unlock()
+	// Early, so nothing large is received for nothing; checked again before the file is moved.
+	if holder, err := stagedHolder(r.Context(), opts); refuseStaged(w, holder, err) {
+		return
+	}
+	size := r.ContentLength
+	if size < 0 {
+		size = maxStagedBundle
+	}
+	if size > maxStagedBundle+1<<20 {
+		refuse(http.StatusRequestEntityTooLarge, "bundle_too_large", "the file is larger than 1 GiB")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxStagedBundle+1<<20)
@@ -138,6 +210,13 @@ func handleStageUpdateBundle(w http.ResponseWriter, r *http.Request, opts Option
 		storageFailed(err)
 		return
 	}
+	// The upload and what is unpacked from it, on top of the reserve.
+	if _, free, err := stagingDiskUsage(dir); err != nil {
+		slog.Warn("disk check before upload", "error", err)
+	} else if free < 2*uint64(size)+stagingReserve {
+		refuse(http.StatusInsufficientStorage, "disk_low", "not enough free disk space for this file")
+		return
+	}
 	work, err := os.MkdirTemp(dir, "staging-*")
 	if err != nil {
 		storageFailed(err)
@@ -152,7 +231,7 @@ func handleStageUpdateBundle(w http.ResponseWriter, r *http.Request, opts Option
 	}
 	defer f.Close()
 	sum := sha256.New()
-	size, err := io.Copy(io.MultiWriter(f, sum), part)
+	size, err = io.Copy(io.MultiWriter(f, sum), part)
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) || size > maxStagedBundle {
 		refuse(http.StatusRequestEntityTooLarge, "bundle_too_large", "the file is larger than 1 GiB")
@@ -193,7 +272,7 @@ func handleStageUpdateBundle(w http.ResponseWriter, r *http.Request, opts Option
 		return
 	}
 	cur := effectiveBuildInfo(opts).Version
-	if c, ok := release.CompareSemver(m.Version, cur); ok && c <= 0 {
+	if c, ok := release.CompareSemver(m.Version, cur); !ok || c <= 0 {
 		refuse(http.StatusUnprocessableEntity, "bundle_not_newer", "the file is not newer than the installed version")
 		return
 	}
@@ -208,11 +287,16 @@ func handleStageUpdateBundle(w http.ResponseWriter, r *http.Request, opts Option
 		err = f.Close() // Windows cannot rename an open file
 	}
 	if err == nil {
-		stagedMu.Lock()
-		if err = os.Rename(upload, stagedPath(opts)); err == nil {
-			err = os.WriteFile(stagedPath(opts)+".json", raw, 0o600)
+		// The same lock as approving: an approval made while this was uploading keeps its file.
+		approvalMu.Lock()
+		holder, holderErr := stagedHolder(r.Context(), opts)
+		if holderErr == nil && holder == nil {
+			err = replaceStaged(opts, upload, raw)
 		}
-		stagedMu.Unlock()
+		approvalMu.Unlock()
+		if refuseStaged(w, holder, holderErr) {
+			return
+		}
 	}
 	if err != nil {
 		storageFailed(err)
@@ -225,11 +309,29 @@ func handleStageUpdateBundle(w http.ResponseWriter, r *http.Request, opts Option
 	})
 }
 
+// replaceStaged puts a verified file in place; on failure neither half stays.
+func replaceStaged(opts Options, upload string, meta []byte) error {
+	stagedMu.Lock()
+	defer stagedMu.Unlock()
+	err := os.Rename(upload, stagedPath(opts))
+	if err == nil {
+		if err = os.WriteFile(stagedPath(opts)+".json", meta, 0o600); err != nil {
+			_ = os.Remove(stagedPath(opts) + ".json")
+			_ = os.Remove(stagedPath(opts))
+		}
+	}
+	return err
+}
+
 func handleDropUpdateBundle(w http.ResponseWriter, r *http.Request, opts Options, _ store.Session) {
-	if fileInUse(r, opts) {
-		writeApprovalConflict(w, "update_running", nil)
+	approvalMu.Lock()
+	holder, err := stagedHolder(r.Context(), opts)
+	if err == nil && holder == nil {
+		dropStaged(opts)
+	}
+	approvalMu.Unlock()
+	if refuseStaged(w, holder, err) {
 		return
 	}
-	dropStaged(opts)
 	w.WriteHeader(http.StatusNoContent)
 }

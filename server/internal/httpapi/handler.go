@@ -225,7 +225,7 @@ type Options struct {
 	UpdaterURL   string
 	UpdaterToken string
 	UpdateStore  UpdateStore
-	// DataDir holds the uploaded update file (updater-cache); ReleaseKeys verify it.
+	// DataDir holds the uploaded update file (update-staging); ReleaseKeys verify it.
 	DataDir     string
 	ReleaseKeys license.KeyRing
 	CentralURL  string

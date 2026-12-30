@@ -55,6 +55,7 @@ func registerUpdatesRoutes(mux *http.ServeMux, opts Options) {
 	if opts.Auth == nil {
 		return
 	}
+	sweepStaging(opts)
 	type handler func(http.ResponseWriter, *http.Request, Options, store.Session)
 	route := func(pattern string, h handler) {
 		var next http.Handler = requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {

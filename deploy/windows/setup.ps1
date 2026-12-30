@@ -805,7 +805,7 @@ function CompressDataDir([string]$destination) {
     # No data folder still gives an empty zip; a folder that cannot be listed fails the backup.
     $items = @(if (Test-Path -LiteralPath $DataDir) {
             Get-ChildItem -Force -LiteralPath $DataDir -ErrorAction Stop |
-                Where-Object { $_.Name -notin 'backups', 'maps-cache', 'updater-cache', 'updater-logs' }
+                Where-Object { $_.Name -notin 'backups', 'maps-cache', 'updater-cache', 'updater-logs', 'update-staging' }
         })
     if ($items) {
         # Stop: run through -Command, the module would otherwise leave unreadable files out silently.
