@@ -6,12 +6,10 @@ import {
 } from 'lucide-react'
 import { Button, cx } from '../../../components/ui'
 import { fetchInstanceUpdates, type ApiInstanceUpdatesResponse } from '../../../lib/api'
-import { updateBanner, type UpdateBanner as BannerState } from '../../../lib/notifications'
+import { updateBanner, updateBannerPolls } from '../../../lib/notifications'
 import { langOf, windowHours } from './shared'
 
 /** Poll only while something is moving: a scheduled or running update changes without a reload. */
-const quiet = (b: BannerState | null) => !b || b.kind === 'scheduled' || b.kind === 'running'
-
 /**
  * The update line at the top of Beranda (contract 0.6.0, sample "1. Beranda"): one thing to do,
  * one button. Only a server admin sees it, because only they can approve an update.
@@ -24,18 +22,26 @@ export function UpdateBanner({ base, instanceAdmin }: { base: string | null; ins
   useEffect(() => {
     if (!base || !instanceAdmin) { setData(null); return }
     let stopped = false
+    let polling = true
     let timer = 0
+    let ac = new AbortController()
     const load = async () => {
+      ac.abort()
+      ac = new AbortController()
       try {
-        const res = await fetchInstanceUpdates(base, { credentials: 'include' })
+        const res = await fetchInstanceUpdates(base, { credentials: 'include', signal: ac.signal })
         if (stopped) return
         setData(res)
-        if (!quiet(updateBanner(res))) return
+        polling = updateBannerPolls(updateBanner(res))
+        if (!polling) return
       } catch { /* keep what is on screen; the next tick retries */ }
       if (!stopped) timer = window.setTimeout(() => { if (!document.hidden) void load() }, 8000)
     }
+    // A timer that fired in a hidden tab did not reschedule; coming back asks again at once.
+    const onVisible = () => { if (!document.hidden && polling) void load() }
+    document.addEventListener('visibilitychange', onVisible)
     void load()
-    return () => { stopped = true; window.clearTimeout(timer) }
+    return () => { stopped = true; ac.abort(); window.clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible) }
   }, [base, instanceAdmin])
 
   const b = updateBanner(data)

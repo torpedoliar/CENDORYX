@@ -12,7 +12,9 @@ export function DockerView({ data }: { data: ApiInstanceUpdatesResponse }) {
   const offer = data.offer ?? null
   const notes = offer ? notesOf(offer, lang) : []
   const sup = data.support
-  const contact = sup ? [sup.name, sup.phone].filter(Boolean).join(' · ') : ''
+  const parts = sup ? [sup.name, sup.phone].filter(Boolean) as string[] : []
+  const contact = parts.length === 2 ? k('docker.contact', { name: parts[0], phone: parts[1] })
+    : parts.length === 1 ? k('docker.contactOne', { v: parts[0] }) : ''
   const level = offer ? (data.supported === false || offer.security ? 'danger' : offer.level) : 'info'
   return (
     <div className="space-y-4">
@@ -48,7 +50,7 @@ export function DockerView({ data }: { data: ApiInstanceUpdatesResponse }) {
           {offer?.since && (
             <p className="flex items-center gap-2 text-[13px] text-ink-2">
               <Bell className="size-4 shrink-0" aria-hidden />
-              {t('instance.updates.g.banner.offerInfo', { v: offer.version })} · {fmtDate(Date.parse(offer.since))}
+              {t('instance.updates.g.banner.offerInfo', { v: offer.version })}{Number.isFinite(Date.parse(offer.since)) ? ' · ' + fmtDate(Date.parse(offer.since)) : ''}
               {offer.days >= 30 && <StatusBadge tone={level === 'danger' ? 'danger' : 'warn'}>{k('banner.offerWarn', { n: offer.days })}</StatusBadge>}
             </p>
           )}
@@ -64,7 +66,7 @@ export function DockerView({ data }: { data: ApiInstanceUpdatesResponse }) {
         <div className="p-4 sm:p-5">
           <p className="text-[15px] font-bold">{k('docker.custody')}</p>
           <p className="mt-1 text-[13px] text-ink-3">{k('docker.how')}</p>
-          {contact && <p className="mt-1 text-[14px] text-ink-2">{k('docker.contact', { name: sup?.name || '', phone: sup?.phone || '' })}</p>}
+          {contact && <p className="mt-1 text-[14px] text-ink-2">{contact}</p>}
         </div>
       </Card>
     </div>

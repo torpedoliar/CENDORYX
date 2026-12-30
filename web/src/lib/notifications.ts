@@ -196,6 +196,9 @@ export function updatePhase(u: ApiInstanceUpdatesResponse): UpdatePhase {
   return { k: 'new' }
 }
 
+/** The Beranda banner asks again only while something is moving: a schedule or a run. */
+export const updateBannerPolls = (b: UpdateBanner | null): boolean => !!b && (b.kind === 'scheduled' || b.kind === 'running')
+
 /** What Beranda says about an update, or null when there is nothing worth a banner. */
 export type UpdateBanner =
   | { kind: 'offer'; level: string; security: boolean; days: number; version: string; supported: boolean }

@@ -5,20 +5,26 @@ import {
   type ApiInstanceUpdatesResponse, type ApiOldBackups, type ApiStagedBundle, type ApiUpdateApproval, type ApiUpdateCheck,
 } from '../../../lib/api'
 import { updatePhase, type UpdatePhase } from '../../../lib/notifications'
+import { diskPlace, type DiskPlace } from './shared'
 
 /** What the admin is doing inside the panel; null lets the server's state decide. */
 export type GuideLocal =
   | { k: 'upload' }
   | { k: 'verifying'; file: File }
   | { k: 'staged'; file: File; bundle: ApiStagedBundle }
-  | { k: 'rejected'; file: File; code: string }
-  | { k: 'check'; source: 'server' | 'file'; version: string; release_id?: string; bundle_sha256?: string; staged?: ApiStagedBundle; from: 'new' | 'staged' }
+  | { k: 'rejected'; file: File; code: string; place?: DiskPlace }
+  | { k: 'check'; source: 'server' | 'file'; version: string; release_id?: string; bundle_sha256?: string; staged?: ApiStagedBundle; file?: File; from: 'new' | 'staged' }
   | { k: 'time'; source: 'server' | 'file'; version: string; release_id?: string; bundle_sha256?: string; changed?: boolean }
   | { k: 'run'; to: string }
 
 export type WaitingState = { since: number; step: string; to: string }
 
 export type ApproveResult = { ok: true; approval: ApiUpdateApproval } | { ok: false; kind: 'conflict'; status: string; approval?: ApiUpdateApproval; items?: ApiUpdateCheck[] } | { ok: false; kind: 'error'; error: unknown }
+
+/** Back from the check: a file that came from the staged upload returns to that upload, the rest to the offer. */
+export function backFromCheckTarget(l: GuideLocal | null): Extract<GuideLocal, { k: 'staged' }> | null {
+  return l?.k === 'check' && l.from === 'staged' && l.staged && l.file ? { k: 'staged', file: l.file, bundle: l.staged } : null
+}
 
 const isDown = (e: unknown): boolean => {
   if (e instanceof ApiError) return e.status === 0 || e.status === 502 || e.status === 503 || e.status === 504
@@ -55,7 +61,9 @@ export function useUpdateGuide(base: string) {
   const waitingRef = useRef(waiting); waitingRef.current = waiting
   const dismissedRef = useRef(dismissedRun); dismissedRef.current = dismissedRun
   const checksAbort = useRef<AbortController | null>(null)
+  const pollAbort = useRef(new AbortController())
   const stageToken = useRef(0)
+  const uploadAbort = useRef<AbortController | null>(null)
   const fixedRef = useRef(fixed); fixedRef.current = fixed
 
   const load = useCallback(async () => {
@@ -86,7 +94,7 @@ export function useUpdateGuide(base: string) {
 
   const poll = useCallback(async () => {
     try {
-      const res = await fetchInstanceUpdates(base, { credentials: 'include' })
+      const res = await fetchInstanceUpdates(base, { credentials: 'include', signal: pollAbort.current.signal })
       const wasWaiting = waitingRef.current != null
       // A run is under way on screen: the local 'run' view, the server's run, or the waiting page.
       const wasRun = localRef.current?.k === 'run' || waitingRef.current != null || serverKey(dataRef.current, dismissedRef.current) === 'run'
@@ -124,7 +132,18 @@ export function useUpdateGuide(base: string) {
     if (!ms) return
     const id = window.setInterval(() => { if (!document.hidden) void poll() }, ms)
     return () => window.clearInterval(id)
-  }, [base, viewKey, waiting, poll])
+  }, [base, viewKey, waiting, poll, resultSeen])
+
+  // Leaving the panel stops every read and upload still in flight (a fresh controller for a remount).
+  useEffect(() => {
+    pollAbort.current = new AbortController()
+    return () => {
+      checksAbort.current?.abort()
+      pollAbort.current.abort()
+      uploadAbort.current?.abort()
+      uploadAbort.current = null
+    }
+  }, [])
 
   // One read after the result shows keeps the report status fresh; then the screen is still.
   useEffect(() => {
@@ -155,7 +174,7 @@ export function useUpdateGuide(base: string) {
     }
   }, [base])
 
-  const goCheck = useCallback((source: 'server' | 'file', target: { version: string; release_id?: string; bundle_sha256?: string; staged?: ApiStagedBundle; from: 'new' | 'staged' }) => {
+  const goCheck = useCallback((source: 'server' | 'file', target: { version: string; release_id?: string; bundle_sha256?: string; staged?: ApiStagedBundle; file?: File; from: 'new' | 'staged' }) => {
     setNotice('')
     setLocal({ k: 'check', source, ...target })
     void runChecks(source)
@@ -206,6 +225,8 @@ export function useUpdateGuide(base: string) {
       // A cancelled approval says nothing about the future; the next GET confirms.
       const next = await fetchInstanceUpdates(base, { credentials: 'include' })
       setData(next)
+      // The schedule view is gone by now (the server says 'new'): the panel tells the admin.
+      setNotice('cancelled')
       return { ok: true }
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
@@ -223,6 +244,7 @@ export function useUpdateGuide(base: string) {
     if (!a) return
     const r = await cancel()
     if (!r.ok) return
+    setNotice('')
     setLocal(null)
     if (a.source === 'file') {
       // The staged file hash is not repeated by the server; the file must be chosen again.
@@ -240,18 +262,23 @@ export function useUpdateGuide(base: string) {
   }, [])
 
   const goOffer = useCallback(() => { setNotice(''); setLocal(null) }, [])
+  // Back from the check: a file that came from the staged upload returns to that upload.
+  const goBackCheck = useCallback(() => { setNotice(''); setLocal(backFromCheckTarget(localRef.current)) }, [])
   const goUpload = useCallback(() => { setNotice(''); setLocal({ k: 'upload' }) }, [])
 
   const startUpload = useCallback(async (file: File) => {
     const token = ++stageToken.current
+    uploadAbort.current?.abort()
+    const ac = new AbortController()
+    uploadAbort.current = ac
     setNotice('')
     setLocal({ k: 'verifying', file })
     try {
-      const bundle = await stageUpdateBundle(base, file, 'include')
+      const bundle = await stageUpdateBundle(base, file, 'include', ac.signal)
       if (stageToken.current !== token) return
       setLocal({ k: 'staged', file, bundle })
     } catch (e) {
-      if (stageToken.current !== token) return
+      if (stageToken.current !== token || ac.signal.aborted) return
       if (e instanceof ApiError && e.status === 409) {
         const body = (e.data ?? {}) as { status?: string; approval?: ApiUpdateApproval }
         if (body.status === 'already_approved' && body.approval) {
@@ -266,16 +293,23 @@ export function useUpdateGuide(base: string) {
         }
       }
       const code = e instanceof ApiError && e.code ? e.code : 'other'
-      setLocal({ k: 'rejected', file, code })
+      const place = code === 'disk_low' ? diskPlace((e as ApiError).data?.folder) ?? undefined : undefined
+      setLocal({ k: 'rejected', file, code, place })
     }
   }, [base])
 
+  // Cancel really stops the upload: the request is aborted and the server drops what it received.
   const cancelUpload = useCallback(() => {
     stageToken.current++
+    uploadAbort.current?.abort()
+    uploadAbort.current = null
+    void dropUpdateBundle(base, 'include').catch(() => {})
     setLocal({ k: 'upload' })
-  }, [])
+  }, [base])
 
   const chooseOther = useCallback(() => {
+    uploadAbort.current?.abort()
+    uploadAbort.current = null
     void dropUpdateBundle(base, 'include').catch(() => {})
     setLocal({ k: 'upload' })
   }, [base])
@@ -308,6 +342,6 @@ export function useUpdateGuide(base: string) {
     base, data, loading, loadError, viewKey, runInfo, local, target,
     checks, checksLoading, checksError, fixed, notice, waiting,
     setNotice, goCheck, recheck, markFixed, approve, cancel, changeTime, goTime, goOffer, goUpload,
-    startUpload, cancelUpload, chooseOther, dismissResult, fetchOld, deleteOld, retryNow, reload, fixedRef,
+    startUpload, cancelUpload, chooseOther, dismissResult, fetchOld, deleteOld, retryNow, reload, fixedRef, goBackCheck,
   }
 }

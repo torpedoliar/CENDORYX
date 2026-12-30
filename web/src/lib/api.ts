@@ -2070,11 +2070,12 @@ export async function fetchInstanceBackups(base: string, opts: ApiRequestOptions
 }
 
 /** `run` is absent (202) while the backup is still going; follow it with fetchInstanceBackups. */
-export async function runInstanceBackup(base: string, credentials?: RequestCredentials): Promise<{ run?: ApiBackupRun }> {
+export async function runInstanceBackup(base: string, credentials?: RequestCredentials, signal?: AbortSignal): Promise<{ run?: ApiBackupRun }> {
   const res = await fetch(base + "/v1/instance/backups/run", {
     method: "POST",
     headers: { Accept: "application/json" },
     credentials: credentials ?? "omit",
+    signal,
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as { run?: ApiBackupRun }
@@ -2365,6 +2366,8 @@ export type ApiUpdateResultFacts = {
   data_unchanged?: boolean
   recovered?: boolean
   backup_at?: string | null
+  /** Where the disk was full: data | program | temp | database (K1 038eeae). */
+  disk_folder?: string
 }
 
 export type ApiUpdateResult = {
@@ -2477,15 +2480,16 @@ export async function cancelUpdateApproval(base: string, credentials: RequestCre
   if (!res.ok) throw await readApiError(res)
 }
 
-export async function stageUpdateBundle(base: string, file: File, credentials: RequestCredentials = "include"): Promise<ApiStagedBundle> {
+export async function stageUpdateBundle(base: string, file: File, credentials: RequestCredentials = "include", signal?: AbortSignal): Promise<ApiStagedBundle> {
   const fd = new FormData()
   fd.append("bundle", file)
+  const timeout = AbortSignal.timeout(600_000)
   const res = await fetch(base + "/v1/instance/updates/bundle", {
     method: "POST",
     credentials,
     headers: { Accept: "application/json" },
     body: fd,
-    signal: AbortSignal.timeout(600_000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiStagedBundle

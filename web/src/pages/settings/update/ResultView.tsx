@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import {
   CircleCheck, CircleX, DatabaseBackup, Download, ListChecks, RefreshCw, Server, TriangleAlert, CircleAlert,
 } from 'lucide-react'
-import { Banner, Button, Card, CardHead, StatusBadge, copyText, runBackupAndWait, whenText } from './shared'
+import { Banner, Button, Card, CardHead, StatusBadge, capFirst, copyText, diskPlace, restoredDataProven, runBackupAndWait, whenText } from './shared'
 import { fetchUpdateReport, type ApiInstanceUpdatesResponse, type ApiUpdateResult } from '../../../lib/api'
 import { formatUserError } from '../../../lib/errors'
 
@@ -35,7 +35,10 @@ export function ResultView({ base, data, result, finishedAt, onHome }: {
   const from = result.from_version || data.current_version || '?'
   const to = result.to_version || '?'
   const code = result.reason_code || ''
-  const reason = k('result.r_' + (REASON_KEYS.includes(code) ? code : 'unknown'))
+  const place = code === 'disk_low' ? diskPlace(facts.disk_folder) : null
+  const reason = place
+    ? k('result.r_disk_low_' + place)
+    : k('result.r_' + (REASON_KEYS.includes(code) ? code : 'unknown'))
   const backupWhen = facts.backup_at ? whenText(facts.backup_at, t) : ''
 
   return (
@@ -52,7 +55,7 @@ export function ResultView({ base, data, result, finishedAt, onHome }: {
           </div>
         </>
       )}
-      {kind === 'restored' && (
+      {kind === 'restored' && (restoredDataProven(facts) ? (
         <>
           <Banner tone="warn" icon={RefreshCw} title={k('result.restoredTitle')}>
             <p>{k('result.restoredText')}</p>
@@ -71,7 +74,10 @@ export function ResultView({ base, data, result, finishedAt, onHome }: {
             <Button type="button" variant="primary" size="lg" onClick={onHome}>{k('result.home')}</Button>
           </div>
         </>
-      )}
+      ) : (
+        // The old version answers again, but the data is not proven back: the same words as check.
+        <CheckResult base={base} from={from} to={to} reason={reason} backupWhen={backupWhen} onHome={onHome} />
+      ))}
       {kind === 'check' && <CheckResult base={base} from={from} to={to} reason={reason} backupWhen={backupWhen} onHome={onHome} />}
       {kind === 'help' && <HelpResult from={from} backupWhen={backupWhen} installCode={data.install_code || ''} onHome={onHome} />}
       {result.report && (kind === 'restored' || kind === 'check' || kind === 'help') && <ReportCard base={base} result={result} />}
@@ -87,7 +93,7 @@ function OkResult({ v, finishedAt, onHome }: { v: string; finishedAt?: string | 
   return (
     <>
       <Banner tone="ok" icon={CircleCheck} title={k('result.okTitle', { v })}>
-        <p>{k('result.okText')}{when ? ' ' + when + '.' : ''}</p>
+        <p>{k('result.okText')}{when ? ' ' + capFirst(when) + '.' : ''}</p>
       </Banner>
       <Card>
         <CardHead icon={ListChecks} tone="ok" title={k('result.changedTitle')} />
@@ -113,15 +119,18 @@ function CheckResult({ base, from, to, reason, backupWhen, onHome }: {
   const [state, setState] = useState<'idle' | 'busy' | 'ok' | 'fail'>('idle')
   const [err, setErr] = useState('')
   const alive = useRef(true)
-  useEffect(() => () => { alive.current = false }, [])
+  const acRef = useRef<AbortController | null>(null)
+  useEffect(() => () => { alive.current = false; acRef.current?.abort() }, [])
   const run = async () => {
     if (state === 'busy') return
+    const ac = new AbortController()
+    acRef.current = ac
     setState('busy'); setErr('')
     try {
-      const out = await runBackupAndWait(base)
+      const out = await runBackupAndWait(base, ac.signal)
       if (alive.current) setState(out)
     } catch (e) {
-      if (alive.current) { setState('fail'); setErr(formatUserError(e, t)) }
+      if (alive.current && !ac.signal.aborted) { setState('fail'); setErr(formatUserError(e, t)) }
     }
   }
   const fixed = state === 'ok'

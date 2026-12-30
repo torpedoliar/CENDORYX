@@ -105,6 +105,13 @@ export function DowntimeCard() {
   )
 }
 
+/** The disk names the API sends for a full disk (K1 038eeae); anything else is the general sentence. */
+export const DISK_PLACES = ['data', 'program', 'temp', 'database'] as const
+export type DiskPlace = (typeof DISK_PLACES)[number]
+export const diskPlace = (v: unknown): DiskPlace | null => (DISK_PLACES.includes(v as DiskPlace) ? (v as DiskPlace) : null)
+const PLACE_WORD: Record<DiskPlace, string> = { data: 'data', program: 'program', temp: 'temp', database: 'database' }
+export const diskPlaceWord = (p: DiskPlace): string => PLACE_WORD[p]
+
 /** Size for people: "0,4 GB", "5,8 GB", "512 MB". */
 export function fmtBytes(n: unknown, lang: Lang): string {
   const v = Number(n)
@@ -132,7 +139,10 @@ const ZONES: Record<string, string> = { 'Asia/Jakarta': 'WIB', 'Asia/Makassar': 
 export const tzLabel = (tz?: string): string => ZONES[tz ?? ''] ?? (tz ? tz.replace(/_/g, ' ') : 'WIB')
 
 /** The window end: the approval deadline sits 30 minutes before the end (contract 1.3). */
-export const windowEnd = (deadlineAt: string): string => new Date(Date.parse(deadlineAt) + 30 * 60_000).toISOString()
+export const windowEnd = (deadlineAt: string): string => {
+  const ts = Date.parse(deadlineAt)
+  return Number.isFinite(ts) ? new Date(ts + 30 * 60_000).toISOString() : ''
+}
 
 export function windowFrom(startAt: string, deadlineAt: string, tz: string | undefined, lang: Lang): { from: string; to: string; tz: string } {
   return { from: hhmm(startAt, tz, lang), to: hhmm(windowEnd(deadlineAt), tz, lang), tz: tzLabel(tz) }
@@ -157,6 +167,12 @@ export function notesOf(offer: Pick<ApiUpdateOffer, 'notes'>, lang: Lang): ApiUp
   return list.filter((x) => x && (x.title || x.text))
 }
 
+/** Uppercase the first letter of a sentence glued after another one ("diperiksa sehat. hari ini"). */
+export const capFirst = (s: string): string => (s ? s[0].toUpperCase() + s.slice(1) : s)
+
+/** The restored screen names the data as restored only when the updater proved it never moved. */
+export const restoredDataProven = (facts: { data_unchanged?: boolean } | null | undefined): boolean => facts?.data_unchanged === true
+
 /** "today at 01.09" or "on 30 Dec 2026 at 01.09" in the dashboard's WIB clock. */
 export function whenText(iso: string | null | undefined, t: (k: string, o?: Record<string, unknown>) => string): string {
   const ts = iso ? Date.parse(iso) : NaN
@@ -172,15 +188,23 @@ export function isLegacy(from: string): boolean {
   return !!m && Number(m[1]) === 0 && Number(m[2]) < 5
 }
 
+const wait = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+  if (signal?.aborted) { reject(signal.reason ?? new DOMException('aborted', 'AbortError')); return }
+  const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, ms)
+  const onAbort = () => { clearTimeout(t); reject(signal?.reason ?? new DOMException('aborted', 'AbortError')) }
+  signal?.addEventListener('abort', onAbort, { once: true })
+})
+
 /** Runs one manual backup and reads the outcome from the backup list (the POST may answer 202). */
-export async function runBackupAndWait(base: string): Promise<'ok' | 'fail'> {
-  const before = await fetchInstanceBackups(base, { credentials: 'include' })
+export async function runBackupAndWait(base: string, signal?: AbortSignal): Promise<'ok' | 'fail'> {
+  signal?.throwIfAborted()
+  const before = await fetchInstanceBackups(base, { credentials: 'include', signal })
   const known = new Set(before.runs.map((r) => r.id))
-  const res = await runInstanceBackup(base, 'include')
+  const res = await runInstanceBackup(base, 'include', signal)
   if (res.run) return res.run.status === 'succeeded' ? 'ok' : 'fail'
   for (let i = 0; i < 150; i++) {
-    await new Promise((r) => setTimeout(r, 2000))
-    const list = await fetchInstanceBackups(base, { credentials: 'include' })
+    await wait(2000, signal)
+    const list = await fetchInstanceBackups(base, { credentials: 'include', signal })
     const out = backupOutcome(list, known)
     if (out.state === 'succeeded') return 'ok'
     if (out.state === 'failed') return 'fail'

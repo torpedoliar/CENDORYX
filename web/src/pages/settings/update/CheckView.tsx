@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import {
   ArrowLeft, ArrowRight, DatabaseBackup, HardDrive, KeyRound, ListChecks, Wifi, Wrench, type LucideIcon,
 } from 'lucide-react'
-import { Button, Card, CardHead, StatusBadge, Tile, fmtBytes, copyText, langOf, runBackupAndWait, whenText, type Lang } from './shared'
+import { Button, Card, CardHead, StatusBadge, Tile, diskPlace, fmtBytes, copyText, langOf, runBackupAndWait, whenText, type Lang } from './shared'
 import { deleteOldBackups, fetchOldBackups, type ApiOldBackups, type ApiUpdateCheck } from '../../../lib/api'
 import { fmtDate } from '../../../lib/format'
 import { formatUserError } from '../../../lib/errors'
@@ -43,7 +43,8 @@ export function CheckView({ base, items, loading, error, version, installCode, o
   const [oldBusy, setOldBusy] = useState(false)
   const [oldErr, setOldErr] = useState('')
   const alive = useRef(true)
-  useEffect(() => () => { alive.current = false }, [])
+  const acRef = useRef<AbortController | null>(null)
+  useEffect(() => () => { alive.current = false; acRef.current?.abort() }, [])
 
   const byId = (id: CheckId) => items?.find((i) => i.id === id)
   const rows: Row[] = order(items).map((id) => {
@@ -64,7 +65,12 @@ export function CheckView({ base, items, loading, error, version, installCode, o
     const v = it?.values ?? {}
     const code = it?.reason_code || ''
     if (id === 'disk') {
-      if (code === 'disk_low') return tKey('check.disk.blocked', { free: fmtBytes(v.free_bytes, lang), need: fmtBytes(v.need_bytes, lang) })
+      if (code === 'disk_low') {
+        const place = diskPlace(v.folder)
+        return place
+          ? tKey('check.disk.place' + place[0].toUpperCase() + place.slice(1), { free: fmtBytes(v.free_bytes, lang), need: fmtBytes(v.need_bytes, lang) })
+          : tKey('check.disk.blocked', { free: fmtBytes(v.free_bytes, lang), need: fmtBytes(v.need_bytes, lang) })
+      }
       return tKey('check.disk.good', { free: fmtBytes(v.free_bytes, lang) })
     }
     if (id === 'backup') {
@@ -114,13 +120,15 @@ export function CheckView({ base, items, loading, error, version, installCode, o
   }
 
   const fixBackup = async () => {
+    const ac = new AbortController()
+    acRef.current = ac
     setBusy('backup'); setFixErr('')
     try {
-      const out = await runBackupAndWait(base)
+      const out = await runBackupAndWait(base, ac.signal)
       if (!alive.current) return
       if (out === 'ok') { setOpen(''); await onRecheck() } else setFixErr(tKey('fix.backupFailed'))
     } catch (e) {
-      if (alive.current) setFixErr(formatUserError(e, t))
+      if (alive.current && !ac.signal.aborted) setFixErr(formatUserError(e, t))
     } finally {
       if (alive.current) setBusy('')
     }

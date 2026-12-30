@@ -14,11 +14,11 @@ export function UploadView({ version, stage, notice, onFile, onCancel, onOther, 
     | { k: 'upload' }
     | { k: 'verifying'; file: File }
     | { k: 'staged'; file: File; bundle: ApiStagedBundle }
-    | { k: 'rejected'; file: File; code: string }
+    | { k: 'rejected'; file: File; code: string; place?: 'data' | 'program' | 'temp' | 'database' | string }
   onFile: (f: File) => void
   onCancel: () => void
   onOther: () => void
-  onUpdate: (bundle: ApiStagedBundle) => void
+  onUpdate: (bundle: ApiStagedBundle, file: File) => void
   onBack: () => void
   onNewer: () => void
 }) {
@@ -62,7 +62,7 @@ export function UploadView({ version, stage, notice, onFile, onCancel, onOther, 
         </Card>
         <DowntimeCard />
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="safety" size="lg" onClick={() => onUpdate(b)}>
+          <Button type="button" variant="safety" size="lg" onClick={() => onUpdate(b, stage.file)}>
             <CircleArrowUp className="size-4" aria-hidden />{k('upload.update')}
           </Button>
           <Button type="button" size="lg" onClick={onOther}>{k('upload.other')}</Button>
@@ -81,7 +81,7 @@ export function UploadView({ version, stage, notice, onFile, onCancel, onOther, 
         <Card>
           <div className="p-4 text-[14px] sm:p-5">
             <p className="font-semibold break-all">{stage.file.name}</p>
-            <p className="mt-1 text-ink-2">{k('upload.why_' + why)}</p>
+            <p className="mt-1 text-ink-2">{why === 'disk_low' && stage.place && ['data', 'program', 'temp', 'database'].includes(stage.place) ? k('upload.' + ('loadPlace' + stage.place[0].toUpperCase() + stage.place.slice(1))) : k('upload.why_' + why)}</p>
             <ol className="mt-2 list-decimal space-y-1 pl-5">
               <li>{k('upload.rejected1')}</li>
               <li>{k('upload.rejected2')}</li>

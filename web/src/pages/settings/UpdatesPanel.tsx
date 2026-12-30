@@ -138,6 +138,9 @@ export function UpdatesPanel({ base, draft, onUpdate, onReloadSettings }: Props)
         )}
       </div>
 
+      {g.notice === 'cancelled' && (
+        <p role="status" className="rounded-ctl border border-ok/40 bg-ok-soft px-3 py-2 text-[14px] text-ok">{t('instance.updates.g.scheduled.cancelled')}</p>
+      )}
       {docker ? <DockerView data={data} /> : (
         <div className="space-y-4">
           {at >= 0 && <Stepper at={at} />}
@@ -172,7 +175,7 @@ export function UpdatesPanel({ base, draft, onUpdate, onReloadSettings }: Props)
               error={g.checksError}
               version={g.local.version}
               installCode={data.install_code || ''}
-              onBack={() => (g.local!.k === 'check' && g.local!.from === 'staged' && g.local!.staged ? g.goTime({ source: 'file', version: g.local!.version, bundle_sha256: g.local!.bundle_sha256 }) : g.goOffer())}
+              onBack={g.goBackCheck}
               onContinue={() => {
                 const l = g.local
                 if (l?.k !== 'check') return
@@ -211,14 +214,14 @@ export function UpdatesPanel({ base, draft, onUpdate, onReloadSettings }: Props)
               version={staged?.bundle.version || data.offer?.version || '?'}
               stage={g.local.k === 'verifying' ? { k: 'verifying', file: g.local.file }
                 : g.local.k === 'staged' ? { k: 'staged', file: g.local.file, bundle: g.local.bundle }
-                  : g.local.k === 'rejected' ? { k: 'rejected', file: g.local.file, code: g.local.code }
+                  : g.local.k === 'rejected' ? { k: 'rejected', file: g.local.file, code: g.local.code, place: g.local.place }
                     : { k: 'upload' }}
               notice={g.notice}
               onFile={(f) => void g.startUpload(f)}
               onCancel={g.cancelUpload}
               onOther={g.chooseOther}
               onBack={g.goOffer}
-              onUpdate={(b) => g.goCheck('file', { version: b.version, bundle_sha256: b.sha256, staged: b, from: 'staged' })}
+              onUpdate={(b, file) => g.goCheck('file', { version: b.version, bundle_sha256: b.sha256, staged: b, file, from: 'staged' })}
               onNewer={() => { g.chooseOther(); setSettingsOpen(true) }}
             />
           )}

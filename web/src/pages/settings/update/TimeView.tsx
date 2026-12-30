@@ -125,7 +125,7 @@ export function ScheduledView({ data, onHome, onChangeTime, onCancel }: {
     const r = await onCancel()
     if (!alive.current) return
     setBusy('')
-    if (r.ok) { setInfo(k('scheduled.cancelled')); return }
+    if (r.ok) return
     setErr(r.status === 'already_started' ? k('scheduled.cancelStarted') : k('scheduled.cancelFailed'))
   }
   const change = async () => {

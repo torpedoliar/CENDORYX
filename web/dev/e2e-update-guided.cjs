@@ -309,7 +309,8 @@ async function openPanel(page, url, { lang = 'id', admin = true } = {}) {
       await phase('check', async () => {
         for (const lang of ['id', 'en']) {
           const { context, page, errors } = await mk(lang);
-          state = freshState(); state.checksDelay = 900; state.checks = CHECKS_BLOCKED;
+          state = freshState(); state.checksDelay = 900;
+          state.checks = CHECKS_BLOCKED.map((c) => (c.id === 'disk' ? { ...c, values: { free_bytes: 0.4e9, need_bytes: 3e9, folder: 'data' } } : c));
           await open(page, lang);
           const t = T[lang];
           await page.getByRole('button', { name: t.update, exact: true }).click();
@@ -321,6 +322,7 @@ async function openPanel(page, url, { lang = 'id', admin = true } = {}) {
           const ids = await sec.locator('[data-check]').evaluateAll((els) => els.map((e) => e.getAttribute('data-check')));
           assert.equal(ids[0], 'license', 'license first when blocked');
           assert.match(await sec.innerText(), lang === 'id' ? /5 hal perlu dibereskan dulu/ : /5 things need fixing first/);
+          assert.match(await page.locator('[data-check="disk"]').innerText(), lang === 'id' ? /Disk tempat data tinggal/ : /The disk for data has only/);
           assert.equal(await sec.getByRole('button', { name: t.next }).count(), 0, 'no continue while blocked');
           await shot(page, `${tag}-cek-gagal-${lang}.png`);
           // Fix steps: deletion confirms first, license steps show the install code.
@@ -450,6 +452,7 @@ async function openPanel(page, url, { lang = 'id', admin = true } = {}) {
         await reloaded;
         await page.locator('section[aria-label]').first().waitFor({ timeout: 15000 });
         await page.getByText('Berhasil. Versi 0.6.0 sudah terpasang').waitFor({ timeout: 8000 });
+        assert.match(await page.locator('section[aria-label]').innerText(), /diperiksa sehat\. Hari ini pukul \d\d[.:]\d\d\./);
         await shot(page, `${tag}-ok.png`);
         assert.equal(await page.getByText('Laporan kegagalan').count(), 0, 'no failure report on success');
         assert.deepEqual(errors, [], 'no page errors');
@@ -464,16 +467,17 @@ async function openPanel(page, url, { lang = 'id', admin = true } = {}) {
             const { context, page, errors } = await mk(lang);
             state = freshState();
             const r = kind === 'not_started' ? result('not_started', { reason_code: 'disk_low', recover: false })
-              : kind === 'restored' ? result('restored', { reason_code: 'migration_failed' })
+              : kind === 'restored' ? result('restored', { reason_code: 'migration_failed', facts: { step: 'migrate', migrations_applied: true, db_restored: true, data_unchanged: true, recovered: true, backup_at: '2026-12-30T01:02:00Z' } })
                 : kind === 'check' ? result('check', { reason_code: 'not_healthy', facts: { step: 'migrate', migrations_applied: true, db_restored: false, data_unchanged: false, recovered: true, backup_at: '2026-12-30T01:02:00Z' } })
                   : result('help', { reason_code: 'migration_failed', facts: { step: 'migrate', migrations_applied: true, db_restored: false, recovered: false, backup_at: '2026-12-30T01:02:00Z' } });
-            if (kind === 'not_started') r.facts = { step: 'verify', recovered: true, data_unchanged: true };
+            if (kind === 'not_started') r.facts = { step: 'verify', recovered: true, data_unchanged: true, disk_folder: 'program' };
             state.updates = { ...state.updates, offer: null, last_result: r };
             await open(page, lang);
             const text = await page.locator('section[aria-label]').innerText();
             if (kind === 'not_started') {
               assert.match(text, lang === 'id' ? /Pembaruan tidak jadi dimulai\. Tidak ada yang berubah\./ : /The update did not start\. Nothing was changed\./);
               assert.match(text, lang === 'id' ? /Data tidak disentuh/ : /No data was touched/);
+              assert.match(text, lang === 'id' ? /Sebab: Disk tempat program penuh\./ : /Cause: The disk for programs was full\./);
             } else if (kind === 'restored') {
               assert.match(text, lang === 'id' ? /sudah kembali otomatis/ : /already back automatically/);
               assert.match(text, lang === 'id' ? /Data sudah dipulihkan/ : /Data was restored/);
@@ -483,7 +487,8 @@ async function openPanel(page, url, { lang = 'id', admin = true } = {}) {
               assert.equal(/Data aman|Data is safe/i.test(text), false, 'check never says the data is safe');
               await page.getByRole('button', { name: lang === 'id' ? 'Buat cadangan sekarang' : 'Back up now' }).click();
               await page.getByText(lang === 'id' ? 'Cadangan baru berhasil dibuat barusan.' : 'A new backup was just made successfully.').waitFor();
-              await page.getByText(lang === 'id' ? 'Sudah dicek, semuanya beres' : 'Checked. All is well').waitFor();
+              await page.getByText(lang === 'id' ? 'Cadangan berhasil dibuat' : 'Backup made successfully').waitFor();
+              await page.getByText(lang === 'id' ? 'Kalau ada data yang terlihat tidak sesuai, hubungi penyedia layanan Anda.' : 'If any data looks wrong, contact your service provider.').waitFor();
             } else {
               assert.match(text, lang === 'id' ? /belum pulih sendiri/ : /did not recover by itself/);
               assert.match(text, /CDX-7K2M-91QF/);
@@ -497,6 +502,31 @@ async function openPanel(page, url, { lang = 'id', admin = true } = {}) {
             assert.deepEqual(errors, [], 'no page errors');
             await context.close();
           }
+        }
+        // An unknown disk folder keeps the general sentence.
+        {
+          const { context, page, errors } = await mk('id');
+          state = freshState();
+          state.updates = { ...state.updates, offer: null, approval: { ...APPROVAL_SCHEDULED, status: 'started' }, last_result: result('not_started', { reason_code: 'disk_low', facts: { step: 'verify', recovered: true, data_unchanged: true, disk_folder: 'kulkas' } }) };
+          await open(page, 'id');
+          await page.getByText('Sebab: Tempat penyimpanan server penuh.').waitFor();
+          assert.equal(await page.getByText(/disk kulkas/i).count(), 0, 'an unknown folder is never shown');
+          assert.deepEqual(errors, [], 'no page errors');
+          await context.close();
+        }
+        // restored without data_unchanged (db_restored alone) must read like check, never like restored.
+        for (const lang of ['id', 'en']) {
+          const { context, page, errors } = await mk(lang);
+          state = freshState();
+          state.updates = { ...state.updates, offer: null, approval: { ...APPROVAL_SCHEDULED, status: 'started' }, last_result: result('restored', { reason_code: 'migration_failed', facts: { step: 'migrate', migrations_applied: true, db_restored: true, data_unchanged: false, recovered: true, backup_at: '2026-12-30T01:02:00Z' } }) };
+          await open(page, lang);
+          const text = await page.locator('section[aria-label]').innerText();
+          assert.match(text, lang === 'id' ? /Ada 1 hal yang perlu dicek/ : /One thing needs checking/);
+          assert.equal(/Data sudah dipulihkan|Data was restored/i.test(text), false, 'unproven restored never claims the data is back');
+          assert.match(text, lang === 'id' ? /Cadangan sebelum pembaruan tersimpan/ : /backup made before the update is kept/);
+          await shot(page, `${tag}-gagal-restored-tanpa-bukti-${lang}.png`);
+          assert.deepEqual(errors, [], 'no page errors');
+          await context.close();
         }
         // ok: the success screen + reload behaviour is covered in run; here English + full shot.
         const { context, page, errors } = await mk('en');
@@ -529,6 +559,23 @@ async function openPanel(page, url, { lang = 'id', admin = true } = {}) {
           assert.deepEqual(errors, [], 'no page errors');
           await context.close();
         }
+        // Back from the checks of a staged file returns to that staged file, not to pick-a-time.
+        {
+          const { context, page, errors } = await mk('id');
+          state = freshState();
+          await open(page, 'id');
+          await page.getByRole('button', { name: 'Server tidak punya internet?' }).click();
+          await page.locator('input[type=file]').setInputFiles({ name: 'cendoryx-mdm-0.6.0.zip', mimeType: 'application/zip', buffer: Buffer.from('zip') });
+          await page.getByText('Berkas asli dan utuh').waitFor();
+          await page.getByRole('button', { name: 'Perbarui', exact: true }).click();
+          await page.getByText('Periksa sebelum mulai').waitFor();
+          await page.locator('section[aria-label]').getByRole('button', { name: 'Kembali' }).click();
+          await page.getByText('Berkas asli dan utuh').waitFor();
+          assert.equal(await page.getByText('Kapan dipasang?').count(), 0, 'never jumps to pick-a-time');
+          assert.equal(state.approveCalls.length, 0);
+          assert.deepEqual(errors, [], 'no page errors');
+          await context.close();
+        }
         // A refused file: 422 bundle_untrusted shows the simple reason, nothing changed.
         const { context, page, errors } = await mk('id');
         state.uploadError = { status: 422, body: { status: 'bundle_untrusted', reason: 'not signed' } };
@@ -550,6 +597,39 @@ async function openPanel(page, url, { lang = 'id', admin = true } = {}) {
         await c2.page.locator('input[type=file]').setInputFiles({ name: 'cendoryx-0.6.0.zip', mimeType: 'application/zip', buffer: Buffer.from('x') });
         await c2.page.getByText('Dijadwalkan malam ini, 01.00–04.00 WIB').waitFor();
         await c2.context.close();
+        // 507 disk_low on upload: the screen names the disk that is full.
+        const c4 = await mk('id');
+        state.uploadError = { status: 507, body: { status: 'disk_low', folder: 'data', reason: 'not enough free disk space for this file' } };
+        await open(c4.page, 'id');
+        await c4.page.getByRole('button', { name: 'Server tidak punya internet?' }).click();
+        await c4.page.locator('input[type=file]').setInputFiles({ name: 'cendoryx-mdm-0.6.0.zip', mimeType: 'application/zip', buffer: Buffer.from('x') });
+        await c4.page.getByText('Berkas ini tidak bisa dipakai').waitFor();
+        await c4.page.getByText('Berkas ini butuh ruang di disk tempat data.').waitFor();
+        assert.deepEqual(c4.errors, [], 'no page errors');
+        await c4.context.close();
+        // Cancel during verification stops the upload and asks the server to drop the file.
+        state = freshState();
+        const c3 = await mk('id');
+        let release;
+        const held = new Promise((r) => { release = r; });
+        await c3.page.route('**/v1/instance/updates/bundle', async (route) => {
+          if (route.request().method() === 'POST') { await held; return route.fulfill({ status: 500, json: { status: 'error' } }).catch(() => {}); }
+          return route.fallback();
+        });
+        await open(c3.page, 'id');
+        await c3.page.getByRole('button', { name: 'Server tidak punya internet?' }).click();
+        await c3.page.locator('input[type=file]').setInputFiles({ name: 'cendoryx-mdm-0.6.0.zip', mimeType: 'application/zip', buffer: Buffer.from('zip') });
+        await c3.page.getByText('Memeriksa apakah berkas ini asli dan utuh…').waitFor();
+        await c3.page.getByRole('button', { name: 'Batal', exact: true }).click();
+        await c3.page.getByText('Pasang dari satu berkas').waitFor();
+        for (let i = 0; i < 40 && !state.bundleCalls.includes('DELETE'); i++) await new Promise((r) => setTimeout(r, 50));
+        assert.ok(state.bundleCalls.includes('DELETE'), 'cancel drops the upload on the server');
+        release();
+        await c3.page.waitForTimeout(400);
+        await c3.page.getByText('Pasang dari satu berkas').waitFor();
+        assert.equal(await c3.page.getByText('Berkas asli dan utuh').count(), 0, 'aborted upload never turns into a staged file');
+        assert.deepEqual(c3.errors, [], 'no page errors');
+        await c3.context.close();
       });
 
       // ── docker: information only, no check/pick/upload/rollback ──
@@ -559,7 +639,7 @@ async function openPanel(page, url, { lang = 'id', admin = true } = {}) {
         state.updates = { ...state.updates, updater: { configured: false, reachable: false, busy: false, mode: 'docker' }, offer: OFFER };
         await open(page, 'id');
         await page.getByText('Pembaruan server ini dipasang oleh penyedia layanan Anda').waitFor();
-        await page.getByText('Kontak: PT Cendoryx Nusantara · +62 21 555 0101').waitFor();
+        await page.getByText('Kontak: PT Cendoryx Nusantara, +62 21 555 0101').waitFor();
         const sec = page.locator('section[aria-label]');
         const text = await sec.innerText();
         assert.match(text, /Versi terpasang: 0\.5\.0/);
@@ -570,6 +650,21 @@ async function openPanel(page, url, { lang = 'id', admin = true } = {}) {
         await shot(page, `${tag}-docker.png`);
         assert.deepEqual(errors, [], 'no page errors');
         await context.close();
+        // Only a name: no dangling separator; no contact at all: no line.
+        for (const [support, want] of [[{ name: 'PT Cendoryx Nusantara', phone: '' }, 'Kontak: PT Cendoryx Nusantara'], [{ name: '', phone: '' }, null]]) {
+          const c = await mk('id');
+          state = freshState();
+          state.updates = { ...state.updates, updater: { configured: false, reachable: false, busy: false, mode: 'docker' }, offer: OFFER, support };
+          await open(c.page, 'id');
+          await c.page.getByText('Pembaruan server ini dipasang oleh penyedia layanan Anda').waitFor();
+          const sec = c.page.locator('section[aria-label]');
+          if (want) await sec.getByText(want, { exact: true }).waitFor();
+          const t = await sec.innerText();
+          assert.equal(/Kontak:[^\n]*,\s*$/m.test(t), false, 'no dangling comma in contact');
+          if (!want) assert.equal(/Kontak:/.test(t), false, 'no contact line when the support is empty');
+          assert.deepEqual(c.errors, [], 'no page errors');
+          await c.context.close();
+        }
       });
 
       // ── banner on Beranda: offer, scheduled, running, result; admin only ──
@@ -609,6 +704,25 @@ async function openPanel(page, url, { lang = 'id', admin = true } = {}) {
         await shot(page, `${tag}-b-gagal.png`);
         assert.deepEqual(errors, [], 'no page errors');
         await context.close();
+        // A timer that fired while the tab was hidden does not stop the banner for good.
+        const v = await mk('id');
+        state = freshState();
+        state.updates = baseUpdates({ approval: { ...APPROVAL_SCHEDULED, status: 'scheduled' } });
+        let clock = 0;
+        await v.page.addInitScript(() => { window.__hidden = true; Object.defineProperty(document, 'hidden', { get: () => window.__hidden, configurable: true }); });
+        await v.page.route('**/v1/instance/updates', async (route) => {
+          clock++;
+          if (clock === 1) return route.fulfill({ json: state.updates });
+          if (clock === 2) { state.updates = baseUpdates({ last_result: result('ok') }); }
+          return route.fulfill({ json: state.updates });
+        });
+        await v.page.goto(`${url}/?api=${encodeURIComponent(url)}#/overview`, { waitUntil: 'domcontentloaded' });
+        await v.page.getByTestId('update-banner').getByText('Pembaruan dijadwalkan malam ini').waitFor();
+        await v.page.waitForTimeout(8500);
+        await v.page.evaluate(() => { window.__hidden = false; document.dispatchEvent(new Event('visibilitychange')); });
+        await v.page.getByTestId('update-banner').getByText('Versi 0.6.0 sudah terpasang').waitFor({ timeout: 5000 });
+        assert.deepEqual(v.errors, [], 'no page errors');
+        await v.context.close();
       });
 
       // ── access: only a server admin sees it; keyboard + screen-reader announcements ──
