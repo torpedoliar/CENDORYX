@@ -271,8 +271,19 @@ function Invoke-Recovery {
         [string]$Root, [string]$StateDir, [string]$Service, [string]$PgService, [string]$UpdaterService, [string]$UpgradeCode,
         [int]$MsiWaitSeconds = 900, [int]$PgWaitSeconds = 120, [int]$ReadyWaitSeconds = 180, [int]$LockWaitSeconds = 120, [int]$RepairWaitSeconds = 900
     )
-    function Done([string]$Verdict, [string]$Detail) {
+    # Done logs the verdict and, for a version it saw healthy (ok / rolled_back), leaves the
+    # verdict file the updater reads for this run (<StateDir>\recovery.json: run_id, verdict,
+    # version). The updater still judges the run itself; the file only bounds its wait.
+    function Done([string]$Verdict, [string]$Detail, [string]$Version = '') {
         Write-RecoveryLog $Root ("{0}: {1}" -f $Verdict, $Detail)
+        if (($Verdict -eq 'ok' -or $Verdict -eq 'rolled_back') -and $runId -and $Version) {
+            try {
+                $tmp = Join-Path $StateDir 'recovery.json.tmp'
+                [IO.File]::WriteAllText($tmp, (([ordered]@{ run_id = $runId; verdict = $Verdict; version = $Version; at = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json)), (New-Object Text.UTF8Encoding $false))
+                $dst = Join-Path $StateDir 'recovery.json'
+                if (Test-Path -LiteralPath $dst) { [IO.File]::Replace($tmp, $dst, [NullString]::Value) } else { [IO.File]::Move($tmp, $dst) }
+            } catch { }
+        }
         return $Verdict
     }
     $stateFile = Join-Path $StateDir 'updater-state.json'
@@ -308,8 +319,8 @@ function Invoke-Recovery {
         if ($conf.TargetService) { $targetSvc = $conf.TargetService }
 
         $live = Get-ReadyVersion $conf.ReadyUrl $conf.VersionUrl
-        if ($live -and $to -and $live -eq $to) { return (Done 'ok' "run ${runId}: the new version $live is healthy; kept") }
-        if ($live -and $from -and $live -eq $from) { return (Done 'rolled_back' "run ${runId}: the previous version $live is healthy; kept") }
+        if ($live -and $to -and $live -eq $to) { return (Done 'ok' "run ${runId}: the new version $live is healthy; kept" $live) }
+        if ($live -and $from -and $live -eq $from) { return (Done 'rolled_back' "run ${runId}: the previous version $live is healthy; kept" $live) }
         if ($live) { return (Done 'help' ("run {0}: version {1} answers but is neither {2} nor {3}; nothing repaired" -f $runId, $live, $from, $to)) }
 
         $rec = Read-RepairRecord $StateDir
@@ -341,8 +352,8 @@ function Invoke-Recovery {
             Start-Sleep -Seconds 1
             $live = Get-ReadyVersion $conf.ReadyUrl $conf.VersionUrl
         } while (-not $live -and (Get-Date) -lt $deadline)
-        if ($live -and $to -and $live -eq $to) { return (Done 'ok' "run ${runId}: the new version $live is healthy after repair; kept") }
-        if ($live -and $from -and $live -eq $from) { return (Done 'rolled_back' "run ${runId}: the previous version $live is healthy after repair; kept") }
+        if ($live -and $to -and $live -eq $to) { return (Done 'ok' "run ${runId}: the new version $live is healthy after repair; kept" $live) }
+        if ($live -and $from -and $live -eq $from) { return (Done 'rolled_back' "run ${runId}: the previous version $live is healthy after repair; kept" $live) }
         return (Done 'help' ("run {0}: neither version answers after the repair; check the server by hand (state kept for the updater)" -f $runId))
     } finally {
         try { if ($locked) { $mutex.ReleaseMutex() } } catch { }

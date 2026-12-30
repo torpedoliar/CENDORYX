@@ -618,6 +618,14 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
         $repairLeft = [regex]::Match($out, '(?m)^repair=(.*)$').Groups[1].Value
         $logText = [regex]::Match($out, '(?m)^log=(.*)$').Groups[1].Value
         Check "recovery: $($t.Name)" ("$verdict|$calls|$stateLeft|$repairLeft") ("$($t.Want)|$($t.Calls)|$($t.State)|$($t.Repair)")
+        $verdictFile = Join-Path $rr 'updater-state\recovery.json'
+        if ($t.Want -eq 'ok' -or $t.Want -eq 'rolled_back') {
+            $vf = if (Test-Path $verdictFile) { Get-Content -Raw $verdictFile | ConvertFrom-Json } else { $null }
+            $wantVer = if ($t.Want -eq 'ok') { '0.6.1-uji' } else { '0.6.0-uji' }
+            Check "recovery: $($t.Name) leaves the verdict for the updater" ($vf -and $vf.run_id -eq 'r1' -and $vf.verdict -eq $t.Want -and $vf.version -eq $wantVer) True
+        } else {
+            Check "recovery: $($t.Name) leaves no healthy verdict" (Test-Path $verdictFile) False
+        }
     }
 } finally {
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
