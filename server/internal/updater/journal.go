@@ -73,6 +73,8 @@ type journal struct {
 	Dump      string    `json:"dump,omitempty"` // file name in updater-backups
 	Bins      []string  `json:"bins,omitempty"`
 	MigBackup string    `json:"mig_backup,omitempty"` // folder name in updater-backups
+	// UpdaterSHA256 is what the new updater staged beside the running one must still be.
+	UpdaterSHA256 string `json:"updater_sha256,omitempty"`
 	// MigrationsBegun is set before the first migration may run.
 	MigrationsBegun bool     `json:"migrations_begun,omitempty"`
 	RestoreDB       bool     `json:"restore_db,omitempty"`
@@ -503,6 +505,9 @@ func (e *Engine) conclude(rec RunRecord, status string, cause error) {
 		rec.ErrorMessage = cause.Error()
 	}
 	e.recordRun(rec)
+	if status != "succeeded" {
+		e.dropStagedUpdater()
+	}
 	e.removeJournal()
 }
 
@@ -599,12 +604,15 @@ func (e *Engine) recoverInterrupted() {
 		}
 		e.startService()
 		if e.alive(rec.ToVersion, e.cfg.HealthTimeout) {
-			// shortcut: the pilot APK, and the updater's own swap if the cut came before it, are
-			// not redone here (the next update publishes the APK; an updater left behind reads as
-			// updater_outdated and needs the provider). Redo the swap once a verified copy of the
-			// new updater outlives the stage folder.
+			// A cut before the updater's own rename would leave it behind the server, which blocks
+			// the next update (updater_outdated), so the swap is finished here.
+			// shortcut: the pilot APK is not published again; the next update does it.
 			rec.ReasonCode = ""
+			replaced := e.installStaged(j)
 			e.conclude(rec, "succeeded", nil)
+			if replaced {
+				exitFn(3)
+			}
 			return
 		}
 		j.RestoreDB = rec.MigrationsApplied

@@ -701,17 +701,28 @@ func TestUpdaterFileIsNeverMissing(t *testing.T) {
 	}
 }
 
-// The run a power cut left "running" inside the self-replacement closes itself once the updater
-// is back and the new version answers.
-func TestRunCutWhileTheUpdaterReplacesItselfCloses(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("only the Linux updater replaces itself")
-	}
-	t.Cleanup(updater.SetExitFnForTest(func(int) {}))
+// rigWithUpdater ships a new updater in the bundle and records each exit the engine asks for.
+func rigWithUpdater(t *testing.T) (*rig, *[]int) {
+	t.Helper()
+	linuxTarget(t)
+	exits := &[]int{}
+	t.Cleanup(updater.SetExitFnForTest(func(code int) { *exits = append(*exits, code) }))
+	r := newRig(t)
+	r.updaterBin = "new updater"
+	r.write(filepath.Join(r.cfg.BinDir, "cendoryx-updater"), "old updater")
+	return r, exits
+}
+
+func (r *rig) updaterFiles() (current, staged string) {
+	dst := filepath.Join(r.cfg.BinDir, "cendoryx-updater")
+	return r.read(dst), r.read(dst + ".new")
+}
+
+// Wherever the power goes, the updater must end up as old or as new as the server: an old updater
+// beside a new server blocks every later update (updater_outdated) until someone uses a terminal.
+func TestUpdaterKeepsPaceWithTheServerAfterAPowerCut(t *testing.T) {
 	for cut, died := 1, true; died; cut++ {
-		r := newRig(t)
-		r.updaterBin = "new updater"
-		r.write(filepath.Join(r.cfg.BinDir, "cendoryx-updater"), "old updater")
+		r, exits := rigWithUpdater(t)
 		points := 0
 		died = false
 		restore := updater.SetReplacePointForTest(func() {
@@ -722,14 +733,83 @@ func TestRunCutWhileTheUpdaterReplacesItselfCloses(t *testing.T) {
 		})
 		r.apply(r.engine(), "0.2.0")
 		restore()
-		if got := r.read(filepath.Join(r.cfg.BinDir, "cendoryx-updater")); got != "old updater" && got != "new updater" {
+		if got, _ := r.updaterFiles(); got != "old updater" && got != "new updater" {
 			t.Fatalf("cut %d: updater = %q", cut, got)
 		}
-		if died {
-			if run := r.restart(); run.Status != "succeeded" || run.ReasonCode != "" {
-				t.Fatalf("cut %d: run = %+v", cut, run)
+		if !died {
+			if cut < 4 || len(*exits) != 1 {
+				t.Fatalf("%d cut points, exits %v", cut-1, *exits)
 			}
+			continue
 		}
+		run := r.restart()
+		want := "old updater" // nothing was replaced yet
+		if run.Status == "succeeded" {
+			want = "new updater"
+		}
+		if got, staged := r.updaterFiles(); got != want || staged != "missing" || r.serving == "0.2.0" != (want == "new updater") {
+			t.Fatalf("cut %d: run %s, updater %q (want %q), staged %q, server %q", cut, run.Status, got, want, staged, r.serving)
+		}
+	}
+}
+
+func TestPowerCutBeforeTheRenameInstallsTheStagedUpdater(t *testing.T) {
+	for name, tc := range map[string]struct {
+		changed bool
+		want    string
+		exits   int
+	}{
+		"as staged": {want: "new updater", exits: 1},
+		"changed":   {changed: true, want: "old updater"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, exits := rigWithUpdater(t)
+			eng := r.engine()
+			eng.SetStepHookForTest(func(step string) {
+				if step == "check" {
+					runtime.Goexit()
+				}
+			})
+			r.apply(eng, "0.2.0")
+			if tc.changed {
+				r.write(filepath.Join(r.cfg.BinDir, "cendoryx-updater.new"), "not what was verified")
+			}
+			run := r.restart()
+			if got, _ := r.updaterFiles(); run.Status != "succeeded" || got != tc.want || len(*exits) != tc.exits {
+				t.Fatalf("run %s, updater %q, exits %v", run.Status, got, *exits)
+			}
+		})
+	}
+}
+
+func TestUpdateThatIsUndoneDropsTheStagedUpdater(t *testing.T) {
+	for name, tc := range map[string]struct {
+		newBin, dieAt string
+		set           func(*rig)
+	}{
+		"backup failed":               {newBin: "0.2.0", set: func(r *rig) { r.dumpErr = errors.New("disk full") }},
+		"rolled back":                 {newBin: "bad"},
+		"rolled back after the death": {newBin: "bad", dieAt: "check"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, exits := rigWithUpdater(t)
+			if tc.set != nil {
+				tc.set(r)
+			}
+			eng := r.engine()
+			eng.SetStepHookForTest(func(step string) {
+				if step == tc.dieAt {
+					runtime.Goexit()
+				}
+			})
+			r.apply(eng, tc.newBin)
+			if tc.dieAt != "" {
+				r.restart()
+			}
+			if got, staged := r.updaterFiles(); got != "old updater" || staged != "missing" || len(*exits) != 0 {
+				t.Fatalf("updater %q staged %q exits %v", got, staged, *exits)
+			}
+		})
 	}
 }
 
