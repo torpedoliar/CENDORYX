@@ -319,6 +319,11 @@ function Invoke-Recovery {
         if ($conf.TargetService) { $targetSvc = $conf.TargetService }
 
         $live = Get-ReadyVersion $conf.ReadyUrl $conf.VersionUrl
+        # A healthy from_version before InstallFiles (phase verify/backup) means nothing was
+        # replaced: the run is left to the updater, which rolls it back without a repair.
+        if ($live -and $from -and $live -eq $from -and $st.phase -in @('verify', 'backup')) {
+            return (Done 'help' "run ${runId}: the previous version $live answers before install (phase $($st.phase)); nothing repaired")
+        }
         if ($live -and $to -and $live -eq $to) { return (Done 'ok' "run ${runId}: the new version $live is healthy; kept" $live) }
         if ($live -and $from -and $live -eq $from) { return (Done 'rolled_back' "run ${runId}: the previous version $live is healthy; kept" $live) }
         if ($live) { return (Done 'help' ("run {0}: version {1} answers but is neither {2} nor {3}; nothing repaired" -f $runId, $live, $from, $to)) }

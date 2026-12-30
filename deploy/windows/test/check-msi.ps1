@@ -613,6 +613,7 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
     $recTests = @(
         @{ Name = 'healthy target kept'; Live = '0.6.1-uji'; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'ok'; Calls = ''; State = 'True'; Repair = 'False' },
         @{ Name = 'healthy previous version kept'; Live = '0.6.0-uji'; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'rolled_back'; Calls = ''; State = 'True'; Repair = 'False' },
+        @{ Name = 'previous version answers before install: nothing repaired'; Live = '0.6.0-uji'; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Phase = 'verify' },
         @{ Name = 'another version answers: stop'; Live = '0.5.0'; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False' },
         @{ Name = 'no version and no registered product: stop'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False' },
         @{ Name = 'repair already recorded for this run: do not repair again'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'True'; RepairRecord = $true }
@@ -621,7 +622,8 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
         $rr = Join-Path $tmp ('rec-' + ($t.Name -replace '[^a-z0-9]', ''))
         Remove-Item -Recurse -Force $rr -ErrorAction SilentlyContinue
         New-Item -ItemType Directory -Force -Path (Join-Path $rr 'updater-state'), (Join-Path $rr 'logs') | Out-Null
-        Set-Content -Path (Join-Path $rr 'updater-state\updater-state.json') -Value ('{"run_id":"r1","phase":"install","from_version":"' + $t.From + '","to_version":"' + $t.To + '","started_at":"2026-12-30T00:00:00Z"}')
+        $testPhase = if ($t.Phase) { $t.Phase } else { 'install' }
+        Set-Content -Path (Join-Path $rr 'updater-state\updater-state.json') -Value ('{"run_id":"r1","phase":"' + $testPhase + '","from_version":"' + $t.From + '","to_version":"' + $t.To + '","started_at":"2026-12-30T00:00:00Z"}')
         if ($t.RepairRecord) { Set-Content -Path (Join-Path $rr 'updater-state\recovery-repair.json') -Value '{"run_id":"r1","package":"x","revision":"X"}' }
         $scenario = [ordered]@{ Live = $t.Live; To = $t.To; From = $t.From; MsiIdle = $true }
         $json = $scenario | ConvertTo-Json -Compress
