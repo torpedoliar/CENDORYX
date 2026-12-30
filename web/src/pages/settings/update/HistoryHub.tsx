@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { History, RefreshCw } from 'lucide-react'
-import { Button, Card, CardHead, StatusBadge } from './shared'
+import { Button, Card, CardHead, StatusBadge, contactText } from './shared'
 import { useConfirmDialog } from '../../../components/ConfirmDialog'
 import { rollbackInstanceUpdate, type ApiInstanceUpdatesResponse, type ApiUpdateRun } from '../../../lib/api'
 import { fmtDateTime } from '../../../lib/format'
@@ -76,6 +76,7 @@ export function HistoryHub({ base, data, onRedone, onReload }: {
                       <span className="ml-2 text-[13px] font-normal text-ink-3">{k('history.t_' + trig)}</span>
                     </p>
                     {adviceKey && <p className="mt-0.5 text-[13px] text-ink-2">{k('history.' + adviceKey, { backup })}</p>}
+                    {advice === 'manual_recovery_required' && contactText(data.support, t) && <p className="mt-0.5 text-[13px] text-ink-2">{contactText(data.support, t)}</p>}
                     {redo && (
                       <button type="button" className="mt-1 text-[13px] font-semibold text-info hover:underline" onClick={() => onRedone(run.to_version)}>
                         {k('history.redo', { v: run.to_version })}

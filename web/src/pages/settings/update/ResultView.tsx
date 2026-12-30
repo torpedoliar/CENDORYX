@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import {
   CircleCheck, CircleX, DatabaseBackup, Download, ListChecks, RefreshCw, Server, TriangleAlert, CircleAlert,
 } from 'lucide-react'
-import { Banner, Button, Card, CardHead, StatusBadge, capFirst, copyText, diskPlace, restoredDataProven, runBackupAndWait, whenText } from './shared'
+import { Banner, Button, Card, CardHead, HelpContact, StatusBadge, capFirst, contactText, diskPlace, restoredDataProven, runBackupAndWait, whenText } from './shared'
 import { fetchUpdateReport, type ApiInstanceUpdatesResponse, type ApiUpdateResult } from '../../../lib/api'
 import { formatUserError } from '../../../lib/errors'
 import { resultCanContinue } from '../../../lib/notifications'
@@ -43,7 +43,7 @@ function NextStep({ offerVersion, onOffer, onUpload }: { offerVersion: string; o
 }
 
 /** The end of the update: ok, not_started, restored, check or help (contract 1.6). */
-export function ResultView({ base, data, result, finishedAt, onHome, onOffer, onUpload }: {
+export function ResultView({ base, data, result, finishedAt, onHome, onOffer, onUpload, onRecheck }: {
   base: string
   data: ApiInstanceUpdatesResponse
   result: ApiUpdateResult
@@ -51,6 +51,7 @@ export function ResultView({ base, data, result, finishedAt, onHome, onOffer, on
   onHome: () => void
   onOffer: () => void
   onUpload: () => void
+  onRecheck: () => void
 }) {
   const { t } = useTranslation()
   const k = (key: string, args?: Record<string, unknown>) => t('instance.updates.g.' + key, args)
@@ -81,7 +82,8 @@ export function ResultView({ base, data, result, finishedAt, onHome, onOffer, on
             <p className="mt-1 text-ink-2">{k('result.cause')}: {reason}</p>
           </Banner>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="primary" size="lg" onClick={onHome}>{k('result.home')}</Button>
+            <Button type="button" variant="primary" size="lg" onClick={onRecheck}>{k('result.nsAgain')}</Button>
+            <Button type="button" size="lg" onClick={onHome}>{k('result.home')}</Button>
           </div>
         </>
       )}
@@ -106,11 +108,11 @@ export function ResultView({ base, data, result, finishedAt, onHome, onOffer, on
         </>
       ) : (
         // The old version answers again, but the data is not proven back: the same words as check.
-        <CheckResult base={base} from={from} to={to} reason={reason} backupWhen={backupWhen} onHome={onHome} />
+        <CheckResult base={base} from={from} to={to} reason={reason} backupWhen={backupWhen} support={data.support} installCode={data.install_code || ''} onHome={onHome} />
       ))}
-      {kind === 'check' && <CheckResult base={base} from={from} to={to} reason={reason} backupWhen={backupWhen} onHome={onHome} />}
-      {kind === 'help' && <HelpResult from={from} backupWhen={backupWhen} installCode={data.install_code || ''} onHome={onHome} />}
-      {result.report && (kind === 'restored' || kind === 'check' || kind === 'help') && <ReportCard base={base} result={result} />}
+      {kind === 'check' && <CheckResult base={base} from={from} to={to} reason={reason} backupWhen={backupWhen} support={data.support} installCode={data.install_code || ''} onHome={onHome} />}
+      {kind === 'help' && <HelpResult from={from} backupWhen={backupWhen} support={data.support} installCode={data.install_code || ''} onHome={onHome} />}
+      {result.report && (kind === 'restored' || kind === 'check' || kind === 'help') && <ReportCard base={base} result={result} support={data.support} />}
       {next}
     </div>
   )
@@ -142,8 +144,9 @@ function OkResult({ v, finishedAt, onHome }: { v: string; finishedAt?: string | 
 }
 
 /** check: the data is NOT proven back (contract 1.6). Never says "Data aman". */
-function CheckResult({ base, from, to, reason, backupWhen, onHome }: {
-  base: string; from: string; to: string; reason: string; backupWhen: string; onHome: () => void
+function CheckResult({ base, from, to, reason, backupWhen, support, installCode, onHome }: {
+  base: string; from: string; to: string; reason: string; backupWhen: string
+  support?: { name?: string; phone?: string } | null; installCode: string; onHome: () => void
 }) {
   const { t } = useTranslation()
   const k = (key: string, args?: Record<string, unknown>) => t('instance.updates.g.' + key, args)
@@ -178,6 +181,7 @@ function CheckResult({ base, from, to, reason, backupWhen, onHome }: {
             <Fact ok>{k('result.restored3', { to })}</Fact>
           </ul>
           <p className="mt-3 text-[14px] text-ink-2">{k('result.cause')}: {reason}</p>
+          <HelpContact support={support} installCode={installCode} className="mt-3" />
         </div>
       </Card>
       <Card>
@@ -207,14 +211,9 @@ function CheckResult({ base, from, to, reason, backupWhen, onHome }: {
   )
 }
 
-function HelpResult({ from, backupWhen, installCode, onHome }: { from: string; backupWhen: string; installCode: string; onHome: () => void }) {
+function HelpResult({ from, backupWhen, support, installCode, onHome }: { from: string; backupWhen: string; support?: { name?: string; phone?: string } | null; installCode: string; onHome: () => void }) {
   const { t } = useTranslation()
   const k = (key: string, args?: Record<string, unknown>) => t('instance.updates.g.' + key, args)
-  const [msg, setMsg] = useState('')
-  const copy = async () => {
-    const ok = await copyText(installCode)
-    setMsg(ok ? k('common.copied') : k('common.copyFailed', { code: installCode }))
-  }
   return (
     <>
       <Banner tone="danger" icon={TriangleAlert} title={k('result.helpTitle')}>
@@ -232,12 +231,9 @@ function HelpResult({ from, backupWhen, installCode, onHome }: { from: string; b
             <ol className="mt-1 list-decimal space-y-1 pl-5 text-[14px]">
               <li>{k('result.helpTodo1')}</li>
               <li>{k('result.helpTodo2')}</li>
-              <li>{k('result.helpTodo3', { code: installCode || k('common.noCode') })}</li>
+              <li>{k('result.helpTodo3')}</li>
             </ol>
-            <div className="mt-3">
-              <Button type="button" size="sm" onClick={() => void copy()}>{k('common.copyCode')}</Button>
-            </div>
-            {msg && <p role="status" className="mt-2 text-[13px] text-ink-2">{msg}</p>}
+            <HelpContact support={support} installCode={installCode} copy className="mt-3 bg-surface" />
           </div>
           <p className="text-[13px] text-ink-3">{from}</p>
         </div>
@@ -250,7 +246,7 @@ function HelpResult({ from, backupWhen, installCode, onHome }: { from: string; b
 }
 
 /** The failure report: sent / pending / stopped, and the plain-text download (contract 1.8). */
-function ReportCard({ base, result }: { base: string; result: ApiUpdateResult }) {
+function ReportCard({ base, result, support }: { base: string; result: ApiUpdateResult; support?: { name?: string; phone?: string } | null }) {
   const { t } = useTranslation()
   const k = (key: string, args?: Record<string, unknown>) => t('instance.updates.g.' + key, args)
   const [busy, setBusy] = useState(false)
@@ -287,6 +283,7 @@ function ReportCard({ base, result }: { base: string; result: ApiUpdateResult })
       <CardHead icon={Server} tone="neutral" title={k('report.title')} />
       <div className="p-4 text-[14px] sm:p-5">
         <p><strong>{text}</strong></p>
+        {status === 'stopped' && contactText(support, t) && <p className="mt-1 text-ink-2">{contactText(support, t)}</p>}
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Button type="button" disabled={busy || !rep} onClick={() => void download()}>
             <Download className="size-4" aria-hidden />{k('report.download')}

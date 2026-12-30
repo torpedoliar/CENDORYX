@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Bell, CircleArrowUp, Server, ShieldAlert } from 'lucide-react'
-import { Card, CardHead, StatusBadge, notesOf, type Lang, langOf } from './shared'
+import { Card, CardHead, StatusBadge, contactText, notesOf, type Lang, langOf } from './shared'
 import type { ApiInstanceUpdatesResponse } from '../../../lib/api'
 import { fmtDate } from '../../../lib/format'
 
@@ -11,10 +11,7 @@ export function DockerView({ data }: { data: ApiInstanceUpdatesResponse }) {
   const k = (key: string, args?: Record<string, unknown>) => t('instance.updates.g.' + key, args)
   const offer = data.offer ?? null
   const notes = offer ? notesOf(offer, lang) : []
-  const sup = data.support
-  const parts = sup ? [sup.name, sup.phone].filter(Boolean) as string[] : []
-  const contact = parts.length === 2 ? k('docker.contact', { name: parts[0], phone: parts[1] })
-    : parts.length === 1 ? k('docker.contactOne', { v: parts[0] }) : ''
+  const contact = contactText(data.support, t)
   const level = offer ? (data.supported === false || offer.security ? 'danger' : offer.level) : 'info'
   return (
     <div className="space-y-4">

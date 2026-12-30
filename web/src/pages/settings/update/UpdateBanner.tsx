@@ -7,7 +7,7 @@ import {
 import { Button, cx } from '../../../components/ui'
 import { fetchInstanceUpdates, type ApiInstanceUpdatesResponse } from '../../../lib/api'
 import { updateBanner, updateBannerPolls } from '../../../lib/notifications'
-import { langOf, windowHours } from './shared'
+import { contactText, langOf, windowHours } from './shared'
 
 /** Poll only while something is moving: a scheduled or running update changes without a reload. */
 /**
@@ -54,6 +54,7 @@ export function UpdateBanner({ base, instanceAdmin }: { base: string | null; ins
   let Icon = CircleArrowUp
   let title = ''
   let text = ''
+  let extra = ''
   let label = ''
   let toneClass = 'border-line bg-info-soft'
   let textClass = 'text-info'
@@ -90,6 +91,7 @@ export function UpdateBanner({ base, instanceAdmin }: { base: string | null; ins
     } else {
       tone = 'warn'; Icon = r.kind === 'help' ? TriangleAlert : CircleAlert; title = k('failed')
       text = r.kind === 'help' ? k('failedHelpText') : r.kind === 'restored' ? k('failedRestoredText', { from: r.from_version || data?.current_version || '?' }) : k('failedCheckText', { from: r.from_version || data?.current_version || '?' })
+      if (r.kind === 'help') extra = contactText(data?.support, t)
       label = k('seeResult')
       if (r.kind === 'help') { toneClass = 'border-danger/30 bg-danger-soft'; textClass = 'text-danger'; tone = 'danger' }
       else { toneClass = 'border-safety/50 bg-safety-soft'; textClass = 'text-safety-ink' }
@@ -101,6 +103,7 @@ export function UpdateBanner({ base, instanceAdmin }: { base: string | null; ins
       <div className="min-w-0 flex-1 basis-[220px]">
         <p className={cx('text-[15px] font-bold', textClass)}>{title}</p>
         <p className="text-[14px] text-ink">{text}</p>
+        {extra && <p className="text-[14px] font-semibold text-ink">{extra}</p>}
       </div>
       <Button type="button" size="md" variant={tone === 'info' ? 'secondary' : 'primary'} onClick={go} data-testid="update-banner-go">
         {label}<ArrowRight className="size-3.5" aria-hidden />

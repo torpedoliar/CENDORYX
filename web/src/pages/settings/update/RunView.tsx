@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, Clock, Info, LoaderCircle } from 'lucide-react'
-import { Button, Card, CardHead, StatusBadge, Tile, copyText } from './shared'
+import { Button, Card, CardHead, HelpContact, StatusBadge, Tile } from './shared'
 import { Wordmark } from '../../../components/ui'
 import { UPDATE_STEPS, WAIT_LONG_MS } from '../../../lib/notifications'
 import { fmtNum } from '../../../lib/format'
@@ -72,11 +72,10 @@ export function RunView({ to, step, onHome }: { to: string; step: string; onHome
 }
 
 /** The standalone page while the server is reinstalled: no shell, because the server is down. */
-export function WaitingPage({ since, installCode, onRetry }: { since: number; installCode: string; onRetry: () => void }) {
+export function WaitingPage({ since, installCode, support, onRetry }: { since: number; installCode: string; support?: { name?: string; phone?: string } | null; onRetry: () => void }) {
   const { t } = useTranslation()
   const k = (key: string, args?: Record<string, unknown>) => t('instance.updates.g.' + key, args)
   const [now, setNow] = useState(() => Date.now())
-  const [copyMsg, setCopyMsg] = useState('')
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(id)
@@ -85,10 +84,6 @@ export function WaitingPage({ since, installCode, onRetry }: { since: number; in
   const long = ms >= WAIT_LONG_MS
   const mins = Math.floor(ms / 60_000)
   const secs = Math.floor(ms / 1000)
-  const copy = async () => {
-    const ok = await copyText(installCode)
-    setCopyMsg(ok ? k('common.copied') : k('common.copyFailed', { code: installCode }))
-  }
   return (
     <div ref={(el) => { if (el && !el.dataset.f) { el.dataset.f = '1'; el.focus({ preventScroll: true }) } }} role="dialog" aria-modal="true" aria-label={k(long ? 'waiting.titleLong' : 'waiting.title')} tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-paper px-4 py-10 outline-none">
       <div className="w-full max-w-[520px] rounded-dialog border border-line bg-surface p-6 text-center shadow-pop sm:p-8">
@@ -103,15 +98,14 @@ export function WaitingPage({ since, installCode, onRetry }: { since: number; in
             <ol className="mt-1 list-decimal space-y-1 pl-5 text-[14px]">
               <li>{k('waiting.todo1')}</li>
               <li>{k('waiting.todo2')}</li>
-              <li>{t('instance.updates.g.waiting.todo3', { code: installCode || k('common.noCode') })}</li>
+              <li>{k('waiting.todo3')}</li>
             </ol>
+            <HelpContact support={support} installCode={installCode} copy className="mt-3" />
           </div>
         ) : <p className="mt-4 text-[13px] text-ink-2">{k('waiting.phones')}</p>}
         <div className="mt-5 flex flex-wrap justify-center gap-2">
           <Button type="button" variant={long ? 'primary' : 'secondary'} onClick={onRetry}>{k('waiting.retry')}</Button>
-          {long && <Button type="button" onClick={() => void copy()}>{k('common.copyCode')}</Button>}
         </div>
-        {copyMsg && <p role="status" className="mt-2 text-[13px] text-ink-2">{copyMsg}</p>}
       </div>
     </div>
   )

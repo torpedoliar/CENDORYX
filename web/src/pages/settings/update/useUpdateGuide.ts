@@ -26,6 +26,19 @@ export function backFromCheckTarget(l: GuideLocal | null): Extract<GuideLocal, {
   return l?.k === 'check' && l.from === 'staged' && l.staged && l.file ? { k: 'staged', file: l.file, bundle: l.staged } : null
 }
 
+/** Where "Periksa lagi" on a not_started result goes: the offered version's checks, or the file picker again
+ * when the failed run came from an upload (the server hides the staged hash) or there is no offer. It only
+ * opens a screen; nothing is approved or started. */
+export function recheckFromNotStarted(
+  data: Pick<ApiInstanceUpdatesResponse, 'offer' | 'history'> | null | undefined,
+  result: { run_id: string } | null | undefined,
+): { k: 'check'; version: string; release_id?: string } | { k: 'upload' } | null {
+  if (!data || !result) return null
+  const last = (data.history || []).find((r) => r.id === result.run_id)
+  if (last?.trigger === 'upload' || !data.offer) return { k: 'upload' }
+  return { k: 'check', version: data.offer.version, release_id: data.offer.release_id }
+}
+
 const isDown = (e: unknown): boolean => {
   if (e instanceof ApiError) return e.status === 0 || e.status === 502 || e.status === 503 || e.status === 504
   // Network failure or a timeout (AbortError) while the server restarts.
@@ -320,6 +333,15 @@ export function useUpdateGuide(base: string) {
     setLocal(null)
   }, [])
 
+  // "Periksa lagi" on a not_started result: opens the checks or the file picker; Back returns to the result.
+  const recheckFromResult = useCallback(() => {
+    const d = dataRef.current
+    const t = recheckFromNotStarted(d, d?.last_result)
+    if (!t) return
+    if (t.k === 'upload') { setNotice(''); setLocal({ k: 'upload' }); return }
+    goCheck('server', { version: t.version, release_id: t.release_id, from: 'new' })
+  }, [goCheck])
+
   const fetchOld = useCallback(async (): Promise<ApiOldBackups> => fetchOldBackups(base, { credentials: 'include' }), [base])
   const deleteOld = useCallback(async (names: string[]) => {
     await deleteOldBackups(base, names, 'include')
@@ -342,6 +364,6 @@ export function useUpdateGuide(base: string) {
     base, data, loading, loadError, viewKey, runInfo, local, target,
     checks, checksLoading, checksError, fixed, notice, waiting,
     setNotice, goCheck, recheck, markFixed, approve, cancel, changeTime, goTime, goOffer, goUpload,
-    startUpload, cancelUpload, chooseOther, dismissResult, fetchOld, deleteOld, retryNow, reload, fixedRef, goBackCheck,
+    startUpload, cancelUpload, chooseOther, dismissResult, recheckFromResult, fetchOld, deleteOld, retryNow, reload, fixedRef, goBackCheck,
   }
 }

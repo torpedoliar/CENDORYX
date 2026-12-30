@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import {
   ArrowLeft, ArrowRight, DatabaseBackup, HardDrive, KeyRound, ListChecks, Wifi, Wrench, type LucideIcon,
 } from 'lucide-react'
-import { Button, Card, CardHead, StatusBadge, Tile, diskPlace, fmtBytes, copyText, langOf, runBackupAndWait, whenText, type Lang } from './shared'
+import { Button, Card, CardHead, HelpContact, StatusBadge, Tile, diskPlace, fmtBytes, langOf, runBackupAndWait, whenText, type Lang } from './shared'
 import { deleteOldBackups, fetchOldBackups, type ApiOldBackups, type ApiUpdateCheck } from '../../../lib/api'
 import { fmtDate } from '../../../lib/format'
 import { formatUserError } from '../../../lib/errors'
@@ -22,13 +22,14 @@ function order(items: ApiUpdateCheck[] | null): CheckId[] {
   return base
 }
 
-export function CheckView({ base, items, loading, error, version, installCode, onBack, onContinue, onRecheck, onOffline }: {
+export function CheckView({ base, items, loading, error, version, installCode, support, onBack, onContinue, onRecheck, onOffline }: {
   base: string
   items: ApiUpdateCheck[] | null
   loading: boolean
   error: unknown
   version: string
   installCode: string
+  support?: { name?: string; phone?: string } | null
   onBack: () => void
   onContinue: () => void
   onRecheck: () => void
@@ -162,11 +163,6 @@ export function CheckView({ base, items, loading, error, version, installCode, o
     }
   }
 
-  const copyCode = async () => {
-    const ok = await copyText(installCode)
-    setFixErr(ok ? '' : tKey('common.copyFailed', { code: installCode }))
-  }
-
   const steps = (list: string[], extra?: React.ReactNode) => (
     <div className="mt-3 rounded-ctl bg-sunken p-3">
       <ol className="list-decimal space-y-1 pl-5 text-[14px]">
@@ -217,10 +213,11 @@ export function CheckView({ base, items, loading, error, version, installCode, o
     }
     if (row.id === 'backup') {
       return (
-        <div className="mt-2">
+        <div className="mt-2 space-y-2">
           <Button type="button" {...sm} variant="primary" disabled={busy !== ''} onClick={() => void fixBackup()}>
             <DatabaseBackup className="size-4" aria-hidden />{busy === 'backup' ? tKey('fix.backupBusy') : tKey('fix.backupNow')}
           </Button>
+          {fixErr === tKey('fix.backupFailed') && <HelpContact support={support} installCode={installCode} />}
         </div>
       )
     }
@@ -233,9 +230,9 @@ export function CheckView({ base, items, loading, error, version, installCode, o
           </div>
           {open === 'license' && steps([
             tKey('fix.license1'),
-            tKey('fix.license2', { code: installCode }),
             tKey('fix.license3'),
-          ], <Button type="button" {...sm} onClick={() => void copyCode()}>{tKey('common.copyCode')}</Button>)}
+          ])}
+          {open === 'license' && <HelpContact support={support} installCode={installCode} copy className="mt-3" />}
         </>
       )
     }
@@ -265,7 +262,7 @@ export function CheckView({ base, items, loading, error, version, installCode, o
             {howBtn(tKey('fix.updHow'))}
             {again('updater', tKey('check.again'))}
           </div>
-          {open === 'updater' && steps([tKey('fix.upd1'), tKey('fix.upd2'), tKey('fix.upd3'), tKey('fix.upd4')])}
+          {open === 'updater' && steps([tKey('fix.upd1'), tKey('fix.upd2'), tKey('fix.upd3'), ...(code === 'updater_outdated' ? [] : [tKey('fix.upd4')])], <HelpContact support={support} installCode={installCode} />)}
         </>
       )
     }

@@ -3556,7 +3556,6 @@ export const en = {
               "backupBusy": "Making a backup…",
               "backupFailed": "The backup still did not succeed. Contact your service provider.",
               "license1": "Contact your service provider and ask for a renewal.",
-              "license2": "Give them the installation number: {{code}}.",
               "license3": "Once they let you know, press Check again.",
               "copy": "Copy installation number",
               "copied": "Installation number copied.",
@@ -3643,7 +3642,7 @@ export const en = {
               "todoTitle": "Do this:",
               "todo1": "Keep the server computer on. Do not turn it off.",
               "todo2": "Do not reinstall anything.",
-              "todo3": "Contact your service provider and give the installation number {{code}}."
+              "todo3": "Contact your service provider and give the installation number shown below."
           },
           "result": {
               "okTitle": "Success. Version {{v}} is installed",
@@ -3704,7 +3703,7 @@ export const en = {
               "helpTodoTitle": "While waiting:",
               "helpTodo1": "Do not reinstall or restore anything yourself.",
               "helpTodo2": "Keep the server computer on.",
-              "helpTodo3": "Give the installation number {{code}}.",
+              "helpTodo3": "Give the installation number shown below.",
               "nextTitle": "A newer version is waiting",
               "nextText": "Version {{v}} is waiting. Nothing is installed until you agree.",
               "nextOffer": "See version {{v}}",
@@ -3770,8 +3769,6 @@ export const en = {
               "versionNow": "Installed version: {{v}}",
               "versionNew": "New version: {{v}}",
               "custody": "Updates to this server are installed by your service provider",
-              "contact": "Contact: {{name}}, {{phone}}",
-              "contactOne": "Contact: {{v}}",
                   "how": "New versions are delivered and installed by your service provider. You will see it here when a new version is available."
           },
           "common": {
@@ -3795,6 +3792,9 @@ export const en = {
               "copyFailed": "Could not copy. Write it down: {{code}}",
               "copyCode": "Copy installation number",
               "noCode": "—",
+              "contact": "Contact: {{name}}, {{phone}}",
+              "contactOne": "Contact: {{v}}",
+              "installCode": "Installation number: {{code}}",
               "back": "Back",
               "change": "Change"
           },

@@ -659,6 +659,205 @@ async function openPanel(page, url, { lang = 'id', admin = true } = {}) {
         }
       });
 
+      // ── help: provider contact (name/phone) and installation number appear wherever help is needed ──
+      await phase('help', async () => {
+        const CONTACT = { id: 'Kontak: PT Cendoryx Nusantara, +62 21 555 0101', en: 'Contact: PT Cendoryx Nusantara, +62 21 555 0101' };
+        const CODE = { id: 'Nomor pemasangan: CDX-7K2M-91QF', en: 'Installation number: CDX-7K2M-91QF' };
+        const COPY = { id: 'Salin nomor pemasangan', en: 'Copy installation number' };
+        const generic = { id: 'Hubungi penyedia layanan Anda hari ini.', en: 'Contact your service provider today.' };
+        const helpRes = () => result('help', { reason_code: 'migration_failed', facts: { step: 'migrate', migrations_applied: true, db_restored: false, recovered: false, backup_at: '2026-12-30T01:02:00Z' } });
+        const started = { ...APPROVAL_SCHEDULED, status: 'started' };
+        for (const lang of ['id', 'en']) {
+          // help result: contact line, installation number and one copy button; generic sentence stays.
+          {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            state.updates = { ...state.updates, offer: null, approval: started, last_result: helpRes() };
+            await open(page, lang);
+            const sec = page.locator('section[aria-label]');
+            const text = await sec.innerText();
+            assert.ok(text.includes(CONTACT[lang]), 'help shows the provider contact');
+            assert.ok(text.includes(CODE[lang]), 'help shows the installation number');
+            assert.ok(text.includes(generic[lang]), 'generic provider words stay when the contact is shown');
+            assert.equal(await sec.getByRole('button', { name: COPY[lang] }).count(), 1, 'help keeps one copy button');
+            assert.equal(await sec.getByRole('button', { name: /terminal|pulihkan sendiri|restore it yourself/i }).count(), 0);
+            assert.ok(await noScrollX(page), 'no sideways scroll in help result');
+            await shot(page, `${tag}-bantuan-hasil-${lang}.png`);
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+          // License Server unreachable: the contact saved earlier is still shown (KONTRAK 1.9).
+          {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            state.updates = baseUpdates({ offer: null, license_server_error: 'unreachable', approval: started, last_result: helpRes() });
+            await open(page, lang);
+            const text = await page.locator('section[aria-label]').innerText();
+            assert.ok(text.includes(CONTACT[lang]), 'contact stays when the License Server is down');
+            assert.ok(text.includes(CODE[lang]), 'installation number stays when the License Server is down');
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+          // Empty contact: no contact line at all, the generic "penyedia layanan Anda" words stay, number stays.
+          {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            state.updates = { ...baseUpdates({ offer: null, approval: started, last_result: helpRes() }), support: { name: '', phone: '' } };
+            await open(page, lang);
+            const text = await page.locator('section[aria-label]').innerText();
+            assert.equal(/Kontak:|Contact:/.test(text), false, 'no contact line when the support is empty');
+            assert.ok(text.includes(generic[lang]), 'generic words stay when the contact is empty');
+            assert.ok(text.includes(CODE[lang]), 'installation number stays when the contact is empty');
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+          // One part only: never a dangling comma.
+          for (const [support, want] of [
+            [{ name: 'PT Cendoryx Nusantara', phone: '' }, { id: 'Kontak: PT Cendoryx Nusantara', en: 'Contact: PT Cendoryx Nusantara' }],
+            [{ name: '', phone: '+62 21 555 0101' }, { id: 'Kontak: +62 21 555 0101', en: 'Contact: +62 21 555 0101' }],
+          ]) {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            state.updates = { ...baseUpdates({ offer: null, approval: started, last_result: helpRes() }), support };
+            await open(page, lang);
+            const text = await page.locator('section[aria-label]').innerText();
+            assert.ok(text.includes(want[lang]), 'one-part contact is shown: ' + JSON.stringify(support));
+            assert.equal(/Kontak:[^\n]*,\s*$/m.test(text), false, 'no dangling comma');
+            assert.equal((text.match(/Kontak:|Contact:/g) || []).length, 1, 'the contact is printed once');
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+          // check result: contact and installation number beside the warning, the backup card and Home.
+          {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            state.updates = {
+              ...state.updates, offer: null, approval: started,
+              last_result: result('check', { reason_code: 'not_healthy', facts: { step: 'migrate', migrations_applied: true, db_restored: false, data_unchanged: false, recovered: true, backup_at: '2026-12-30T01:02:00Z' } }),
+            };
+            await open(page, lang);
+            const sec = page.locator('section[aria-label]');
+            const text = await sec.innerText();
+            assert.ok(text.includes(CONTACT[lang]), 'check shows the provider contact');
+            assert.ok(text.includes(CODE[lang]), 'check shows the installation number');
+            assert.equal(/Data aman|Data is safe/i.test(text), false, 'check never says the data is safe');
+            await page.getByRole('button', { name: lang === 'id' ? 'Buat cadangan sekarang' : 'Back up now' }).click();
+            await page.getByText(lang === 'id' ? 'Cadangan berhasil dibuat' : 'Backup made successfully').waitFor();
+            assert.ok((await sec.innerText()).includes(CONTACT[lang]), 'contact stays after the backup succeeds');
+            await shot(page, `${tag}-bantuan-cek-${lang}.png`);
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+          // Check screen: license steps, updater steps and a failed backup show contact + installation number.
+          {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            state.checks = CHECKS_BLOCKED;
+            state.backupRunResult = 'failed';
+            await open(page, lang);
+            await page.getByRole('button', { name: T[lang].update, exact: true }).click();
+            await page.getByText(lang === 'id' ? 'Periksa sebelum mulai' : 'Check before starting').waitFor();
+            const sec = page.locator('section[aria-label]');
+            await sec.getByRole('button', { name: lang === 'id' ? 'Cara memperpanjang' : 'How to renew' }).click();
+            let t = await sec.innerText();
+            assert.ok(t.includes(CONTACT[lang]), 'license steps show the provider contact');
+            assert.ok(t.includes(CODE[lang]), 'license steps show the installation number');
+            assert.equal(await sec.getByRole('button', { name: COPY[lang] }).count(), 1, 'license steps have one copy button');
+            await shot(page, `${tag}-bantuan-lisensi-${lang}.png`);
+            await sec.getByRole('button', { name: lang === 'id' ? 'Cara menyalakannya' : 'How to turn it on' }).click();
+            t = await sec.innerText();
+            assert.ok(t.includes(CONTACT[lang]), 'updater steps show the provider contact');
+            assert.ok(t.includes(CODE[lang]), 'updater steps show the installation number');
+            await sec.getByRole('button', { name: lang === 'id' ? 'Buat cadangan sekarang' : 'Back up now' }).click();
+            await page.getByText(lang === 'id' ? 'Cadangan tetap belum berhasil. Hubungi penyedia layanan Anda.' : 'The backup still did not succeed. Contact your service provider.').waitFor();
+            t = await sec.innerText();
+            assert.ok(t.includes(CONTACT[lang]), 'a failed backup shows the provider contact');
+            assert.ok(t.includes(CODE[lang]), 'a failed backup shows the installation number');
+            assert.ok(await noScrollX(page), 'no sideways scroll in check help');
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+          // Waiting too long: contact + number + copy button on the standalone page; generic words kept.
+          {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            await page.addInitScript(() => { const real = Date.now; window.__skew = 0; Date.now = () => real() + (window.__skew || 0); });
+            state.updates = { ...state.updates, offer: null, approval: { ...APPROVAL_SCHEDULED, status: 'starting' }, last_result: null };
+            await open(page, lang);
+            await page.getByText(lang === 'id' ? 'Memasang versi 0.6.0' : 'Installing version 0.6.0').waitFor();
+            state.downtime = { status: 503 };
+            await page.getByText(lang === 'id' ? 'Server sedang dipasang ulang' : 'The server is being reinstalled').waitFor({ timeout: 8000 });
+            await page.evaluate(() => { window.__skew = 31 * 60_000; });
+            const dlg = page.getByRole('dialog');
+            await dlg.getByText(lang === 'id' ? 'Belum tersambung lagi' : 'Not connected again yet').waitFor({ timeout: 5000 });
+            const t = await dlg.innerText();
+            assert.ok(t.includes(CONTACT[lang]), 'long wait shows the provider contact');
+            assert.ok(t.includes(CODE[lang]), 'long wait shows the installation number');
+            assert.equal(await dlg.getByRole('button', { name: COPY[lang] }).count(), 1, 'long wait has one copy button');
+            assert.ok(await noScrollX(page), 'no sideways scroll in waiting page');
+            await shot(page, `${tag}-bantuan-menunggu-${lang}.png`);
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+          // not_started: "Periksa lagi" checks again or opens the file picker; nothing is approved.
+          {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            state.updates = {
+              ...state.updates, offer: { ...OFFER, release_id: 'rel-061', version: '0.6.1' }, approval: started,
+              history: [{ ...HIST_OK, id: 'run-not_started-0.5.0', trigger: 'manual', status: 'rolled_back' }, HIST_OK],
+              last_result: result('not_started', { reason_code: 'disk_low', facts: { step: 'verify', recovered: true, data_unchanged: true, disk_folder: 'program' } }),
+            };
+            await open(page, lang);
+            const sec = page.locator('section[aria-label]');
+            assert.ok((await sec.innerText()).includes(lang === 'id' ? 'Pembaruan tidak jadi dimulai. Tidak ada yang berubah.' : 'The update did not start. Nothing was changed.'));
+            await sec.getByRole('button', { name: lang === 'id' ? 'Periksa lagi' : 'Check again' }).click();
+            await page.getByText(lang === 'id' ? 'Periksa sebelum mulai' : 'Check before starting').waitFor();
+            assert.equal(state.checksSource, 'server', 'online not_started rechecks the offered version');
+            assert.equal(state.approveCalls.length, 0, 'recheck never approves');
+            assert.equal(state.bundleCalls.length, 0, 'recheck never uploads');
+            await page.getByText('0.6.1').first().waitFor();
+            await shot(page, `${tag}-bantuan-periksa-lagi-${lang}.png`);
+            await sec.getByRole('button', { name: T[lang].back }).click();
+            await page.getByText(lang === 'id' ? 'Pembaruan tidak jadi dimulai. Tidak ada yang berubah.' : 'The update did not start. Nothing was changed.').waitFor();
+            assert.equal(state.approveCalls.length, 0, 'back from recheck approves nothing');
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+          // not_started after a file upload (or with no offer): the file must be chosen again; no approval.
+          for (const [trigger, offer] of [['upload', { ...OFFER, release_id: 'rel-061', version: '0.6.1' }], ['manual', null]]) {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            state.updates = {
+              ...state.updates, offer, approval: started,
+              history: [{ ...HIST_OK, id: 'run-not_started-0.5.0', trigger, status: 'rolled_back' }, HIST_OK],
+              last_result: result('not_started', { reason_code: 'disk_low', facts: { step: 'verify', recovered: true, data_unchanged: true, disk_folder: 'program' } }),
+            };
+            await open(page, lang);
+            await page.locator('section[aria-label]').getByRole('button', { name: lang === 'id' ? 'Periksa lagi' : 'Check again' }).click();
+            await page.getByText(lang === 'id' ? 'Pasang dari satu berkas' : 'Install from one file').waitFor();
+            assert.equal(state.approveCalls.length, 0, 'file recheck never approves');
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+          // Beranda banner for help: generic line plus the contact when available.
+          {
+            const { context, page, errors } = await mk(lang);
+            state = freshState();
+            state.updates = baseUpdates({ offer: null, approval: started, last_result: helpRes() });
+            await page.goto(`${url}/?api=${encodeURIComponent(url)}#/overview`, { waitUntil: 'domcontentloaded' });
+            const banner = page.getByTestId('update-banner');
+            await banner.waitFor();
+            const t = await banner.innerText();
+            assert.ok(t.includes(lang === 'id' ? 'Belum pulih sendiri. Hubungi penyedia layanan Anda.' : 'Not recovered by itself. Contact your service provider.'));
+            assert.ok(t.includes(CONTACT[lang]), 'banner shows the provider contact');
+            await shot(page, `${tag}-bantuan-banner-${lang}.png`);
+            assert.deepEqual(errors, [], 'no page errors');
+            await context.close();
+          }
+        }
+      });
+
       // ── upload: pick file -> verifying -> genuine -> update -> check (file) ──
       await phase('upload', async () => {
         for (const lang of ['id', 'en']) {

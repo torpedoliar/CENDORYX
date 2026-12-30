@@ -104,7 +104,7 @@ export function UpdatesPanel({ base, draft, onUpdate, onReloadSettings }: Props)
 
   // The waiting page replaces the whole shell: the server cannot answer, so nothing else can load.
   if (g.viewKey === 'waiting' && g.waiting) {
-    return <WaitingPage since={g.waiting.since} installCode={data?.install_code || ''} onRetry={g.retryNow} />
+    return <WaitingPage since={g.waiting.since} installCode={data?.install_code || ''} support={data?.support} onRetry={g.retryNow} />
   }
 
   const at = PHASE_AT[g.viewKey] ?? -1
@@ -175,6 +175,7 @@ export function UpdatesPanel({ base, draft, onUpdate, onReloadSettings }: Props)
               error={g.checksError}
               version={g.local.version}
               installCode={data.install_code || ''}
+              support={data.support}
               onBack={g.goBackCheck}
               onContinue={() => {
                 const l = g.local
@@ -206,7 +207,7 @@ export function UpdatesPanel({ base, draft, onUpdate, onReloadSettings }: Props)
           {g.viewKey === 'run' && g.runInfo && <RunView to={g.runInfo.to} step={g.runInfo.step} onHome={goBeranda} />}
 
           {g.viewKey === 'result' && data.last_result && (
-            <ResultView base={base} data={data} result={data.last_result} finishedAt={resultId === firstResultAt?.id ? firstResultAt?.at : data.last_result.finished_at} onHome={goBeranda} onOffer={g.dismissResult} onUpload={g.goUpload} />
+            <ResultView base={base} data={data} result={data.last_result} finishedAt={resultId === firstResultAt?.id ? firstResultAt?.at : data.last_result.finished_at} onHome={goBeranda} onOffer={g.dismissResult} onUpload={g.goUpload} onRecheck={g.recheckFromResult} />
           )}
 
           {(g.viewKey === 'upload' || g.viewKey === 'verifying' || g.viewKey === 'staged' || g.viewKey === 'rejected') && g.local && (

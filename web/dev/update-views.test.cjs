@@ -49,6 +49,17 @@ const badHours = shared.windowHours({ window: { start_at: 'x', deadline_at: 'y',
 assert.equal(badHours.from, '—');
 assert.equal(badHours.to, '—');
 
+// ── KONTRAK 1.9: the provider contact line; empty means the screens keep "penyedia layanan Anda" ──
+const tr = (k, a) => k + '|' + JSON.stringify(a || {});
+assert.equal(typeof shared.contactText, 'function', 'contactText must exist');
+assert.equal(shared.contactText({ name: 'PT Cendoryx Nusantara', phone: '+62 21 555 0101' }, tr), 'instance.updates.g.common.contact|{"name":"PT Cendoryx Nusantara","phone":"+62 21 555 0101"}');
+assert.equal(shared.contactText({ name: 'PT Cendoryx Nusantara', phone: '' }, tr), 'instance.updates.g.common.contactOne|{"v":"PT Cendoryx Nusantara"}', 'name only: no dangling comma');
+assert.equal(shared.contactText({ name: '', phone: '+62 21 555 0101' }, tr), 'instance.updates.g.common.contactOne|{"v":"+62 21 555 0101"}', 'phone only');
+assert.equal(shared.contactText({ name: '  ', phone: '  ' }, tr), '', 'whitespace is empty');
+assert.equal(shared.contactText({ name: '', phone: '' }, tr), '');
+assert.equal(shared.contactText(null, tr), '');
+assert.equal(shared.contactText(undefined, tr), '');
+
 // ── 2. Back from a file check that came from the staged upload returns to that upload ──
 const guide = loadTS('src/pages/settings/update/useUpdateGuide.ts', stubs({ react: {} }));
 assert.equal(typeof guide.backFromCheckTarget, 'function', 'backFromCheckTarget must exist');
@@ -60,6 +71,18 @@ assert.equal(back.file, file);
 assert.equal(back.bundle, staged);
 assert.equal(guide.backFromCheckTarget({ k: 'check', source: 'server', version: '0.6.0', release_id: 'rel-060', from: 'new' }), null, 'server check goes back to the offer');
 assert.equal(guide.backFromCheckTarget({ k: 'check', source: 'file', version: '0.6.0', bundle_sha256: staged.sha256, from: 'staged' }), null, 'no staged file: offer');
+
+// ── not_started: "Periksa lagi" checks again (online offer) or picks the file again; it never approves ──
+assert.equal(typeof guide.recheckFromNotStarted, 'function', 'recheckFromNotStarted must exist');
+const nsRes = { run_id: 'run-ns', kind: 'not_started', from_version: '0.5.0', to_version: '0.6.0' };
+const offer061 = { release_id: 'rel-061', version: '0.6.1', security: false, notes: null, size_bytes: 1, days: 0, level: 'info', eligible: true };
+assert.deepEqual(guide.recheckFromNotStarted({ offer: offer061, history: [{ id: 'run-ns', trigger: 'manual' }] }, nsRes), { k: 'check', version: '0.6.1', release_id: 'rel-061' }, 'online offer: check the offered version again');
+assert.deepEqual(guide.recheckFromNotStarted({ offer: offer061, history: [{ id: 'run-ns', trigger: 'scheduled' }] }, nsRes), { k: 'check', version: '0.6.1', release_id: 'rel-061' });
+assert.deepEqual(guide.recheckFromNotStarted({ offer: offer061, history: [] }, nsRes), { k: 'check', version: '0.6.1', release_id: 'rel-061' }, 'no history row: the offer is still checked online');
+assert.deepEqual(guide.recheckFromNotStarted({ offer: offer061, history: [{ id: 'run-ns', trigger: 'upload' }] }, nsRes), { k: 'upload' }, 'a failed file needs the file chosen again (the server hides its hash)');
+assert.deepEqual(guide.recheckFromNotStarted({ offer: null, history: [{ id: 'run-ns', trigger: 'manual' }] }, nsRes), { k: 'upload' }, 'no offer: choose the file again');
+assert.equal(guide.recheckFromNotStarted(null, nsRes), null);
+assert.equal(guide.recheckFromNotStarted({ offer: offer061, history: [] }, null), null);
 
 // ── 3. Beranda polls only while scheduled or running ──
 const notifications = loadTS('src/lib/notifications.ts', (name) => (name === './roles' ? loadTS('src/lib/roles.ts', () => ({})) : {}));

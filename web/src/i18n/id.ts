@@ -3559,7 +3559,6 @@ export const id: Shape<typeof en> = {
               "backupBusy": "Membuat cadangan…",
               "backupFailed": "Cadangan tetap belum berhasil. Hubungi penyedia layanan Anda.",
               "license1": "Hubungi penyedia layanan Anda dan minta perpanjangan.",
-              "license2": "Sebutkan nomor pemasangan: {{code}}.",
               "license3": "Setelah mereka mengabari, tekan Periksa lagi.",
               "copy": "Salin nomor pemasangan",
               "copied": "Nomor pemasangan disalin.",
@@ -3646,7 +3645,7 @@ export const id: Shape<typeof en> = {
               "todoTitle": "Lakukan ini:",
               "todo1": "Biarkan komputer server tetap menyala. Jangan dimatikan.",
               "todo2": "Jangan memasang ulang apa pun.",
-              "todo3": "Hubungi penyedia layanan Anda, sebutkan nomor pemasangan {{code}}."
+              "todo3": "Hubungi penyedia layanan Anda, sebutkan nomor pemasangan yang tertera di bawah."
           },
           "result": {
               "okTitle": "Berhasil. Versi {{v}} sudah terpasang",
@@ -3707,7 +3706,7 @@ export const id: Shape<typeof en> = {
               "helpTodoTitle": "Sementara menunggu:",
               "helpTodo1": "Jangan memasang ulang atau memulihkan apa pun sendiri.",
               "helpTodo2": "Biarkan komputer server tetap menyala.",
-              "helpTodo3": "Sebutkan nomor pemasangan {{code}}.",
+              "helpTodo3": "Sebutkan nomor pemasangan yang tertera di bawah.",
               "nextTitle": "Ada versi lebih baru",
               "nextText": "Versi {{v}} menunggu. Tidak ada yang dipasang sampai Anda setuju.",
               "nextOffer": "Lihat versi {{v}}",
@@ -3773,8 +3772,6 @@ export const id: Shape<typeof en> = {
               "versionNow": "Versi terpasang: {{v}}",
               "versionNew": "Versi baru: {{v}}",
               "custody": "Pembaruan server ini dipasang oleh penyedia layanan Anda",
-              "contact": "Kontak: {{name}}, {{phone}}",
-              "contactOne": "Kontak: {{v}}",
                   "how": "Versi baru dikirim dan dipasang oleh penyedia layanan Anda. Di sini akan tampil kalau ada versi baru."
           },
           "common": {
@@ -3798,6 +3795,9 @@ export const id: Shape<typeof en> = {
               "copyFailed": "Tidak bisa menyalin. Catat: {{code}}",
               "copyCode": "Salin nomor pemasangan",
               "noCode": "—",
+              "contact": "Kontak: {{name}}, {{phone}}",
+              "contactOne": "Kontak: {{v}}",
+              "installCode": "Nomor pemasangan: {{code}}",
               "back": "Kembali",
               "change": "Ubah"
           },

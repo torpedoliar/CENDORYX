@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CircleCheck, CircleX, Clock, type LucideIcon } from 'lucide-react'
 import { Badge, Button, Card, IconTile, Led, cx, type LedTone, type Tone } from '../../../components/ui'
@@ -221,6 +221,43 @@ export async function copyText(s: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/** KONTRAK 1.9: the provider contact as one line, or '' when the License Server sent none (generic text stays). */
+export function contactText(sup: { name?: string; phone?: string } | null | undefined, t: (k: string, o?: Record<string, unknown>) => string): string {
+  const parts = sup ? [sup.name, sup.phone].map((x) => (x || '').trim()).filter(Boolean) : []
+  return parts.length === 2 ? t('instance.updates.g.common.contact', { name: parts[0], phone: parts[1] })
+    : parts.length === 1 ? t('instance.updates.g.common.contactOne', { v: parts[0] }) : ''
+}
+
+/** Provider contact and installation number wherever the screen asks the admin to get help. */
+export function HelpContact({ support, installCode, copy, className }: {
+  support?: { name?: string; phone?: string } | null
+  installCode?: string
+  copy?: boolean
+  className?: string
+}) {
+  const { t } = useTranslation()
+  const k = (key: string, args?: Record<string, unknown>) => t('instance.updates.g.' + key, args)
+  const [msg, setMsg] = useState('')
+  const contact = contactText(support, t)
+  const code = installCode || k('common.noCode')
+  const doCopy = async () => {
+    const ok = await copyText(installCode || '')
+    setMsg(ok ? k('common.copied') : k('common.copyFailed', { code }))
+  }
+  return (
+    <div className={cx('rounded-ctl bg-sunken p-3 text-[14px]', className)}>
+      {contact && <p className="font-semibold">{contact}</p>}
+      <p className={contact ? 'mt-0.5 text-ink-2' : 'text-ink-2'}>{k('common.installCode', { code })}</p>
+      {copy && (
+        <div className="mt-2">
+          <Button type="button" size="sm" onClick={() => void doCopy()}>{k('common.copyCode')}</Button>
+        </div>
+      )}
+      {msg && <p role="status" className="mt-2 text-[13px] text-ink-2">{msg}</p>}
+    </div>
+  )
 }
 
 export { Button, Card, cx }
