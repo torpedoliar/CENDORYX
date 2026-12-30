@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -509,6 +510,48 @@ func FetchAvailableReleasesWithTrustCaps(ctx context.Context, server string, id 
 	return out, nil
 }
 
+// SendUpdateReport sends one update report, signed as this installation. It is sent only when the
+// License Server answers ok with the same report id: an older server or a proxy page does not.
+func SendUpdateReport(ctx context.Context, server string, id identity.Identity, p UpdateReportPayload, now time.Time) error {
+	if len(id.PrivateKey) != ed25519.PrivateKeySize {
+		return errors.New("installation signing key unavailable")
+	}
+	p.Schema, p.InstanceID, p.KeyFingerprint = updateReportSchema, id.ID, id.Fingerprint
+	p.Timestamp = now.UTC().Format(time.RFC3339)
+	req, err := SignUpdateReport(p, id.PrivateKey)
+	if err != nil {
+		return err
+	}
+	var out struct {
+		Status   string `json:"status"`
+		ReportID string `json:"report_id"`
+	}
+	if err := installationPost(ctx, server, "/v1/installations/update-reports", req, &out, http.StatusOK); err != nil {
+		return err
+	}
+	if out.Status != "ok" || out.ReportID != p.ReportID {
+		return errors.New("license server did not confirm the update report")
+	}
+	return nil
+}
+
+// ErrReleaseYanked means the vendor withdrew the release that was asked for.
+var ErrReleaseYanked = errors.New("release has been yanked")
+
+var installationBundleTargets = []string{"linux-amd64", "linux-arm64", "windows-x64"}
+
+// bundleTarget names the platform package a host installs, "" when there is none.
+func bundleTarget(goos, goarch string) string {
+	name := goos + "-" + goarch
+	if name == "windows-amd64" {
+		name = "windows-x64"
+	}
+	if slices.Contains(installationBundleTargets, name) {
+		return name
+	}
+	return ""
+}
+
 // DownloadReleaseBundle downloads a release bundle (.tar.gz) signed and entitled for this installation.
 func DownloadReleaseBundle(ctx context.Context, server string, id identity.Identity, releaseID, currentVersion, dstPath string, now time.Time) error {
 	if len(id.PrivateKey) != ed25519.PrivateKeySize {
@@ -537,7 +580,12 @@ func DownloadReleaseBundle(ctx context.Context, server string, id identity.Ident
 		CheckRedirect: installationClient.CheckRedirect,
 		Transport:     installationClient.Transport,
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/installations/releases/"+url.PathEscape(releaseID)+"/download", bytes.NewReader(data))
+	endpoint := base + "/v1/installations/releases/" + url.PathEscape(releaseID) + "/download"
+	// A License Server before 0.6.0 ignores the query and sends every platform.
+	if target := bundleTarget(runtime.GOOS, runtime.GOARCH); target != "" {
+		endpoint += "?target=" + target
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
@@ -549,11 +597,15 @@ func DownloadReleaseBundle(ctx context.Context, server string, id identity.Ident
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		var apiErr struct {
+			Status  string `json:"status"`
 			Reason  string `json:"reason"`
 			Message string `json:"message"`
 		}
 		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<10))
 		_ = json.Unmarshal(rawErr, &apiErr)
+		if apiErr.Status == "release_yanked" {
+			return ErrReleaseYanked
+		}
 		msg := strings.TrimSpace(apiErr.Message)
 		if msg == "" {
 			msg = strings.TrimSpace(apiErr.Reason)

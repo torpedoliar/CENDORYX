@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/license"
+	"github.com/cendoryx/cendoryx/server/internal/release"
 )
 
 // One compiler of "what is wrong right now", read by /v1/overview and /v1/notifications.
@@ -22,6 +23,8 @@ const (
 	problemNoServer            = "no_server"
 	problemBackupFailed        = "backup_failed"
 	problemUpdateFailed        = "update_failed"
+	// A customer's MDM server did not finish its update.
+	problemCustomerUpdateFailed = "customer_update_failed"
 
 	severityCritical = "critical"
 	severityWarning  = "warning"
@@ -48,6 +51,8 @@ var problemKinds = map[string]struct {
 	problemNoServer:            {Category: "customer"},
 	problemBackupFailed:        {Category: "server", Owner: true},
 	problemUpdateFailed:        {Category: "server", Owner: true},
+
+	problemCustomerUpdateFailed: {Category: "installation"},
 }
 
 type problem struct {
@@ -78,8 +83,9 @@ type problemInput struct {
 	Installations []Installation
 	RegCodes      []RegistrationCode
 	Tasks         []AttentionTask
-	Backups       []BackupRun // newest first
-	Updates       []UpdateRun // newest first
+	Backups       []BackupRun          // newest first
+	Updates       []UpdateRun          // newest first
+	UpdateReports []StoredUpdateReport // latest finished update per server
 }
 
 // stateProblems are the problems of customers, servers and licenses, per server in list order
@@ -92,6 +98,10 @@ func stateProblems(now time.Time, in problemInput) []problem {
 	var out []problem
 	hasServer := map[string]bool{}
 	byInstallation := map[string]problem{}
+	reports := map[string]StoredUpdateReport{}
+	for _, r := range in.UpdateReports {
+		reports[r.InstallationID] = r
+	}
 	for _, inst := range in.Installations {
 		hasServer[inst.CustomerID] = true
 		name := inst.Name
@@ -159,6 +169,9 @@ func stateProblems(now time.Time, in problemInput) []problem {
 			}
 			add(problemDuplicateIdentity, severityCritical, since, inst.DuplicateWarningAt, 0)
 		}
+		if severity, since, ok := failedCustomerUpdate(inst, reports); ok {
+			add(problemCustomerUpdateFailed, severity, since, &since, 0)
+		}
 		if inst.LastCheckinAt != nil && now.Sub(*inst.LastCheckinAt) > overviewSilentAfter {
 			add(problemSilent, severityWarning, inst.LastCheckinAt.Add(overviewSilentAfter), inst.LastCheckinAt,
 				int(now.Sub(*inst.LastCheckinAt).Hours()/24))
@@ -213,6 +226,38 @@ func stateProblems(now time.Time, in problemInput) []problem {
 	return out
 }
 
+// failedCustomerUpdate reads the server's latest update report; a server without one (MDM 0.5.0)
+// is judged by the status in its check-in. It is over once the server runs the target version.
+func failedCustomerUpdate(inst Installation, reports map[string]StoredUpdateReport) (severity string, since time.Time, ok bool) {
+	target := inst.LastUpdateVersion
+	if r, sent := reports[inst.ID]; sent {
+		if r.Report.Kind == "ok" {
+			return "", since, false
+		}
+		severity, since, target = severityWarning, r.ReceivedAt, r.Report.ToVersion
+		if r.Report.Kind == "check" || r.Report.Kind == "help" {
+			severity = severityCritical
+		}
+	} else {
+		switch inst.LastUpdateStatus {
+		case "failed":
+			severity = severityCritical
+		case "rolled_back":
+			severity = severityWarning
+		default:
+			return "", since, false
+		}
+		since = inst.CreatedAt
+		if inst.LastUpdateAt != nil {
+			since = *inst.LastUpdateAt
+		}
+	}
+	if c, known := release.CompareSemver(inst.ServerVersion, target); known && c >= 0 {
+		return "", since, false
+	}
+	return severity, since, true
+}
+
 // runProblem reads a backup or update history (newest first): the newest finished run that
 // failed is the open problem; a failure followed by a success is the resolved one.
 func runProblem(kind string, now time.Time, n int, run func(int) (status string, finished *time.Time)) []problem {
@@ -255,6 +300,9 @@ func loadProblemState(ctx context.Context, st Store, now time.Time) (in problemI
 	if in.Installations, err = st.ListInstallations(ctx, now); err != nil {
 		return in, err
 	}
-	in.RegCodes, err = st.ListRegistrationCodes(ctx)
+	if in.RegCodes, err = st.ListRegistrationCodes(ctx); err != nil {
+		return in, err
+	}
+	in.UpdateReports, err = st.ListUpdateReports(ctx)
 	return in, err
 }

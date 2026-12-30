@@ -2316,6 +2316,8 @@
         rows.push(row(a.kind, tone, `Lisensi ${a.customer_name} belum diambil`, `${iname}: perubahan sejak ${fmtDay(a.at)} belum berlaku di pelanggan.`, server(a.customer_id, a.installation_id, 'Periksa server')));
       } else if (a.kind === 'silent') {
         rows.push(row(a.kind, tone, `Server ${iname} (${a.customer_name}) terputus ${a.days} hari`, 'Perubahan lisensi tidak sampai ke server ini.', server(a.customer_id, a.installation_id, 'Periksa server')));
+      } else if (a.kind === 'customer_update_failed') {
+        rows.push(row(a.kind, tone, `Pembaruan server ${a.customer_name} gagal`, `${iname}: server belum memakai versi baru. Hubungi pelanggan.`, server(a.customer_id, a.installation_id, 'Periksa server')));
       } else {
         rows.push(row('registration_expired', tone, `Kode Koneksi ${a.customer_name} kedaluwarsa tanpa dipakai`, 'Server pelanggan belum tersambung.', koneksi(a.customer_id)));
       }
@@ -2344,6 +2346,7 @@
     expiring: `Setelah habis, ${BLOCKED}`,
     pending_pickup: 'Perubahan belum berlaku di pelanggan.',
     silent: 'Perubahan lisensi tidak sampai ke server-server ini.',
+    customer_update_failed: 'Server belum memakai versi baru. Hubungi pelanggan.',
     duplicate_identity: 'Lisensi bisa terpakai di salinan yang tidak sah.',
     registration_expired: 'Server pelanggan belum tersambung.',
     no_server: 'Pelanggan belum bisa memakai produk.',
@@ -4086,10 +4089,12 @@
       state.globalLicenses.offset = 0;
       $('gl-expiring').value = state.globalLicenses.expiring;
     }
+    const prevRoute = currentRoute;
     currentRoute = name;
     chooseMethod('');
     const prevCustomer = state.customerFilter;
     state.customerFilter = name === 'customer' && arg ? arg : '';
+    if (prevRoute !== name || prevCustomer !== state.customerFilter) $('customer-add-card').classList.add('hidden');
     if (prevCustomer !== state.customerFilter) closeKoneksi();
     if (name === 'customer' && prevCustomer !== state.customerFilter) { state.licDetailId = ''; if (state.voidBanner && state.voidBanner.customerId !== state.customerFilter) state.voidBanner = null; $('license-detail').classList.add('hidden'); selectInstallation(''); }
     if (name === 'issue') { if (!state.wiz) state.wiz = { customerId: '', instId: '', kind: '', seats: 10, edition: 'professional', period: '12', addMonths: '12', delta: 10, result: null, busy: false }; renderWizard(); }
@@ -4163,7 +4168,22 @@
     chooseMethod('');
     document.querySelector('[data-method]').focus();
   });
-  $('customer-add-open').addEventListener('click', () => { $('customer-add-card').classList.remove('hidden'); $('cust-name').focus(); });
+  // One form adds a customer and edits the one whose page is open.
+  const CUSTOMER_FIELDS = [['cust-name', 'name'], ['cust-contact', 'contact_name'], ['cust-email', 'contact_email'], ['cust-notes', 'notes'], ['cust-support-name', 'support_name'], ['cust-support-phone', 'support_phone']];
+  let editingCustomer = '';
+  function openCustomerForm(customer) {
+    editingCustomer = customer ? customer.id : '';
+    $('customer-form').reset();
+    if (customer) for (const [field, key] of CUSTOMER_FIELDS) $(field).value = customer[key] || '';
+    $('customer-form-title').textContent = customer ? 'Ubah data pelanggan' : 'Tambah Pelanggan';
+    $('customer-add-card').classList.remove('hidden');
+    $('cust-name').focus();
+  }
+  $('customer-add-open').addEventListener('click', () => openCustomerForm(null));
+  $('customer-edit-open').addEventListener('click', () => {
+    const customer = state.customers.find((c) => c.id === state.customerFilter);
+    if (customer) openCustomerForm(customer);
+  });
   $('customer-add-close').addEventListener('click', () => $('customer-add-card').classList.add('hidden'));
   $('customer-search').addEventListener('input', renderCustomers);
   $('retry-console').addEventListener('click', () => loadAll().catch(() => {}));
@@ -4255,12 +4275,9 @@
     ev.preventDefault();
     clearAlert();
     try {
-      await api('POST', '/v1/customers', {
-        name: $('cust-name').value,
-        contact_name: $('cust-contact').value,
-        contact_email: $('cust-email').value,
-        notes: $('cust-notes').value
-      });
+      const body = Object.fromEntries(CUSTOMER_FIELDS.map(([field, key]) => [key, $(field).value]));
+      if (editingCustomer) await api('PATCH', '/v1/customers/' + editingCustomer, body);
+      else await api('POST', '/v1/customers', body);
       $('customer-form').reset();
       $('customer-add-card').classList.add('hidden');
       showAlert('Pelanggan disimpan.', false);
@@ -4988,6 +5005,12 @@
   let searchSeq = 0;
   let searchTimer = null;
 
+  // What the customer reads out on the phone: CDX- and the first 8 hex digits of the server ID.
+  function installCode(id) {
+    const hex = String(id).replace(/-/g, '').toUpperCase();
+    return 'CDX-' + hex.slice(0, 4) + '-' + hex.slice(4, 8);
+  }
+
   function searchHits(q) {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     const match = (...texts) => { const t = texts.filter(Boolean).join(' ').toLowerCase(); return words.every((x) => t.includes(x)); };
@@ -4998,7 +5021,7 @@
     for (const c of state.customers) if (match(c.name, c.contact_name, c.contact_email)) hits.push({ kind: 'Pelanggan', label: c.name, run: () => navigate('customer/' + c.id) });
     for (const i of state.installations) {
       const iname = instLabel(i.name, i.id);
-      if (match(iname, i.id)) hits.push({ kind: 'Server', label: iname + ' · ' + custName(i.customer_id), run: () => openServer(i.customer_id, i.id) });
+      if (match(iname, i.id, installCode(i.id))) hits.push({ kind: 'Server', label: iname + ' · ' + custName(i.customer_id), run: () => openServer(i.customer_id, i.id) });
       const l = i.latest_license;
       if (l && match(licCode(l.id))) hits.push({ kind: 'Lisensi', id: l.id, label: licCode(l.id) + ' · ' + custName(i.customer_id), run: () => (write ? openGlobalLicenseDetail({ id: l.id, customer_id: i.customer_id, installation_id: i.id }) : openServer(i.customer_id, i.id)) });
     }
