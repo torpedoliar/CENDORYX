@@ -28,8 +28,12 @@ type Alert struct {
 	DeviceName, SiteID, SiteName *string
 }
 
-// AlertFilter narrows a list; an empty field matches everything.
-type AlertFilter struct{ Status, Type, SiteID string }
+// AlertFilter narrows a list; an empty field matches everything. InstanceAdmin also lists the
+// server's update reminders (update.*), which are hidden from every other caller.
+type AlertFilter struct {
+	Status, Type, SiteID string
+	InstanceAdmin        bool
+}
 
 // AlertPage carries one page plus an opaque next token.
 type AlertPage struct {
@@ -83,8 +87,9 @@ func (p *PG) ListAlerts(ctx context.Context, tenantID string, filter AlertFilter
 		  LEFT JOIN site s ON s.id = d.site_id
 		 WHERE ($1::text = '' OR a.status = $1) AND ($2::text = '' OR a.type = $2)
 		   AND ($3::text = '' OR d.site_id = NULLIF($3, '')::uuid)
+		   AND ($6 OR a.type NOT LIKE 'update.%')
 		 ORDER BY a.raised_at DESC, a.id
-		 LIMIT $4 OFFSET $5`, filter.Status, filter.Type, filter.SiteID, pageSize+1, offset)
+		 LIMIT $4 OFFSET $5`, filter.Status, filter.Type, filter.SiteID, pageSize+1, offset, filter.InstanceAdmin)
 		if err != nil {
 			return err
 		}

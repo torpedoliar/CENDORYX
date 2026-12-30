@@ -95,6 +95,34 @@ func queueAlertNotifications(ctx context.Context, tx pgx.Tx, fallback AlertDeliv
 	if err != nil {
 		return err
 	}
+	return insertAlertNotifications(ctx, tx, d, tenantID, alertID, alertType, severity, summary, now)
+}
+
+// queueServerNotifications sends an alert about the server itself to the server's recipient.
+// Only when the server has none and holds one company does that company's recipient stand
+// in, channel by channel; with several companies nobody is mailed.
+func queueServerNotifications(ctx context.Context, tx pgx.Tx, server AlertDelivery, tenantID, alertID, alertType, severity, summary string, now time.Time) error {
+	several, err := serverHasSeveralTenants(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if !several {
+		own, err := tenantAlertDelivery(ctx, tx, tenantID, AlertDelivery{})
+		if err != nil {
+			return err
+		}
+		if server.EmailTo == "" {
+			server.EmailTo = own.EmailTo
+		}
+		if server.TelegramChat == "" {
+			server.TelegramChat = own.TelegramChat
+		}
+	}
+	return insertAlertNotifications(ctx, tx, server, tenantID, alertID, alertType, severity, summary, now)
+}
+
+// insertAlertNotifications words the alert and queues it for each usable channel of d.
+func insertAlertNotifications(ctx context.Context, tx pgx.Tx, d AlertDelivery, tenantID, alertID, alertType, severity, summary string, now time.Time) error {
 	subject, body, err := alertMessage(ctx, tx, ids.Normalize(alertID), alertType, severity, summary, now)
 	if err != nil {
 		return err

@@ -248,6 +248,13 @@ BEGIN
         GRANT SELECT, INSERT, UPDATE ON public.notification_read TO cendoryx_app;
     END IF;
 END $$;
+-- Update approvals (migration 0073). Guarded like the table above.
+DO $$
+BEGIN
+    IF to_regclass('public.update_approval') IS NOT NULL THEN
+        GRANT SELECT, INSERT, UPDATE ON public.update_approval TO cendoryx_app;
+    END IF;
+END $$;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 -- In-app backup role (created by the installers, ADR 0027). The dashboard updater runs
 -- migrations without an installer, so new tables and sequences need their read grant here.

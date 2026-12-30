@@ -60,7 +60,7 @@ func handleListAlerts(w http.ResponseWriter, r *http.Request, opts Options, s st
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "status must be open, acknowledged or resolved"})
 		return
 	}
-	filter := store.AlertFilter{Status: status, Type: q.Get("type"), SiteID: q.Get("site_id")}
+	filter := store.AlertFilter{Status: status, Type: q.Get("type"), SiteID: q.Get("site_id"), InstanceAdmin: s.InstanceAdmin}
 	if filter.SiteID != "" && !ids.IsUUID(filter.SiteID) {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "site_id must be a UUID"})
 		return

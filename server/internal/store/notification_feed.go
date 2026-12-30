@@ -77,6 +77,12 @@ var notificationKinds = map[string]struct{ category, severity string }{
 	"backup.failed":              {"server", "critical"},
 	"update_run":                 {"server", "critical"},
 	"remote_task_execution":      {"server", "warning"},
+	"update.available":           {"server", "info"},
+	"update.overdue_30":          {"server", "warning"},
+	"update.overdue_60":          {"server", "critical"},
+	"update.security":            {"server", "critical"},
+	"update.unsupported":         {"server", "critical"},
+	"update.not_started":         {"server", "warning"},
 }
 
 // maxNotificationGroups caps one answer; the feed says when there is more.
@@ -88,7 +94,7 @@ const maxNotificationGroups = 100
 const (
 	activeEvents = `SELECT a.type, a.device_id, a.raised_at AS at, NULL::timestamptz AS expires_at
 	  FROM alert a
-	 WHERE a.status IN ('open', 'acknowledged') AND ($1 OR a.type <> 'backup.failed')
+	 WHERE a.status IN ('open', 'acknowledged') AND ($1 OR (a.type <> 'backup.failed' AND a.type NOT LIKE 'update.%'))
 	UNION ALL
 	SELECT 'update_run', NULL, COALESCE(u.finished_at, u.started_at), NULL
 	  FROM update_run u
@@ -109,7 +115,7 @@ const (
 	finishedEvents = `SELECT a.type, a.device_id, a.resolved_at AS at, NULL::timestamptz AS expires_at
 	  FROM alert a
 	 WHERE a.status = 'resolved' AND a.resolved_at > $3::timestamptz - interval '7 days'
-	   AND ($1 OR a.type <> 'backup.failed')
+	   AND ($1 OR (a.type <> 'backup.failed' AND a.type NOT LIKE 'update.%'))
 	UNION ALL
 	SELECT 'update_run', NULL, e.ended, NULL
 	  FROM update_run u
