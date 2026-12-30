@@ -654,10 +654,17 @@ function SecureMsiCache {
     # A file or a link planted under the name would send the rights somewhere else.
     if ($item -and (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) { $item.Delete() }
     New-Item -ItemType Directory -Force -Path $cache | Out-Null
-    Exec 'icacls.exe' @($cache, '/setowner', '*S-1-5-32-544', '/T', '/C', '/L') | Out-Null
+    Exec 'icacls.exe' @($cache, '/setowner', '*S-1-5-32-544', '/L') | Out-Null
+    # Drops rights planted on the folder itself; Restrict only replaces the inherited ones.
+    Exec 'icacls.exe' @($cache, '/reset', '/L') | Out-Null
     Restrict $cache @()
-    # What was already there keeps no rights of its own.
-    if (Get-ChildItem -Force -LiteralPath $cache) { Exec 'icacls.exe' @((Join-Path $cache '*'), '/reset', '/T', '/C', '/L') | Out-Null }
+    # Links inside go (never what they point at); files keep no rights of their own. No /T:
+    # nothing here walks into a folder.
+    Get-ChildItem -Force -LiteralPath $cache | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { $_.Delete() }
+    if (Get-ChildItem -Force -LiteralPath $cache) {
+        Exec 'icacls.exe' @((Join-Path $cache '*'), '/setowner', '*S-1-5-32-544', '/C', '/L') | Out-Null
+        Exec 'icacls.exe' @((Join-Path $cache '*'), '/reset', '/C', '/L') | Out-Null
+    }
 }
 
 function SecureFiles {

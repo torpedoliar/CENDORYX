@@ -2,7 +2,8 @@
 #   1. agent.wxs builds only as an x64 package, and the built MSI's tables say so;
 #   2. the MDM and License Server MSIs stop an upgrade when the backup before it fails;
 #   3. no MSI restarts the machine by itself, and a repair stops the services before the files;
-#   4. an MDM upgrade keeps the installed version's package for Rollback, for administrators only.
+#   4. an MDM upgrade keeps the installed version's package for Rollback, for administrators only,
+#      and never through a link.
 # Needs the WiX v4 tool (dotnet tool install --global wix --version 4.0.5) on PATH.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
@@ -145,57 +146,143 @@ try {
     [void]$record.GetType().InvokeMember('StringData', 'SetProperty', $null, $record, @(0, [string](Column $db "SELECT ``Target`` FROM ``CustomAction`` WHERE ``Action``='SetRunPreUpgrade'")))
     $formatted = [string](Com $session 'FormatRecord' @($record))
     foreach ($o in $record, $db, $session) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($o) }
-    $hklm = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products'
-    Check 'the formatted command still reads the Windows Installer cache record' ($formatted.Contains($hklm)) True
+    # Stand-ins for what an unelevated test cannot touch: the Windows Installer records (a key
+    # under HKCU), Windows\Installer (a folder here) and the owner of the locked cache (this
+    # user instead of Administrators). The rights themselves are really set.
+    $records = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\'
+    $lock = 'O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+    [xml]$server = Get-Content -Raw (Join-Path $root 'deploy/windows/cendoryx-server.wxs')
+    $hex = ([guid]$server.Wix.Package.UpgradeCode).ToString('N').ToUpper()
+    function Reversed([string]$text) { $c = $text.ToCharArray(); [array]::Reverse($c); -join $c }
+    $packed = (Reversed $hex.Substring(0, 8)) + (Reversed $hex.Substring(8, 4)) + (Reversed $hex.Substring(12, 4))
+    for ($i = 16; $i -lt 32; $i += 2) { $packed += Reversed $hex.Substring($i, 2) }
+    Check 'the command looks the product up by its UpgradeCode' ($formatted.Contains("UpgradeCodes\$packed")) True
+    Check 'the command locks the cache to SYSTEM and Administrators' ($formatted.Contains($lock)) True
     $key = 'HKCU:\Software\CendoryxMsiCheck-' + [guid]::NewGuid().ToString('N')
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     if ($formatted -notmatch '^"([^"]+)"\s+(.*)$') { throw "unexpected formatted command line: $formatted" }
-    $exe = $Matches[1]; $arguments = $Matches[2].Replace($hklm, "$key\Products")
-    $cache = Join-Path $tmp 'Cendoryx\data\updater-cache'
-    function Product([string]$id, [string]$productName, [string]$version, [string]$package) {
-        $k = "$key\Products\$id\InstallProperties"
+    $exe = $Matches[1]
+    $arguments = $Matches[2].Replace($records, "$key\").Replace('$env:SystemRoot', "'$tmp\Windows'")
+    $data = Join-Path $tmp 'Cendoryx\data'
+    $cache = Join-Path $data 'updater-cache'
+    $elsewhere = Join-Path $tmp 'elsewhere'
+    $windows = Join-Path $tmp 'Windows\Installer'
+    New-Item -ItemType Directory -Force -Path $windows | Out-Null
+    $package = Join-Path $windows '1a2b3c.msi'
+    Set-Content $package 'the installed package' -NoNewline
+    function Product([string]$id, [string]$version, [string]$local, [bool]$ours = $true, [string]$name = 'Cendoryx Server') {
+        $k = "$key\UserData\S-1-5-18\Products\$id\InstallProperties"
         New-Item -Path $k -Force | Out-Null
-        foreach ($v in @{ DisplayName = $productName; DisplayVersion = $version; LocalPackage = $package }.GetEnumerator()) {
+        foreach ($v in @{ DisplayName = $name; DisplayVersion = $version; LocalPackage = $local }.GetEnumerator()) {
             Set-ItemProperty -Path $k -Name $v.Key -Value $v.Value
         }
+        if ($ours) {
+            if (-not (Test-Path "$key\UpgradeCodes\$packed")) { New-Item -Path "$key\UpgradeCodes\$packed" -Force | Out-Null }
+            Set-ItemProperty -Path "$key\UpgradeCodes\$packed" -Name $id -Value ''
+        }
     }
-    function Upgrade([string]$installed, [int]$backup = 0) {
-        Remove-Item -Recurse -Force $cache -ErrorAction SilentlyContinue
-        New-Item -ItemType Directory -Force -Path $cache | Out-Null
-        foreach ($v in '0.2.0', '0.3.0', '0.4.0') { Set-Content (Join-Path $cache "cendoryx-server-$v-x64.msi") "old $v" -NoNewline }
-        Set-Content (Join-Path $cache 'mine.msi') 'mine' -NoNewline
+    # Removes a link without ever going through it.
+    function Unlink([string]$path) {
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -match 'ReparsePoint')) { $item.Delete() }
+    }
+    function Files([string]$folder) {
+        foreach ($v in '0.2.0', '0.3.0', '0.4.0') { Set-Content (Join-Path $folder "cendoryx-server-$v-x64.msi") "old $v" -NoNewline }
+        Set-Content (Join-Path $folder 'mine.msi') 'mine' -NoNewline
+    }
+    function Snapshot([string]$folder) {
+        $list = Get-ChildItem -LiteralPath $folder -Force -Recurse | Sort-Object FullName | ForEach-Object {
+            if ($_.PSIsContainer) { $_.FullName } else { $_.FullName + '=' + (Get-Content -Raw -LiteralPath $_.FullName) }
+        }
+        return (@($list) + (Get-Acl -LiteralPath $folder).Sddl) -join ';'
+    }
+    function Upgrade([string]$installed, [int]$backup = 0, [scriptblock]$plant = $null, [string]$sddl = "O:${me}D:PAI(A;OICI;FA;;;$me)(A;OICI;FA;;;SY)") {
+        Unlink (Join-Path $cache 'cendoryx-server-0.3.0-x64.msi'); Unlink $cache; Unlink $data
+        Remove-Item -Recurse -Force $data, $elsewhere -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $cache, $elsewhere | Out-Null
+        Files $cache
         Set-Content (Join-Path $app 'VERSION') $installed -NoNewline
         Set-Content -Path (Join-Path $app 'setup.ps1') -Value "param([string]`$Mode) exit $backup"
-        $p = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $tmp 'out.txt')
+        Set-Content -Path $log -Value ''
+        if ($plant) { & $plant }
+        $script:before = Snapshot $elsewhere
+        $line = $arguments.Replace($lock, $sddl)
+        $p = Start-Process -FilePath $exe -ArgumentList $line -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $tmp 'out.txt')
+        $null = $p.Handle   # Windows PowerShell 5.1 loses the exit code without it
         if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'the RunPreUpgrade command did not end' }
         return $p.ExitCode
     }
-    function Cached { (@(Get-ChildItem $cache | Sort-Object Name | ForEach-Object Name) -join ' ') }
+    function Cached { (@(Get-ChildItem -LiteralPath $cache -Force | Sort-Object Name | ForEach-Object Name) -join ' ') }
+    function Skipped([string]$label, [int]$code, [string]$expected) {
+        Check "${label}: the upgrade goes on" $code 0
+        Check "${label}: the cache is left alone" (Cached) $expected
+        Check "${label}: logged" ([bool](Select-String -Path $log -Pattern 'Rollback will not be offered' -Quiet)) True
+    }
     $all = 'cendoryx-server-0.2.0-x64.msi cendoryx-server-0.3.0-x64.msi cendoryx-server-0.4.0-x64.msi mine.msi'
     $programData = $env:ProgramData
     try {
         $env:ProgramData = $tmp
-        $package = Join-Path $tmp 'local package.msi'
-        Set-Content $package 'the installed package' -NoNewline
-        Product 'A' 'Cendoryx License Server' '0.3.0' (Join-Path $tmp 'out.txt')
-        Product 'B' 'Cendoryx Server' '0.3.0' $package
-        Check 'upgrade exit code' (Upgrade '0.3.0') 0
+        Product 'B' '0.3.0' $package
+        Product 'A' '0.3.0' (Join-Path $windows 'other-product.msi') $false 'Cendoryx License Server'
+
+        $open = {
+            $acl = Get-Acl -LiteralPath $cache
+            $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule('Everyone', 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+            Set-Acl -LiteralPath $cache -AclObject $acl
+        }
+        Check 'upgrade exit code' (Upgrade '0.3.0' 0 $open) 0
         Check 'only the installed and the new version stay' (Cached) 'cendoryx-server-0.3.0-x64.msi cendoryx-server-0.4.0-x64.msi mine.msi'
         Check 'the kept package is the Windows Installer copy' ((Get-FileHash (Join-Path $cache 'cendoryx-server-0.3.0-x64.msi')).Hash) ((Get-FileHash $package).Hash)
+        $rights = (Get-Acl -LiteralPath $cache).Sddl
+        Check 'a right planted on the cache is gone' ($rights -match ';WD\)') False
+        Check 'the cache no longer inherits' ((Get-Acl -LiteralPath $cache).AreAccessRulesProtected) True
+
         Check 'a failed backup exit code' (Upgrade '0.3.0' 1) 1
         Check 'a failed backup leaves the cache' (Cached) $all
         Check 'same version exit code' (Upgrade '0.4.0') 0
         Check 'the same version leaves the cache' (Cached) $all
-        Remove-Item $package
-        Check 'a missing package does not stop the upgrade' (Upgrade '0.3.0') 0
-        Check 'a missing package leaves the cache' (Cached) $all
-        Check 'a missing package is logged' ([bool](Select-String -Path $log -Pattern 'Rollback will not be offered' -Quiet)) True
+
+        $code = Upgrade '0.3.0' 0 { Remove-Item -Recurse -Force $cache; Files $elsewhere; New-Item -ItemType Junction -Path $cache -Target $elsewhere | Out-Null }
+        Check 'updater-cache is a link: the upgrade goes on' $code 0
+        Check 'updater-cache is a link: its target is untouched' (Snapshot $elsewhere) $before
+        $code = Upgrade '0.3.0' 0 {
+            Remove-Item -Recurse -Force $data
+            New-Item -ItemType Directory -Path (Join-Path $elsewhere 'updater-cache') | Out-Null
+            Files (Join-Path $elsewhere 'updater-cache')
+            New-Item -ItemType Junction -Path $data -Target $elsewhere | Out-Null
+        }
+        Check 'data is a link: the upgrade goes on' $code 0
+        Check 'data is a link: its target is untouched' (Snapshot $elsewhere) $before
+        $code = Upgrade '0.3.0' 0 {
+            Remove-Item (Join-Path $cache 'cendoryx-server-0.3.0-x64.msi')
+            New-Item -ItemType Junction -Path (Join-Path $cache 'cendoryx-server-0.3.0-x64.msi') -Target $elsewhere | Out-Null
+        }
+        Check 'a link under the package name: the upgrade goes on' $code 0
+        Check 'a link under the package name: its target is untouched' (Snapshot $elsewhere) $before
+
+        Skipped 'the rights cannot be set' (Upgrade '0.3.0' 0 $null 'not a descriptor') $all
+        Skipped 'VERSION is not a version' (Upgrade '0.3.0\..\x') $all
+        Product 'B' '0.3.0' (Join-Path $tmp 'out.txt')
+        Skipped 'a package outside Windows\Installer' (Upgrade '0.3.0') $all
+        Product 'B' '0.3.0' (Join-Path $windows 'gone.msi')
+        Skipped 'a missing package' (Upgrade '0.3.0') $all
+        Remove-Item "$key\UpgradeCodes" -Recurse
+        Product 'B' '0.3.0' $package $false
+        Skipped 'a product with another UpgradeCode' (Upgrade '0.3.0') $all
+        Product 'B' '0.3.0' $package
+        # A destination that cannot be replaced stands for any failed copy.
+        $script:held = $null
+        $code = Upgrade '0.3.0' 0 { $script:held = [IO.File]::Open((Join-Path $cache 'cendoryx-server-0.3.0-x64.msi'), 'Open', 'Read', 'None') }
+        $script:held.Dispose()
+        Skipped 'a failed copy' $code $all
     } finally {
         $env:ProgramData = $programData
+        Unlink (Join-Path $cache 'cendoryx-server-0.3.0-x64.msi'); Unlink $cache; Unlink $data
         Remove-Item -Recurse -Force $key -ErrorAction SilentlyContinue
     }
 
-    # Its rights: icacls needs elevation, so the calls are recorded. A link planted by the
-    # service goes, and what it points at stays.
+    # Its rights in setup.ps1: icacls /setowner needs elevation, so the calls are recorded.
+    # A link planted by the service goes, and what it points at stays.
     Set-Content (Join-Path $tmp 'acl.ps1') @'
 param($Script)
 . $Script
@@ -208,15 +295,20 @@ New-Item -ItemType Junction -Path $cache -Target $elsewhere | Out-Null
 SecureMsiCache
 "link=$([bool]((Get-Item $cache -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) target=$(Test-Path (Join-Path $elsewhere 'keep.txt'))"
 Set-Content (Join-Path $cache 'a.msi') 'x'
+New-Item -ItemType Junction -Path (Join-Path $cache 'b.msi') -Target $elsewhere | Out-Null
 SecureMsiCache
+"inner=$(Test-Path (Join-Path $cache 'b.msi')) target=$(Test-Path (Join-Path $elsewhere 'keep.txt'))"
 Get-Content (Join-Path $Root 'icacls.txt')
 '@
     $env:CENDORYX_SETUP_TEST_ROOT = Join-Path $tmp 'acl-root'
     try { $acl = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'acl.ps1') -Script (Join-Path $root 'deploy\windows\setup.ps1')) -join "`n" }
     finally { Remove-Item Env:CENDORYX_SETUP_TEST_ROOT }
     Check 'a planted link is replaced, its target kept' ($acl -match 'link=False target=True') True
+    Check 'a link inside the cache goes, its target kept' ($acl -match 'inner=False target=True') True
+    Check 'rights planted on the folder are reset first' ($acl -match 'updater-cache /reset /L\n[^\n]*updater-cache /inheritance:r') True
     Check 'the cache is for SYSTEM and Administrators only' ($acl -match 'updater-cache /inheritance:r /grant:r \*S-1-5-18:\(OI\)\(CI\)F /grant:r \*S-1-5-32-544:\(OI\)\(CI\)F(\n|$)') True
     Check 'files already there lose their own rights' ($acl -match 'updater-cache\\\* /reset') True
+    Check 'no rights change walks into a folder' ($acl -match ' /T( |\n|$)') False
     Check 'SecureFiles secures the cache' ([bool]((Get-Content -Raw (Join-Path $root 'deploy/windows/setup.ps1')) -match '(?s)function SecureFiles \{.*?\n    SecureMsiCache\r?\n')) True
 
     # A failing backup now stops the upgrade, so it must not fail by itself: an empty data
