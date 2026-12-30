@@ -56,7 +56,7 @@ try {
     go build -buildvcs=false -trimpath -ldflags $ldflags -o (Join-Path $stage 'cendoryx-updater.exe') ./cmd/updater
     if ($LASTEXITCODE -ne 0) { throw 'build cendoryx-updater.exe failed' }
 } finally { Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue; Pop-Location }
-Copy-Item (Join-Path $PSScriptRoot 'windows/setup.ps1'), (Join-Path $PSScriptRoot 'windows/retention.ps1') $stage
+Copy-Item (Join-Path $PSScriptRoot 'windows/setup.ps1'), (Join-Path $PSScriptRoot 'windows/retention.ps1'), (Join-Path $PSScriptRoot 'windows/recovery.ps1') $stage
 # The map package helpers and the double-click installer travel with the MSI; the map
 # signing key is pinned into setup.ps1 from keys/map-signing.pub (public, never the
 # private key), so the installer itself carries the trust anchor.

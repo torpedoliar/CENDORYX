@@ -7,6 +7,10 @@
 #   5. the MDM backup role's password works inside its URL, on new and on existing installs;
 #   6. an MSI rollback stops the failed version's services and starts the installed version
 #      again, and only reports success once that version answers ready with its own version.
+#   7. before InstallFiles the updater state folder is locked to SYSTEM/Administrators (a link
+#      is refused); recovery.ps1 ships in the package and the installer copies it beside
+#      ProgramData with a SYSTEM startup task; recovery.ps1 keeps a healthy version, repairs at
+#      most once per run from the registered product's cached package, and stops when unsure.
 # Needs the WiX v4 tool (dotnet tool install --global wix --version 4.0.5) on PATH.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
@@ -122,6 +126,28 @@ try {
         Check "$name rollback stop names the failed version's two services, not the database" ($command.StartsWith($stopLine) -and -not $command.Contains($services[0])) True
         $line = Value "SELECT ``Target`` FROM ``CustomAction`` WHERE ``Action``='SetRunRollbackStart'"
         Check "$name rollback start runs the installed script in start mode" ($line -match ('(?s)-File "\[INSTALLFOLDER\]' + [regex]::Escape($package.Script) + '" -Mode start$')) True
+        # K10 boot recovery: the updater state folder is locked before InstallFiles (MSI code,
+        # so an installed setup script from an older release cannot break it), and recovery.ps1
+        # ships in the package so the installer can copy it beside ProgramData.
+        Check "$name locks the updater state after the backup and before InstallFiles" ((Seq 'RunLockState') -gt (Seq 'RunPreUpgrade') -and (Seq 'RunLockState') -lt (Seq 'InstallFiles') -and (Seq 'InstallInitialize') -lt (Seq 'RunLockState')) True
+        Check "$name locks the updater state on install, upgrade and repair, not removal" (Condition 'RunLockState') 'NOT (REMOVE~="ALL")'
+        # Deferred WixQuietExec return=check has Type 3073 (ignore is 3137): a refused state
+        # folder stops the installation before anything is replaced.
+        Check "$name lock state action is checked (a refused folder stops the install)" ([string](Value "SELECT ``Type`` FROM ``CustomAction`` WHERE ``Action``='RunLockState'")) ([string](Value "SELECT ``Type`` FROM ``CustomAction`` WHERE ``Action``='RunSetup'")) True
+        $line = Value "SELECT ``Target`` FROM ``CustomAction`` WHERE ``Action``='SetRunLockState'"
+        $command = [regex]::Match($line, '-Command "(.*)"$').Groups[1].Value
+        Check "$name lock state runs as MSI code in Windows PowerShell" (($command.Contains('ErrorActionPreference')) -and (-not ($command -match '-File ')) -and ($command -match 'New-Item -ItemType Directory -Force -Path')) True
+        $errors = $null
+        [void][Management.Automation.Language.Parser]::ParseInput($command, [ref]$null, [ref]$errors)
+        Check "$name lock state command parses" ($command -ne '' -and -not $errors) True
+        Check "$name lock state command has no MSI property brackets" ($command -notmatch '\[') True
+        Check "$name lock state command refuses links and limits the state folder to SYSTEM/Admin" ($command -match 'ReparsePoint' -and $command.Contains('O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')) True
+        Check "$name lock state command is not the installed script (older releases lack the mode)" (-not ($command -match '-File ')) True
+        Check "$name package ships recovery.ps1" (@(Column $db "SELECT ``FileName`` FROM ``File`` WHERE ``FileName``='recovery.ps1'").Count) 1
+        $srcText = Get-Content -Raw (Join-Path $root "deploy/windows/$($package.Script)")
+        Check "$name installer copies recovery.ps1 to ProgramData and registers a SYSTEM startup task" ([bool]($srcText -match '(?s)function EnsureRecoveryTask \{.*?Copy-Item -LiteralPath \$src -Destination \(Join-Path \$RecoveryDir ''recovery\.ps1''\).*?New-ScheduledTaskTrigger -AtStartup.*?UserId ''SYSTEM''.*?Register-ScheduledTask -TaskName \$RecoveryTask')) True
+        Check "$name install and restore register the boot recovery task" ([regex]::Matches($srcText, '(?s)(EnsureRetentionTask\s+)?EnsureRecoveryTask\s+Start-Service \$Service').Count) 2
+        Check "$name uninstall removes the boot recovery task and its copy" ([bool]($srcText -match '(?s)Unregister-ScheduledTask -TaskName \$RecoveryTask.*?Remove-Item -LiteralPath \$RecoveryDir')) True
         [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
     }
 
@@ -491,6 +517,107 @@ try { DoRollbackStart } catch { $script:failure = $_.Exception.Message }
                 }
             }
         }
+    }
+    # --- Boot recovery (recovery.ps1): verdicts, bounded wait, at-most-once repair -----------
+    # Dot-sourced with the real functions; only the Windows callers a non-elevated test cannot
+    # use are hooked (service status, ready probe, msiexec repair, MSI idle, and trusting the
+    # test user as the owner of the scratch state folder, the way Administrators owns the real
+    # one). The package lookup uses a scratch registry root. Nothing installed is touched.
+    $rec = Join-Path $root 'deploy/windows/recovery.ps1'
+    $recText = Get-Content -Raw $rec
+    $errors = $null
+    [void][Management.Automation.Language.Parser]::ParseFile($rec, [ref]$null, [ref]$errors)
+    Check 'recovery.ps1 parses' (-not $errors) True
+    Check 'recovery.ps1 holds the mutex the updater waits on' ($recText.Contains('Global\CendoryxUpdaterState') -and (Get-Content -Raw (Join-Path $root 'server/internal/updater/state_lock_windows.go')).Contains('Global\CendoryxUpdaterState')) True
+    Check 'recovery.ps1 waits for Windows Installer before acting' ($recText.Contains('Global\_MSIExecute') -and $recText.Contains('if (-not (Wait-MsiIdle $MsiWaitSeconds))')) True
+    Check 'recovery.ps1 records the repair before running msiexec /fa' ([bool]($recText -match '(?s)Write-DurableFile \(Join-Path \$StateDir ''recovery-repair\.json''\).*\n\s*Write-RecoveryLog \$Root \("run \{0\}: repairing.*\n\s*\$code = Invoke-MsiRepair')) True
+    Check 'recovery.ps1 never restores a database or deletes data' (-not ($recText -match 'pg_restore|restoreDB|DROP DATABASE|Remove-Item[^\n]*\\data')) True
+
+    Set-Content (Join-Path $tmp 'recovery-test.ps1') @'
+param($Script, $ScenarioFile, $TestRoot)
+$ErrorActionPreference = 'Stop'
+$Scenario = Get-Content -Raw -LiteralPath $ScenarioFile | ConvertFrom-Json
+. $Script
+$Root = $TestRoot
+$StateDir = Join-Path $Root 'updater-state'
+$script:calls = New-Object Collections.ArrayList
+$script:repairRan = $false
+$script:svc = @{ 'CendoryxPostgreSQL' = 'Running'; 'Cendoryx' = 'Stopped' }
+$script:repairCode = 0
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$script:InstallerRegRoot = Join-Path $Root 'reg\'
+$script:TestHooks = @{
+    TrustedOwner = $me
+    GetService = { param($n) $script:svc[$n] }
+    StartService = { param($n) [void]$script:calls.Add("start $n"); $script:svc[$n] = 'Running' }
+    Ready = {
+        param($r, $v)
+        if ($script:repairRan -and $Scenario.AnswerAfterRepair) { return $Scenario.AnswerAfterRepair }
+        if ($script:repairRan) { return '' }
+        if ($Scenario.Live) { return $Scenario.Live }
+        return ''
+    }
+    MsiRepair = {
+        param($p, $l)
+        $script:repairRan = $true
+        [void]$script:calls.Add("repair $p")
+        if ($Scenario.RepairRecordedBefore -ne $null) { [void]$script:calls.Add("recorded=" + (Test-Path (Join-Path $StateDir 'recovery-repair.json'))) }
+        return $script:repairCode
+    }
+    MsiIdle = { [bool]$Scenario.MsiIdle }
+}
+if ($Scenario.Package) {
+    $uc = $Scenario.UpgradeCode
+    $pk = Join-Path $script:InstallerRegRoot ('UpgradeCodes\' + (Get-PackedGuid $uc))
+    New-Item -Path $pk -Force | Out-Null
+    Set-ItemProperty -Path $pk -Name $Scenario.BundleId -Value ''
+    $ip = Join-Path $script:InstallerRegRoot ('UserData\S-1-5-18\Products\' + $Scenario.BundleId + '\InstallProperties')
+    New-Item -Path $ip -Force | Out-Null
+    Set-ItemProperty -Path $ip -Name LocalPackage -Value $Scenario.Package
+    Set-ItemProperty -Path $ip -Name DisplayVersion -Value $Scenario.DisplayVersion
+    $cp = Join-Path $script:InstallerRegRoot ('Classes\Installer\Products\' + $Scenario.BundleId)
+    New-Item -Path $cp -Force | Out-Null
+    Set-ItemProperty -Path $cp -Name PackageCode -Value $Scenario.PackageCode
+}
+$conf = "CENDORYX_UPDATER_PRODUCT=cendoryx`r`nCENDORYX_UPDATER_READY_URL=http://127.0.0.1:18080/readyz`r`nCENDORYX_UPDATER_VERSION_URL=http://127.0.0.1:18080/v1/version`r`nCENDORYX_UPDATER_TARGET_SERVICE=Cendoryx`r`n"
+[IO.File]::WriteAllText((Join-Path $StateDir 'updater.conf.valid'), $conf)
+$verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -PgService 'CendoryxPostgreSQL' -UpdaterService 'CendoryxUpdater' -UpgradeCode $(if ($Scenario.UpgradeCode) { $Scenario.UpgradeCode } else { '{3F1C2B8E-6A0D-4C55-9E21-7B4D0F6A9C13}' }) -MsiWaitSeconds 1 -PgWaitSeconds 1 -ReadyWaitSeconds 1 -LockWaitSeconds 1 -RepairWaitSeconds 1
+"verdict=$verdict"
+"calls=$($script:calls -join ',')"
+"state=$(Test-Path (Join-Path $StateDir 'updater-state.json'))"
+"repair=$(Test-Path (Join-Path $StateDir 'recovery-repair.json'))"
+"log=$((Get-Content -Path (Join-Path $Root 'logs\recovery.log') -ErrorAction SilentlyContinue) -join ' | ')"
+'@
+    $uc = '{3F1C2B8E-6A0D-4C55-9E21-7B4D0F6A9C13}'
+    $bundleId = 'A9F7D98606D8D8D4E994A6E2D57CB00C'
+    $winInstaller = Join-Path $tmp 'Windows\Installer'
+    New-Item -ItemType Directory -Force -Path $winInstaller | Out-Null
+    $fakePkg = Join-Path $winInstaller 'cached.msi'
+    Set-Content -Path $fakePkg -Value 'not a real msi' -NoNewline
+    $recTests = @(
+        @{ Name = 'healthy target kept'; Live = '0.6.1-uji'; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'ok'; Calls = ''; State = 'True'; Repair = 'False' },
+        @{ Name = 'healthy previous version kept'; Live = '0.6.0-uji'; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'rolled_back'; Calls = ''; State = 'True'; Repair = 'False' },
+        @{ Name = 'another version answers: stop'; Live = '0.5.0'; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False' },
+        @{ Name = 'no version and no registered product: stop'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False' },
+        @{ Name = 'repair already recorded for this run: do not repair again'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'True'; RepairRecord = $true }
+    )
+    foreach ($t in $recTests) {
+        $rr = Join-Path $tmp ('rec-' + ($t.Name -replace '[^a-z0-9]', ''))
+        Remove-Item -Recurse -Force $rr -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path (Join-Path $rr 'updater-state'), (Join-Path $rr 'logs') | Out-Null
+        Set-Content -Path (Join-Path $rr 'updater-state\updater-state.json') -Value ('{"run_id":"r1","phase":"install","from_version":"' + $t.From + '","to_version":"' + $t.To + '","started_at":"2026-12-30T00:00:00Z"}')
+        if ($t.RepairRecord) { Set-Content -Path (Join-Path $rr 'updater-state\recovery-repair.json') -Value '{"run_id":"r1","package":"x","revision":"X"}' }
+        $scenario = [ordered]@{ Live = $t.Live; To = $t.To; From = $t.From; MsiIdle = $true }
+        $json = $scenario | ConvertTo-Json -Compress
+        $scenarioFile = Join-Path $rr 'scenario.json'
+        Set-Content -Path $scenarioFile -Value $json
+        $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'recovery-test.ps1') -Script $rec -ScenarioFile $scenarioFile -TestRoot $rr) -join "`n"
+        $verdict = [regex]::Match($out, '(?m)^verdict=(.*)$').Groups[1].Value
+        $calls = [regex]::Match($out, '(?m)^calls=(.*)$').Groups[1].Value
+        $stateLeft = [regex]::Match($out, '(?m)^state=(.*)$').Groups[1].Value
+        $repairLeft = [regex]::Match($out, '(?m)^repair=(.*)$').Groups[1].Value
+        $logText = [regex]::Match($out, '(?m)^log=(.*)$').Groups[1].Value
+        Check "recovery: $($t.Name)" ("$verdict|$calls|$stateLeft|$repairLeft") ("$($t.Want)|$($t.Calls)|$($t.State)|$($t.Repair)")
     }
 } finally {
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()

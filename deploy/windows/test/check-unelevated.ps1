@@ -138,6 +138,7 @@ try {
     function EnsureService { }
     function EnsureFirewall { }
     function EnsureRetentionTask { }
+    function EnsureRecoveryTask { }
     function EnsurePostgres { WaitPostgres }
     function Start-Service { param($Name) if (-not (ServerStart)) { throw 'restored server not ready' } }
     function Get-Service { param($Name, $ErrorAction) $null }

@@ -84,6 +84,10 @@ $UpdaterPort = 18910
 $ServiceAccount = 'NT SERVICE\Cendoryx'
 $Db = 'cendoryx'
 $Task = 'Cendoryx custody retention'
+$RecoveryTask = 'Cendoryx update recovery'
+$RecoveryDir = Join-Path $Root 'recovery'
+$StateDir = Join-Path $Root 'updater-state'
+$UpgradeCode = '{3F1C2B8E-6A0D-4C55-9E21-7B4D0F6A9C13}'
 
 New-Item -ItemType Directory -Force -Path $Root, $Logs | Out-Null
 $LogFile = Join-Path $Logs 'setup.log'
@@ -761,6 +765,28 @@ function EnsureFirewall {
     }
 }
 
+# EnsureRecoveryTask copies the boot recovery script (recovery.ps1, shipped in INSTALLFOLDER)
+# beside ProgramData, outside every file the MSI replaces, and registers a startup task as
+# SYSTEM (no login needed). It runs when a power cut left a Windows update half done; see
+# recovery.ps1 and docs/modules/deploy.md.
+function EnsureRecoveryTask {
+    $src = Join-Path $App 'recovery.ps1'
+    if (-not (Test-Path -LiteralPath $src)) { Log 'warning: recovery.ps1 is not in the package; boot recovery is not installed'; return }
+    New-Item -ItemType Directory -Force -Path $RecoveryDir | Out-Null
+    $rc = Get-Item -LiteralPath $RecoveryDir -Force -ErrorAction SilentlyContinue
+    if ($rc -and ($rc.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Fail "$RecoveryDir is a link (reparse point); refusing to install boot recovery" }
+    Restrict $RecoveryDir @()
+    Copy-Item -LiteralPath $src -Destination (Join-Path $RecoveryDir 'recovery.ps1') -Force
+    $dst = Join-Path $RecoveryDir 'recovery.ps1'
+    Exec 'icacls.exe' @($dst, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
+    $arg = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Root "{1}" -StateDir "{2}" -Service "{3}" -PgService "{4}" -UpdaterService "{5}" -UpgradeCode "{6}"' -f $dst, $Root, $StateDir, $Service, $PgService, $UpdaterService, $UpgradeCode
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 60)
+    Register-ScheduledTask -TaskName $RecoveryTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+}
+
 function EnsureRetentionTask {
     # Custody retention is a privileged job (ADR 0025): a daily task as SYSTEM, reading the
     # cluster password from the protected file.
@@ -1001,6 +1027,7 @@ function DoInstall {
     SecureFiles
     EnsureFirewall
     EnsureRetentionTask
+    EnsureRecoveryTask
     Start-Service $Service
     if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
     if (-not (WaitReady)) {
@@ -1028,6 +1055,8 @@ function DoUninstall {
         Exec 'sc.exe' @('delete', $Service) | Out-Null
     }
     Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $RecoveryTask -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $RecoveryDir -Recurse -Force -ErrorAction SilentlyContinue
     Get-NetFirewallRule -DisplayName 'Cendoryx dashboard', 'Cendoryx devices' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     if (Get-Service $PgService -ErrorAction SilentlyContinue) {
         Stop-Service $PgService -Force -ErrorAction SilentlyContinue
@@ -1126,6 +1155,7 @@ function DoRestore {
     SecureFiles
     EnsureFirewall
     EnsureRetentionTask
+    EnsureRecoveryTask
     Start-Service $Service
     if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
     if (-not (WaitReady)) { Fail 'the restored server did not become ready' }
