@@ -172,6 +172,11 @@ func newEngine(cfg Config, keys license.KeyRing, svc ServiceController) *Engine 
 		// A 0.4.0 updater publishes the agent APK as root and only then replaces itself with
 		// this one, so this start is where that gets repaired.
 		e.adoptServiceFiles(e.historyPath(), e.cfg.APKDir)
+		// Before anything reads or shares updater-backups: sharing would tidy the mode of a folder
+		// whose contents must not be trusted.
+		if err := claimDir(e.backupDir()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("could not take over updater backups", "error", err)
+		}
 		e.shareBackups()
 		e.backfillInstallerCauses()
 	}
@@ -764,9 +769,9 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 		slog.Warn("update failed; rolling back", "product", e.cfg.Product, "to", m.Version, "error", cause)
 		e.classify(rec, cause, reason)
 		j.RestoreDB = rec.MigrationsApplied
-		status, dbErr := e.restore(j, rec)
-		if dbErr != nil {
-			cause = fmt.Errorf("%w (also DB restore failed: %v)", cause, dbErr)
+		status, err := e.restore(j, rec)
+		if err != nil {
+			cause = fmt.Errorf("%w (also %v)", cause, err)
 		}
 		return finish(status, cause)
 	}
@@ -814,14 +819,18 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 	if err := e.reach(j, rec, stepCheck); err != nil {
 		return rollback(reasonUnknown, err)
 	}
+	// The new version takes data from the moment it serves, so its start and health check have
+	// their own time: what the migrations left of theirs must not condemn it.
+	checkCtx, checkDone := context.WithTimeout(base, stepTimeout)
+	defer checkDone()
 	if e.svc != nil {
-		if err := e.svc.Start(work); err != nil {
+		if err := e.svc.Start(checkCtx); err != nil {
 			return rollback(reasonNotHealthy, fmt.Errorf("start service: %w", err))
 		}
 	}
 
 	// 8. Health & version check (/readyz + /v1/version)
-	if err := e.waitReady(work, m.Version); err != nil {
+	if err := e.waitReady(checkCtx, m.Version); err != nil {
 		return rollback(reasonNotHealthy, fmt.Errorf("health check failed: %w", err))
 	}
 
@@ -2117,15 +2126,26 @@ func swapBinaries(binDir string, newBins map[string]string) error {
 
 var copyBinaryFn = copyFileMode
 
-func restoreOldBinaries(binDir string, names []string) {
+// restoreOldBinaries puts back every binary that has a .old and reports what it could not.
+func restoreOldBinaries(binDir string, names []string) error {
+	var errs []error
 	for _, name := range names {
 		dst := filepath.Join(binDir, name)
 		old := dst + ".old"
-		if _, err := os.Stat(old); err == nil {
-			_ = os.Remove(dst)
-			_ = os.Rename(old, dst)
+		if _, err := os.Stat(old); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+		if err := os.Rename(old, dst); err != nil {
+			errs = append(errs, err)
 		}
 	}
+	return errors.Join(errs...)
 }
 
 func renameWithRetry(src, dst string) error {

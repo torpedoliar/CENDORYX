@@ -43,14 +43,16 @@ const (
 	reasonUnknown         = "unknown"
 )
 
-const (
-	// A large database gets an hour to be saved and an hour to come back; everything else
-	// together keeps the old ten minutes.
-	dbTimeout   = time.Hour
-	stepTimeout = 10 * time.Minute
-	// untouchedTimeout is for asking a server that was never stopped.
-	untouchedTimeout = 5 * time.Second
-	dbStartTimeout   = 2 * time.Minute // PostgreSQL may still be starting after a power cut
+// A large database gets an hour to be saved and an hour to come back.
+const dbTimeout = time.Hour
+
+// untouchedTimeout is for asking a server that was never stopped.
+const untouchedTimeout = 5 * time.Second
+
+// Variables so tests can shorten them.
+var (
+	stepTimeout    = 10 * time.Minute // the other steps together
+	dbStartTimeout = 2 * time.Minute  // PostgreSQL may still be starting after a power cut
 )
 
 // RunDetail holds the facts of a failure that may leave the server: numbers and two codes, never
@@ -321,6 +323,7 @@ func (e *Engine) backupDB(ctx context.Context, path string) error {
 		_ = os.Remove(path)
 		return err
 	}
+	_ = os.Chmod(path, 0o640) // whatever the umask, nobody else may write what root restores
 	if err := ops.Check(ctx, path); err != nil {
 		_ = os.Remove(path)
 		return fmt.Errorf("the dump cannot be read back: %w", err)
@@ -328,23 +331,38 @@ func (e *Engine) backupDB(ctx context.Context, path string) error {
 	return nil
 }
 
-func (e *Engine) restoreDB(dump string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), dbTimeout)
-	defer cancel()
-	ops := e.ops()
+// waitDB waits for PostgreSQL to answer.
+func (e *Engine) waitDB() error {
+	if !e.hasDB() {
+		return nil
+	}
 	deadline := time.Now().Add(dbStartTimeout)
 	for {
-		err := ops.Ping(ctx)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := e.ops().Ping(ctx)
+		cancel()
 		if err == nil {
-			break
+			return nil
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("database is not answering: %w", err)
 		}
 		time.Sleep(2 * time.Second)
 	}
-	path := filepath.Join(e.backupDir(), filepath.Base(dump))
-	if !ownedByUpdater(path) {
+}
+
+// trusted reports something in updater-backups that only the updater can have written.
+func (e *Engine) trusted(name string) (string, bool) {
+	path := filepath.Join(e.backupDir(), filepath.Base(name))
+	return path, ownedByUpdater(e.backupDir()) && ownedByUpdater(path)
+}
+
+func (e *Engine) restoreDB(dump string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), dbTimeout)
+	defer cancel()
+	ops := e.ops()
+	path, ok := e.trusted(dump)
+	if !ok {
 		return fmt.Errorf("dump %s is missing", filepath.Base(dump))
 	}
 	// A restore drops the schemas first, so the dump is proven before anything is dropped.
@@ -355,7 +373,8 @@ func (e *Engine) restoreDB(dump string) error {
 }
 
 // restore puts the previous program and migrations back and, when j.RestoreDB, the database. It
-// is safe to run again. The status is rolled_back only if the previous version then answers.
+// is safe to run again. The status is rolled_back only if the previous version then answers;
+// the error says what could not be put back.
 func (e *Engine) restore(j *journal, rec *RunRecord) (string, error) {
 	j.Step, j.Run = stepRestore, *rec
 	if err := e.writeJournal(j); err != nil {
@@ -368,31 +387,42 @@ func (e *Engine) restore(j *journal, rec *RunRecord) (string, error) {
 	if e.svc != nil {
 		_ = e.svc.Stop(context.Background())
 	}
-	restoreOldBinaries(e.cfg.BinDir, j.Bins)
+	binErr := restoreOldBinaries(e.cfg.BinDir, j.Bins)
+	if binErr != nil {
+		binErr = fmt.Errorf("program restore failed: %w", binErr)
+		slog.Error("restore binaries", "error", binErr)
+	}
 	if j.MigBackup != "" && e.cfg.MigrationsDir != "" {
-		backup := filepath.Join(e.backupDir(), filepath.Base(j.MigBackup))
-		if st, err := os.Stat(backup); err == nil && st.IsDir() {
+		backup, ok := e.trusted(j.MigBackup)
+		if st, err := os.Stat(backup); ok && err == nil && st.IsDir() {
 			_ = os.RemoveAll(e.cfg.MigrationsDir)
 			if err := copyDir(backup, e.cfg.MigrationsDir); err != nil {
 				slog.Error("restore migrations", "error", err)
 			}
 		}
 	}
-	var dbErr error
+	// Also when nothing is restored: the previous version cannot answer without its database.
+	dbErr := e.waitDB()
 	if j.RestoreDB && e.hasDB() {
-		if dbErr = e.restoreDB(j.Dump); dbErr == nil {
+		if dbErr == nil {
+			dbErr = e.restoreDB(j.Dump)
+		}
+		if dbErr == nil {
 			rec.DBRestored = true
 		} else {
+			dbErr = fmt.Errorf("DB restore failed: %w", dbErr)
 			slog.Error("database restore during rollback failed", "error", dbErr)
 		}
 	}
 	e.startService()
-	rec.Recovered = e.alive(rec.FromVersion, e.cfg.HealthTimeout)
+	// One binary left new beside a restored one can still answer, so that is not recovered.
+	rec.Recovered = binErr == nil && e.alive(rec.FromVersion, e.cfg.HealthTimeout)
 	rec.DataUnchanged = !j.MigrationsBegun && e.unchanged(j.Applied, j.AppliedKnown)
+	status := "failed"
 	if rec.Recovered {
-		return "rolled_back", dbErr
+		status = "rolled_back"
 	}
-	return "failed", dbErr
+	return status, errors.Join(binErr, dbErr)
 }
 
 // conclude writes the final record of a recovered run and drops the step log.
@@ -474,10 +504,18 @@ func (e *Engine) recoverInterrupted() {
 			_ = os.Remove(filepath.Join(e.backupDir(), filepath.Base(j.Dump)))
 			rec.BackupFile = ""
 		}
+		_ = e.waitDB() // a slow PostgreSQL must not read as a server that stayed down
 		e.notStarted(&rec, nil, reasonInterrupted, true)
 		e.conclude(rec, "failed", cause)
 		return
 	case stepCheck:
+		// The new version may already hold data the dump does not. It gets its full health time
+		// only once PostgreSQL is up, and without PostgreSQL it is not judged at all.
+		if err := e.waitDB(); err != nil {
+			e.startService()
+			e.conclude(rec, "failed", fmt.Errorf("%w: %v; the new version was not checked and the dump was not restored", cause, err))
+			return
+		}
 		e.startService()
 		if e.alive(rec.ToVersion, e.cfg.HealthTimeout) {
 			// shortcut: the pilot APK and the updater's own swap are not redone here; the next
@@ -497,9 +535,9 @@ func (e *Engine) recoverInterrupted() {
 		e.removeJournal()
 		return
 	}
-	status, dbErr := e.restore(j, &rec)
-	if dbErr != nil {
-		cause = fmt.Errorf("%w (also DB restore failed: %v)", cause, dbErr)
+	status, err := e.restore(j, &rec)
+	if err != nil {
+		cause = fmt.Errorf("%w (also %v)", cause, err)
 	}
 	e.conclude(rec, status, cause)
 }
@@ -516,6 +554,7 @@ func (e *Engine) recoverUnlogged() {
 	if e.cfg.BinDir != "" {
 		revertRollbackBinaries(e.cfg.BinDir, targetBinaryNames(e.cfg.Product))
 	}
+	_ = e.waitDB()
 	e.startService()
 	_ = e.waitReadyWithTimeout(context.Background(), "", e.cfg.HealthTimeout)
 	rec.ReasonCode = reasonInterrupted

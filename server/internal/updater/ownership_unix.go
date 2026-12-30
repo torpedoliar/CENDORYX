@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 // adoptForService hands root-owned files to the owner of dataDir, which is the account the
@@ -118,7 +119,8 @@ func shareWithService(dataDir, name string) error {
 		return r.Chmod(p, mode)
 	}
 	top, err := root.Lstat(name)
-	if errors.Is(err, fs.ErrNotExist) || err == nil && !top.IsDir() {
+	// A folder others can write is claimDir's to handle: tidying its mode would make it look trusted.
+	if errors.Is(err, fs.ErrNotExist) || err == nil && (!top.IsDir() || top.Mode().Perm()&0o022 != 0) {
 		return nil
 	}
 	if err != nil {
@@ -144,8 +146,9 @@ func shareWithService(dataDir, name string) error {
 	})
 }
 
-// claimDir makes dir the updater's own. The service owns the folder above it, so what is there
-// may not be what the updater made.
+// claimDir makes dir the updater's own and closed to everyone else's writes. The service owns
+// the folder above it, so it may have made dir itself or left it writable: whatever is inside
+// then is moved aside, never trusted.
 func claimDir(dir string) error {
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -157,13 +160,50 @@ func claimDir(dir string) error {
 	if ownedByUpdater(dir) {
 		return nil
 	}
-	return os.Lchown(dir, os.Geteuid(), -1)
+	// Owner and mode are set on the open folder, so a swapped symlink cannot redirect them.
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.Chown(os.Geteuid(), -1); err != nil {
+		return err
+	}
+	if err := f.Chmod(0o750); err != nil {
+		return err
+	}
+	claimed, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if now, err := root.Stat("."); err != nil || !os.SameFile(claimed, now) {
+		return fmt.Errorf("%s changed while it was taken over", dir)
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil || len(entries) == 0 {
+		return err
+	}
+	aside := fmt.Sprintf("untrusted-%d", time.Now().UnixNano())
+	if err := root.Mkdir(aside, 0o750); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := root.Rename(e.Name(), aside+"/"+e.Name()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// ownedByUpdater reports a real file or folder that the updater's account owns.
+// ownedByUpdater reports a real file or folder that only the updater's account can write.
 func ownedByUpdater(path string) bool {
 	info, err := os.Lstat(path)
-	if err != nil || !(info.IsDir() || info.Mode().IsRegular()) {
+	if err != nil || !(info.IsDir() || info.Mode().IsRegular()) || info.Mode().Perm()&0o022 != 0 {
 		return false
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)

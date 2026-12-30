@@ -43,7 +43,9 @@ type rig struct {
 	dumps    []string                 // paths restored from
 
 	dumpErr, checkErr, migrateErr error
-	dieIn                         string // database call that kills the updater, once
+	dieIn                         string    // database call that kills the updater, once
+	dbReady                       time.Time // PostgreSQL does not answer before this
+	migrateTakes                  time.Duration
 }
 
 func newRig(t *testing.T) *rig {
@@ -62,7 +64,7 @@ func newRig(t *testing.T) *rig {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		if r.serving == "" {
+		if r.serving == "" || time.Now().Before(r.dbReady) {
 			http.Error(w, "down", http.StatusServiceUnavailable)
 			return
 		}
@@ -150,7 +152,12 @@ func (r *rig) db() updater.DBForTest {
 		Applied []string
 	}
 	return updater.DBForTest{
-		Ping: func(context.Context) error { return nil },
+		Ping: func(context.Context) error {
+			if time.Now().Before(r.dbReady) {
+				return errors.New("the database system is starting up")
+			}
+			return nil
+		},
 		Dump: func(ctx context.Context, path string) error {
 			r.log("dump")
 			given(ctx, "dump")
@@ -192,6 +199,7 @@ func (r *rig) db() updater.DBForTest {
 		Migrate: func(context.Context, string) (bool, error) {
 			r.log("migrate")
 			r.data = "migrated"
+			time.Sleep(r.migrateTakes)
 			if r.die("migrate") {
 				runtime.Goexit()
 			}
@@ -445,6 +453,83 @@ func TestInterruptedUpdateIsFinishedOnce(t *testing.T) {
 				t.Fatalf("finished twice: %+v, events %v", again, r.events[events:])
 			}
 		})
+	}
+}
+
+// diedAtCheck leaves an update that died with the new version installed and holding new data.
+func diedAtCheck(t *testing.T) *rig {
+	t.Helper()
+	r := newRig(t)
+	eng := r.engine()
+	eng.SetStepHookForTest(func(step string) {
+		if step == "check" {
+			runtime.Goexit()
+		}
+	})
+	r.apply(eng, "0.2.0")
+	r.data = "written by 0.2.0"
+	return r
+}
+
+// After a power cut PostgreSQL may take longer than the health timeout. The new version must not
+// be judged, and its data thrown away, before the database is up.
+func TestHealthyNewVersionSurvivesASlowDatabaseStart(t *testing.T) {
+	linuxTarget(t)
+	r := diedAtCheck(t)
+	r.dbReady = time.Now().Add(3 * time.Second) // the health timeout is 1s
+	run := r.restart()
+	if run.Status != "succeeded" || r.data != "written by 0.2.0" || slices.Contains(r.events, "restore") {
+		t.Fatalf("run %+v data %q events %v", run, r.data, r.events)
+	}
+}
+
+func TestDatabaseThatNeverStartsRestoresNothing(t *testing.T) {
+	linuxTarget(t)
+	r := diedAtCheck(t)
+	t.Cleanup(updater.SetTimeoutsForTest(time.Minute, 100*time.Millisecond))
+	r.dbReady = time.Now().Add(time.Hour)
+	run := r.restart()
+	if run.Status != "failed" || run.Recovered || run.DBRestored || run.Step != "check" {
+		t.Fatalf("run = %+v", run)
+	}
+	if r.data != "written by 0.2.0" || slices.Contains(r.events, "restore") || r.bins() != [2]string{"0.2.0", "0.2.0"} {
+		t.Fatalf("data %q events %v binaries %v", r.data, r.events, r.bins())
+	}
+	if got := r.dumpFiles(); len(got) != 1 {
+		t.Fatalf("the dump must stay: %v", got)
+	}
+	r.noStepLog()
+}
+
+// Migrations that used up their budget must not fail the health check of a version that serves.
+func TestHealthCheckHasItsOwnTime(t *testing.T) {
+	linuxTarget(t)
+	r := newRig(t)
+	t.Cleanup(updater.SetTimeoutsForTest(200*time.Millisecond, time.Minute))
+	r.migrateTakes = 500 * time.Millisecond
+	run := r.apply(r.engine(), "0.2.0")
+	if run.Status != "succeeded" || slices.Contains(r.events, "restore") {
+		t.Fatalf("run %+v events %v", run, r.events)
+	}
+}
+
+// A binary that cannot be put back must not be reported as recovered, even if the server answers.
+func TestBinaryThatCannotBeRestoredIsNotRecovered(t *testing.T) {
+	linuxTarget(t)
+	r := newRig(t)
+	eng := r.engine()
+	admin := filepath.Join(r.cfg.BinDir, exeName("cendoryx-admin"))
+	eng.SetStepHookForTest(func(step string) {
+		if step == "check" { // a folder that is not empty can be neither removed nor replaced
+			_ = os.Remove(admin)
+			if err := os.MkdirAll(filepath.Join(admin, "x"), 0o750); err != nil {
+				panic(err)
+			}
+		}
+	})
+	run := r.apply(eng, "bad")
+	if run.Status != "failed" || run.Recovered || !strings.Contains(run.ErrorMessage, "program restore failed") {
+		t.Fatalf("run = %+v", run)
 	}
 }
 
