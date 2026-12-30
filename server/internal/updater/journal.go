@@ -1,0 +1,533 @@
+package updater
+
+// The step log of a native update. It is written and fsynced BEFORE each step, so a power cut or
+// a kill leaves a record the next start finishes the run from, once. It lives in updater-backups:
+// root's folder, which the server can read but not change and its own backup skips.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	stepVerify  = "verify"
+	stepBackup  = "backup"
+	stepInstall = "install"
+	stepMigrate = "migrate"
+	stepCheck   = "check"
+	stepRestore = "restore" // step log only: the record keeps the step that failed
+)
+
+const (
+	reasonDiskLow         = "disk_low"
+	reasonBackupFailed    = "backup_failed"
+	reasonBundleInvalid   = "bundle_invalid"
+	reasonLicenseDenied   = "license_denied"
+	reasonServiceStop     = "service_stop_failed"
+	reasonInstallFailed   = "install_failed"
+	reasonMigrationFailed = "migration_failed"
+	reasonNotHealthy      = "not_healthy"
+	reasonInterrupted     = "interrupted"
+	reasonUnknown         = "unknown"
+)
+
+const (
+	// A large database gets an hour to be saved and an hour to come back; everything else
+	// together keeps the old ten minutes.
+	dbTimeout   = time.Hour
+	stepTimeout = 10 * time.Minute
+	// untouchedTimeout is for asking a server that was never stopped.
+	untouchedTimeout = 5 * time.Second
+	dbStartTimeout   = 2 * time.Minute // PostgreSQL may still be starting after a power cut
+)
+
+// RunDetail holds the facts of a failure that may leave the server: numbers and two codes, never
+// error text (PostgreSQL errors can carry phone serials or employee numbers).
+type RunDetail struct {
+	DiskFreeBytes uint64 `json:"disk_free_bytes,omitempty"`
+	DiskNeedBytes uint64 `json:"disk_need_bytes,omitempty"`
+	Migration     string `json:"migration,omitempty"`
+	SQLState      string `json:"sqlstate,omitempty"`
+	InstallerCode int    `json:"installer_code,omitempty"`
+}
+
+type journal struct {
+	Step      string    `json:"step"`
+	Run       RunRecord `json:"run"`
+	TempDir   string    `json:"temp_dir,omitempty"`
+	Dump      string    `json:"dump,omitempty"` // file name in updater-backups
+	Bins      []string  `json:"bins,omitempty"`
+	MigBackup string    `json:"mig_backup,omitempty"` // folder name in updater-backups
+	// MigrationsBegun is set before the first migration may run.
+	MigrationsBegun bool     `json:"migrations_begun,omitempty"`
+	RestoreDB       bool     `json:"restore_db,omitempty"`
+	Applied         []string `json:"applied,omitempty"`
+	AppliedKnown    bool     `json:"applied_known,omitempty"`
+}
+
+// dbOps is the database as an update sees it; tests replace it.
+type dbOps struct {
+	Ping    func(context.Context) error
+	Dump    func(ctx context.Context, path string) error
+	Check   func(ctx context.Context, path string) error
+	Restore func(ctx context.Context, path string) error
+	Applied func(context.Context) ([]string, error)
+	Migrate func(ctx context.Context, pkgStage string) (bool, error)
+}
+
+func (e *Engine) ops() dbOps {
+	if e.testDB != nil {
+		return *e.testDB
+	}
+	return dbOps{
+		Ping:    func(ctx context.Context) error { return pingDB(ctx, e.cfg.DatabaseURL) },
+		Dump:    e.pgDump,
+		Check:   e.pgCheckDump,
+		Restore: e.pgRestore,
+		Applied: e.appliedMigrations,
+		Migrate: e.applyMigrations,
+	}
+}
+
+func (e *Engine) hasDB() bool { return !e.skipDBForTest && e.cfg.DatabaseURL != "" }
+
+func (e *Engine) appliedMigrations(ctx context.Context) ([]string, error) {
+	pool, err := pgxpool.New(ctx, e.cfg.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('cendoryx_deploy.applied_migration') IS NOT NULL`).Scan(&exists); err != nil || !exists {
+		return nil, err
+	}
+	rows, err := pool.Query(ctx, `SELECT name FROM cendoryx_deploy.applied_migration ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
+// snapshot lists the applied migrations; false means they could not be read.
+func (e *Engine) snapshot() ([]string, bool) {
+	if !e.hasDB() {
+		return nil, true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	names, err := e.ops().Applied(ctx)
+	if err != nil {
+		slog.Warn("cannot list applied migrations", "error", err)
+		return nil, false
+	}
+	return names, true
+}
+
+func (e *Engine) unchanged(before []string, known bool) bool {
+	if !known {
+		return false
+	}
+	after, ok := e.snapshot()
+	return ok && slices.Equal(before, after)
+}
+
+// alive reports that version answers ready: the only proof that a server came back.
+func (e *Engine) alive(version string, timeout time.Duration) bool {
+	return stripVersionV(version) != "" && e.waitReadyWithTimeout(context.Background(), version, timeout) == nil
+}
+
+func (e *Engine) startService() {
+	if e.svc == nil {
+		return
+	}
+	if err := e.svc.Start(context.Background()); err != nil {
+		slog.Warn("start service", "error", err)
+	}
+}
+
+func (e *Engine) backupDir() string { return filepath.Join(e.cfg.DataDir, "updater-backups") }
+
+func (e *Engine) journalPath() string { return filepath.Join(e.backupDir(), "journal.json") }
+
+func (e *Engine) writeJournal(j *journal) error {
+	dir := e.backupDir()
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	if err := claimDir(dir); err != nil {
+		return err
+	}
+	b, err := json.Marshal(j)
+	if err != nil {
+		return err
+	}
+	tmp := e.journalPath() + ".tmp"
+	_ = os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, e.journalPath())
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("write step log: %w", err)
+	}
+	syncDir(dir)
+	return nil
+}
+
+// syncDir makes a rename or removal survive a power cut. Windows cannot sync a folder; NTFS
+// journals the rename itself.
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+}
+
+// readJournal trusts only what the updater itself wrote: a restore runs from it as root.
+func (e *Engine) readJournal() (*journal, bool) {
+	if !ownedByUpdater(e.backupDir()) || !ownedByUpdater(e.journalPath()) {
+		return nil, false
+	}
+	raw, err := os.ReadFile(e.journalPath())
+	if err != nil {
+		return nil, false
+	}
+	var j journal
+	if err := json.Unmarshal(raw, &j); err != nil || j.Step == "" || j.Run.ID == "" {
+		return nil, false
+	}
+	return &j, true
+}
+
+func (e *Engine) removeJournal() {
+	if e.cfg.DataDir == "" {
+		return
+	}
+	if err := os.Remove(e.journalPath()); err == nil {
+		syncDir(e.backupDir())
+	} else if !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("remove step log", "error", err)
+	}
+}
+
+// reach writes a step down before its work starts. On an error the record stays at the step
+// before, and the caller must not start this one.
+func (e *Engine) reach(j *journal, rec *RunRecord, step string) error {
+	now := time.Now().UTC()
+	next := *rec
+	next.Step, next.StepAt = step, &now
+	j.Step, j.Run = step, next
+	if err := e.writeJournal(j); err != nil {
+		return err
+	}
+	*rec = next
+	e.recordRun(next)
+	if e.onStep != nil {
+		e.onStep(step)
+	}
+	return nil
+}
+
+var diskFullText = regexp.MustCompile(`(?i)no space left|not enough space|disk full`)
+
+func reasonFor(err error, fallback string) string {
+	if err != nil && (errors.Is(err, syscall.ENOSPC) || diskFullText.MatchString(err.Error())) {
+		return reasonDiskLow
+	}
+	return fallback
+}
+
+// classify sets the reason code of a failure and, for a full disk, what was free.
+func (e *Engine) classify(rec *RunRecord, cause error, fallback string) {
+	rec.ReasonCode = reasonFor(cause, fallback)
+	if rec.ReasonCode == reasonDiskLow && rec.Detail == nil {
+		if free, err := freeDiskBytes(e.cfg.DataDir); err == nil {
+			rec.Detail = &RunDetail{DiskFreeBytes: free}
+		}
+	}
+}
+
+// notStarted marks a failure that replaced nothing. stopped says the service was asked to stop.
+func (e *Engine) notStarted(rec *RunRecord, cause error, reason string, stopped bool) {
+	e.classify(rec, cause, reason)
+	rec.DataUnchanged = true
+	timeout := untouchedTimeout
+	if stopped {
+		e.startService()
+		timeout = e.cfg.HealthTimeout
+	}
+	rec.Recovered = e.alive(rec.FromVersion, timeout)
+}
+
+var (
+	failedMigration = regexp.MustCompile(`^([0-9]{4}_[a-z0-9_]+\.sql):`)
+	// psql -v VERBOSITY=verbose prints "ERROR:  42P01: ...". Notices carry codes too, so only an
+	// error's counts; a translated server gives none rather than a wrong one.
+	sqlStateText = regexp.MustCompile(`(?:ERROR|FATAL|PANIC):  ([0-9A-Z]{5}): `)
+)
+
+func migrationDetail(err error) *RunDetail {
+	d := &RunDetail{}
+	if m := failedMigration.FindStringSubmatch(err.Error()); m != nil {
+		d.Migration = m[1]
+	}
+	if m := sqlStateText.FindStringSubmatch(err.Error()); m != nil {
+		d.SQLState = m[1]
+	}
+	if *d == (RunDetail{}) {
+		return nil
+	}
+	return d
+}
+
+// backupDB saves the database and proves the dump can be read back; a half dump is removed.
+func (e *Engine) backupDB(ctx context.Context, path string) error {
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+	ops := e.ops()
+	if err := ops.Dump(ctx, path); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	if err := ops.Check(ctx, path); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("the dump cannot be read back: %w", err)
+	}
+	return nil
+}
+
+func (e *Engine) restoreDB(dump string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), dbTimeout)
+	defer cancel()
+	ops := e.ops()
+	deadline := time.Now().Add(dbStartTimeout)
+	for {
+		err := ops.Ping(ctx)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("database is not answering: %w", err)
+		}
+		time.Sleep(2 * time.Second)
+	}
+	path := filepath.Join(e.backupDir(), filepath.Base(dump))
+	if !ownedByUpdater(path) {
+		return fmt.Errorf("dump %s is missing", filepath.Base(dump))
+	}
+	// A restore drops the schemas first, so the dump is proven before anything is dropped.
+	if err := ops.Check(ctx, path); err != nil {
+		return fmt.Errorf("dump cannot be read: %w", err)
+	}
+	return ops.Restore(ctx, path)
+}
+
+// restore puts the previous program and migrations back and, when j.RestoreDB, the database. It
+// is safe to run again. The status is rolled_back only if the previous version then answers.
+func (e *Engine) restore(j *journal, rec *RunRecord) (string, error) {
+	j.Step, j.Run = stepRestore, *rec
+	if err := e.writeJournal(j); err != nil {
+		// Putting the server back matters more; the log still names the step before.
+		slog.Warn("could not log the restore", "error", err)
+	}
+	if e.onStep != nil {
+		e.onStep(stepRestore)
+	}
+	if e.svc != nil {
+		_ = e.svc.Stop(context.Background())
+	}
+	restoreOldBinaries(e.cfg.BinDir, j.Bins)
+	if j.MigBackup != "" && e.cfg.MigrationsDir != "" {
+		backup := filepath.Join(e.backupDir(), filepath.Base(j.MigBackup))
+		if st, err := os.Stat(backup); err == nil && st.IsDir() {
+			_ = os.RemoveAll(e.cfg.MigrationsDir)
+			if err := copyDir(backup, e.cfg.MigrationsDir); err != nil {
+				slog.Error("restore migrations", "error", err)
+			}
+		}
+	}
+	var dbErr error
+	if j.RestoreDB && e.hasDB() {
+		if dbErr = e.restoreDB(j.Dump); dbErr == nil {
+			rec.DBRestored = true
+		} else {
+			slog.Error("database restore during rollback failed", "error", dbErr)
+		}
+	}
+	e.startService()
+	rec.Recovered = e.alive(rec.FromVersion, e.cfg.HealthTimeout)
+	rec.DataUnchanged = !j.MigrationsBegun && e.unchanged(j.Applied, j.AppliedKnown)
+	if rec.Recovered {
+		return "rolled_back", dbErr
+	}
+	return "failed", dbErr
+}
+
+// conclude writes the final record of a recovered run and drops the step log.
+func (e *Engine) conclude(rec RunRecord, status string, cause error) {
+	now := time.Now().UTC()
+	rec.Status, rec.FinishedAt = status, &now
+	if cause != nil {
+		rec.ErrorMessage = cause.Error()
+	}
+	e.recordRun(rec)
+	e.removeJournal()
+}
+
+// startRecovery finishes, once, what a power cut or a kill left half done. A Windows MSI run that
+// reached msiexec has updater-pending.json and is judged by ReconcilePending instead.
+func (e *Engine) startRecovery() {
+	if e.cfg.DataDir == "" {
+		return
+	}
+	if _, err := os.Stat(e.pendingPath()); err == nil {
+		e.removeJournal()
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), e.getReconcileTimeout())
+			defer cancel()
+			_ = e.ReconcilePending(ctx)
+		}()
+		return
+	}
+	if e.cfg.Mode != "native" {
+		return
+	}
+	_, err := os.Lstat(e.journalPath())
+	hist := e.History()
+	if err != nil && (len(hist) == 0 || hist[0].Status != "running") {
+		return
+	}
+	e.busy = true // set before the HTTP server can take another apply
+	go func() {
+		defer func() {
+			e.mu.Lock()
+			e.busy = false
+			e.mu.Unlock()
+		}()
+		e.recoverInterrupted()
+	}()
+}
+
+func (e *Engine) recoverInterrupted() {
+	j, ok := e.readJournal()
+	if !ok {
+		e.recoverUnlogged()
+		e.removeJournal()
+		return
+	}
+	for _, h := range e.History() {
+		if h.ID == j.Run.ID && h.Status != "running" {
+			e.removeJournal() // the run finished; only its log was left
+			return
+		}
+	}
+	if dir := filepath.Clean(j.TempDir); filepath.Dir(dir) == filepath.Clean(os.TempDir()) && strings.HasPrefix(filepath.Base(dir), "cdx-upd-") {
+		_ = os.RemoveAll(dir)
+	}
+	rec := j.Run
+	step := j.Step
+	if e.effectiveOS() == "windows" && step != stepVerify {
+		// msiexec was never launched (there is no pending file), so nothing was replaced.
+		step = stepBackup
+		rec.Step = stepBackup
+	}
+	cause := fmt.Errorf("the update was interrupted at %s", j.Step)
+	slog.Warn("finishing an interrupted update", "run", rec.ID, "step", j.Step)
+	if rec.ReasonCode == "" {
+		rec.ReasonCode = reasonInterrupted
+	}
+	switch step {
+	case stepVerify, stepBackup:
+		if j.Dump != "" {
+			_ = os.Remove(filepath.Join(e.backupDir(), filepath.Base(j.Dump)))
+			rec.BackupFile = ""
+		}
+		e.notStarted(&rec, nil, reasonInterrupted, true)
+		e.conclude(rec, "failed", cause)
+		return
+	case stepCheck:
+		e.startService()
+		if e.alive(rec.ToVersion, e.cfg.HealthTimeout) {
+			// shortcut: the pilot APK and the updater's own swap are not redone here; the next
+			// update does both.
+			rec.ReasonCode = ""
+			e.conclude(rec, "succeeded", nil)
+			return
+		}
+		j.RestoreDB = rec.MigrationsApplied
+	case stepInstall, stepMigrate:
+		j.RestoreDB = true
+		j.MigrationsBegun = step == stepMigrate
+		rec.MigrationsApplied = step == stepMigrate
+	case stepRestore: // go again with the same choices and the same dump
+	default:
+		e.recoverUnlogged()
+		e.removeJournal()
+		return
+	}
+	status, dbErr := e.restore(j, &rec)
+	if dbErr != nil {
+		cause = fmt.Errorf("%w (also DB restore failed: %v)", cause, dbErr)
+	}
+	e.conclude(rec, status, cause)
+}
+
+// recoverUnlogged handles a "running" record with no step log: a rollback, or an older updater.
+// Nothing says what was replaced, so only a half renamed rollback is undone and the answer is
+// read back.
+func (e *Engine) recoverUnlogged() {
+	hist := e.History()
+	if len(hist) == 0 || hist[0].Status != "running" {
+		return
+	}
+	rec := hist[0]
+	if e.cfg.BinDir != "" {
+		revertRollbackBinaries(e.cfg.BinDir, targetBinaryNames(e.cfg.Product))
+	}
+	e.startService()
+	_ = e.waitReadyWithTimeout(context.Background(), "", e.cfg.HealthTimeout)
+	rec.ReasonCode = reasonInterrupted
+	cause := errors.New("the update was interrupted")
+	switch {
+	case e.alive(rec.FromVersion, untouchedTimeout):
+		rec.Recovered = true
+		e.conclude(rec, "rolled_back", cause)
+	case e.alive(rec.ToVersion, untouchedTimeout):
+		rec.ReasonCode = ""
+		e.conclude(rec, "succeeded", nil)
+	default:
+		e.conclude(rec, "failed", cause)
+	}
+}

@@ -22,7 +22,13 @@ func TestReconciledUpgradeAdvice(t *testing.T) {
 	var cases []struct {
 		Name   string `json:"name"`
 		Advice string `json:"advice"`
+		Kind   string `json:"kind"`
 		store.UpdateRun
+		// What 0.6.0 updaters record besides.
+		Step          string `json:"step"`
+		ReasonCode    string `json:"reason_code"`
+		Recovered     bool   `json:"recovered"`
+		DataUnchanged bool   `json:"data_unchanged"`
 	}
 	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
 		t.Fatalf("read the case table: %d cases, %v", len(cases), err)
@@ -44,6 +50,26 @@ func TestReconciledUpgradeAdvice(t *testing.T) {
 			}
 			if tc.Status == "succeeded" {
 				w.status = StatusSucceeded
+			}
+			out := UpdateRunOutcome{
+				Status: tc.Status, Trigger: tc.Trigger, DatabaseMigrated: tc.MigrationsApplied, DatabaseRestored: tc.DBRestored,
+				Reason: tc.RollbackReason + " " + tc.ErrorMessage, Step: tc.Step, ReasonCode: tc.ReasonCode,
+				Recovered: tc.Recovered, DataUnchanged: tc.DataUnchanged,
+			}
+			if got := UpdateKind(out); got != tc.Kind {
+				t.Fatalf("kind %q, want %q", got, tc.Kind)
+			}
+			if tc.Step != "" || tc.ReasonCode != "" || tc.Recovered || tc.DataUnchanged {
+				// The update_run row does not carry these fields yet, so there is nothing to reconcile.
+				advice := updateAdvice(out)
+				want := map[string]string{
+					"manual_recovery_required": StatusManualRecovery, "manual_check_required": StatusManualCheck,
+					"restored": adviceRestored, "rollback_cancelled": adviceRollbackCancelled, "": "",
+				}[tc.Advice]
+				if tc.Status != "succeeded" && advice != want {
+					t.Fatalf("advice %q, want %q", advice, want)
+				}
+				return
 			}
 			ctx := context.Background()
 			now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)

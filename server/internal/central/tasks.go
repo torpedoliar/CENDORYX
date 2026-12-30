@@ -810,6 +810,13 @@ type UpdateRunOutcome struct {
 	Reason string
 	// BackupRef is the basename of the pre-upgrade backup, if the updater recorded one.
 	BackupRef string
+	// Recorded by native updates since 0.6.0. A run with none of the four is an old record.
+	Step       string
+	ReasonCode string
+	// Recovered: the previous version answered ready again after the failure.
+	Recovered bool
+	// DataUnchanged: the applied migrations are the same and none started.
+	DataUnchanged bool
 }
 
 // ErrUpgradeOutcomeUnknown means no update_run row could be found for a task, so nothing can
@@ -823,7 +830,23 @@ const (
 )
 
 // stoppedBeforeMigrating matches the updater steps that run before the database is touched.
-var stoppedBeforeMigrating = regexp.MustCompile(`^(swap binaries|backup migrations|install migrations): `)
+var stoppedBeforeMigrating = regexp.MustCompile(`^(backup migrations|install migrations): `)
+
+// UpdateKind names the same verdict for the screens: ok, not_started, restored, check or help.
+func UpdateKind(o UpdateRunOutcome) string {
+	if o.Status == "succeeded" {
+		return "ok"
+	}
+	switch updateAdvice(o) {
+	case "", adviceRollbackCancelled:
+		return "not_started"
+	case adviceRestored:
+		return "restored"
+	case StatusManualRecovery:
+		return "help"
+	}
+	return "check"
+}
 
 // updateAdvice is what a run that did not succeed leaves for the admin to do. It mirrors ownAdvice
 // in web/src/lib/updateAdvice.ts; web/dev/update-advice-cases.json pins both.
@@ -834,8 +857,23 @@ func updateAdvice(o UpdateRunOutcome) string {
 	}
 	reason := strings.TrimSpace(o.Reason)
 	lower := strings.ToLower(reason)
+	backupFailed := strings.Contains(lower, "pre-update backup failed")
+	recorded := o.Step != "" || o.ReasonCode != "" || o.Recovered || o.DataUnchanged
+	// A manual rollback is judged as before: it has no steps.
+	if recorded && o.Trigger != "rollback" {
+		restoreFailed := !o.DatabaseRestored && (o.DatabaseMigrated || strings.Contains(lower, "db restore failed"))
+		switch {
+		case !o.Recovered || restoreFailed:
+			return StatusManualRecovery
+		case o.Step == "verify" || o.Step == "backup" || backupFailed:
+			return "" // nothing was replaced
+		case o.DatabaseRestored || o.DataUnchanged:
+			return adviceRestored
+		}
+		return StatusManualCheck
+	}
 	switch {
-	case strings.Contains(lower, "pre-update backup failed"):
+	case backupFailed:
 		return "" // nothing was replaced
 	case !o.DatabaseRestored && (o.DatabaseMigrated || strings.Contains(lower, "db restore failed")):
 		return StatusManualRecovery

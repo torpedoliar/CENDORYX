@@ -123,6 +123,15 @@ type RunRecord struct {
 	ErrorMessage      string     `json:"error_message,omitempty"`
 	StartedAt         time.Time  `json:"started_at"`
 	FinishedAt        *time.Time `json:"finished_at,omitempty"`
+	// The fields below are recorded by native updates only.
+	Step       string     `json:"step,omitempty"` // verify | backup | install | migrate | check
+	StepAt     *time.Time `json:"step_at,omitempty"`
+	ReasonCode string     `json:"reason_code,omitempty"`
+	Detail     *RunDetail `json:"detail,omitempty"`
+	// DataUnchanged: the applied migrations are the same and none started.
+	DataUnchanged bool `json:"data_unchanged,omitempty"`
+	// Recovered: after a failure the previous version answered ready again.
+	Recovered bool `json:"recovered,omitempty"`
 }
 
 type Engine struct {
@@ -131,6 +140,8 @@ type Engine struct {
 	svc              ServiceController
 	docker           DockerRunner
 	skipDBForTest    bool
+	testDB           *dbOps
+	onStep           func(step string) // test hook: called once a step is logged
 	reconcileTimeout time.Duration
 
 	mu          sync.Mutex
@@ -140,6 +151,12 @@ type Engine struct {
 }
 
 func NewEngine(cfg Config, keys license.KeyRing, svc ServiceController) *Engine {
+	e := newEngine(cfg, keys, svc)
+	e.startRecovery()
+	return e
+}
+
+func newEngine(cfg Config, keys license.KeyRing, svc ServiceController) *Engine {
 	if svc == nil && cfg.Mode == "native" && cfg.TargetService != "" {
 		svc = &OSServiceController{ServiceName: cfg.TargetService}
 	}
@@ -155,14 +172,8 @@ func NewEngine(cfg Config, keys license.KeyRing, svc ServiceController) *Engine 
 		// A 0.4.0 updater publishes the agent APK as root and only then replaces itself with
 		// this one, so this start is where that gets repaired.
 		e.adoptServiceFiles(e.historyPath(), e.cfg.APKDir)
+		e.shareBackups()
 		e.backfillInstallerCauses()
-		if _, err := os.Stat(e.pendingPath()); err == nil {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), e.getReconcileTimeout())
-				defer cancel()
-				_ = e.ReconcilePending(ctx)
-			}()
-		}
 	}
 	return e
 }
@@ -232,11 +243,20 @@ func (e *Engine) saveHistoryLocked() {
 	if os.WriteFile(tmp, b, 0o600) == nil {
 		_ = os.Rename(tmp, e.historyPath())
 		e.adoptServiceFiles(e.historyPath()) // the dashboard backup archives it
+		e.shareBackups()
+	}
+}
+
+// shareBackups lets the server's group read updater-backups; a server rolled back to 0.4.0
+// archives that folder too.
+func (e *Engine) shareBackups() {
+	if err := shareWithService(e.cfg.DataDir, "updater-backups"); err != nil {
+		slog.Warn("could not let the service account read updater backups", "error", err)
 	}
 }
 
 // adoptServiceFiles gives what the server must read back to the data dir's owner.
-// updater-backups stays root's: only the updater uses it and the server's backup skips it.
+// updater-backups stays root's (see shareBackups): a restore runs from it as root.
 func (e *Engine) adoptServiceFiles(paths ...string) {
 	var present []string
 	for _, p := range paths {
@@ -267,6 +287,7 @@ type preparedBundle struct {
 	manifest release.Manifest
 	stageDir string
 	rec      RunRecord
+	journal  *journal
 }
 
 func (e *Engine) prepareBundleLocked(ctx context.Context, r io.ReaderAt, size int64, filename, trigger, currentVersion string, lic *license.Payload) (*preparedBundle, RunRecord, error) {
@@ -279,7 +300,16 @@ func (e *Engine) prepareBundleLocked(ctx context.Context, r io.ReaderAt, size in
 		Status:      "running",
 		StartedAt:   now,
 	}
-	fail := func(err error) (*preparedBundle, RunRecord, error) {
+	native := e.cfg.Mode == "native"
+	j := &journal{}
+	stageDir := ""
+	fail := func(reason string, err error) (*preparedBundle, RunRecord, error) {
+		if stageDir != "" {
+			_ = os.RemoveAll(stageDir)
+		}
+		if native {
+			e.notStarted(&rec, err, reason, false)
+		}
 		t := time.Now().UTC()
 		rec.Status = "failed"
 		rec.FinishedAt = &t
@@ -287,57 +317,61 @@ func (e *Engine) prepareBundleLocked(ctx context.Context, r io.ReaderAt, size in
 			rec.ErrorMessage = err.Error()
 		}
 		e.recordRun(rec)
+		if native {
+			e.removeJournal()
+		}
 		return nil, rec, err
 	}
 
 	if e.keys.Len() == 0 {
-		return fail(release.ErrNoReleaseKey)
+		return fail(reasonUnknown, release.ErrNoReleaseKey)
 	}
 	stageDir, err := os.MkdirTemp("", "cdx-upd-*")
 	if err != nil {
-		return fail(err)
+		return fail(reasonUnknown, err)
+	}
+	if native && e.cfg.DataDir != "" {
+		j.TempDir = stageDir
+		if err := e.reach(j, &rec, stepVerify); err != nil {
+			return fail(reasonUnknown, err)
+		}
 	}
 
 	// 1. Verify signature & artifact SHA-256s in bundle
 	m, err := release.VerifyAndExtractBundle(r, size, filename, stageDir, e.keys)
 	if err != nil {
-		_ = os.RemoveAll(stageDir)
-		return fail(err)
+		return fail(reasonBundleInvalid, err)
 	}
 	rec.ToVersion = m.Version
 	rec.Channel = m.Channel
 	if m.Product != e.cfg.Product {
-		_ = os.RemoveAll(stageDir)
-		return fail(fmt.Errorf("bundle product %q does not match updater product %q", m.Product, e.cfg.Product))
+		return fail(reasonBundleInvalid, fmt.Errorf("bundle product %q does not match updater product %q", m.Product, e.cfg.Product))
 	}
 	if err := release.CheckEntitlement(m, currentVersion, lic, now); err != nil {
-		_ = os.RemoveAll(stageDir)
-		return fail(err)
+		return fail(reasonLicenseDenied, err)
 	}
 
 	// 2. Pre-flight: disk space + Windows MSI mutex + DB connectivity
-	if e.cfg.Mode == "native" && e.effectiveOS() == "windows" {
+	if native && e.effectiveOS() == "windows" {
 		if err := msiInProgress(); err != nil {
-			_ = os.RemoveAll(stageDir)
-			return fail(err)
+			return fail(reasonUnknown, err)
 		}
 	}
 	if e.cfg.DataDir != "" {
 		_ = os.MkdirAll(e.cfg.DataDir, 0o750)
 		free, err := freeDiskBytes(e.cfg.DataDir)
 		if err == nil && e.cfg.MinDiskBytes > 0 && free < e.cfg.MinDiskBytes {
-			_ = os.RemoveAll(stageDir)
-			return fail(fmt.Errorf("insufficient disk space: %d bytes free, need %d", free, e.cfg.MinDiskBytes))
+			rec.Detail = &RunDetail{DiskFreeBytes: free, DiskNeedBytes: e.cfg.MinDiskBytes}
+			return fail(reasonDiskLow, fmt.Errorf("insufficient disk space: %d bytes free, need %d", free, e.cfg.MinDiskBytes))
 		}
 	}
-	if !e.skipDBForTest && e.cfg.DatabaseURL != "" {
-		if err := pingDB(ctx, e.cfg.DatabaseURL); err != nil {
-			_ = os.RemoveAll(stageDir)
-			return fail(fmt.Errorf("database pre-flight failed: %w", err))
+	if e.hasDB() {
+		if err := e.ops().Ping(ctx); err != nil {
+			return fail(reasonUnknown, fmt.Errorf("database pre-flight failed: %w", err))
 		}
 	}
 	e.recordRun(rec)
-	return &preparedBundle{manifest: m, stageDir: stageDir, rec: rec}, rec, nil
+	return &preparedBundle{manifest: m, stageDir: stageDir, rec: rec, journal: j}, rec, nil
 }
 
 func (e *Engine) executePrepared(ctx context.Context, p *preparedBundle) (RunRecord, error) {
@@ -351,12 +385,15 @@ func (e *Engine) executePrepared(ctx context.Context, p *preparedBundle) (RunRec
 			rec.ErrorMessage = err.Error()
 		}
 		e.recordRun(rec)
+		if e.cfg.Mode == "native" {
+			e.removeJournal()
+		}
 		return rec, err
 	}
 	if e.cfg.Mode == "docker" {
 		return e.applyDocker(ctx, p.manifest, p.stageDir, &rec, finish)
 	}
-	return e.applyNative(ctx, p.manifest, p.stageDir, &rec, finish)
+	return e.applyNative(ctx, p.manifest, p.stageDir, &rec, p.journal, finish)
 }
 
 // ApplyBundle executes the verified transactional update from an offline bundle (.zip/.tar.gz).
@@ -650,125 +687,149 @@ func fetchActiveVersion(versionURL string) (string, error) {
 	return v.Version, nil
 }
 
-func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir string, rec *RunRecord, finish func(string, error) (RunRecord, error)) (RunRecord, error) {
+func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir string, rec *RunRecord, j *journal, finish func(string, error) (RunRecord, error)) (RunRecord, error) {
+	// abort ends a run that replaced nothing.
+	abort := func(reason string, cause error, stopped bool) (RunRecord, error) {
+		e.notStarted(rec, cause, reason, stopped)
+		return finish("failed", cause)
+	}
 	chosen, err := selectPlatformArtifact(m, stageDir, e.effectiveOS())
 	if err != nil && e.effectiveOS() != runtime.GOOS {
 		chosen, err = selectPlatformArtifact(m, stageDir, runtime.GOOS)
 	}
 	if err != nil {
-		return finish("failed", err)
+		return abort(reasonBundleInvalid, err, false)
 	}
 	if e.effectiveOS() == "windows" && chosen.Kind == "msi" {
-		return e.applyWindowsMSI(ctx, m, stageDir, chosen, rec, finish)
+		return e.applyWindowsMSI(ctx, m, stageDir, chosen, rec, j, finish)
 	}
 
 	// Extract target OS/arch package from stageDir into pkgStage
 	pkgStage := filepath.Join(stageDir, "_pkg")
 	if err := unpackPlatformArtifact(chosen, stageDir, pkgStage); err != nil {
-		return finish("failed", err)
+		return abort(reasonBundleInvalid, err, false)
 	}
 	bins, err := findTargetBinaries(e.cfg.Product, pkgStage)
 	if err != nil {
-		return finish("failed", err)
+		return abort(reasonBundleInvalid, err, false)
 	}
 	newMigDir := findMigrationsDir(e.cfg.Product, pkgStage)
 
-	// 3. Automatic backup (DB dump + snapshot)
-	backupDir := filepath.Join(e.cfg.DataDir, "updater-backups")
-	_ = os.MkdirAll(backupDir, 0o750)
-	dumpPath := filepath.Join(backupDir, fmt.Sprintf("pre-update-%s.dump", rec.StartedAt.Format("20060102T150405Z")))
-	if !e.skipDBForTest && e.cfg.DatabaseURL != "" {
-		if err := e.pgDump(ctx, dumpPath); err != nil {
-			return finish("failed", fmt.Errorf("pre-update backup failed: %w", err))
+	// The caller's deadline covers only the request: saving a large database has its own hour.
+	base := context.WithoutCancel(ctx)
+	stopCtx, stopDone := context.WithTimeout(base, stepTimeout)
+	defer stopDone()
+
+	// 3. Stop, then back up: whatever the server accepted after a dump a restore would lose.
+	backupDir := e.backupDir()
+	stamp := rec.StartedAt.Format("20060102T150405Z")
+	dumpPath := filepath.Join(backupDir, fmt.Sprintf("pre-update-%s.dump", stamp))
+	j.Dump = filepath.Base(dumpPath)
+	for name := range bins {
+		j.Bins = append(j.Bins, name)
+	}
+	if err := e.reach(j, rec, stepBackup); err != nil {
+		return abort(reasonBackupFailed, err, false)
+	}
+	if e.svc != nil {
+		if err := e.svc.Stop(stopCtx); err != nil {
+			return abort(reasonServiceStop, fmt.Errorf("stop service: %w", err), true)
+		}
+	}
+	if e.hasDB() {
+		if err := e.backupDB(base, dumpPath); err != nil {
+			return abort(reasonBackupFailed, fmt.Errorf("pre-update backup failed: %w", err), true)
 		}
 		rec.BackupFile = filepath.Base(dumpPath)
 	}
+	j.Applied, j.AppliedKnown = e.snapshot()
+	work, cancel := context.WithTimeout(base, stepTimeout) // ten minutes again, from here
+	defer cancel()
 
-	// 4. Stop target service
-	if e.svc != nil {
-		if err := e.svc.Stop(ctx); err != nil {
-			return finish("failed", fmt.Errorf("stop service: %w", err))
+	// 4. A .old left by an earlier update would be put back as if it were the version before.
+	for name := range bins {
+		if err := os.Remove(filepath.Join(e.cfg.BinDir, name+".old")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return abort(reasonInstallFailed, fmt.Errorf("remove the previous .old: %w", err), true)
 		}
 	}
-
-	swappedBins := false
-	swappedMigs := false
 	migBackupDir := filepath.Join(backupDir, fmt.Sprintf("mig-old-%s", rec.ID[:8]))
-	rollback := func(cause error) (RunRecord, error) {
+	if newMigDir != "" && e.cfg.MigrationsDir != "" {
+		j.MigBackup = filepath.Base(migBackupDir)
+	}
+	if err := e.reach(j, rec, stepInstall); err != nil {
+		return abort(reasonInstallFailed, err, true)
+	}
+
+	rollback := func(reason string, cause error) (RunRecord, error) {
 		slog.Warn("update failed; rolling back", "product", e.cfg.Product, "to", m.Version, "error", cause)
-		if e.svc != nil {
-			_ = e.svc.Stop(context.Background())
+		e.classify(rec, cause, reason)
+		j.RestoreDB = rec.MigrationsApplied
+		status, dbErr := e.restore(j, rec)
+		if dbErr != nil {
+			cause = fmt.Errorf("%w (also DB restore failed: %v)", cause, dbErr)
 		}
-		if swappedBins {
-			restoreOldBinaries(e.cfg.BinDir, bins)
-		}
-		if swappedMigs && newMigDir != "" {
-			_ = os.RemoveAll(e.cfg.MigrationsDir)
-			_ = copyDir(migBackupDir, e.cfg.MigrationsDir)
-		}
-		if rec.MigrationsApplied && !e.skipDBForTest && e.cfg.DatabaseURL != "" {
-			if rerr := e.pgRestore(context.Background(), dumpPath); rerr == nil {
-				rec.DBRestored = true
-			} else {
-				slog.Error("database restore during rollback failed", "error", rerr)
-				cause = fmt.Errorf("%w (also DB restore failed: %v)", cause, rerr)
-			}
-		}
-		if e.svc != nil {
-			_ = e.svc.Start(context.Background())
-			_ = e.waitReady(context.Background(), "")
-		}
-		return finish("rolled_back", cause)
+		return finish(status, cause)
 	}
 
 	// 5. Swap binaries (keeping .old) + migrations
 	if err := swapBinaries(e.cfg.BinDir, bins); err != nil {
-		return rollback(fmt.Errorf("swap binaries: %w", err))
+		return rollback(reasonInstallFailed, fmt.Errorf("swap binaries: %w", err))
 	}
-	swappedBins = true
-
 	if newMigDir != "" && e.cfg.MigrationsDir != "" {
-		_ = os.RemoveAll(migBackupDir)
 		if _, err := os.Stat(e.cfg.MigrationsDir); err == nil {
-			if err := copyDir(e.cfg.MigrationsDir, migBackupDir); err != nil {
-				return rollback(fmt.Errorf("backup migrations: %w", err))
+			// The folder gets its name only once complete: a restore copies it back whole.
+			tmp := migBackupDir + ".tmp"
+			_ = os.RemoveAll(tmp)
+			err := copyDir(e.cfg.MigrationsDir, tmp)
+			if err == nil {
+				err = os.Rename(tmp, migBackupDir)
+			}
+			if err != nil {
+				return rollback(reasonInstallFailed, fmt.Errorf("backup migrations: %w", err))
 			}
 		}
 		if err := syncMigrationSQL(newMigDir, e.cfg.MigrationsDir); err != nil {
-			return rollback(fmt.Errorf("install migrations: %w", err))
+			return rollback(reasonInstallFailed, fmt.Errorf("install migrations: %w", err))
 		}
-		swappedMigs = true
 	}
 
 	// 6. Run migrations
-	if !e.skipDBForTest && e.cfg.DatabaseURL != "" && e.cfg.MigrationsDir != "" {
-		appliedAny, merr := e.applyMigrations(ctx, pkgStage)
-		if appliedAny {
-			rec.MigrationsApplied = true
+	if e.hasDB() && e.cfg.MigrationsDir != "" {
+		j.MigrationsBegun = true
+		if err := e.reach(j, rec, stepMigrate); err != nil {
+			j.MigrationsBegun = false
+			return rollback(reasonUnknown, err)
 		}
+		appliedAny, merr := e.ops().Migrate(work, pkgStage)
+		// On an error assume the database moved, so it is restored to the pre-update state.
+		rec.MigrationsApplied = appliedAny || merr != nil
+		j.MigrationsBegun = rec.MigrationsApplied
 		if merr != nil {
-			rec.MigrationsApplied = true // ensure DB is restored to clean pre-update state
-			return rollback(fmt.Errorf("migration failed: %w", merr))
+			rec.Detail = migrationDetail(merr)
+			return rollback(reasonMigrationFailed, fmt.Errorf("migration failed: %w", merr))
 		}
 	}
 
 	// 7. Start target service
+	if err := e.reach(j, rec, stepCheck); err != nil {
+		return rollback(reasonUnknown, err)
+	}
 	if e.svc != nil {
-		if err := e.svc.Start(ctx); err != nil {
-			return rollback(fmt.Errorf("start service: %w", err))
+		if err := e.svc.Start(work); err != nil {
+			return rollback(reasonNotHealthy, fmt.Errorf("start service: %w", err))
 		}
 	}
 
 	// 8. Health & version check (/readyz + /v1/version)
-	if err := e.waitReady(ctx, m.Version); err != nil {
-		return rollback(fmt.Errorf("health check failed: %w", err))
+	if err := e.waitReady(work, m.Version); err != nil {
+		return rollback(reasonNotHealthy, fmt.Errorf("health check failed: %w", err))
 	}
 
 	// 9. Post-success: publish signed Android agent APK to pilot catalog across all active tenants
 	if e.cfg.Product == release.ProductCendoryx && m.Android != nil && e.cfg.APKDir != "" && !e.skipDBForTest && e.cfg.DatabaseURL != "" {
 		apkName := findAPKArtifactFilename(m)
 		if apkName != "" {
-			if perr := publishPilotAPKAllTenants(ctx, e.cfg.DatabaseURL, e.cfg.APKDir, filepath.Join(stageDir, apkName)); perr != nil {
+			if perr := publishPilotAPKAllTenants(work, e.cfg.DatabaseURL, e.cfg.APKDir, filepath.Join(stageDir, apkName)); perr != nil {
 				slog.Warn("publish pilot agent APK to tenant catalogs failed", "error", perr)
 			}
 			e.adoptServiceFiles(e.cfg.APKDir)
@@ -1315,6 +1376,17 @@ func (e *Engine) pgDump(ctx context.Context, outPath string) error {
 	return nil
 }
 
+// pgCheckDump reads the dump's table of contents, which a truncated dump does not have.
+func (e *Engine) pgCheckDump(ctx context.Context, dumpPath string) error {
+	cmd := exec.CommandContext(ctx, e.pgTool("pg_restore"), "--list", dumpPath)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
 func (e *Engine) pgRestore(ctx context.Context, dumpPath string) error {
 	// Terminate active sessions & recreate schemas cleanly so partial failed DDL vanishes.
 	resetSQL := `
@@ -1378,7 +1450,7 @@ func (e *Engine) applyMigrations(ctx context.Context, pkgStage string) (bool, er
 		}
 		ranAny = true
 		fpath := filepath.Join(e.cfg.MigrationsDir, fname)
-		cmd := exec.CommandContext(ctx, e.pgTool("psql"), "-v", "ON_ERROR_STOP=1", "-q", "-f", fpath, "-d", e.cfg.DatabaseURL)
+		cmd := exec.CommandContext(ctx, e.pgTool("psql"), "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose", "-q", "-f", fpath, "-d", e.cfg.DatabaseURL)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return true, fmt.Errorf("%s: %v: %s", fname, err, strings.TrimSpace(string(out)))
 		}
@@ -1418,6 +1490,9 @@ type pendingMSIUpdate struct {
 	LogPath     string    `json:"log_path"`
 	BackupFile  string    `json:"backup_file,omitempty"`
 	StartedAt   time.Time `json:"started_at"`
+	// The migrations applied before msiexec ran; AppliedKnown false when they could not be read.
+	Applied      []string `json:"applied_migrations,omitempty"`
+	AppliedKnown bool     `json:"applied_known,omitempty"`
 }
 
 func (e *Engine) pendingPath() string {
@@ -1552,20 +1627,27 @@ func pruneMSICache(cacheDir string, keep ...string) {
 	}
 }
 
-func (e *Engine) applyWindowsMSI(ctx context.Context, m release.Manifest, stageDir string, chosen *release.ArtifactSpec, rec *RunRecord, finish func(string, error) (RunRecord, error)) (RunRecord, error) {
+func (e *Engine) applyWindowsMSI(ctx context.Context, m release.Manifest, stageDir string, chosen *release.ArtifactSpec, rec *RunRecord, j *journal, finish func(string, error) (RunRecord, error)) (RunRecord, error) {
+	// The server keeps serving until msiexec stops it, so every failure here replaced nothing.
+	abort := func(reason string, cause error) (RunRecord, error) {
+		e.notStarted(rec, cause, reason, false)
+		return finish("failed", cause)
+	}
 	if e.cfg.DataDir == "" {
-		return finish("failed", errors.New("updater data_dir is not configured"))
+		return abort(reasonUnknown, errors.New("updater data_dir is not configured"))
 	}
 	if err := msiInProgress(); err != nil {
-		return finish("failed", err)
+		return abort(reasonUnknown, err)
 	}
 
-	backupDir := filepath.Join(e.cfg.DataDir, "updater-backups")
-	_ = os.MkdirAll(backupDir, 0o750)
-	dumpPath := filepath.Join(backupDir, fmt.Sprintf("pre-update-%s.dump", rec.StartedAt.Format("20060102T150405Z")))
-	if !e.skipDBForTest && e.cfg.DatabaseURL != "" {
-		if err := e.pgDump(ctx, dumpPath); err != nil {
-			return finish("failed", fmt.Errorf("pre-update backup failed: %w", err))
+	dumpPath := filepath.Join(e.backupDir(), fmt.Sprintf("pre-update-%s.dump", rec.StartedAt.Format("20060102T150405Z")))
+	j.Dump = filepath.Base(dumpPath)
+	if err := e.reach(j, rec, stepBackup); err != nil {
+		return abort(reasonBackupFailed, err)
+	}
+	if e.hasDB() {
+		if err := e.backupDB(ctx, dumpPath); err != nil {
+			return abort(reasonBackupFailed, fmt.Errorf("pre-update backup failed: %w", err))
 		}
 		rec.BackupFile = filepath.Base(dumpPath)
 	}
@@ -1573,15 +1655,22 @@ func (e *Engine) applyWindowsMSI(ctx context.Context, m release.Manifest, stageD
 	srcMSI := filepath.Join(stageDir, chosen.Filename)
 	cachedMSI, err := cacheWindowsMSI(e.cfg.DataDir, srcMSI, m.Version, rec.FromVersion)
 	if err != nil {
-		return finish("failed", fmt.Errorf("cache msi: %w", err))
+		return abort(reasonInstallFailed, fmt.Errorf("cache msi: %w", err))
 	}
 	return e.launchWindowsMSI(rec, cachedMSI, finish)
 }
 
 func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(string, error) (RunRecord, error)) (RunRecord, error) {
+	update := rec.Trigger != "rollback" // a rollback is judged as before, without steps
+	abort := func(cause error) (RunRecord, error) {
+		if update {
+			e.notStarted(rec, cause, reasonInstallFailed, false)
+		}
+		return finish("failed", cause)
+	}
 	logDir := filepath.Join(e.cfg.DataDir, "updater-logs")
 	if err := os.MkdirAll(logDir, 0o750); err != nil {
-		return finish("failed", fmt.Errorf("create msi log dir: %w", err))
+		return abort(fmt.Errorf("create msi log dir: %w", err))
 	}
 	logPath := filepath.Join(logDir, fmt.Sprintf("msi-%s.log", rec.ID))
 	pending := pendingMSIUpdate{
@@ -1596,9 +1685,19 @@ func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(st
 		BackupFile:  rec.BackupFile,
 		StartedAt:   rec.StartedAt,
 	}
-	if err := writeJSONAtomic(e.pendingPath(), pending); err != nil {
-		return finish("failed", fmt.Errorf("write pending state: %w", err))
+	now := time.Now().UTC()
+	if update {
+		pending.Applied, pending.AppliedKnown = e.snapshot()
+		next := *rec
+		next.Step, next.StepAt = stepInstall, &now
+		if err := e.writeJournal(&journal{Step: stepInstall, Run: next}); err != nil {
+			return abort(err)
+		}
 	}
+	if err := writeJSONAtomic(e.pendingPath(), pending); err != nil {
+		return abort(fmt.Errorf("write pending state: %w", err))
+	}
+	e.removeJournal() // from here updater-pending.json is the record
 	recorded := make(chan struct{})
 	defer close(recorded) // the final status must be written after "running"
 	exited := func(code int) {
@@ -1609,9 +1708,12 @@ func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(st
 	}
 	if err := startMSIFn(msiPath, logPath, exited); err != nil {
 		_ = os.Remove(e.pendingPath())
-		return finish("failed", fmt.Errorf("start msiexec: %w", err))
+		return abort(fmt.Errorf("start msiexec: %w", err))
 	}
 	rec.Status = "running"
+	if update {
+		rec.Step, rec.StepAt = stepInstall, &now
+	}
 	e.recordRun(*rec)
 	return *rec, nil
 }
@@ -1732,8 +1834,12 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 		}
 	}
 
+	backupFailed := rec.Status != "succeeded" && msiLogMatches(pending.LogPath, backupFailedLine)
+	if pending.Trigger != "rollback" {
+		e.judgeMSI(&rec, pending, msiStatus(pending.LogPath, exitCode), backupFailed)
+	}
 	// The dashboard turns this prefix into a sentence the admin can act on.
-	if rec.Status != "succeeded" && msiLogMatches(pending.LogPath, backupFailedLine) {
+	if backupFailed {
 		rec.ErrorMessage = "pre-update backup failed, nothing was replaced (see logs\\setup.log): " + rec.ErrorMessage
 	}
 
@@ -1742,6 +1848,49 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 	_ = os.Remove(e.pendingPath())
 	e.recordRun(rec)
 	return nil
+}
+
+// judgeMSI records what an update through msiexec left behind.
+func (e *Engine) judgeMSI(rec *RunRecord, pending pendingMSIUpdate, status int, backupFailed bool) {
+	rec.Step = stepInstall // the last step this updater sees: msiexec does the rest
+	rec.ReasonCode, rec.Recovered, rec.DataUnchanged = "", false, false
+	if rec.Status == "succeeded" {
+		return
+	}
+	rec.Recovered = e.alive(pending.FromVersion, untouchedTimeout)
+	migrated := !backupFailed && msiMigrationsBegan(pending.LogPath)
+	// RunPreUpgrade stops the installer before anything is replaced.
+	rec.DataUnchanged = backupFailed || !migrated && e.unchanged(pending.Applied, pending.AppliedKnown)
+	switch {
+	case backupFailed:
+		rec.ReasonCode = reasonBackupFailed
+	case status != 0 && migrated:
+		rec.ReasonCode = reasonMigrationFailed
+	case status != 0:
+		rec.ReasonCode = reasonInstallFailed
+	default:
+		rec.ReasonCode = reasonNotHealthy
+	}
+	if status != 0 {
+		rec.Detail = &RunDetail{InstallerCode: status}
+	}
+}
+
+// setup.ps1 announces migrations before it runs them and counts them afterwards.
+var (
+	migrationsStartLine = regexp.MustCompile(`(?m)^WixQuietExec:\s+\S+Z applying database migrations`)
+	noMigrationLine     = regexp.MustCompile(`(?m)^WixQuietExec:\s+\S+Z migrations applied: 0\s*$`)
+)
+
+// msiMigrationsBegan is true unless the log shows that no migration ran. The whole log is read:
+// these lines sit in the middle of a verbose one.
+func msiMigrationsBegan(logPath string) bool {
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		return true
+	}
+	text := decodeMSILogBytes(raw)
+	return migrationsStartLine.MatchString(text) && !noMigrationLine.MatchString(text)
 }
 
 // msiStatus is the failure code of the install, preferring the log's over the process exit
@@ -1959,15 +2108,17 @@ func swapBinaries(binDir string, newBins map[string]string) error {
 				return rerr
 			}
 		}
-		if err := copyFileMode(src, dst, 0o755); err != nil {
+		if err := copyBinaryFn(src, dst, 0o755); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func restoreOldBinaries(binDir string, bins map[string]string) {
-	for name := range bins {
+var copyBinaryFn = copyFileMode
+
+func restoreOldBinaries(binDir string, names []string) {
+	for _, name := range names {
 		dst := filepath.Join(binDir, name)
 		old := dst + ".old"
 		if _, err := os.Stat(old); err == nil {

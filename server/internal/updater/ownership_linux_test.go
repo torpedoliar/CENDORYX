@@ -228,3 +228,29 @@ func TestBackupWorksForTheServiceAccountAfterAnUpdate(t *testing.T) {
 		})
 	}
 }
+
+// The server reads updater-backups (a backup by 0.4.0 archives it) and cannot change it.
+func TestBackupsReadableByTheServiceAccountGroup(t *testing.T) {
+	_, dataDir := serviceTree(t)
+	dumps := filepath.Join(dataDir, "updater-backups")
+	mkdir(t, filepath.Join(dumps, "mig-old-1"), 0o700)
+	mkdir(t, dumps, 0o700)
+	write(t, filepath.Join(dumps, "pre-update.dump"), 0o600)
+	write(t, filepath.Join(dumps, "mig-old-1", "0001_base.sql"), 0o600)
+
+	updater.NewEngine(updater.Config{Product: release.ProductCendoryx, Mode: "native", DataDir: dataDir}, license.KeyRing{}, nil)
+
+	for p, mode := range map[string]os.FileMode{
+		dumps: 0o750, filepath.Join(dumps, "mig-old-1"): 0o750,
+		filepath.Join(dumps, "pre-update.dump"): 0o640, filepath.Join(dumps, "mig-old-1", "0001_base.sql"): 0o640,
+	} {
+		info, err := os.Lstat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := info.Sys().(*syscall.Stat_t)
+		if st.Uid != 0 || st.Gid != serviceUID || info.Mode().Perm() != mode {
+			t.Errorf("%s is %d:%d %o, want 0:%d %o", p, st.Uid, st.Gid, info.Mode().Perm(), serviceUID, mode)
+		}
+	}
+}

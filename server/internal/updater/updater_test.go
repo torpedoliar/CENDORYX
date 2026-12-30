@@ -333,6 +333,10 @@ func TestUpdaterUpgradeRollbackAndAuth(t *testing.T) {
 	if err == nil || runBadMig.Status != "rolled_back" || !runBadMig.DBRestored {
 		t.Fatalf("failed migration run = %+v, err=%v (want rolled_back with DBRestored)", runBadMig, err)
 	}
+	// The report may carry the migration and its SQLSTATE, read from real psql output.
+	if d := runBadMig.Detail; runBadMig.ReasonCode != "migration_failed" || !runBadMig.Recovered || d == nil || d.Migration != "0099_broken.sql" || d.SQLState != "42P01" {
+		t.Fatalf("failed migration facts = %+v %+v", runBadMig, d)
+	}
 	// Verify v0.1.0 is alive again and broken_temp table was rolled back!
 	respVer, err := http.Get("http://" + addr + "/v1/version")
 	if err != nil {
