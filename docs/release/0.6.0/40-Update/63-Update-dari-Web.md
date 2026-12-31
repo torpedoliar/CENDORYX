@@ -12,8 +12,8 @@ Hasil akhirnya: server memakai versi terbaru, atau jika terjadi kendala, layar m
 
 **Status pengujian:**
 - **Linux offline (peramban Chrome & API):** jalur berkas sukses, gagal migrasi, cek cadangan, unduh laporan, lanjut memperbarui dari hasil lama, dan pengiriman laporan gagal ke License Server 0.6.0 uji **lulus**. Kontak penyedia serta tombol **Periksa lagi** sesudah hasil tidak jadi mulai lulus uji otomatis layar (`1280` dan `390` px, ID dan EN) serta pemeriksaan server, tetapi belum diulang manual di peramban Linux nyata.
-- **VM Windows 11 (jalur API):** jalur berhasil `0.4.0`/`0.5.0`/`0.6.0`, gagal migrasi, rollback dashboard, jadwal, berkas palsu, dan pembaruan daring dari License Server uji **lulus**. **Namun ada kegagalan parah yang belum dibetulkan:** listrik padam saat MSI menyalin program/menulis konfigurasi/berkas keadaan pembaru, serta layanan tidak sehat (`503`) sesudah rollback MSI, **tidak pulih otomatis** dan memerlukan tindakan penyedia layanan.
-- **Belum diuji:** klik layar pembaruan di Windows nyata, laporan gagal ke License Server di Windows, disk penuh di tengah pemasangan Windows, jadwal/batal dan klik **Rollback** lewat layar Chrome Linux nyata, **Windows Server**, **HP fisik**, **pendaftaran QR**, **lisensi resmi**, dan **paket akhir 0.6.0** (`MENUNGGU-060`). Rincian ada di [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md).
+- **VM Windows 11 (jalur API & pemulih boot):** jalur berhasil `0.4.0`/`0.5.0`/`0.6.0`, gagal migrasi, rollback dashboard, jadwal, berkas palsu, dan pembaruan daring dari License Server uji **lulus**. Kasus layanan tidak sehat sesudah mulai (`503`) dan listrik padam saat `verify`, `backup`, `install`, `migrate`, `check`, dan `RunSetup` **sudah diperbaiki** dan lulus uji ulang di VM dengan pemulih boot otomatis. *(Batas jujur: bila paket salah identitas atau berkas rusak tanpa salinan sah, layar menampilkan bantuan untuk menghubungi penyedia; perlindungan ini hanya berlaku setelah pembaru 0.6.0 terpasang, bukan saat memasang 0.6.0 dari 0.5.0.)*
+- **Belum diuji:** disk penuh tepat saat `pg_dump` Windows, layar K9 langsung di Windows nyata (baru diuji di Chrome Linux + jalur API Windows), laporan ke License Server dari Windows nyata, jadwal/batal dan klik **Rollback** lewat layar Chrome Linux nyata, **Windows Server**, **HP fisik**, **pendaftaran QR**, **lisensi resmi**, `arm64`/Linux `online`, dan **paket akhir 0.6.0** (`MENUNGGU-060`). Rincian ada di [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md).
 
 ## Yang berubah di 0.6.0
 
@@ -50,7 +50,7 @@ Jika server tidak punya sambungan internet, tekan **Server tidak punya internet?
    - **Siap:** tidak perlu tindakan.
    - **Belum siap:** tekan **Lihat langkah** di baris itu untuk membereskannya, lalu tekan **Periksa lagi**.
 4. Bila tombol lanjut masih tersembunyi, bereskan baris yang **Belum siap**:
-   - **Ruang penyimpanan penuh:** tekan **Hapus cadangan lama**, baca ringkasannya (3 cadangan terbaru tetap disimpan), lalu tekan **Ya, hapus cadangan lama**.
+   - **Ruang penyimpanan penuh:** tekan **Hapus cadangan lama**, baca ringkasannya, lalu tekan **Ya, hapus N cadangan lama** (3 terbaru selalu disimpan).
    - **Cadangan gagal atau belum ada:** tekan **Buat cadangan sekarang** dan tunggu sampai berhasil. Jika tetap gagal (**Cadangan tetap belum berhasil. Hubungi penyedia layanan Anda.**), layar menampilkan kontak penyedia layanan (bila diisi di License Server) dan **Nomor pemasangan** Anda.
    - **Lisensi habis atau tidak mencakup versi baru:** layar menampilkan **Hubungi penyedia layanan Anda dan minta perpanjangan.**, **Setelah mereka mengabari, tekan Periksa lagi.**, kontak penyedia layanan (bila tersedia), **Nomor pemasangan: `CDX-XXXX-XXXX`**, dan tombol **Salin nomor pemasangan**.
    - **Koneksi putus:** periksa kabel jaringan atau Wi-Fi komputer server, lalu tekan **Coba sambungkan lagi**. Jika memang tanpa internet, tekan **Pakai cara tanpa internet**.
@@ -176,7 +176,7 @@ Pada pengujian lompatan **pembaru 0.5.0 ke 0.6.0**, ada dua keadaan saat listrik
 ## Masalah yang sudah diketahui
 
 - **Docker:** hanya menampilkan info versi baru dan kontak penyedia; tidak ada pembaruan lewat dashboard.
-- **Mati listrik dan gagal layanan di Windows:** pada pengujian VM Windows 11, pemutusan listrik saat MSI menyalin program, saat pemeriksaan sesudah MSI selesai, atau sesaat sesudah persetujuan, serta kasus layanan tidak sehat (`503`) sesudah rollback MSI, **tidak pulih otomatis** dan membutuhkan tindakan penyedia layanan. Jangan memasang ulang sendiri bila layar meminta bantuan.
+- **Batas pemulihan otomatis di Windows:** pembaruan yang dijalankan oleh pembaru 0.6.0 kini memiliki pemulih boot otomatis untuk gangguan listrik atau layanan tidak sehat. Namun, bila berkas installer rusak tanpa salinan sah atau identitasnya tidak cocok, server tidak bisa memperbaiki diri sendiri dan layar akan meminta Anda menghubungi penyedia layanan. Perlindungan ini juga belum aktif saat Anda baru naik dari 0.5.0 atau 0.4.0 ke 0.6.0 (karena masih memakai pembaru lama).
 - **Folder cadangan pembaruan:** `updater-backups` masih berada di dalam folder data (hak akses dibatasi agar aman; pemindahan ke folder khusus root dijadwalkan sesudah 0.6.0).
 - **Volume PostgreSQL terpisah:** bila database PostgreSQL ditaruh di partisi/volume yang berbeda dari folder data MDM, pemeriksaan ruang disk otomatis belum menghitung volume PostgreSQL tersebut.
 - **Lama dashboard mati:** bergantung pada ukuran database dan kecepatan disk server. Jangan menganggap angka pengujian di PC pengembang sebagai waktu pasti.
