@@ -45,7 +45,7 @@ Urutan pencarian otomatis (MSI `/qn` maupun wizard): `MAPSOURCE` bila diisi; lal
 
 ```powershell
 & {
-  $msi = "cendoryx-server-0.5.0-x64.msi"
+  $msi = "cendoryx-server-0.6.0-x64.msi"
   if (-not (Test-Path -LiteralPath $msi)) { throw "Berkas $msi tidak ada di folder ini. Pindah dulu ke folder berkas itu dengan cd, lalu ulangi." }
   $msi = (Resolve-Path -LiteralPath $msi).ProviderPath
   $p = Start-Process msiexec -ArgumentList "/i `"$msi`" MAPSOURCE=`"D:\Peta\package`" PROXYIP=10.0.0.2 /qn /l*v `"install.log`"" -Wait -PassThru
