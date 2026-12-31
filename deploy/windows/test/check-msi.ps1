@@ -635,6 +635,24 @@ $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $script:RegId = 'CdxRecTest' + [guid]::NewGuid().ToString('N')
 $script:InstallerRegRoot = 'HKCU:\Software\' + $script:RegId + '\'
 $script:InstallerDir = Join-Path $Root 'Windows\Installer'
+# Stand-ins a non-elevated host cannot make for real: a reparse-point entry and a package owned
+# by another account. They shadow the cmdlets the recovery lookup calls; the real files stay.
+$script:OrigOwnerSid = ${function:Get-OwnerSid}
+if ($Scenario.ReparseCandidate -or $Scenario.ForeignCandidate) {
+    function Get-ChildItem {
+        param([string]$LiteralPath, [string]$Filter, [switch]$File, [switch]$Force)
+        $list = @(Microsoft.PowerShell.Management\Get-ChildItem -LiteralPath $LiteralPath -Filter $Filter -Force | Where-Object { $_.PSIsContainer -eq $false })
+        if ($Scenario.ReparseCandidate) { $list += [pscustomobject]@{ FullName = (Join-Path $LiteralPath '0reparse.msi'); Attributes = [IO.FileAttributes]'Archive, ReparsePoint' } }
+        if ($Scenario.ForeignCandidate) { $list += [pscustomobject]@{ FullName = (Join-Path $LiteralPath '0foreign.msi'); Attributes = [IO.FileAttributes]'Archive' } }
+        return @($list | Sort-Object FullName)
+    }
+}
+if ($Scenario.ForeignCandidate) {
+    function Get-OwnerSid([string]$Path) {
+        if ((Split-Path -Leaf $Path) -eq '0foreign.msi') { return 'S-1-5-21-9999999999-1-2-3' }
+        return (& $script:OrigOwnerSid $Path)
+    }
+}
 $script:TestHooks = @{
     TrustedOwner = $me
     Identity = {
@@ -714,7 +732,12 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
         @{ Name = 'registered package unreadable after a power cut: repair once from the one valid cached copy'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'ok'; Calls = 'repair 26dcf9.msi,start Cendoryx'; State = 'True'; Repair = 'True'; Registered = $true; BadRegisteredError = $true; Candidates = @('26dcf9.msi'); AnswerAfterRepair = '0.6.1-uji'; PackageCode = '' },
         @{ Name = 'registered package wrong identity: repair once from the one valid cached copy'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'ok'; Calls = 'repair 26dcf9.msi,start Cendoryx'; State = 'True'; Repair = 'True'; Registered = $true; BadRegistered = $true; Candidates = @('26dcf9.msi'); AnswerAfterRepair = '0.6.1-uji' },
         @{ Name = 'registered package unreadable and two valid cached copies: ambiguous, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; BadRegisteredError = $true; Candidates = @('26dcf9.msi', '86274.msi') },
-        @{ Name = 'registered package unreadable: a cached copy with another identity is not used'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; BadRegisteredError = $true; Candidates = @('26dcf9.msi'); CandidateBadIdentity = $true }
+        @{ Name = 'registered package unreadable: a cached copy with another identity is not used'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; BadRegisteredError = $true; Candidates = @('26dcf9.msi'); CandidateBadIdentity = $true },
+        @{ Name = 'registered package unreadable: a reparse-point copy is skipped, the valid copy is used'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'ok'; Calls = 'repair 26dcf9.msi,start Cendoryx'; State = 'True'; Repair = 'True'; Registered = $true; BadRegisteredError = $true; Candidates = @('26dcf9.msi'); ReparseCandidate = $true; AnswerAfterRepair = '0.6.1-uji'; LogNeedle = 'repairing registered product 0\.6\.0 \(.*\) from .*26dcf9\.msi' },
+        @{ Name = 'registered package unreadable: only a reparse-point copy is skipped, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; BadRegisteredError = $true; Candidates = @(); ReparseCandidate = $true },
+        @{ Name = 'registered package unreadable: a copy owned by another account is skipped, the valid copy is used'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'ok'; Calls = 'repair 26dcf9.msi,start Cendoryx'; State = 'True'; Repair = 'True'; Registered = $true; BadRegisteredError = $true; Candidates = @('26dcf9.msi'); ForeignCandidate = $true; AnswerAfterRepair = '0.6.1-uji'; LogNeedle = 'repairing registered product 0\.6\.0 \(.*\) from .*26dcf9\.msi' },
+        @{ Name = 'registered package unreadable: only a foreign-owned copy is skipped, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; BadRegisteredError = $true; Candidates = @(); ForeignCandidate = $true },
+        @{ Name = 'fallback log names the registered package reason and the cached copy used'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'ok'; Calls = 'repair 26dcf9.msi,start Cendoryx'; State = 'True'; Repair = 'True'; Registered = $true; BadRegisteredError = $true; Candidates = @('26dcf9.msi'); AnswerAfterRepair = '0.6.1-uji'; LogNeedle = 'fallback: the cached package .*cached\.msi could not be checked: Windows Installer COM read failed; using the one valid cached copy .*26dcf9\.msi' }
     )
     foreach ($t in $recTests) {
         $rr = Join-Path $tmp ('rec-' + ($t.Name -replace '[^a-z0-9]', ''))
@@ -737,6 +760,8 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
             foreach ($cand in $t.Candidates) { Set-Content -Path (Join-Path $recInstaller $cand) -Value 'other cached msi' -NoNewline }
             if ($t.CandidateBadIdentity) { $scenario.CandidateBadIdentity = $true }
         }
+        if ($t.ReparseCandidate) { $scenario.ReparseCandidate = $true }
+        if ($t.ForeignCandidate) { $scenario.ForeignCandidate = $true; $scenario.CandidateBadIdentity = $false }
         if ($t.BadRegistered) { $scenario.BadPath = $fakePkg; $scenario.BadIdentity = $true }
         if ($t.BadRegisteredError) { $scenario.BadPath = $fakePkg }
         if ($t.AnswerAfterRepair) { $scenario.AnswerAfterRepair = $t.AnswerAfterRepair }
@@ -755,9 +780,10 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
         $wantCalls = $t.Calls
         if ($fakePkg) {
             $wantCalls = $wantCalls.Replace('PKG', $fakePkg)
-            if ($t.Candidates) { $wantCalls = $wantCalls.Replace('repair 26dcf9.msi', 'repair ' + (Join-Path $recInstaller '26dcf9.msi')) }
+            if ($t.Candidates -and ($t.Candidates -contains '26dcf9.msi')) { $wantCalls = $wantCalls.Replace('repair 26dcf9.msi', 'repair ' + (Join-Path $recInstaller '26dcf9.msi')) }
         }
         Check "recovery: $($t.Name)" ("$verdict|$calls|$stateLeft|$repairLeft") ("$($t.Want)|$wantCalls|$($t.State)|$($t.Repair)")
+        if ($t.LogNeedle) { Check "recovery: $($t.Name) logs the fallback copy used" ([bool]($logText -match $t.LogNeedle)) True }
         Remove-Item -Path ('HKCU:\Software\' + $script:RegId) -Recurse -Force -ErrorAction SilentlyContinue
         $verdictFile = Join-Path $rr 'updater-state\recovery.json'
         if ($t.Want -eq 'ok' -or $t.Want -eq 'rolled_back') {
