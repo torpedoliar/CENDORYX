@@ -88,7 +88,14 @@ func (e *Engine) validConfPath() string {
 	return filepath.Join(stateDir(e.cfg), validConfigName)
 }
 
-func stateTrusted(path string) bool { return stateTrustFn(path) }
+// stateTrusted refuses a link even when a test hook makes every owner trusted: a link
+// redirects the secrets written to the state folder on any OS.
+func stateTrusted(path string) bool {
+	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	return stateTrustFn(path)
+}
 
 // ensureStateDir makes the state folder and refuses one that is not ours: a link, or owned by
 // another account, could redirect the secrets written there.
