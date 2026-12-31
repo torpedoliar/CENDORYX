@@ -783,7 +783,7 @@ function EnsureRecoveryTask {
     $bytes = [IO.File]::ReadAllBytes($src)
     $fs = [IO.File]::Open($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Close() }
-    [IO.File]::Replace($tmp, $dst, [NullString]::Value)
+    if (Test-Path -LiteralPath $dst) { [IO.File]::Replace($tmp, $dst, [NullString]::Value) } else { [IO.File]::Move($tmp, $dst) }
     Exec 'icacls.exe' @($dst, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
     $arg = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Root "{1}" -StateDir "{2}" -Service "{3}" -PgService "{4}" -UpdaterService "{5}" -UpgradeCode "{6}"' -f $dst, $Root, $StateDir, $Service, $PgService, $UpdaterService, $UpgradeCode
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
