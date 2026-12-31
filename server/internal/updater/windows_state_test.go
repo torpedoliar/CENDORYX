@@ -339,6 +339,49 @@ func TestStateRecoveryWaitsWhileBootRecoveryHoldsStateLock(t *testing.T) {
 	}
 }
 
+// A reboot after the pending run was finalized once must not judge or change it again: the
+// second start finds no pending file and leaves the recorded result, including DataUnchanged,
+// untouched.
+func TestWindowsPendingRebootJudgesOnce(t *testing.T) {
+	t.Cleanup(updater.SetTargetOSForTest("windows"))
+	r := newRig(t)
+	const stamp = "WixQuietExec:  2026-12-30T07:37:58Z "
+	log := stamp + "applying database migrations\r\n" + stamp + "migrations applied: 1\r\n" +
+		stamp + "ERROR the server did not become ready on port 8080\r\n" + stamp + "FAILED: the server did not become ready on port 8080\r\n" +
+		"Installation success or error status: 1603.\r\n"
+	t.Cleanup(updater.SetStartMSIFnForTest(func(_, logPath string, _ func(int)) error {
+		return os.WriteFile(logPath, []byte(log), 0o600)
+	}))
+	eng := r.engine()
+	eng.SetReconcileTimeoutForTest(300 * time.Millisecond)
+	bundle := buildWindowsMSIBundle(t, r.priv, "0.2.0", []byte("msi"))
+	if _, err := eng.ApplyBundle(context.Background(), bytes.NewReader(bundle), int64(len(bundle)), "up.zip", "manual", "0.1.0", nil); err != nil {
+		t.Fatal(err)
+	}
+	r.noStepLog()
+	if err := eng.ReconcilePending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h := eng.History()
+	if len(h) != 1 || h[0].Status != "rolled_back" || h[0].ReasonCode != "not_healthy" || h[0].DataUnchanged {
+		t.Fatalf("history = %+v, want rolled_back/not_healthy with data_unchanged=false", h)
+	}
+	finished := *h[0].FinishedAt
+	if _, err := os.Stat(filepath.Join(stateDirOf(r.cfg), "updater-state.json")); !os.IsNotExist(err) {
+		t.Fatalf("state left after the run closed: %v", err)
+	}
+	// Reboot: a fresh engine reconciles again from disk; pending and state are gone, so the
+	// recorded run stays exactly as it was finished.
+	again := r.engine()
+	if err := again.ReconcilePending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h2 := again.History()
+	if len(h2) != 1 || h2[0].Status != h[0].Status || h2[0].ReasonCode != h[0].ReasonCode || h2[0].DataUnchanged != h[0].DataUnchanged || !h2[0].FinishedAt.Equal(finished) {
+		t.Fatalf("second boot changed the run: %+v (was %+v)", h2, h)
+	}
+}
+
 // Boot recovery (deploy/windows/recovery.ps1) left a verdict for the pending run: the service
 // does not wait the long reconcile timeout, and a "rolled_back" verdict records the interrupted
 // rollback instead of "update verification failed".
@@ -384,8 +427,8 @@ func TestPendingHonoursBootRecoveryVerdict(t *testing.T) {
 			if len(h) != 1 || h[0].Status != tc.want {
 				t.Fatalf("history = %+v, want %s", h, tc.want)
 			}
-			if tc.verdict == "rolled_back" && (h[0].ReasonCode != "interrupted" || !h[0].Recovered) {
-				t.Fatalf("rolled_back verdict: reason=%q recovered=%v", h[0].ReasonCode, h[0].Recovered)
+			if tc.verdict == "rolled_back" && (h[0].ReasonCode != "interrupted" || !h[0].Recovered || h[0].DataUnchanged) {
+				t.Fatalf("rolled_back verdict: reason=%q recovered=%v data_unchanged=%v", h[0].ReasonCode, h[0].Recovered, h[0].DataUnchanged)
 			}
 			if _, err := os.Stat(filepath.Join(stateDirOf(r.cfg), "recovery.json")); !os.IsNotExist(err) {
 				t.Fatalf("verdict left after the run closed: %v", err)

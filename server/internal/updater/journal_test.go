@@ -909,9 +909,14 @@ func TestWindowsMSIFailureFacts(t *testing.T) {
 		log, reason string
 		unchanged   bool
 	}{
-		"before migrations": {log: failed, reason: "install_failed", unchanged: true},
-		"none pending":      {log: stamp + "applying database migrations\r\n" + stamp + "migrations applied: 0\r\n" + failed, reason: "install_failed", unchanged: true},
-		"after migrations":  {log: stamp + "applying database migrations\r\n" + failed, reason: "migration_failed"},
+		// A truncated log proves nothing: the same snapshot alone is not "data unchanged".
+		"truncated log": {log: failed, reason: "install_failed", unchanged: false},
+		"none pending":  {log: stamp + "applying database migrations\r\n" + stamp + "migrations applied: 0\r\n" + failed, reason: "install_failed", unchanged: true},
+		"migrations failed": {log: stamp + "applying database migrations\r\n" + stamp +
+			"FAILED: 0071_notification_read.sql: relation already exists\r\n" + failed, reason: "migration_failed"},
+		"wait ready after migrations": {log: stamp + "applying database migrations\r\n" + stamp + "migrations applied: 1\r\n" +
+			stamp + "ERROR the server did not become ready on port 8080\r\n" + stamp + "FAILED: the server did not become ready on port 8080\r\n" + failed,
+			reason: "not_healthy"},
 		"backup failed": {log: "WixQuietExec:  ERROR the update was stopped: the backup before it did not succeed\r\n" + failed,
 			reason: "backup_failed", unchanged: true},
 	} {

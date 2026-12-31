@@ -2058,14 +2058,23 @@ func (e *Engine) judgeMSI(rec *RunRecord, pending pendingMSIUpdate, status int, 
 		return
 	}
 	rec.Recovered = e.alive(pending.FromVersion, untouchedTimeout)
-	migrated := !backupFailed && msiMigrationsBegan(pending.LogPath)
-	// RunPreUpgrade stops the installer before anything is replaced.
-	rec.DataUnchanged = backupFailed || !migrated && e.unchanged(pending.Applied, pending.AppliedKnown)
+	ev := readMSILogEvidence(pending.LogPath)
+	// Only positive evidence counts: the installer's own "migrations applied: 0" or a backup
+	// failure (RunPreUpgrade stops the installer before anything is replaced). A truncated log
+	// or one without those lines proves nothing, whatever the migration snapshot says.
+	noMigration := ev.migrations == msiMigrationsNone
+	rec.DataUnchanged = backupFailed || noMigration && e.unchanged(pending.Applied, pending.AppliedKnown)
 	switch {
 	case backupFailed:
 		rec.ReasonCode = reasonBackupFailed
-	case status != 0 && migrated:
+	case status != 0 && ev.notReady:
+		// WaitReady runs after Migrate: a healthy failure here is not a migration failure.
+		rec.ReasonCode = reasonNotHealthy
+	case status != 0 && ev.migrations == msiMigrationsFailed:
 		rec.ReasonCode = reasonMigrationFailed
+	case status != 0 && ev.migrations == msiMigrationsDone:
+		// Migrations finished, then the installer failed before the server was healthy.
+		rec.ReasonCode = reasonNotHealthy
 	case status != 0:
 		rec.ReasonCode = reasonInstallFailed
 	default:
@@ -2079,18 +2088,51 @@ func (e *Engine) judgeMSI(rec *RunRecord, pending pendingMSIUpdate, status int, 
 // setup.ps1 announces migrations before it runs them and counts them afterwards.
 var (
 	migrationsStartLine = regexp.MustCompile(`(?m)^WixQuietExec:\s+\S+Z applying database migrations`)
-	noMigrationLine     = regexp.MustCompile(`(?m)^WixQuietExec:\s+\S+Z migrations applied: 0\s*$`)
+	migrationsDoneLine  = regexp.MustCompile(`(?m)^WixQuietExec:\s+\S+Z migrations applied: (\d+)\s*$`)
+	waitReadyFailLine   = regexp.MustCompile(`(?m)^WixQuietExec:\s+\S+Z (?:ERROR )?(?:the server|License Server) did not become ready\b`)
 )
 
-// msiMigrationsBegan is true unless the log shows that no migration ran. The whole log is read:
-// these lines sit in the middle of a verbose one.
-func msiMigrationsBegan(logPath string) bool {
+type msiMigrations int
+
+const (
+	msiMigrationsUnknown msiMigrations = iota
+	msiMigrationsNone
+	msiMigrationsDone
+	msiMigrationsFailed
+)
+
+// msiLogEvidence is what the installer's own output proves about one MSI run. A log that is
+// missing or truncated before these lines proves nothing.
+type msiLogEvidence struct {
+	migrations msiMigrations
+	notReady   bool // WaitReady failed: the installer's own line or its FAILED line
+	failedLine string
+}
+
+// readMSILogEvidence reads the whole log: these lines sit in the middle of a verbose one.
+func readMSILogEvidence(logPath string) (ev msiLogEvidence) {
 	raw, err := os.ReadFile(logPath)
 	if err != nil {
-		return true
+		return ev
 	}
 	text := decodeMSILogBytes(raw)
-	return migrationsStartLine.MatchString(text) && !noMigrationLine.MatchString(text)
+	start := migrationsStartLine.FindStringIndex(text)
+	done := migrationsDoneLine.FindStringSubmatchIndex(text)
+	switch {
+	case done != nil && (start == nil || done[0] > start[1]):
+		if text[done[2]:done[3]] == "0" {
+			ev.migrations = msiMigrationsNone
+		} else {
+			ev.migrations = msiMigrationsDone
+		}
+	case start != nil:
+		ev.migrations = msiMigrationsFailed
+	}
+	if m := setupFailedLine.FindStringSubmatch(text); m != nil {
+		ev.failedLine = strings.TrimSpace(m[1])
+	}
+	ev.notReady = waitReadyFailLine.MatchString(text) || strings.Contains(strings.ToLower(ev.failedLine), "did not become ready")
+	return ev
 }
 
 // msiStatus is the failure code of the install, preferring the log's over the process exit
