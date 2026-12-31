@@ -4,7 +4,7 @@ Catatan ini dibuat pada 2026-12-30 untuk perubahan sejak rilis 0.5.0. Pembacanya
 
 Untuk panduan pelanggan non-IT, buka [Memperbarui server lewat dashboard](63-Update-dari-Web.md). Untuk panduan harian License Server, buka [Panduan operasional lisensi](../00-Panduan/Operasional-Lisensi.md). Catatan versi sebelumnya ada di [Temuan update 0.5.0](../../0.5.0/40-Update/Temuan-Update-0.5.0.md).
 
-> **Status paket 0.6.0:** paket rilis 0.6.0 **belum dibangun**. Angka ukuran berkas, hash SHA-256, `versionCode` APK, dan hasil verifikasi manifest diberi penanda `MENUNGGU-060`.
+> **Status paket 0.6.0:** paket rilis 0.6.0 **sudah dibangun** (APK `versionCode` 30, MSI agen `0.6.0.0`, manifest `r1` 15 dan 9 artefak terverifikasi, `SHA256SUMS.txt` tiap folder lulus). Ukuran dan hash SHA-256 tiap berkas ada di `01-INSTALLER/RINGKASAN-ARTEFAK.md` dan `SHA256SUMS.txt`; pemasangan dan pembaruan memakai paket akhir ini belum diuji.
 
 ## Yang baru di 0.6.0
 
@@ -121,5 +121,5 @@ Pengukuran dilakukan pada kode 0.5.0 dengan server 4 vCPU / 8 GB (PC pengembang,
 
 ## Yang belum diuji (dan penanda paket)
 
-- **Paket akhir 0.6.0:** `MENUNGGU-060` (installer Windows/Linux/Docker, ukuran, `SHA256SUMS.txt`, manifest `r1`, `versionCode` APK, agen Windows).
+- **Paket akhir 0.6.0:** sudah dibangun: installer Windows/Linux/Docker (`cendoryx-server-0.6.0-x64.msi` 42.882.609 byte, `cendoryx-license-server-0.6.0-x64.msi` 37.286.600 byte, `cendoryx-agent-0.6.0-x64.msi` 2.392.064 byte, `cendoryx-agent-0.6.0.apk` 3.744.743 byte), `SHA256SUMS.txt` per folder, manifest `r1` terverifikasi (15 dan 9 artefak), `versionCode` APK 30, MSI agen 0.6.0.0. Pengujian pasang baru/pembaruan/rollback memakai paket akhir ini masih menunggu.
 - **Belum diuji:** pengulangan menyeluruh rangkaian K10 Linux pada `038eeae` (termasuk waktu kirim pertama laporan gagal, `disk_free_bytes` volume terpisah, dan batas `256 MiB` volume sementara — yang diulang hanya kasus `3b`), klik layar pembaruan K9 di peramban Windows nyata, disk penuh di tengah `pg_dump`/migrasi/ganti biner di Windows, laporan gagal ke License Server di Windows, Putaran 3 (`de1e25e`) di lab Chrome Linux nyata (baru e2e ID/EN 1280/390 dan tes server), klik tombol **Rollback** lewat layar dashboard 0.6.0, jadwal/batal lewat layar (baru e2e API palsu dan tes API), 390 px dan bahasa Inggris di lab Chrome Linux nyata (baru e2e API palsu), **HP fisik**, **pendaftaran QR**, **Windows Server**, **lisensi resmi**, `arm64`, paket Linux `online`, reboot server nyata, hilangnya *page cache* akibat listrik padam fisik, beban biasa 1 jam pada 10.000 HP, dan server 8 vCPU / 16 GB yang sah.

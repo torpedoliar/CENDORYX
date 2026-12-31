@@ -1,6 +1,6 @@
 # Instalasi server MDM di Windows (MSI)
 
-Panduan ini ditujukan bagi administrator Windows yang akan memasang server Cendoryx MDM versi 0.5.0 menggunakan berkas `cendoryx-server-0.6.0-x64.msi` dari folder `01-INSTALLER/MDM-Server/Windows/`. Setelah menyelesaikan semua langkah, Anda akan memiliki tiga layanan Cendoryx yang berjalan, port dashboard yang merespons pemeriksaan kesehatan, dan kode setup sekali pakai untuk melanjutkan ke wizard web. Status uji: pemasangan baru MDM dan paket peta lulus pada **VM Windows 11 (bukan Windows Server)**. Windows Server belum diuji; periksa hasil setiap langkah verifikasi di bawah ini sebelum mendaftarkan perangkat.
+Panduan ini ditujukan bagi administrator Windows yang akan memasang server Cendoryx MDM versi 0.6.0 menggunakan berkas `cendoryx-server-0.6.0-x64.msi` dari folder `01-INSTALLER/MDM-Server/Windows/`. Setelah menyelesaikan semua langkah, Anda akan memiliki tiga layanan Cendoryx yang berjalan, port dashboard yang merespons pemeriksaan kesehatan, dan kode setup sekali pakai untuk melanjutkan ke wizard web. Status uji: pemasangan baru MDM dan paket peta lulus pada **VM Windows 11 (bukan Windows Server)**. Windows Server belum diuji; periksa hasil setiap langkah verifikasi di bawah ini sebelum mendaftarkan perangkat.
 
 ## Yang harus disiapkan
 
@@ -25,7 +25,7 @@ Get-FileHash -Algorithm SHA256 .\cendoryx-server-0.6.0-x64.msi
 Select-String -Path ..\..\SHA256SUMS.txt -Pattern 'cendoryx-server-0.6.0-x64.msi'
 ```
 
-Perintah pertama menampilkan kolom `Hash` berisi 64 karakter huruf dan angka. Bandingkan deretan itu (abaikan perbedaan huruf besar dan kecil) dengan baris `MDM-Server/Windows/cendoryx-server-0.6.0-x64.msi` yang dicetak dari `..\..\SHA256SUMS.txt` (atau pada `50-Manifest/cendoryx-0.5.0.manifest.json` bila Anda ingin memvalidasi manifest rilis). Keduanya harus persis sama. Jika ada satu karakter saja yang berbeda atau berkas tidak ditemukan, jangan jalankan installer; salin ulang berkas dari media rilis asli lalu periksa kembali.
+Perintah pertama menampilkan kolom `Hash` berisi 64 karakter huruf dan angka. Bandingkan deretan itu (abaikan perbedaan huruf besar dan kecil) dengan baris `MDM-Server/Windows/cendoryx-server-0.6.0-x64.msi` yang dicetak dari `..\..\SHA256SUMS.txt` (atau pada `50-Manifest/cendoryx-0.6.0.manifest.json` bila Anda ingin memvalidasi manifest rilis). Keduanya harus persis sama. Jika ada satu karakter saja yang berbeda atau berkas tidak ditemukan, jangan jalankan installer; salin ulang berkas dari media rilis asli lalu periksa kembali.
 
 ## 2. Siapkan folder peta Indonesia (opsional)
 
@@ -106,7 +106,7 @@ Get-Content "C:\Program Files\Cendoryx\VERSION"
 Ganti `8080` bila Anda memilih port dashboard lain. Periksa keluaran masing-masing perintah:
 - `Get-Service` harus menampilkan tiga baris (`Cendoryx`, `CendoryxPostgreSQL`, `CendoryxUpdater`) dengan kolom `Status` tertulis `Running`. Jika tertulis `Stopped` atau muncul galat merah layanan tidak ditemukan, periksa bagian 7.
 - `Invoke-WebRequest` harus menampilkan `StatusCode` bernilai `200`. Jika muncul pesan tidak dapat terhubung atau nilai `503`, layanan belum siap atau port salah.
-- `Invoke-RestMethod` dan `Get-Content` harus menampilkan versi `0.5.0`. Jika angkanya berbeda, berkas lama masih terpasang atau belum diperbarui.
+- `Invoke-RestMethod` dan `Get-Content` harus menampilkan versi `0.6.0`. Jika angkanya berbeda, berkas lama masih terpasang atau belum diperbarui.
 
 2. Buka `http://localhost:8080` di peramban server, selesaikan wizard awal, lalu masuk ke dashboard.
 3. Buka menu **Pengaturan**. Di **Lisensi**, lihat status lisensinya (belum terhubung, menunggu, atau aktif). Di **Organisasi**, ada kartu **Autentikasi dua faktor** (2FA). Untuk menyambungkan lisensi dan menambah HP pertama, ikuti `../../01-MULAI-CEPAT.md` mulai bagian B.

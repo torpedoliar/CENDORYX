@@ -14,7 +14,7 @@
 
 > **Tombol Rollback Windows:** saat MSI 0.6.0 dipasang di atas 0.4.0 atau 0.5.0, installer mencoba menyalin paket MSI versi lama dari cache Windows Installer ke `data\updater-cache\` (bila folder aman dan cache tersedia), sehingga tombol **Rollback ke v\<versi\>** di dashboard tetap tersedia sesudah pembaruan dari dashboard.
 
-Catatan status uji 0.6.0: jalur API pembaruan pada **VM Windows 11** sudah diuji (jalur berhasil `0.4.0`/`0.5.0`/`0.6.0`, gagal migrasi, rollback dashboard, jadwal, berkas palsu, dan pembaruan daring dari License Server uji **lulus**), **tetapi ditemukan kegagalan parah yang belum dibetulkan**: (1) listrik padam saat MSI menyalin program, saat pemeriksaan sesudah MSI selesai, atau sesaat sesudah persetujuan tidak pulih otomatis (berkas dapat rusak/nol dan memerlukan `msiexec /fa` atau terminal), dan (2) gagal sehat (`503`) sesudah rollback MSI tidak me-restart layanan yang masih berjalan sehingga perlu restart manual (Windows tidak memulihkan DB otomatis). **Paket rilis akhir 0.6.0 (`MENUNGGU-060`), klik layar dashboard di Windows, disk penuh di tengah pemasangan Windows, laporan gagal ke License Server di Windows, Windows Server, asal 0.3.0/0.2.9 di Windows, dan lisensi resmi belum diuji.** Berkas MSI belum ditandatangani Authenticode, sehingga SHA-256 wajib dicocokkan.
+Catatan status uji 0.6.0: jalur API pembaruan pada **VM Windows 11** sudah diuji (jalur berhasil `0.4.0`/`0.5.0`/`0.6.0`, gagal migrasi, rollback dashboard, jadwal, berkas palsu, dan pembaruan daring dari License Server uji **lulus**), **tetapi ditemukan kegagalan parah yang belum dibetulkan**: (1) listrik padam saat MSI menyalin program, saat pemeriksaan sesudah MSI selesai, atau sesaat sesudah persetujuan tidak pulih otomatis (berkas dapat rusak/nol dan memerlukan `msiexec /fa` atau terminal), dan (2) gagal sehat (`503`) sesudah rollback MSI tidak me-restart layanan yang masih berjalan sehingga perlu restart manual (Windows tidak memulihkan DB otomatis). **Paket rilis akhir 0.6.0 sudah dibangun (MSI `cendoryx-server-0.6.0-x64.msi` 42.882.609 byte, `cendoryx-license-server-0.6.0-x64.msi` 37.286.600 byte, `cendoryx-agent-0.6.0-x64.msi` 2.392.064 byte; Template `x64;1033`; manifest `r1` terverifikasi), tetapi pemasangan dan pembaruan paket akhir ini belum diuji. Klik layar dashboard di Windows, disk penuh di tengah pemasangan Windows, laporan gagal ke License Server di Windows, Windows Server, asal 0.3.0/0.2.9 di Windows, dan lisensi resmi belum diuji.** Berkas MSI belum ditandatangani Authenticode, sehingga SHA-256 wajib dicocokkan.
 
 ## 1. Prasyarat
 
@@ -229,7 +229,7 @@ Agen Windows tidak memperbarui diri secara otomatis. Ikuti [65-Update-Windows-Ag
 
 Jika layanan `CendoryxUpdater` aktif, Anda dapat memperbarui MDM lewat dashboard ([63-Update-dari-Web.md](63-Update-dari-Web.md)). License Server tetap harus diperbarui ke **0.6.0** terlebih dahulu. Untuk lompatan dari **0.5.0** atau **0.4.0** ke **0.6.0**, buat cadangan penuh dulu, pastikan ruang kosong disk minimal **5 GB**, dan jangan matikan server (masih memakai pembaru lama). Mulai 0.6.0, fitur pasang otomatis tiap malam dihapus; setiap versi baru selalu butuh persetujuan admin.
 
-**Dashboard MDM 0.3.0 menulis "sedang berjalan" terus setelah gagal?** Bila sudah lebih dari 15 menit dan versinya masih 0.3.0, buka PowerShell sebagai Administrator di server, jalankan `Restart-Service CendoryxUpdater`, perbaiki penyebab yang tertulis di `C:\ProgramData\Cendoryx\logs\setup.log`, lalu pasang MSI 0.5.0 langsung di server (langkah 5b).
+**Dashboard MDM 0.3.0 menulis "sedang berjalan" terus setelah gagal?** Bila sudah lebih dari 15 menit dan versinya masih 0.3.0, buka PowerShell sebagai Administrator di server, jalankan `Restart-Service CendoryxUpdater`, perbaiki penyebab yang tertulis di `C:\ProgramData\Cendoryx\logs\setup.log`, lalu pasang MSI 0.6.0 langsung di server (langkah 5b).
 
 **Saat memperbarui 0.4.0 ke 0.5.0 lewat dashboard gagal:** Saat memperbarui 0.4.0 ke 0.5.0, pembaruan yang gagal bisa menampilkan 'Cadangan sebelum pembaruan gagal, sehingga tidak ada yang diganti' padahal cadangannya berhasil dan yang gagal adalah langkah sesudahnya; sebab aslinya ada pada 'Pesan pemasang' di dashboard atau baris `FAILED` di `C:\ProgramData\Cendoryx\logs\setup.log`. Cadangan memang ada bila folder `C:\ProgramData\Cendoryx\backups` berisi `cendoryx-pre-upgrade-<yyyyMMddTHHmmssZ>.zip` bertanggal saat pembaruan itu (jam UTC) dan `setup.log` mencatat `backup written:` dengan nama berkas tersebut; bila keduanya tidak ada, anggap tidak ada cadangan baru dan periksa sebabnya sebelum mencoba lagi.
 
@@ -260,10 +260,10 @@ Format lisensi sama di 0.4.0 dan 0.5.0. Dari 0.4.0, migrasi yang ditambahkan di 
   foreach ($f in $msiBaru, $msiLama, $lsBackup) { if (-not (Test-Path -LiteralPath $f)) { throw "Berkas tidak ditemukan: $f. Belum ada yang diubah." } }
   $msiBaru = (Resolve-Path -LiteralPath $msiBaru).ProviderPath
   $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
-  # 1. Uninstall 0.5.0 TANPA PURGE=1 (database dan kunci k1 tetap ada)
+  # 1. Uninstall 0.6.0 TANPA PURGE=1 (database dan kunci k1 tetap ada)
   $p = Start-Process msiexec -ArgumentList "/x `"$msiBaru`" /qn /l*v `"C:\Temp\ls-uninstall-060.log`"" -Wait -PassThru
   $p.ExitCode
-  if ($p.ExitCode -notin 0, 3010) { throw "Uninstall 0.5.0 gagal: $($p.ExitCode)" }
+  if ($p.ExitCode -notin 0, 3010) { throw "Uninstall 0.6.0 gagal: $($p.ExitCode)" }
   # 2. Pasang MSI License Server 0.4.0 TANPA PURGE=1
   $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn /l*v `"C:\Temp\ls-downgrade-040.log`"" -Wait -PassThru
   $p.ExitCode
@@ -310,7 +310,7 @@ Format lisensi sama di 0.3.0 dan 0.5.0. MDM 0.3.0 tidak mengenal **Kode Koneksi*
   $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
   $p = Start-Process msiexec -ArgumentList "/x `"$msiBaru`" /qn /l*v `"C:\Temp\ls-uninstall-060.log`"" -Wait -PassThru
   $p.ExitCode
-  if ($p.ExitCode -notin 0, 3010) { throw "Uninstall 0.5.0 gagal: $($p.ExitCode)" }
+  if ($p.ExitCode -notin 0, 3010) { throw "Uninstall 0.6.0 gagal: $($p.ExitCode)" }
   $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn /l*v `"C:\Temp\ls-downgrade-030.log`"" -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.3.0 gagal: $($p.ExitCode)" }
@@ -352,7 +352,7 @@ Format lisensi sama di 0.3.0 dan 0.5.0. MDM 0.3.0 tidak mengenal **Kode Koneksi*
   $msiLama = (Resolve-Path -LiteralPath $msiLama).ProviderPath
   $p = Start-Process msiexec -ArgumentList "/x `"$msiBaru`" /qn /l*v `"C:\Temp\ls-uninstall-060.log`"" -Wait -PassThru
   $p.ExitCode
-  if ($p.ExitCode -notin 0, 3010) { throw "Uninstall 0.5.0 gagal: $($p.ExitCode)" }
+  if ($p.ExitCode -notin 0, 3010) { throw "Uninstall 0.6.0 gagal: $($p.ExitCode)" }
   $p = Start-Process msiexec -ArgumentList "/i `"$msiLama`" /qn /l*v `"C:\Temp\ls-downgrade-029.log`"" -Wait -PassThru
   $p.ExitCode
   if ($p.ExitCode -notin 0, 3010) { throw "Pasang 0.2.9 gagal: $($p.ExitCode)" }
@@ -377,7 +377,7 @@ Format lisensi sama di 0.3.0 dan 0.5.0. MDM 0.3.0 tidak mengenal **Kode Koneksi*
 }
 ```
 
-Status uji rollback: rollback dashboard `0.6.1 → 0.6.0` di VM Windows 11 lulus pada jalur API (paket uji); rollback **paket rilis akhir 0.6.0 (`MENUNGGU-060`)**, **Windows Server**, dan asal 0.3.0/0.2.9 di Windows belum diuji. Rincian kegagalan rollback Windows saat layanan tidak sehat (`503`) dan mati listrik ada di [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md) (bagian *Hasil uji pembaruan Windows* dan *Masalah yang diketahui*). Untuk prosedur pemulihan manual umum lihat `../00-Panduan/91-Rollback-dan-Pemulihan.md`, dan untuk batas mundur lisensi lihat [Migrasi-Lisensi-0.6.0.md](Migrasi-Lisensi-0.6.0.md).
+Status uji rollback: rollback dashboard `0.6.1 → 0.6.0` di VM Windows 11 lulus pada jalur API (paket uji); rollback **paket rilis akhir 0.6.0** (sudah dibangun, belum diuji), **Windows Server**, dan asal 0.3.0/0.2.9 di Windows belum diuji. Rincian kegagalan rollback Windows saat layanan tidak sehat (`503`) dan mati listrik ada di [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md) (bagian *Hasil uji pembaruan Windows* dan *Masalah yang diketahui*). Untuk prosedur pemulihan manual umum lihat `../00-Panduan/91-Rollback-dan-Pemulihan.md`, dan untuk batas mundur lisensi lihat [Migrasi-Lisensi-0.6.0.md](Migrasi-Lisensi-0.6.0.md).
 
 ## 8. Masalah umum
 

@@ -2,7 +2,7 @@
 
 Panduan ini **khusus untuk vendor atau operator penerbit lisensi** yang menjalankan License Server di dalam kontainer Docker (wadah aplikasi siap pakai yang terisolasi dari program lain di server). Konfigurasi ini memakai berkas `compose.license-server.yml` yang terpisah dari server MDM.
 
-Status uji: **paket Docker License Server 0.6.0 belum dibangun (`MENUNGGU-060`) dan belum diuji.** `arm64` dan lisensi resmi juga belum diuji.
+Status uji: **paket Docker License Server 0.6.0 sudah dibangun (image `amd64`, arsip terverifikasi manifest `r1`), tetapi pemasangan, pembaruan, dan rollback paket Docker 0.6.0 belum diuji.** `arm64` dan lisensi resmi juga belum diuji.
 
 Peringatan wajib tentang kunci License Server: saat pertama kali menyala di database kosong, License Server membuat kunci otoritas acak. Padahal MDM hanya mempercayai kunci yang tertanam saat program dibuat (sidik jari paket ini `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`). Segera setelah setup selesai, ekspor **Paket Pemulihan Terenkripsi** dan simpan secara *offline* (terpisah dari frasa sandinya); **kehilangan Paket Pemulihan berarti semua MDM harus dibangun ulang**. Untuk server cadangan atau pengganti, pulihkan paket lama di wizard awal sebelum setup selesai. **Jangan menghapus bersih (*wipe* atau `down -v`) License Server produksi** karena kunci baru membuat semua MDM tidak cocok. Baca rinciannya di `../../00-Panduan/Memahami-Kunci.md`.
 
@@ -114,7 +114,7 @@ docker compose --env-file .env.license-server -f compose.license-server.yml logs
 
 Arti hasil yang benar:
 - Perintah `ps` menampilkan kontainer berstatus `running` atau `healthy` (bukan `Restarting` atau `Exited`).
-- Perintah `logs` menampilkan baris `Cendoryx License Server listening version=0.5.0` tanpa pesan `error` atau `fatal` berulang di akhir.
+- Perintah `logs` menampilkan baris `Cendoryx License Server listening version=0.6.0` tanpa pesan `error` atau `fatal` berulang di akhir.
 
 ## 7. Cadangan (backup), pembaruan, dan pemulihan
 

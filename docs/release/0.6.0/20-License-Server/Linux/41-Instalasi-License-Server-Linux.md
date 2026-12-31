@@ -2,7 +2,7 @@
 
 Panduan ini **khusus untuk vendor atau operator penerbit lisensi** yang memasang License Server di server Linux menggunakan berkas `cendoryx-license-server-0.6.0-linux-<arch>-<online|offline>.tar.gz` (dari folder `01-INSTALLER/License-Server/Linux/`). Arsip `.tar.gz` mirip berkas `.zip`: ganti `<arch>` dengan `amd64` (prosesor server umum Intel atau AMD) atau `arm64`, lalu ganti `<online|offline>` sesuai apakah server memiliki akses internet saat pemasangan.
 
-Langkah di bawah diturunkan dari skrip installer dan belum dijalankan langsung untuk rilis 0.5.0, jadi pastikan Anda memeriksa hasil pemasangan pada bagian 6.
+Langkah di bawah diturunkan dari skrip installer dan belum dijalankan langsung untuk rilis 0.6.0, jadi pastikan Anda memeriksa hasil pemasangan pada bagian 6.
 
 Peringatan wajib tentang kunci License Server: saat pertama kali menyala di database kosong, License Server membuat kunci otoritas acak. Padahal MDM hanya mempercayai kunci yang tertanam saat program dibuat (sidik jari paket ini `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`). Segera setelah setup selesai, ekspor **Paket Pemulihan Terenkripsi** dan simpan secara *offline* (terpisah dari frasa sandinya); **kehilangan Paket Pemulihan berarti semua MDM harus dibangun ulang**. Untuk server cadangan atau pengganti, pulihkan paket lama di wizard awal sebelum setup selesai. **Jangan menghapus bersih (*wipe* atau *purge*) License Server produksi** karena kunci baru membuat semua MDM tidak cocok. Baca rinciannya di `../../00-Panduan/Memahami-Kunci.md`.
 
@@ -75,7 +75,7 @@ sudo journalctl -u cendoryx-license-server -n 50 --no-pager
 Arti hasil yang benar:
 - `systemctl status` menampilkan `active (running)` berwarna hijau. Jika tertulis `failed` atau `inactive`, layanan bermasalah.
 - `curl` ke `/readyz` selesai tanpa pesan galat.
-- `curl` ke `/v1/version` menampilkan versi `0.5.0`.
+- `curl` ke `/v1/version` menampilkan versi `0.6.0`.
 - `journalctl` menampilkan 50 baris log terbaru tanpa pesan `error` atau `panic` berulang di bagian bawah.
 
 Setelah itu, masuk ke dashboard web, buka **Pengaturan**, **Keamanan**, lalu pastikan **Sidik jari server lisensi** berawalan `53e39545...` (juga tampil di `/v1/authority/info`). Buka **Pengaturan**, **Rilis**, untuk memastikan daftar rilis terbaca.

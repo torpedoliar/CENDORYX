@@ -42,14 +42,14 @@ Remove-Item -Recurse -Force $tmp
 
 Parameter `-pub` menerima format `<key_id>:<base64>` atau jalur ke berkas `.pub`.
 
-**Keluaran terverifikasi pada paket akhir 0.6.0 (`MENUNGGU-060`):**
+**Keluaran terverifikasi pada paket akhir 0.6.0:**
 
 ```text
-VERIFIED product=cendoryx version=0.6.0 artifacts=MENUNGGU-060 key_id=r1
-VERIFIED product=cendoryx-license-server version=0.6.0 artifacts=MENUNGGU-060 key_id=r1
+VERIFIED product=cendoryx version=0.6.0 artifacts=15 key_id=r1
+VERIFIED product=cendoryx-license-server version=0.6.0 artifacts=9 key_id=r1
 ```
 
-Baris pertama memastikan keaslian tanda tangan dan keutuhan seluruh artefak MDM beserta agen, sedangkan baris kedua memastikan seluruh artefak License Server. Folder sementara `$tmp` otomatis dihapus oleh baris terakhir.
+Baris pertama memastikan keaslian tanda tangan dan keutuhan seluruh 15 artefak MDM beserta agen, sedangkan baris kedua memastikan seluruh 9 artefak License Server. Folder sementara `$tmp` otomatis dihapus oleh baris terakhir.
 
 ## 4. Menulis catatan rilis dan penanda keamanan (khusus penyedia)
 

@@ -9,7 +9,7 @@
 
 > **Perbarui License Server 0.6.0 dulu, baru MDM.** Dari 0.2.9, baca [Migrasi-Lisensi-0.6.0.md](Migrasi-Lisensi-0.6.0.md) dulu: sisa masa tenggang lisensi lama hangus saat konversi.
 
-Catatan status uji 0.6.0: **pembaruan paket Docker 0.6.0 belum diuji** (`MENUNGGU-060`). Server produksi fisik, `arm64`, dan lisensi resmi juga belum diuji.
+Catatan status uji 0.6.0: **pembaruan paket Docker 0.6.0 belum diuji** (image `amd64` 0.6.0 sudah dibangun dan terverifikasi manifest `r1`). Server produksi fisik, `arm64`, dan lisensi resmi juga belum diuji.
 
 ## 1. Prasyarat
 
@@ -218,7 +218,7 @@ cd /opt/cendoryx \
 
 *(Perintah `sudo chown "$USER"` mengembalikan kepemilikan berkas `.env` / `.env.license-server` agar `docker compose` tanpa `sudo` tetap dapat membacanya; izin berkas tetap ketat `0600`.)*
 
-Status uji rollback Docker: rollback paket Docker 0.6.0 **belum diuji** (`MENUNGGU-060`). Lihat juga `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.6.0.md](Migrasi-Lisensi-0.6.0.md). Bila peta hilang setelah pemulihan, pasang ulang (`../30-Peta-Indonesia/52-Peta-Docker.md`).
+Status uji rollback Docker: rollback paket Docker 0.6.0 **belum diuji**. Lihat juga `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.6.0.md](Migrasi-Lisensi-0.6.0.md). Bila peta hilang setelah pemulihan, pasang ulang (`../30-Peta-Indonesia/52-Peta-Docker.md`).
 
 ## 7. Masalah umum
 

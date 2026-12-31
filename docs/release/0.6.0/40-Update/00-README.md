@@ -57,15 +57,15 @@ powershell -ExecutionPolicy Bypass -File .\Cek-Prasyarat-Update.ps1 -Product mdm
 
 Kode keluar `0` berarti lulus (contoh di atas memakai batas 5 GB untuk lompatan dari 0.5.0/0.4.0). Skrip hanya mencetak SHA-256 berkas MSI; cocokkan sendiri dengan `..\01-INSTALLER\SHA256SUMS.txt`.
 
-## Isi folder `01-INSTALLER/` pada paket 0.6.0 (`MENUNGGU-060`)
+## Isi folder `01-INSTALLER/` pada paket 0.6.0
 
 | Folder | Isi |
 |---|---|
-| `01-INSTALLER/MDM-Server/Windows/` | `cendoryx-server-0.6.0-x64.msi` (`MENUNGGU-060`) |
-| `01-INSTALLER/MDM-Server/Linux/` | Tarball MDM Linux online dan offline (`amd64` dan `arm64`, `MENUNGGU-060`) |
-| `01-INSTALLER/MDM-Server/Docker/` | Arsip image Docker MDM `amd64`, `postgres-16-linux-amd64.tar.gz`, compose, contoh `.env`, skrip operasi (`MENUNGGU-060`) |
-| `01-INSTALLER/License-Server/` | Installer License Server untuk Windows, Linux, dan Docker (`MENUNGGU-060`) |
-| `01-INSTALLER/Agent/Windows/` | `cendoryx-agent-0.6.0-x64.msi` (`MENUNGGU-060`) |
-| `01-INSTALLER/Agent/Android/` | `cendoryx-agent-0.6.0.apk` (`versionCode` `MENUNGGU-060`) |
+| `01-INSTALLER/MDM-Server/Windows/` | `cendoryx-server-0.6.0-x64.msi` (42.882.609 byte) |
+| `01-INSTALLER/MDM-Server/Linux/` | Tarball MDM Linux online dan offline (`amd64` dan `arm64`; `amd64-offline` 299.594.287 byte, `amd64-online` 16.062.647 byte) |
+| `01-INSTALLER/MDM-Server/Docker/` | Arsip image Docker MDM `amd64`, `postgres-16-linux-amd64.tar.gz`, compose, contoh `.env`, skrip operasi (arsip image `api`, `web`, `migrate`, `updater`) |
+| `01-INSTALLER/License-Server/` | Installer License Server untuk Windows, Linux, dan Docker (`cendoryx-license-server-0.6.0-x64.msi` 37.286.600 byte; tarball `amd64-offline` 293.308.362 byte) |
+| `01-INSTALLER/Agent/Windows/` | `cendoryx-agent-0.6.0-x64.msi` (2.392.064 byte, MSI 0.6.0.0) |
+| `01-INSTALLER/Agent/Android/` | `cendoryx-agent-0.6.0.apk` (`versionCode` 30, 3.744.743 byte) |
 
-**Status uji:** alur pembaruan dashboard 0.6.0 lulus di peramban Chrome terhadap server Linux offline (jalur berkas sukses, gagal migrasi, cek cadangan, unduh laporan, lanjut dari hasil lama) dan laporan gagal ke License Server uji lulus di Linux. Jalur API di VM Windows 11 lulus untuk kasus utama dan pembaruan daring, **tetapi gagal parah pada layanan tidak sehat (`503`) sesudah rollback MSI dan mati listrik saat `install`/`check`/sesudah `approve`**. Paket rilis 0.6.0 belum dibangun (`MENUNGGU-060`). Klik layar di Windows nyata, disk penuh di tengah Windows, laporan gagal ke LS di Windows, Windows Server, HP fisik, pendaftaran QR, dan lisensi resmi **belum diuji**. Lihat [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md).
+**Status uji:** alur pembaruan dashboard 0.6.0 lulus di peramban Chrome terhadap server Linux offline (jalur berkas sukses, gagal migrasi, cek cadangan, unduh laporan, lanjut dari hasil lama) dan laporan gagal ke License Server uji lulus di Linux. Jalur API di VM Windows 11 lulus untuk kasus utama dan pembaruan daring, **tetapi gagal parah pada layanan tidak sehat (`503`) sesudah rollback MSI dan mati listrik saat `install`/`check`/sesudah `approve`**. Paket rilis 0.6.0 sudah dibangun (manifest `r1` 15 dan 9 artefak terverifikasi), tetapi pemasangan dan pembaruan paket akhir 0.6.0 belum diuji. Klik layar di Windows nyata, disk penuh di tengah Windows, laporan gagal ke LS di Windows, Windows Server, HP fisik, pendaftaran QR, dan lisensi resmi **belum diuji**. Lihat [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md).

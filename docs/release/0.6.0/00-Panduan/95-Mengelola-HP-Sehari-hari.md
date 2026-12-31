@@ -1,6 +1,6 @@
-# Mengelola HP sehari-hari (0.5.0)
+# Mengelola HP sehari-hari (0.6.0)
 
-Panduan ini untuk admin kantor dan petugas harian yang memakai dashboard MDM Cendoryx. Anda akan tahu cara memakai lonceng **Notifikasi**, beda **dibaca** dan **Konfirmasi**, letak tombol **Lepas perangkat**, serta perilaku HP di versi 0.5.0.
+Panduan ini untuk admin kantor dan petugas harian yang memakai dashboard MDM Cendoryx. Anda akan tahu cara memakai lonceng **Notifikasi**, beda **dibaca** dan **Konfirmasi**, letak tombol **Lepas perangkat**, serta perilaku HP di versi 0.6.0.
 
 Perubahan rilis dan status pengujian ada di [Catatan rilis 0.6.0](../40-Update/Temuan-Update-0.6.0.md). **HP fisik** belum pernah diuji. Saran kapasitas dari uji simulasi adalah **5.000 HP per server 4 vCPU dan 8 GB** (untuk 10.000 HP, dua server 4 vCPU dan 8 GB sudah terukur; 8 vCPU dan 16 GB belum terbukti secara sah). Uji **memori 24 jam** sebelumnya (3.000 HP simulasi pada 0.5.0) selesai tanpa galat dan tanpa server mati.
 

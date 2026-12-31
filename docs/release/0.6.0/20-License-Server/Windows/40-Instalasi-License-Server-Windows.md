@@ -23,7 +23,7 @@ Get-FileHash -Algorithm SHA256 .\cendoryx-license-server-0.6.0-x64.msi
 Select-String -Path ..\..\SHA256SUMS.txt -Pattern 'cendoryx-license-server-0.6.0-x64.msi'
 ```
 
-Bandingkan nilai pada kolom `Hash` (abaikan huruf besar atau kecil) dengan baris `License-Server/Windows/cendoryx-license-server-0.6.0-x64.msi` yang dicetak dari `01-INSTALLER/SHA256SUMS.txt` (`..\..\SHA256SUMS.txt` dari folder MSI) serta `cendoryx-license-server-0.5.0.manifest.json` di folder `50-Manifest/` bila ada. Keduanya harus persis sama. Jika berbeda, jangan jalankan installer dan salin ulang berkas dari media rilis.
+Bandingkan nilai pada kolom `Hash` (abaikan huruf besar atau kecil) dengan baris `License-Server/Windows/cendoryx-license-server-0.6.0-x64.msi` yang dicetak dari `01-INSTALLER/SHA256SUMS.txt` (`..\..\SHA256SUMS.txt` dari folder MSI) serta `cendoryx-license-server-0.6.0.manifest.json` di folder `50-Manifest/` bila ada. Keduanya harus persis sama. Jika berbeda, jangan jalankan installer dan salin ulang berkas dari media rilis.
 
 ## 3. Memasang License Server
 
@@ -77,7 +77,7 @@ Invoke-RestMethod http://localhost:18800/v1/version
 Arti hasil yang benar:
 - `Get-Service` menampilkan ketiga layanan (`CendoryxLicenseServer`, `CendoryxLicenseServerPG`, dan `CendoryxLicenseUpdater`) berstatus `Running`. Jika tertulis `Stopped`, layanan gagal menyala.
 - `Invoke-RestMethod` ke `/readyz` menjawab berhasil tanpa pesan galat koneksi.
-- `Invoke-RestMethod` ke `/v1/version` menampilkan versi `0.5.0`.
+- `Invoke-RestMethod` ke `/v1/version` menampilkan versi `0.6.0`.
 
 Setelah itu, masuk ke dashboard License Server:
 1. Buka **Pengaturan**, **Keamanan**, lalu pastikan **Sidik jari server lisensi** cocok dengan `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152` (nilai yang sama juga tampil pada `/v1/authority/info`).

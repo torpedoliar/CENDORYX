@@ -1,6 +1,6 @@
 # Persiapan server dan jaringan
 
-Panduan ini disusun untuk administrator IT maupun penanggung jawab non-jaringan yang akan memasang Cendoryx versi 0.5.0. Setelah mengisinya, Anda memiliki satu daftar data lengkap untuk dimasukkan ke wizard pemasangan dan permintaan yang jelas untuk tim jaringan. Siapkan formulir ini sebelum membuka berkas installer agar tidak terjadi salah ketik saat proses berjalan.
+Panduan ini disusun untuk administrator IT maupun penanggung jawab non-jaringan yang akan memasang Cendoryx versi 0.6.0. Setelah mengisinya, Anda memiliki satu daftar data lengkap untuk dimasukkan ke wizard pemasangan dan permintaan yang jelas untuk tim jaringan. Siapkan formulir ini sebelum membuka berkas installer agar tidak terjadi salah ketik saat proses berjalan.
 
 ## 1. Formulir data instalasi
 

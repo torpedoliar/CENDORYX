@@ -12,7 +12,7 @@
 
 > **MDM di Linux: pakai paket 0.6.0.** Installer MDM 0.2.9 dan 0.3.0 tidak bisa memasang atau memperbarui server dengan benar. Bila pemeriksaan MDM di bagian 2 gagal karena percobaan lama, lanjutkan saja dengan paket 0.6.0; lihat juga `../10-Instalasi-MDM/Linux/20-Instalasi-MDM-Linux.md` bagian 8.
 
-Catatan status uji 0.6.0: mesin pembaru 0.6.0 sudah diuji di kontainer systemd offline (Ubuntu 24.04 dan Debian 12) lewat berkas API; paket rilis 0.6.0 belum dibangun (`MENUNGGU-060`). **Catatan penting:** bila pembaruan 0.5.0 ke 0.6.0 terputus listrik, lihat bagian penyedia di [63-Update-dari-Web.md](63-Update-dari-Web.md). Tidak diuji: `arm64`, paket Linux `online`, layar empat langkah di peramban nyata, pembaruan daring dari daftar rilis License Server, reboot server fisik, dan lisensi resmi. Rincian: [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md).
+Catatan status uji 0.6.0: mesin pembaru 0.6.0 sudah diuji di kontainer systemd offline (Ubuntu 24.04 dan Debian 12) lewat berkas API; paket rilis 0.6.0 sudah dibangun (tarball `amd64`/`arm64` online/offline terverifikasi manifest `r1`), tetapi pemasangan dan pembaruan paket akhir ini belum diuji. **Catatan penting:** bila pembaruan 0.5.0 ke 0.6.0 terputus listrik, lihat bagian penyedia di [63-Update-dari-Web.md](63-Update-dari-Web.md). Tidak diuji: `arm64`, paket Linux `online`, layar empat langkah di peramban nyata, pembaruan daring dari daftar rilis License Server, reboot server fisik, dan lisensi resmi. Rincian: [Temuan-Update-0.6.0.md](Temuan-Update-0.6.0.md).
 
 ## 1. Prasyarat
 
@@ -208,7 +208,7 @@ cd /jalur/paket-license-server-0.3.0 \
   && sudo bash install-license-server.sh restore "$LS_BK" --use-local-conf
 ```
 
-Status uji rollback License Server: rollback dashboard 0.6.1→0.6.0 dan 0.6.0→0.5.0 lulus pada uji mesin pembaru Linux offline; rollback paket rilis 0.6.0 **belum diuji** (`MENUNGGU-060`). Rincian: `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.6.0.md](Migrasi-Lisensi-0.6.0.md).
+Status uji rollback License Server: rollback dashboard 0.6.1→0.6.0 dan 0.6.0→0.5.0 lulus pada uji mesin pembaru Linux offline; rollback paket rilis 0.6.0 **belum diuji**. Rincian: `../00-Panduan/91-Rollback-dan-Pemulihan.md` dan [Migrasi-Lisensi-0.6.0.md](Migrasi-Lisensi-0.6.0.md).
 
 ## 8. Masalah umum
 

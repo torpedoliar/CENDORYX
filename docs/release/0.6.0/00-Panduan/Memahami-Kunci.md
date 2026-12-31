@@ -1,6 +1,6 @@
 # Memahami kunci: r1, k1, dan m1
 
-Panduan ini disusun untuk administrator IT dan operator lisensi yang ingin memahami tiga jenis kunci keamanan di dalam Cendoryx 0.5.0. Anda tidak perlu menghafal kriptografi, cukup mengetahui fungsi setiap kunci dan cara memeriksa kecocokannya tanpa membocorkan rahasia. Mencampur ketiga kunci ini adalah penyebab paling sering munculnya kesalahan "lisensi ditolak".
+Panduan ini disusun untuk administrator IT dan operator lisensi yang ingin memahami tiga jenis kunci keamanan di dalam Cendoryx 0.6.0. Anda tidak perlu menghafal kriptografi, cukup mengetahui fungsi setiap kunci dan cara memeriksa kecocokannya tanpa membocorkan rahasia. Mencampur ketiga kunci ini adalah penyebab paling sering munculnya kesalahan "lisensi ditolak".
 
 | Jenis kunci | ID | Fungsi utama | Pemegang kunci privat |
 |---|---|---|---|
@@ -10,9 +10,9 @@ Panduan ini disusun untuk administrator IT dan operator lisensi yang ingin memah
 
 Sebagai gambaran sederhana, kunci privat adalah stempel asli yang tidak boleh dibagikan, sedangkan kunci publik dan *fingerprint* (sidik jari berupa deretan huruf dan angka hasil perhitungan SHA-256) adalah contoh cap yang dipakai program untuk memeriksa keaslian stempel tersebut.
 
-## 1. Kunci `k1` pada paket standar 0.5.0
+## 1. Kunci `k1` pada paket standar 0.6.0
 
-Program MDM menanamkan kunci publik `k1` langsung saat dibuat melalui variabel build `CENDORYX_EMBEDDED_LICENSE_KEYS`. Pada paket standar 0.5.0 ini, hanya ada **satu** kunci yang tertanam, yaitu kunci otoritas `k1` milik License Server vendor (`https://license-cendoryx.santos.co.id`).
+Program MDM menanamkan kunci publik `k1` langsung saat dibuat melalui variabel build `CENDORYX_EMBEDDED_LICENSE_KEYS`. Pada paket standar 0.6.0 ini, hanya ada **satu** kunci yang tertanam, yaitu kunci otoritas `k1` milik License Server vendor (`https://license-cendoryx.santos.co.id`).
 
 Sidik jari (*fingerprint*) yang tertanam adalah:
 `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152` (awalan `53e39545...`).

@@ -2,7 +2,7 @@
 
 Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.6.0 di dalam kontainer Docker (wadah aplikasi siap pakai yang terisolasi dari program lain). Arsip image, `postgres-16-linux-amd64.tar.gz`, `compose.prod.yml`, `.env.example`, `map-public-key.txt`, skrip operasi (`backup.sh`, `restore.sh`, `docker-update.sh`, `docker-install-maps.sh`, `docker-install-maps.ps1`), serta folder `lib/`, `linux/`, `windows/`, dan `caddy/Caddyfile.example` berada di `01-INSTALLER/MDM-Server/Docker/`, sehingga pemasangan bisa dilakukan tanpa internet.
 
-Status uji: **paket Docker 0.6.0 belum dibangun (`MENUNGGU-060`) dan belum diuji.** Mulai 0.6.0, halaman **Pembaruan** di dashboard Docker hanya menampilkan informasi versi baru dan kontak penyedia layanan (**Pembaruan server ini**).
+Status uji: **paket Docker 0.6.0 sudah dibangun (image `amd64`, arsip terverifikasi manifest `r1`), tetapi pemasangan, pembaruan, dan rollback paket Docker 0.6.0 belum diuji.** Mulai 0.6.0, halaman **Pembaruan** di dashboard Docker hanya menampilkan informasi versi baru dan kontak penyedia layanan (**Pembaruan server ini**).
 
 ## 1. Prasyarat
 
@@ -114,13 +114,13 @@ Dari folder `/opt/cendoryx`, jalankan perintah berikut:
 docker compose --env-file .env -f compose.prod.yml ps
 curl -fsS http://127.0.0.1:8080/readyz
 curl -fsS http://127.0.0.1:8902/nginx-health
-curl -fsS http://127.0.0.1:8080/v1/version      # 0.5.0
+curl -fsS http://127.0.0.1:8080/v1/version      # 0.6.0
 ```
 
 Arti keluaran yang benar:
 - `ps` menampilkan layanan berstatus `running` atau `healthy` (bukan `Restarting` atau `Exited`).
 - `curl` ke `/readyz` dan `/nginx-health` selesai tanpa pesan kesalahan.
-- `curl` ke `/v1/version` menampilkan versi `0.5.0`.
+- `curl` ke `/v1/version` menampilkan versi `0.6.0`.
 
 Setelah itu, masuk melalui dashboard web dan periksa status lisensi, 2FA, serta tampilan peta.
 

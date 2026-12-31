@@ -87,7 +87,7 @@ Get-Content "$env:ProgramData\Cendoryx\agent.log" -Tail 20
 Arti keluaran yang benar:
 - `Get-Service` menampilkan layanan `CendoryxAgent` dengan status `Running`.
 - Isi 20 baris terakhir `agent.log` tidak menampilkan kode galat `401` atau `403`. **Jangan mencari *heartbeat* di `agent.log`**, karena agen tidak mencatat *heartbeat* yang berhasil; baris terakhirnya bisa tetap `"not enrolled yet; waiting for ..."` walau PC sudah terdaftar.
-- Patokan keberhasilan utama ada di dashboard MDM: buka **Perangkat**, **Daftar HP**, dan pastikan PC Windows baru tersebut berstatus **Online** dengan versi agen `0.5.0-windows`.
+- Patokan keberhasilan utama ada di dashboard MDM: buka **Perangkat**, **Daftar HP**, dan pastikan PC Windows baru tersebut berstatus **Online** dengan versi agen `0.6.0-windows`.
 
 ## 6. Mendaftar ulang atau menghapus agen
 

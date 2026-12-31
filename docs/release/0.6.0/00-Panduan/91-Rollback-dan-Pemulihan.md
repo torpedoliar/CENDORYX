@@ -190,7 +190,7 @@ Versi 0.6.0 hanya menambah migrasi MDM `0073` dan License Server `0017` dibandin
 
 **Pemulihan bila lompatan 0.5.0/0.4.0 ke 0.6.0 terputus listrik:** ikuti bagian khusus penyedia layanan di `../40-Update/63-Update-dari-Web.md` (bersihkan entri `running` yatim di `updater-history.json` bila muncul `409 update_running`, dan jalankan ulang installer/skrip upgrade bila migrasi belum lengkap atau backup gagal `permission denied for table update_approval`).
 
-Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. Status uji rollback: **rollback dari 0.6.1 ke 0.6.0 dan 0.6.0 ke 0.5.0 di Linux offline** lulus pada uji mesin pembaru; rollback paket rilis 0.6.0 di Windows, Docker, dan Windows Server **belum diuji** (`MENUNGGU-060`).
+Perintah lengkapnya ada di `../40-Update/60-Update-Windows-MSI.md`, `../40-Update/61-Update-Linux.md`, dan `../40-Update/62-Update-Docker.md`. Status uji rollback: **rollback dari 0.6.1 ke 0.6.0 dan 0.6.0 ke 0.5.0 di Linux offline** lulus pada uji mesin pembaru; rollback paket rilis 0.6.0 di Windows, Docker, dan Windows Server **belum diuji**.
 
 ## 8. Batas rollback ke 0.2.9 (lisensi bertumpuk)
 

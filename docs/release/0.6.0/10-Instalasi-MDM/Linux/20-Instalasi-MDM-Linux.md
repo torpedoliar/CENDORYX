@@ -2,7 +2,7 @@
 
 Panduan ini disusun untuk administrator IT yang memasang server MDM Cendoryx 0.6.0 di server Linux menggunakan berkas paket `cendoryx-0.6.0-linux-<arch>-<online|offline>.tar.gz` dari folder `01-INSTALLER/MDM-Server/Linux/`. Arsip `.tar.gz` adalah berkas terkompresi mirip `.zip`. Ganti teks `<arch>` dan `<online|offline>` sesuai jenis server Anda.
 
-Status uji: **paket Linux 0.6.0 belum dibangun (`MENUNGGU-060`) dan belum diuji.** Mesin pembaru 0.6.0 sudah diuji di kontainer systemd offline (Ubuntu 24.04 dan Debian 12); `arm64`, paket Linux `online`, dan server Linux fisik belum diuji.
+Status uji: **paket Linux 0.6.0 sudah dibangun (tarball `amd64`/`arm64` online/offline, terverifikasi manifest `r1`), tetapi pemasangan, pembaruan, dan rollback paket Linux 0.6.0 belum diuji.** Mesin pembaru 0.6.0 sudah diuji di kontainer systemd offline (Ubuntu 24.04 dan Debian 12); `arm64`, paket Linux `online`, dan server Linux fisik belum diuji.
 
 Pakai paket 0.6.0. Installer MDM Linux 0.2.9 dan 0.3.0 tidak bisa memasang atau memperbarui server dengan benar. Bila Anda sudah telanjur mencobanya, lihat bagian 8.
 
@@ -79,7 +79,7 @@ Jalankan perintah berikut di terminal SSH (ganti `8080` bila Anda memilih port d
 ```bash
 sudo systemctl status cendoryx --no-pager
 curl -fsS http://127.0.0.1:8080/readyz
-curl -fsS http://127.0.0.1:8080/v1/version      # 0.5.0
+curl -fsS http://127.0.0.1:8080/v1/version      # 0.6.0
 grep -E 'CENDORYX_(LISTEN_ADDR|MAP_DIR)' /etc/cendoryx/cendoryx.conf
 sudo journalctl -u cendoryx -n 50 --no-pager
 ```
@@ -87,7 +87,7 @@ sudo journalctl -u cendoryx -n 50 --no-pager
 Arti keluaran yang benar:
 - `systemctl status` menampilkan status `active (running)`. Jika tertulis `failed` atau `inactive`, layanan gagal berjalan.
 - `curl` ke `/readyz` selesai tanpa pesan kesalahan.
-- `curl` ke `/v1/version` menampilkan versi `0.5.0`.
+- `curl` ke `/v1/version` menampilkan versi `0.6.0`.
 - `grep` menampilkan baris alamat dengar (`CENDORYX_LISTEN_ADDR`) dan folder peta (`CENDORYX_MAP_DIR`).
 - `journalctl` menampilkan 50 baris log terbaru tanpa pesan galat berulang di bagian akhir.
 
@@ -101,7 +101,7 @@ sudo ls /var/lib/cendoryx/maps
 
 Gejalanya: installer 0.2.9 atau 0.3.0 berakhir dengan `the server did not become ready`, atau layanan `cendoryx` terus menyala ulang dan log memuat `permission denied for table instance_settings`.
 
-Ekstrak paket 0.5.0 (langkah 3), masuk ke foldernya. Hentikan layanan lebih dulu supaya port-nya bebas, lalu jalankan installer lagi. Jangan memakai `--purge`. Bila port dashboard Anda bukan 8080, ganti angkanya pada perintah `curl`.
+Ekstrak paket 0.6.0 (langkah 3), masuk ke foldernya. Hentikan layanan lebih dulu supaya port-nya bebas, lalu jalankan installer lagi. Jangan memakai `--purge`. Bila port dashboard Anda bukan 8080, ganti angkanya pada perintah `curl`.
 
 ```bash
 sudo systemctl stop cendoryx

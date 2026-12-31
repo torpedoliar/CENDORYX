@@ -1,17 +1,17 @@
-# Update APK agent Android ke Cendoryx 0.6.0 (versionCode MENUNGGU-060)
+# Update APK agent Android ke Cendoryx 0.6.0 (versionCode 30)
 
-- **Apakah saya perlu dokumen ini?** Ya, jika Anda ingin memperbarui aplikasi agen Android (`id.cendoryx.agent`) pada perangkat yang sudah terdaftar ke **`0.6.0`** (`versionCode MENUNGGU-060`). Perbarui server MDM lebih dulu, lalu aplikasi HP, baru terbitkan kiosk satu aplikasi.
+- **Apakah saya perlu dokumen ini?** Ya, jika Anda ingin memperbarui aplikasi agen Android (`id.cendoryx.agent`) pada perangkat yang sudah terdaftar ke **`0.6.0`** (`versionCode 30`). Perbarui server MDM lebih dulu, lalu aplikasi HP, baru terbitkan kiosk satu aplikasi.
 - **Cadangan wajib:** Cadangkan server MDM (mencakup katalog APK dan sertifikat CA) sebelum mengunggah APK baru. Data konfigurasi pada perangkat (server dan kredensial) tetap utuh selama tanda tangan sertifikat APK sama.
 - **Berapa layanan yang berhenti:** **0 layanan server** yang berhenti. Pada tiap perangkat Android, hanya proses aplikasi agen yang berhenti beberapa detik saat Android memasang versi baru.
-- **Titik di mana masih bisa mundur:** Sebelum rollout dinaikkan (atau saat persentase rollout masih kecil), Anda dapat menurunkan rollout ke `0%`. Perangkat yang **sudah** terpasang versi `29` tidak dapat diturunkan *in-place* karena Android menolak penurunan `versionCode`; pengembalian membutuhkan reset perangkat atau build baru dengan `versionCode` lebih tinggi.
+- **Titik di mana masih bisa mundur:** Sebelum rollout dinaikkan (atau saat persentase rollout masih kecil), Anda dapat menurunkan rollout ke `0%`. Perangkat yang **sudah** terpasang versi `30` tidak dapat diturunkan *in-place* karena Android menolak penurunan `versionCode`; pengembalian membutuhkan reset perangkat atau build baru dengan `versionCode` lebih tinggi.
 
-Catatan status uji 0.6.0: **APK rilis 0.6.0 belum dibangun (`MENUNGGU-060`) dan belum diuji.** **HP fisik, pendaftaran QR, HTTPS publik, dan pembaruan banyak HP sekaligus belum diuji.**
+Catatan status uji 0.6.0: **APK rilis 0.6.0 bertanda tangan sudah dibangun (`versionCode 30`, `versionName 0.6.0`, sertifikat rilis sama dengan 0.5.0; manifest `r1` terverifikasi), tetapi pemasangan dan pembaruan APK ini belum diuji** (agen Android tidak berubah sejak 0.5.0). **HP fisik, pendaftaran QR, HTTPS publik, dan pembaruan banyak HP sekaligus belum diuji.**
 
 ## 1. Prasyarat
 
-- Berkas `01-INSTALLER/Agent/Android/cendoryx-agent-0.6.0.apk` (`versionCode = MENUNGGU-060`, `versionName = "MENUNGGU-060"`).
-- Ditandatangani dengan sertifikat rilis yang **sama persis** dengan 0.2.9 dan 0.3.0 (`CN=Cendoryx Release, OU=Mobile Device Management, O=Cendoryx, C=ID`, sidik jari SHA-256 diawali `5a239e5e...`). Perbedaan sertifikat akan memicu `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, sedangkan perangkat *Device Owner* tidak dapat di-uninstall biasa.
-- `versionCode` baru harus lebih tinggi (`29` lebih tinggi dari `28` di 0.4.0, `21` di 0.3.0, dan `20` di 0.2.9).
+- Berkas `01-INSTALLER/Agent/Android/cendoryx-agent-0.6.0.apk` (`versionCode = 30`, `versionName = "0.6.0"`, 3.744.743 byte).
+- Ditandatangani dengan sertifikat rilis yang **sama persis** dengan 0.5.0, 0.4.0, 0.3.0, dan 0.2.9 (`CN=Cendoryx Release, OU=Mobile Device Management, O=Cendoryx, C=ID`, sidik jari SHA-256 diawali `5a239e5e...`). Perbedaan sertifikat akan memicu `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, sedangkan perangkat *Device Owner* tidak dapat di-uninstall biasa.
+- `versionCode` baru harus lebih tinggi (`30` lebih tinggi dari `29` di 0.5.0, `28` di 0.4.0, `21` di 0.3.0, dan `20` di 0.2.9).
 - Perangkat sudah terdaftar, kredensial valid, dan terhubung ke server MDM.
 - Anda masuk ke dashboard MDM sebagai **admin instansi**. Server hanya menerima APK bertanda tangan skema v2 atau v3 (ukuran maksimal 100 MiB).
 
@@ -51,7 +51,7 @@ Pastikan nilai `Hash` cocok persis dengan baris pada `SHA256SUMS.txt`. Untuk ver
 ### 4b. Perangkat memperbarui diri otomatis
 
 1. Saat *heartbeat* (setiap 15 menit atau saat menekan **Sinkron sekarang**), server membalas instruksi pembaruan jika `versionCode` katalog lebih tinggi dan perangkat masuk persentase rollout.
-2. Agen mengunduh APK, memverifikasi SHA-256, lalu memasang lewat `PackageInstaller` sebagai *Device Owner*. Proses agen mati sejenak saat pemasangan; bukti sukses terlihat pada *heartbeat* berikutnya yang melaporkan versi `0.5.0`.
+2. Agen mengunduh APK, memverifikasi SHA-256, lalu memasang lewat `PackageInstaller` sebagai *Device Owner*. Proses agen mati sejenak saat pemasangan; bukti sukses terlihat pada *heartbeat* berikutnya yang melaporkan versi `0.6.0`.
 3. Pembatas keamanan: maksimal 3 percobaan per `versionCode` dengan jeda 30 menit.
 
 ### 4c. Perangkat baru (QR/USB)
@@ -67,14 +67,14 @@ adb shell dumpsys package id.cendoryx.agent | Select-String 'versionCode'
 
 ## 5. Verifikasi keberhasilan
 
-- Perangkat melaporkan `versionCode=29` dan `versionName=0.5.0`.
-- Di dashboard **Perangkat**, versi agen berubah menjadi `0.5.0` dengan waktu *heartbeat* kurang dari 20 menit.
-- Riwayat rilis APK menampilkan `0.5.0` pada kanal yang Anda pilih.
+- Perangkat melaporkan `versionCode=30` dan `versionName=0.6.0`.
+- Di dashboard **Perangkat**, versi agen berubah menjadi `0.6.0` dengan waktu *heartbeat* kurang dari 20 menit.
+- Riwayat rilis APK menampilkan `0.6.0` pada kanal yang Anda pilih.
 
 ## 6. Rollback dan pemulihan
 
 - **Hentikan distribusi:** turunkan persentase rollout ke `0%` atau pindahkan kanal di dashboard.
-- **Perangkat yang sudah ter-update:** tidak bisa turun otomatis. Jika wajib kembali ke `0.4.0` (`versionCode 28`), `0.3.0` (`21`), atau `0.2.9` (`20`), lakukan reset pabrik lalu daftarkan ulang dengan APK versi asal tersebut, atau terbitkan APK perbaikan dengan `versionCode` lebih tinggi dari `29`.
+- **Perangkat yang sudah ter-update:** tidak bisa turun otomatis. Jika wajib kembali ke `0.5.0` (`versionCode 29`), `0.4.0` (`versionCode 28`), `0.3.0` (`21`), atau `0.2.9` (`20`), lakukan reset pabrik lalu daftarkan ulang dengan APK versi asal tersebut, atau terbitkan APK perbaikan dengan `versionCode` lebih tinggi dari `30`.
 - Jika perangkat macet di status `401/403`, kredensial sudah tidak berlaku dan perangkat perlu didaftarkan ulang.
 
 ## 7. Masalah umum

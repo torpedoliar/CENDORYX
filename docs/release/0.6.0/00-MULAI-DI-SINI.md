@@ -4,9 +4,9 @@ Panduan ini disusun untuk administrator IT yang memasang atau memperbarui Cendor
 
 Paket 0.6.0 hadir sebagai satu paket standar berisi installer Linux online dan offline (`amd64` dan `arm64`), installer Windows (MSI), installer agen Windows, APK agen Android, arsip image Docker khusus `amd64`, serta paket peta Indonesia `2026.12.16-z15` (`id-basemap-indonesia`) yang tetap valid dengan kunci peta `m1`.
 
-> **Status paket 0.6.0:** paket rilis 0.6.0 **belum dibangun**. Nilai ukuran berkas, hash SHA-256, `versionCode` APK, dan hasil verifikasi manifest diberi penanda `MENUNGGU-060`.
+> **Status paket 0.6.0:** paket rilis 0.6.0 **sudah dibangun** (APK `versionCode` 30, manifest `r1` 15 dan 9 artefak terverifikasi, `SHA256SUMS.txt` tiap folder lulus). Ukuran dan hash SHA-256 tiap berkas ada di `01-INSTALLER/RINGKASAN-ARTEFAK.md` dan `SHA256SUMS.txt`.
 
-**Batas pengujian:** mesin pembaru dan alur dashboard 0.6.0 (jalur berkas) sudah diuji di server Linux offline, termasuk pengiriman laporan gagal ke License Server 0.6.0 uji. Jalur API di VM Windows 11 lulus pada kasus utama dan pembaruan daring, **tetapi gagal parah pada layanan tidak sehat (`503`) sesudah rollback MSI dan mati listrik saat `install`/`check`/sesudah `approve`** (tidak pulih otomatis). Klik layar di Windows nyata, disk penuh di tengah Windows, laporan gagal ke LS di Windows, **Windows Server**, **HP fisik**, **pendaftaran QR**, **lisensi resmi**, dan **paket akhir 0.6.0 (`MENUNGGU-060`)** **belum diuji**. Rincian lengkap dan masalah yang diketahui ada di `40-Update/Temuan-Update-0.6.0.md`.
+**Batas pengujian:** mesin pembaru dan alur dashboard 0.6.0 (jalur berkas) sudah diuji di server Linux offline, termasuk pengiriman laporan gagal ke License Server 0.6.0 uji. Jalur API di VM Windows 11 lulus pada kasus utama dan pembaruan daring, **tetapi gagal parah pada layanan tidak sehat (`503`) sesudah rollback MSI dan mati listrik saat `install`/`check`/sesudah `approve`** (tidak pulih otomatis). Klik layar di Windows nyata, disk penuh di tengah Windows, laporan gagal ke LS di Windows, **Windows Server**, **HP fisik**, **pendaftaran QR**, **lisensi resmi**, dan **paket akhir 0.6.0** (pasang baru, pembaruan, rollback) **belum diuji**. Rincian lengkap dan masalah yang diketahui ada di `40-Update/Temuan-Update-0.6.0.md`.
 
 ## Panduan berdasarkan tugas
 
@@ -37,7 +37,7 @@ Paket 0.6.0 hadir sebagai satu paket standar berisi installer Linux online dan o
 
 Fitur Professional terkunci di Essential. Baca `00-Panduan/94-Edisi-Essential.md` sebelum memperbarui pelanggan Essential.
 
-## Lokasi berkas installer (`MENUNGGU-060`)
+## Lokasi berkas installer
 
 | Komponen | Jalur berkas dari akar paket | Panduan terkait |
 |---|---|---|
@@ -51,7 +51,7 @@ Fitur Professional terkunci di Essential. Baca `00-Panduan/94-Edisi-Essential.md
 | Agen Android untuk ponsel klien | `01-INSTALLER/Agent/Android/*.apk` | `10-Instalasi-MDM/Linux/22-Daftar-Agent-Android.md` |
 | Peta Indonesia (opsional) | `30-Peta-Indonesia/Peta-Indonesia/package/` | `30-Peta-Indonesia/00-BACA-SAYA.md` |
 
-Ukuran dan hash SHA-256 tiap installer tercantum di `01-INSTALLER/RINGKASAN-ARTEFAK.md` dan `01-INSTALLER/SHA256SUMS.txt` (`MENUNGGU-060`).
+Ukuran dan hash SHA-256 tiap installer tercantum di `01-INSTALLER/RINGKASAN-ARTEFAK.md` dan `01-INSTALLER/SHA256SUMS.txt`.
 
 ## Urutan pemasangan yang disarankan
 
@@ -68,8 +68,8 @@ Ukuran dan hash SHA-256 tiap installer tercantum di `01-INSTALLER/RINGKASAN-ARTE
 
 | Komponen | Versi pada rilis 0.6.0 |
 |---|---|
-| APK agen Android | `versionCode` `MENUNGGU-060`, `versionName` `MENUNGGU-060` |
-| Installer agen Windows | MSI `MENUNGGU-060` |
+| APK agen Android | `versionCode` 30, `versionName` 0.6.0 |
+| Installer agen Windows | MSI 0.6.0.0 (`cendoryx-agent-0.6.0-x64.msi`) |
 | Paket peta Indonesia | Terpisah dari MSI dan tarball; `id-basemap-indonesia` versi `2026.12.16-z15` |
 
 ## Perubahan utama ke 0.6.0
