@@ -35,7 +35,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $script:InstallerRegRoot = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\'
-$script:TestHooks = @{}  # set by check-msi.ps1: GetService, StartService, MsiRepair, Ready
+$script:InstallerDir = Join-Path $env:SystemRoot 'Installer'
+$script:TestHooks = @{}  # set by check-msi.ps1: GetService, StartService, MsiRepair, Ready, Identity
 
 function Write-RecoveryLog([string]$Root, [string]$Message) {
     try {
@@ -184,6 +185,7 @@ function Get-RegisteredProduct([string]$UpgradeCode) {
 # product (UpgradeCode), the registered ProductCode and Version, and the registered revision
 # (PackageCode). Something that does not match is not a package of this product.
 function Test-MsiIdentity([string]$MsiPath, [string]$UpgradeCode, [string]$BundleId, [string]$DisplayVersion, [string]$PackageCode) {
+    if ($script:TestHooks.ContainsKey('Identity')) { return [bool](& $script:TestHooks.Identity $MsiPath $UpgradeCode $BundleId $DisplayVersion $PackageCode) }
     $inst = New-Object -ComObject WindowsInstaller.Installer
     $db = $inst.OpenDatabase($MsiPath, 0)
     try {
@@ -217,7 +219,7 @@ function Find-TrustedPackage([string]$UpgradeCode, [string[]]$WantedVersions) {
     if ($cands.Count -eq 0) { throw ("the registered product version {0} is not one of the update versions ({1})" -f (($reg | ForEach-Object { $_.DisplayVersion }) -join ', '), ($want -join ', ')) }
     if ($cands.Count -gt 1) { throw ("more than one registered product matches the update versions ({0}); ambiguous" -f (($cands | ForEach-Object { $_.BundleId + '=' + $_.DisplayVersion }) -join ', ')) }
     $c = $cands[0]
-    $winInstaller = [IO.Path]::GetFullPath((Join-Path $env:SystemRoot 'Installer'))
+    $winInstaller = [IO.Path]::GetFullPath($script:InstallerDir)
     if (-not $c.LocalPackage) { throw 'the registered product has no LocalPackage' }
     $dir = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($c.LocalPackage))
     if (-not [string]::Equals($dir.TrimEnd('\'), $winInstaller.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { throw ("the registered package is not under {0}" -f $winInstaller) }
@@ -254,7 +256,9 @@ function Read-RepairRecord([string]$StateDir) {
     return [pscustomobject]@{ RunId = [string]$o.run_id; Untrusted = $false; Package = [string]$o.package }
 }
 
-# Invoke-MsiRepair runs msiexec /fa over the package and waits bounded.
+# Invoke-MsiRepair runs msiexec /fa over the package and waits bounded. A dead msiexec child
+# (access violation while the files are half-copied) is not a completed repair: report it so
+# the caller stops instead of starting broken services. 3010 = reboot required is success.
 function Invoke-MsiRepair([string]$MsiPath, [string]$LogPath, [int]$Seconds) {
     if ($script:TestHooks.ContainsKey('MsiRepair')) { return [int](& $script:TestHooks.MsiRepair $MsiPath $LogPath) }
     $args = '/fa "{0}" /qn /norestart /l*v "{1}"' -f $MsiPath, $LogPath
@@ -312,7 +316,11 @@ function Invoke-Recovery {
         # The state may have been closed while this task waited for the lock.
         if (-not (Test-Path -LiteralPath $stateFile)) { return (Done 'idle' 'the update state is gone: nothing to recover') }
         if (-not (Wait-MsiIdle $MsiWaitSeconds)) { return (Done 'help' "Windows Installer still active after $MsiWaitSeconds s for run $runId; left for the next boot") }
-        if (-not (Wait-Postgres $PgService $PgWaitSeconds)) { return (Done 'help' "PostgreSQL service $PgService is not running after $PgWaitSeconds s for run $runId; not repaired") }
+        # PostgreSQL not up after the bound is a broken install (files half-copied), not a reason
+        # to stop: the repair below restores the files and the service is started again after it.
+        if (-not (Wait-Postgres $PgService $PgWaitSeconds)) {
+            Write-RecoveryLog $Root ("run {0}: PostgreSQL service {1} is not running after {2} s; checking the installed version" -f $runId, $PgService, $PgWaitSeconds)
+        }
         $conf = $null
         try { $conf = Get-ValidUpdaterConf $StateDir } catch { return (Done 'help' ("run {0}: {1}; nothing done" -f $runId, $_.Exception.Message)) }
         $targetSvc = $Service
@@ -353,7 +361,10 @@ function Invoke-Recovery {
         Write-RecoveryLog $Root ("run {0}: repairing registered product {1} ({2}) from {3}" -f $runId, $pkg.DisplayVersion, $pkg.BundleId, $pkg.LocalPackage)
         $code = Invoke-MsiRepair $pkg.LocalPackage $repairLog $RepairWaitSeconds
         Write-RecoveryLog $Root ("run {0}: msiexec /fa exit {1}" -f $runId, $code)
-        if ($code -ne 0 -and $code -ne 3010) { return (Done 'help' ("run {0}: repair of {1} failed with exit {2}; check by hand" -f $runId, $pkg.LocalPackage, $code)) }
+        if ($code -ne 0 -and $code -ne 3010) {
+            $hex = if ($code -lt 0) { ' (0x{0:X8})' -f $code } else { '' }
+            return (Done 'help' ("run {0}: repair of {1} failed with exit {2}{3}; check by hand" -f $runId, $pkg.LocalPackage, $code, $hex))
+        }
         if (-not (Wait-MsiIdle $MsiWaitSeconds)) { return (Done 'help' "run ${runId}: Windows Installer still active after the repair; left for the next boot") }
 
         # Start what the repair did not start (old installers only start what is Stopped).

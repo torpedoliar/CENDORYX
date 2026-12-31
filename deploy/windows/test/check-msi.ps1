@@ -558,14 +558,17 @@ $Root = $TestRoot
 $StateDir = Join-Path $Root 'updater-state'
 $script:calls = New-Object Collections.ArrayList
 $script:repairRan = $false
-$script:svc = @{ 'CendoryxPostgreSQL' = 'Running'; 'Cendoryx' = 'Stopped' }
-$script:repairCode = 0
+$script:svc = @{ 'CendoryxPostgreSQL' = $(if ($Scenario.PgStuck) { 'Stopped' } else { 'Running' }); 'Cendoryx' = 'Stopped' }
+$script:repairCode = if ($Scenario.RepairCode) { [int]$Scenario.RepairCode } else { 0 }
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$script:InstallerRegRoot = Join-Path $Root 'reg\'
+$script:RegId = 'CdxRecTest' + [guid]::NewGuid().ToString('N')
+$script:InstallerRegRoot = 'HKCU:\Software\' + $script:RegId + '\'
+$script:InstallerDir = Join-Path $Root 'Windows\Installer'
 $script:TestHooks = @{
     TrustedOwner = $me
+    Identity = { param($p, $uc, $bid, $ver, $pc) -not [bool]$Scenario.BadIdentity }
     GetService = { param($n) $script:svc[$n] }
-    StartService = { param($n) [void]$script:calls.Add("start $n"); $script:svc[$n] = 'Running' }
+    StartService = { param($n) [void]$script:calls.Add("start $n"); if (-not ($n -eq 'CendoryxPostgreSQL' -and $Scenario.PgStuck)) { $script:svc[$n] = 'Running' } }
     Ready = {
         param($r, $v)
         if ($script:repairRan -and $Scenario.AnswerAfterRepair) { return $Scenario.AnswerAfterRepair }
@@ -585,8 +588,10 @@ $script:TestHooks = @{
 if ($Scenario.Package) {
     $uc = $Scenario.UpgradeCode
     $pk = Join-Path $script:InstallerRegRoot ('UpgradeCodes\' + (Get-PackedGuid $uc))
-    New-Item -Path $pk -Force | Out-Null
-    Set-ItemProperty -Path $pk -Name $Scenario.BundleId -Value ''
+    # The scratch registry is the test user's own hive, so the key gets its values with .NET
+    # (Set-ItemProperty on a value name that is not a .NET property fails): its value *names*
+    # are the packed ProductCodes.
+    [Microsoft.Win32.Registry]::SetValue(('HKEY_CURRENT_USER\Software\' + $script:RegId + '\UpgradeCodes\' + (Get-PackedGuid $uc)), $Scenario.BundleId, '')
     $ip = Join-Path $script:InstallerRegRoot ('UserData\S-1-5-18\Products\' + $Scenario.BundleId + '\InstallProperties')
     New-Item -Path $ip -Force | Out-Null
     Set-ItemProperty -Path $ip -Name LocalPackage -Value $Scenario.Package
@@ -606,17 +611,19 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
 '@
     $uc = '{3F1C2B8E-6A0D-4C55-9E21-7B4D0F6A9C13}'
     $bundleId = 'A9F7D98606D8D8D4E994A6E2D57CB00C'
-    $winInstaller = Join-Path $tmp 'Windows\Installer'
-    New-Item -ItemType Directory -Force -Path $winInstaller | Out-Null
-    $fakePkg = Join-Path $winInstaller 'cached.msi'
-    Set-Content -Path $fakePkg -Value 'not a real msi' -NoNewline
+    # Each scenario has its own TestRoot; the fake package sits in that root's Windows\Installer,
+    # the folder the harness sets as $InstallerDir.
     $recTests = @(
         @{ Name = 'healthy target kept'; Live = '0.6.1-uji'; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'ok'; Calls = ''; State = 'True'; Repair = 'False' },
         @{ Name = 'healthy previous version kept'; Live = '0.6.0-uji'; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'rolled_back'; Calls = ''; State = 'True'; Repair = 'False' },
         @{ Name = 'previous version answers before install: nothing repaired'; Live = '0.6.0-uji'; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Phase = 'verify' },
         @{ Name = 'another version answers: stop'; Live = '0.5.0'; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False' },
         @{ Name = 'no version and no registered product: stop'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False' },
-        @{ Name = 'repair already recorded for this run: do not repair again'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'True'; RepairRecord = $true }
+        @{ Name = 'repair already recorded for this run: do not repair again'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'True'; RepairRecord = $true },
+        @{ Name = 'broken install: repair once from the registered package, then previous version answers'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'rolled_back'; Calls = 'repair PKG,start Cendoryx'; State = 'True'; Repair = 'True'; Registered = $true; AnswerAfterRepair = '0.6.0-uji' },
+        @{ Name = 'PostgreSQL down after a cut: still checks the installed version and repairs once'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'rolled_back'; Calls = 'start CendoryxPostgreSQL,repair PKG,start CendoryxPostgreSQL,start Cendoryx'; State = 'True'; Repair = 'True'; Registered = $true; PgStuck = $true; AnswerAfterRepair = '0.6.0-uji' },
+        @{ Name = 'broken install and repair fails: stop, do not start services'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = 'repair PKG'; State = 'True'; Repair = 'True'; Registered = $true; RepairCode = -1073741819 },
+        @{ Name = 'registered package wrong identity: stop, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; BadIdentity = $true }
     )
     foreach ($t in $recTests) {
         $rr = Join-Path $tmp ('rec-' + ($t.Name -replace '[^a-z0-9]', ''))
@@ -626,6 +633,19 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
         Set-Content -Path (Join-Path $rr 'updater-state\updater-state.json') -Value ('{"run_id":"r1","phase":"' + $testPhase + '","from_version":"' + $t.From + '","to_version":"' + $t.To + '","started_at":"2026-12-30T00:00:00Z"}')
         if ($t.RepairRecord) { Set-Content -Path (Join-Path $rr 'updater-state\recovery-repair.json') -Value '{"run_id":"r1","package":"x","revision":"X"}' }
         $scenario = [ordered]@{ Live = $t.Live; To = $t.To; From = $t.From; MsiIdle = $true }
+        $fakePkg = ''
+        if ($t.Registered) {
+            $recInstaller = Join-Path $rr 'Windows\Installer'
+            New-Item -ItemType Directory -Force -Path $recInstaller | Out-Null
+            $fakePkg = Join-Path $recInstaller 'cached.msi'
+            Set-Content -Path $fakePkg -Value 'not a real msi' -NoNewline
+            $scenario.UpgradeCode = $uc; $scenario.BundleId = $bundleId; $scenario.Package = $fakePkg
+            $scenario.DisplayVersion = '0.6.0'; $scenario.PackageCode = 'AABBCCDDEEFF00112233445566778899'
+        }
+        if ($t.AnswerAfterRepair) { $scenario.AnswerAfterRepair = $t.AnswerAfterRepair }
+        if ($t.RepairCode) { $scenario.RepairCode = $t.RepairCode }
+        if ($t.BadIdentity) { $scenario.BadIdentity = $true }
+        if ($t.PgStuck) { $scenario.PgStuck = $true }
         $json = $scenario | ConvertTo-Json -Compress
         $scenarioFile = Join-Path $rr 'scenario.json'
         Set-Content -Path $scenarioFile -Value $json
@@ -635,7 +655,10 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
         $stateLeft = [regex]::Match($out, '(?m)^state=(.*)$').Groups[1].Value
         $repairLeft = [regex]::Match($out, '(?m)^repair=(.*)$').Groups[1].Value
         $logText = [regex]::Match($out, '(?m)^log=(.*)$').Groups[1].Value
-        Check "recovery: $($t.Name)" ("$verdict|$calls|$stateLeft|$repairLeft") ("$($t.Want)|$($t.Calls)|$($t.State)|$($t.Repair)")
+        $wantCalls = $t.Calls
+        if ($fakePkg) { $wantCalls = $wantCalls.Replace('PKG', $fakePkg) }
+        Check "recovery: $($t.Name)" ("$verdict|$calls|$stateLeft|$repairLeft") ("$($t.Want)|$wantCalls|$($t.State)|$($t.Repair)")
+        Remove-Item -Path ('HKCU:\Software\' + $script:RegId) -Recurse -Force -ErrorAction SilentlyContinue
         $verdictFile = Join-Path $rr 'updater-state\recovery.json'
         if ($t.Want -eq 'ok' -or $t.Want -eq 'rolled_back') {
             $vf = if (Test-Path $verdictFile) { Get-Content -Raw $verdictFile | ConvertFrom-Json } else { $null }
