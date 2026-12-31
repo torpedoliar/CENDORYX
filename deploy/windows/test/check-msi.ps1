@@ -69,6 +69,7 @@ try {
     $stage = Join-Path $tmp 'stage'
     New-Item -ItemType Directory -Path $stage | Out-Null
     Set-Content (Join-Path $tmp 'files.wxs') '<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"><Fragment><ComponentGroup Id="GeneratedFiles" /></Fragment></Wix>'
+    $idPkgMsi = $null
     $packages = @(
         @{ Wxs = 'cendoryx-server.wxs'; Ui = 'ui.wxs'; Script = 'setup.ps1' }
         @{ Wxs = 'cendoryx-license-server.wxs'; Ui = 'ls-ui.wxs'; Script = 'setup-license-server.ps1' }
@@ -80,6 +81,7 @@ try {
             Set-Content -Path (Join-Path $stage $m.Groups[1].Value) -Value 'placeholder'
         }
         $out = [string](Join-Path $tmp "$name.msi")
+        if ($name -eq 'cendoryx-server.wxs') { $idPkgMsi = $out }
         $ErrorActionPreference = 'Continue'
         $built = (& wix build -arch x64 -ext WixToolset.Util.wixext -ext WixToolset.UI.wixext -d Version=0.4.0 -d "Stage=$stage" -d "CaDll=$stage\VERSION" `
                 $source (Join-Path $root "deploy/windows/$($package.Ui)") (Join-Path $tmp 'files.wxs') -o $out 2>&1) -join "`n"
@@ -180,6 +182,61 @@ try {
         }
         [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
     }
+
+    # --- Test-MsiIdentity: exactly one [bool] from the real Windows Installer COM ------------
+    # The built fixture MSI stands in as the cached package. Its identity is read here
+    # independently with COM; Test-MsiIdentity must answer one [bool] for a matching package and
+    # for each mismatching field, and must error on a file that is not an MSI (the caller turns
+    # that into a refusal before any repair record is written). An array result (the old COM
+    # null leak) fails here and is refused by the caller below.
+    $idMsi = $idPkgMsi
+    $idInst = New-Object -ComObject WindowsInstaller.Installer
+    $idDb = Com $idInst 'OpenDatabase' @($idMsi, 0)
+    $idUc = [string](Column $idDb "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='UpgradeCode'")
+    $idPc = [string](Column $idDb "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ProductCode'")
+    $idVer = [string](Column $idDb "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ProductVersion'")
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($idDb)
+    $idSi = Com $idInst 'SummaryInformation' @($idMsi, 0) 'GetProperty'
+    $idRev = ([string](Com $idSi 'Property' @(9) 'GetProperty')).Trim('{}').ToUpperInvariant()
+    function PackedGuid([string]$g) {
+        $h = ($g -replace '[{}\-]', '').ToUpperInvariant()
+        $a = -join ($h.Substring(0, 8).ToCharArray()[7..0])
+        $b = -join ($h.Substring(8, 4).ToCharArray()[3..0])
+        $c = -join ($h.Substring(12, 4).ToCharArray()[3..0])
+        $t = ''
+        for ($i = 16; $i -lt 32; $i += 2) { $t += [string]$h[$i + 1] + [string]$h[$i] }
+        return $a + $b + $c + $t
+    }
+    $idBundle = PackedGuid $idPc
+    $idPkg = PackedGuid ('{' + $idRev + '}')
+    Set-Content (Join-Path $tmp 'identity-test.ps1') @'
+param($Script, $Msi, $TestUpgradeCode, $TestBundleId, $TestVersion, $TestPackageCode)
+. $Script
+try {
+    # TestUpgradeCode (not UpgradeCode): dot-sourcing recovery.ps1 resets its own $UpgradeCode param.
+    $r = @(Test-MsiIdentity $Msi $TestUpgradeCode $TestBundleId $TestVersion $TestPackageCode)
+    $val = if ($r.Count -eq 1 -and $r[0] -is [bool]) { [string]$r[0] } else { '-' }
+    $kinds = ($r | ForEach-Object { if ($null -eq $_) { 'null' } else { $_.GetType().Name } }) -join ','
+    "count=$($r.Count) bool=$val kinds=$kinds"
+} catch { "error=$($_.Exception.Message)" }
+'@
+    $inert = Join-Path $tmp 'inert-package.msi'
+    Set-Content -Path $inert -Value 'inert fixture, not an msi' -NoNewline
+    $shellExe = (Get-Process -Id $PID).Path
+    $idCases = @(
+        @{ Name = 'matching identity is one true boolean'; Msi = $idMsi; Uc = $idUc; Bid = $idBundle; Ver = $idVer; Pkg = $idPkg; Want = 'count=1 bool=True kinds=Boolean' },
+        @{ Name = 'wrong version is one false boolean'; Msi = $idMsi; Uc = $idUc; Bid = $idBundle; Ver = '9.9.9'; Pkg = $idPkg; Want = 'count=1 bool=False kinds=Boolean' },
+        @{ Name = 'wrong package revision is one false boolean'; Msi = $idMsi; Uc = $idUc; Bid = $idBundle; Ver = $idVer; Pkg = 'AABBCCDDEEFF00112233445566778899'; Want = 'count=1 bool=False kinds=Boolean' },
+        @{ Name = 'wrong product code is one false boolean'; Msi = $idMsi; Uc = $idUc; Bid = '00000000000000000000000000000000'; Ver = $idVer; Pkg = $idPkg; Want = 'count=1 bool=False kinds=Boolean' },
+        @{ Name = 'wrong upgrade code is one false boolean'; Msi = $idMsi; Uc = '{00000000-0000-0000-0000-000000000000}'; Bid = $idBundle; Ver = $idVer; Pkg = $idPkg; Want = 'count=1 bool=False kinds=Boolean' },
+        @{ Name = 'not an MSI is an error, not a boolean'; Msi = $inert; Uc = $idUc; Bid = $idBundle; Ver = $idVer; Pkg = $idPkg; Want = 'error' }
+    )
+    foreach ($c in $idCases) {
+        $out = (& $shellExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'identity-test.ps1') -Script (Join-Path $root 'deploy/windows/recovery.ps1') -Msi $c.Msi -TestUpgradeCode $c.Uc -TestBundleId $c.Bid -TestVersion $c.Ver -TestPackageCode $c.Pkg) -join "`n"
+        $got = if ($c.Want -eq 'error') { if ($out -match '^error=') { 'error' } else { $out } } else { $out }
+        Check "identity: $($c.Name)" $got $c.Want
+    }
+
 
     # --- server MSIs: a failed pre-upgrade backup stops the upgrade ---------------------------
     foreach ($name in 'cendoryx-server.wxs', 'cendoryx-license-server.wxs') {
@@ -580,7 +637,17 @@ $script:InstallerRegRoot = 'HKCU:\Software\' + $script:RegId + '\'
 $script:InstallerDir = Join-Path $Root 'Windows\Installer'
 $script:TestHooks = @{
     TrustedOwner = $me
-    Identity = { param($p, $uc, $bid, $ver, $pc) -not [bool]$Scenario.BadIdentity }
+    Identity = {
+        param($p, $uc, $bid, $ver, $pc)
+        switch ([string]$Scenario.IdentityResult) {
+            'ambiguous' { return @($null, $null, $false) }
+            'null' { return $null }
+            'error' { throw 'Windows Installer COM read failed' }
+            'false' { return $false }
+            'true' { return $true }
+        }
+        return (-not [bool]$Scenario.BadIdentity)
+    }
     GetService = { param($n) $script:svc[$n] }
     StartService = { param($n) [void]$script:calls.Add("start $n"); if (-not ($n -eq 'CendoryxPostgreSQL' -and $Scenario.PgStuck)) { $script:svc[$n] = 'Running' } }
     Ready = {
@@ -637,7 +704,10 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
         @{ Name = 'broken install: repair once from the registered package, then previous version answers'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'rolled_back'; Calls = 'repair PKG,start Cendoryx'; State = 'True'; Repair = 'True'; Registered = $true; AnswerAfterRepair = '0.6.0-uji' },
         @{ Name = 'PostgreSQL down after a cut: still checks the installed version and repairs once'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'rolled_back'; Calls = 'start CendoryxPostgreSQL,repair PKG,start CendoryxPostgreSQL,start Cendoryx'; State = 'True'; Repair = 'True'; Registered = $true; PgStuck = $true; AnswerAfterRepair = '0.6.0-uji' },
         @{ Name = 'broken install and repair fails: stop, do not start services'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = 'repair PKG'; State = 'True'; Repair = 'True'; Registered = $true; RepairCode = -1073741819 },
-        @{ Name = 'registered package wrong identity: stop, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; BadIdentity = $true }
+        @{ Name = 'registered package wrong identity: stop, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; BadIdentity = $true },
+        @{ Name = 'registered package identity check ambiguous (array result): stop, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; IdentityResult = 'ambiguous' },
+        @{ Name = 'registered package identity check fails with an error: stop, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; IdentityResult = 'error' },
+        @{ Name = 'registered package identity check returns nothing: stop, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; IdentityResult = 'null' }
     )
     foreach ($t in $recTests) {
         $rr = Join-Path $tmp ('rec-' + ($t.Name -replace '[^a-z0-9]', ''))
@@ -659,6 +729,7 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
         if ($t.AnswerAfterRepair) { $scenario.AnswerAfterRepair = $t.AnswerAfterRepair }
         if ($t.RepairCode) { $scenario.RepairCode = $t.RepairCode }
         if ($t.BadIdentity) { $scenario.BadIdentity = $true }
+        if ($t.IdentityResult) { $scenario.IdentityResult = $t.IdentityResult }
         if ($t.PgStuck) { $scenario.PgStuck = $true }
         $json = $scenario | ConvertTo-Json -Compress
         $scenarioFile = Join-Path $rr 'scenario.json'

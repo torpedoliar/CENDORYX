@@ -185,20 +185,27 @@ function Get-RegisteredProduct([string]$UpgradeCode) {
 # product (UpgradeCode), the registered ProductCode and Version, and the registered revision
 # (PackageCode). Something that does not match is not a package of this product.
 function Test-MsiIdentity([string]$MsiPath, [string]$UpgradeCode, [string]$BundleId, [string]$DisplayVersion, [string]$PackageCode) {
-    if ($script:TestHooks.ContainsKey('Identity')) { return [bool](& $script:TestHooks.Identity $MsiPath $UpgradeCode $BundleId $DisplayVersion $PackageCode) }
+    if ($script:TestHooks.ContainsKey('Identity')) { return (& $script:TestHooks.Identity $MsiPath $UpgradeCode $BundleId $DisplayVersion $PackageCode) }
     $inst = New-Object -ComObject WindowsInstaller.Installer
     $db = $inst.OpenDatabase($MsiPath, 0)
     try {
         $props = @{}
         foreach ($name in 'ProductCode', 'UpgradeCode', 'ProductVersion') {
             $view = $db.OpenView("SELECT Value FROM Property WHERE Property='" + $name + "'")
-            try { $view.Execute(); $rec = $view.Fetch(); if ($rec) { $props[$name] = [string]$rec.StringData(1) } } finally { $view.Close() }
+            try {
+                # Windows Installer COM methods return nothing; void them so the only output of
+                # this function is the single true/false result (an extra $null made the old
+                # -not test read an array as true).
+                [void]$view.Execute(); $rec = $view.Fetch(); if ($rec) { $props[$name] = [string]$rec.StringData(1) }
+            } finally { [void]$view.Close() }
         }
         $si = $inst.SummaryInformation($MsiPath, 0)
         $rev = ([string]$si.Property(9)).Trim('{}').ToUpperInvariant()
+        if ($si) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($si) }
     } finally {
         if ($db) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db) }
     }
+    if (-not $props['ProductCode'] -or -not $props['UpgradeCode'] -or -not $props['ProductVersion'] -or -not $rev) { return $false }
     if (($props['UpgradeCode'] -replace '[{}]', '').ToUpperInvariant() -ne ($UpgradeCode -replace '[{}]', '').ToUpperInvariant()) { return $false }
     if ((Get-PackedGuid $props['ProductCode']) -ne $BundleId) { return $false }
     if ($props['ProductVersion'] -ne $DisplayVersion) { return $false }
@@ -224,7 +231,13 @@ function Find-TrustedPackage([string]$UpgradeCode, [string[]]$WantedVersions) {
     $dir = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($c.LocalPackage))
     if (-not [string]::Equals($dir.TrimEnd('\'), $winInstaller.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { throw ("the registered package is not under {0}" -f $winInstaller) }
     if (-not (Test-TrustedPath $c.LocalPackage)) { throw ("the registered package {0} is not trusted" -f $c.LocalPackage) }
-    if (-not (Test-MsiIdentity $c.LocalPackage $UpgradeCode $c.BundleId $c.DisplayVersion $c.PackageCode)) { throw ("the cached package {0} does not match the registered product" -f $c.LocalPackage) }
+    # The identity check must be exactly one boolean: several values (the old COM null leak),
+    # no value or an error leave the package unverified, so no repair is recorded or run.
+    $ident = $null
+    try { $ident = @(Test-MsiIdentity $c.LocalPackage $UpgradeCode $c.BundleId $c.DisplayVersion $c.PackageCode) }
+    catch { throw ("the cached package {0} could not be checked: {1}" -f $c.LocalPackage, $_.Exception.Message) }
+    if ($ident.Count -ne 1 -or ($ident[0] -isnot [bool])) { throw ("the identity check of cached package {0} was ambiguous ({1} results); not trusted" -f $c.LocalPackage, $ident.Count) }
+    if (-not $ident[0]) { throw ("the cached package {0} does not match the registered product" -f $c.LocalPackage) }
     return $c
 }
 
