@@ -208,31 +208,13 @@ func (e *Engine) writeJournal(j *journal) error {
 		return err
 	}
 	path := e.journalPath()
-	tmp := path + ".tmp"
-	_ = os.Remove(tmp)
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(b)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
+	if err := writeFileDurable(path, b, 0o640); err != nil {
 		folder := folderProgram
 		if filepath.Dir(path) != e.cfg.BinDir {
 			folder = folderData
 		}
 		return onVolume(folder, fmt.Errorf("write step log: %w", err))
 	}
-	syncDir(filepath.Dir(path))
 	return nil
 }
 
@@ -549,7 +531,12 @@ func (e *Engine) conclude(rec RunRecord, status string, cause error) {
 	if status != "succeeded" {
 		e.dropStagedUpdater()
 	}
-	e.removeJournal()
+	if e.saveHistoryStrict() == nil {
+		e.removeJournal()
+		if e.usesState() {
+			e.removeStateFor(rec.ID)
+		}
+	}
 }
 
 // startRecovery finishes, once, what a power cut or a kill left half done. A Windows MSI run that
@@ -558,17 +545,54 @@ func (e *Engine) startRecovery() {
 	if e.cfg.DataDir == "" {
 		return
 	}
-	e.closeStale(e.openRuns()...)
-	if _, err := os.Stat(e.pendingPath()); err == nil {
+	st, hasState := e.loadState()
+	pending, pendingOK := readPending(e)
+	keep := make([]string, 0, 2)
+	if pendingOK {
+		keep = append(keep, pending.RunID)
+	}
+	if hasState {
+		keep = append(keep, st.RunID)
+	}
+	if len(keep) == 0 {
+		keep = e.openRuns()
+	}
+	e.closeStale(keep...)
+
+	if pendingOK {
 		e.removeJournal()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), e.getReconcileTimeout())
 			defer cancel()
 			_ = e.ReconcilePending(ctx)
 		}()
+		// The state names another run than the pending file: that run is finished from state.
+		if hasState && st.RunID != pending.RunID {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), e.getReconcileTimeout())
+				defer cancel()
+				_ = e.recoverState(ctx)
+			}()
+		}
 		return
 	}
 	if e.cfg.Mode != "native" {
+		return
+	}
+	// A valid state is trusted before the generic fallback, even when the data history still
+	// says "running" or the pending file was lost, zeroed or damaged.
+	if hasState {
+		e.busy = true
+		go func() {
+			defer func() {
+				e.mu.Lock()
+				e.busy = false
+				e.mu.Unlock()
+			}()
+			ctx, cancel := context.WithTimeout(context.Background(), e.getReconcileTimeout())
+			defer cancel()
+			_ = e.recoverState(ctx)
+		}()
 		return
 	}
 	_, err := os.Lstat(e.journalPath())
@@ -590,8 +614,7 @@ func (e *Engine) startRecovery() {
 // openRuns are the records something may still finish: the one msiexec holds, or else the newest
 // and the one the step log names.
 func (e *Engine) openRuns() []string {
-	var pending pendingMSIUpdate
-	if raw, err := os.ReadFile(e.pendingPath()); err == nil && json.Unmarshal(raw, &pending) == nil && pending.RunID != "" {
+	if pending, ok := readPending(e); ok {
 		return []string{pending.RunID}
 	}
 	var open []string
@@ -629,7 +652,7 @@ func (e *Engine) closeStale(keep ...string) {
 		changed = true
 	}
 	if changed {
-		e.saveHistoryLocked()
+		e.saveHistory()
 	}
 }
 

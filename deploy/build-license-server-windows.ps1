@@ -40,7 +40,7 @@ try {
     Pop-Location
 }
 
-Copy-Item (Join-Path $PSScriptRoot 'windows/setup-license-server.ps1') $stage
+Copy-Item (Join-Path $PSScriptRoot 'windows/setup-license-server.ps1'), (Join-Path $PSScriptRoot 'windows/recovery.ps1') $stage
 Copy-Item (Join-Path $PSScriptRoot 'license-server-role.sql') $stage
 Copy-Item -Recurse (Join-Path $root 'server/migrations-central') (Join-Path $stage 'migrations-central')
 Set-Content -Path (Join-Path $stage 'VERSION') -Value $Version -NoNewline

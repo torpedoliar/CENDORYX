@@ -3,6 +3,7 @@ package updater
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -12,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cendoryx/cendoryx/server/internal/config"
 	"github.com/cendoryx/cendoryx/server/internal/release"
 )
 
@@ -38,6 +38,8 @@ type Config struct {
 	ReleaseKeys    string
 	MinDiskBytes   uint64 // kept free on every volume on top of what an update needs
 	HealthTimeout  time.Duration
+	ConfigPath     string // the file this config was loaded from
+	StateDir       string // durable upgrade state (Windows); see state.go
 }
 
 func DefaultConfigPath() string {
@@ -62,7 +64,7 @@ func LoadConfig(path string) (Config, string, error) {
 	}
 	var fileVals map[string]string
 	if path != "" {
-		vals, err := config.ReadBootstrapFile(path)
+		vals, err := readConfigVals(path)
 		switch {
 		case errors.Is(err, os.ErrNotExist) && !explicit:
 			path = ""
@@ -70,6 +72,9 @@ func LoadConfig(path string) (Config, string, error) {
 			return Config{}, "", err
 		default:
 			fileVals = vals
+			if err := keepConfigCopy(path); err != nil {
+				slog.Warn("could not keep a valid copy of the updater config", "error", err)
+			}
 		}
 	}
 
@@ -101,6 +106,8 @@ func LoadConfig(path string) (Config, string, error) {
 		ReleaseKeys:   strings.TrimSpace(get("CENDORYX_RELEASE_PUBLIC_KEYS")),
 		MinDiskBytes:  1 << 30,
 		HealthTimeout: 45 * time.Second,
+		ConfigPath:    path,
+		StateDir:      strings.TrimSpace(get("CENDORYX_UPDATER_STATE_DIR")),
 	}
 	if raw := strings.TrimSpace(get("CENDORYX_UPDATER_IMAGE_ALLOWLIST")); raw != "" {
 		for _, p := range strings.Split(raw, ",") {

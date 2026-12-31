@@ -26,6 +26,11 @@
     <!-- Windows Installer restarts a quiet installation by itself when a file was in use. The
          server's restart is the administrator's call: the exit code is 3010 instead. -->
     <Property Id="REBOOT" Value="ReallySuppress" />
+    <!-- Always rewrite this product's own files on an upgrade, repair or rollback. They are
+         unversioned executables and scripts: after a failed update, Windows Installer's own
+         rollback restores the old files but records the new version's hash against the
+         component, so the next MSI would see the restored file as modified and skip it. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Cendoryx License Server" />
@@ -44,6 +49,15 @@
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode preupgrade" />
     <CustomAction Id="RunPreUpgrade" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
 
+    <!-- Before InstallFiles: lock %ProgramData%\\CendoryxLicenseServer\\updater-state to SYSTEM and
+         Administrators and refuse a link, reparse point or a file not owned by them. MSI code, not
+         the installed script: an installed setup-license-server.ps1 from an older release has no lockstate mode.
+         Return check: a refused state folder stops the installation before anything is replaced;
+         the updater refuses an untrusted state folder anyway. Skipped on removal. -->
+    <SetProperty Id="RunLockState" Sequence="execute" Before="RunLockState"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference = 'Stop'; $r = Join-Path $env:ProgramData 'CendoryxLicenseServer'; $d = Join-Path $r 'updater-state'; try { if (Test-Path -LiteralPath $r) { $ri = Get-Item -LiteralPath $r -Force; if ($ri.Attributes -match 'ReparsePoint') { throw 'the data folder is a link' } }; if (Test-Path -LiteralPath $d) { $di = Get-Item -LiteralPath $d -Force; if (-not $di.PSIsContainer) { throw 'updater-state is not a folder' }; if ($di.Attributes -match 'ReparsePoint') { throw 'updater-state is a link' }; foreach ($e in @(Get-ChildItem -LiteralPath $d -Force)) { if ($e.PSIsContainer) { throw ('unexpected folder in updater-state: ' + $e.Name) }; if ($e.Attributes -match 'ReparsePoint') { throw ('link in updater-state: ' + $e.Name) }; $o = $e.GetAccessControl('Owner').GetSecurityDescriptorSddlForm('Owner'); if ($o -notmatch '^O:(SY|BA|S-1-5-18|S-1-5-32-544)$') { throw ('entry in updater-state is not owned by SYSTEM or Administrators: ' + $e.Name) } } } else { New-Item -ItemType Directory -Force -Path $d | Out-Null }; $acl = New-Object Security.AccessControl.DirectorySecurity; $acl.SetSecurityDescriptorSddlForm('O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 'Owner, Access'); (Get-Item -LiteralPath $d -Force).SetAccessControl($acl); exit 0 } catch { $m = 'ERROR the updater state is not trusted: ' + $_.Exception.Message + '; nothing was replaced.'; $m; New-Item -ItemType Directory -Force -Path (Join-Path $r 'logs') -ErrorAction SilentlyContinue | Out-Null; Add-Content -Path (Join-Path $r 'logs\setup.log') -Value $m -ErrorAction SilentlyContinue; exit 1 }&quot;" />
+    <CustomAction Id="RunLockState" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+
     <!-- A repair replaces the files under the running services, so it stops them first and
          RunSetup starts them again. Written here rather than in the installed script, which may
          be the damaged file being repaired. -->
@@ -51,9 +65,23 @@
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Stop-Service CendoryxLicenseUpdater, CendoryxLicenseServer, CendoryxLicenseServerPG -Force -ErrorAction SilentlyContinue; $app = '[INSTALLFOLDER]'; Get-Process | Where-Object { $_.Path -like ($app + '*') } | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue&quot;" />
     <CustomAction Id="RunRepairStop" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
 
+    <!-- Rollback runs after the installed version's files are back: start it and check it
+         (setup-license-server.ps1 -Mode start). RunRollbackStop below has already stopped the
+         failed version's services before the files were restored. -->
     <SetProperty Id="RunRollbackStart" Sequence="execute" Before="RunRollbackStart"
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode start" />
     <CustomAction Id="RunRollbackStart" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
+
+    <!-- Rollback of an install that reached the file copy: the failed version's services may
+         still be running from memory and hold the executables, so Windows Installer could not
+         restore the installed files in place. Stop them before the rollback restores any file;
+         PostgreSQL and other services stay up. An installed script from an older release only
+         starts what is Stopped, so this also lets it start the installed version again. Rollback
+         actions run last-registered first: this one runs before the file restore,
+         RunRollbackStart after it. -->
+    <SetProperty Id="RunRollbackStop" Sequence="execute" Before="RunRollbackStop"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Stop-Service CendoryxLicenseUpdater, CendoryxLicenseServer -Force -ErrorAction SilentlyContinue; $app = '[INSTALLFOLDER]'; Get-Process | Where-Object { $_.Path -like ($app + '*') } | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue&quot;" />
+    <CustomAction Id="RunRollbackStop" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
 
     <SetProperty Id="RunUninstall" Sequence="execute" Before="RunUninstall"
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode uninstall" />
@@ -71,6 +99,10 @@
       <Custom Action="RunRollbackStart" Before="RunPreUpgrade" Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE~=&quot;ALL&quot;)" />
       <Custom Action="RunRepairStop" After="RunRollbackStart" Condition="Installed AND NOT (REMOVE~=&quot;ALL&quot;)" />
       <Custom Action="RunPreUpgrade" Before="InstallFiles" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
+      <!-- After RunPreUpgrade (still the installed script on upgrade): lock the updater state
+           folder before any file is replaced. Install, upgrade and repair; not removal. -->
+      <Custom Action="RunLockState" After="RunPreUpgrade" Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunRollbackStop" Before="RunSetup" Condition="(WIX_UPGRADE_DETECTED OR Installed) AND NOT (REMOVE~=&quot;ALL&quot;)" />
       <Custom Action="RunSetup" After="RemoveExistingProducts" Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
       <Custom Action="RunUninstall" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND NOT PURGE" />
       <Custom Action="RunUninstallPurge" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND PURGE" />
@@ -95,6 +127,11 @@
       </Component>
       <Component Id="LsVersionFile" Guid="{912277B1-4C5D-48C0-B2B2-3D2E5E4F0004}">
         <File Id="LsVersionFileFile" Source="$(var.Stage)\VERSION" KeyPath="yes" />
+      </Component>
+      <!-- Copied to ProgramData\CendoryxLicenseServer\recovery by EnsureRecoveryTask, outside
+           the files the MSI replaces. -->
+      <Component Id="LsRecoveryScript" Guid="{912277B1-4C5D-48C0-B2B2-3D2E5E4F0006}">
+        <File Id="LsRecoveryScriptFile" Source="$(var.Stage)\recovery.ps1" KeyPath="yes" />
       </Component>
     </ComponentGroup>
   </Fragment>

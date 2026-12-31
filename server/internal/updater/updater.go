@@ -41,6 +41,12 @@ var installerSourcesFn = installerSources
 // maxUnidentifiedMSIs bounds the cache while the installed version's package is unknown.
 const maxUnidentifiedMSIs = 5
 
+// recoveryVerdictWait bounds the pending check when the boot recovery already left a verdict.
+const recoveryVerdictWait = 15 * time.Second
+
+// errRecoveredPrevious marks a pending run whose previous version a boot recovery saw healthy.
+var errRecoveredPrevious = errors.New("boot recovery left the previous version running")
+
 // SetStartMSIFnForTest overrides Windows MSI launch during cross-OS tests and returns a restore callback.
 func SetStartMSIFnForTest(fn func(msiPath, logPath string, exited func(code int)) error) func() {
 	prev := startMSIFn
@@ -168,6 +174,9 @@ func newEngine(cfg Config, keys license.KeyRing, svc ServiceController) *Engine 
 		reconcileTimeout: 10 * time.Minute,
 	}
 	e.loadHistory()
+	if e.usesState() {
+		_ = e.saveConfigCopy() // first start keeps the copy; later starts refresh it
+	}
 	if e.cfg.DataDir != "" {
 		// A 0.4.0 updater publishes the agent APK as root and only then replaces itself with
 		// this one, so this start is where that gets repaired.
@@ -232,24 +241,27 @@ func (e *Engine) loadHistory() {
 	}
 }
 
-func (e *Engine) saveHistoryLocked() {
+func (e *Engine) saveHistoryLocked() { _ = e.saveHistory() }
+
+// saveHistory writes the history durably and says whether it is on disk.
+func (e *Engine) saveHistory() error {
 	if e.cfg.DataDir == "" {
-		return
+		return nil
 	}
-	_ = os.MkdirAll(e.cfg.DataDir, 0o750)
 	if len(e.history) > 50 {
 		e.history = e.history[:50]
 	}
 	b, err := json.MarshalIndent(e.history, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
-	tmp := e.historyPath() + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		_ = os.Rename(tmp, e.historyPath())
-		e.adoptServiceFiles(e.historyPath()) // the dashboard backup archives it
-		e.shareBackups()
+	if err := writeFileDurable(e.historyPath(), b, 0o600); err != nil {
+		slog.Warn("save update history", "error", err)
+		return err
 	}
+	e.adoptServiceFiles(e.historyPath()) // the dashboard backup archives it
+	e.shareBackups()
+	return nil
 }
 
 // shareBackups lets the server's group read updater-backups; a server rolled back to 0.4.0
@@ -274,6 +286,21 @@ func (e *Engine) adoptServiceFiles(paths ...string) {
 	}
 }
 
+// noteWindowsState keeps the durable Windows state in step with a running run; a final
+// status is not written there (the state is only removed after that history is saved).
+func (e *Engine) noteWindowsState(rec RunRecord) {
+	if !e.usesState() || rec.Status != "running" {
+		return
+	}
+	st := e.stateFor(rec, rec.Step)
+	if st.Phase == "" {
+		st.Phase = stepVerify
+	}
+	if err := e.saveState(st); err != nil {
+		slog.Warn("save update state", "error", err)
+	}
+}
+
 func (e *Engine) recordRun(rec RunRecord) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -281,11 +308,13 @@ func (e *Engine) recordRun(rec RunRecord) {
 		if e.history[i].ID == rec.ID {
 			e.history[i] = rec
 			e.saveHistoryLocked()
+			e.noteWindowsState(rec)
 			return
 		}
 	}
 	e.history = append([]RunRecord{rec}, e.history...)
 	e.saveHistoryLocked()
+	e.noteWindowsState(rec)
 }
 
 type preparedBundle struct {
@@ -322,14 +351,25 @@ func (e *Engine) prepareBundleLocked(ctx context.Context, r io.ReaderAt, size in
 			rec.ErrorMessage = err.Error()
 		}
 		e.recordRun(rec)
-		if native {
+		if native && e.saveHistoryStrict() == nil {
 			e.removeJournal()
+			if e.usesState() {
+				e.removeStateFor(rec.ID)
+			}
 		}
 		return nil, rec, err
 	}
 
 	if e.keys.Len() == 0 {
 		return fail(reasonUnknown, release.ErrNoReleaseKey)
+	}
+	if e.usesState() {
+		if err := e.saveConfigCopy(); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fail(reasonUnknown, fmt.Errorf("save a copy of the config before updating: %w", err))
+		}
+		if err := e.saveState(e.stateFor(rec, stepVerify)); err != nil {
+			return fail(reasonUnknown, fmt.Errorf("save update state before updating: %w", err))
+		}
 	}
 	stageDir, err := os.MkdirTemp("", "cdx-upd-*")
 	if err != nil {
@@ -394,7 +434,12 @@ func (e *Engine) executePrepared(ctx context.Context, p *preparedBundle) (RunRec
 			if status == "failed" || status == "rolled_back" {
 				e.dropStagedUpdater()
 			}
-			e.removeJournal()
+			if e.saveHistoryStrict() == nil {
+				e.removeJournal()
+				if e.usesState() {
+					e.removeStateFor(rec.ID)
+				}
+			}
 		}
 		return rec, err
 	}
@@ -1616,22 +1661,11 @@ func msiCachePath(dataDir, ver string) string {
 }
 
 func writeJSONAtomic(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return writeFileDurable(path, b, 0o600)
 }
 
 func cacheWindowsMSI(dataDir, srcMSI, toVersion, fromVersion string) (string, error) {
@@ -1781,6 +1815,12 @@ func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(st
 	if err := writeJSONAtomic(e.pendingPath(), pending); err != nil {
 		return abort(onVolume(folderData, fmt.Errorf("write pending state: %w", err)))
 	}
+	if update && e.usesState() {
+		if err := e.saveState(e.stateFor(*rec, stepInstall)); err != nil {
+			_ = os.Remove(e.pendingPath())
+			return abort(fmt.Errorf("save update state: %w", err))
+		}
+	}
 	e.removeJournal() // from here updater-pending.json is the record
 	recorded := make(chan struct{})
 	defer close(recorded) // the final status must be written after "running"
@@ -1823,9 +1863,12 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 		return err
 	}
 	var pending pendingMSIUpdate
-	if err := json.Unmarshal(raw, &pending); err != nil {
-		_ = os.Remove(e.pendingPath())
-		return err
+	if err := json.Unmarshal(raw, &pending); err != nil || pending.RunID == "" {
+		// A damaged pending file is evidence: the state recovery judges the run, not this.
+		return fmt.Errorf("pending file cannot be read: %v", err)
+	}
+	if !waitMSIIdle(ctx) {
+		return errors.New("Windows Installer is still active; the pending run stays open")
 	}
 
 	e.mu.Lock()
@@ -1870,7 +1913,55 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 			}
 		}()
 	}
-	readyErr := e.waitReadyWithTimeout(rctx, pending.ToVersion, e.getReconcileTimeout())
+	// A boot recovery verdict for this run (deploy/windows/recovery.ps1) is a bounded result:
+	// it already repaired or kept a healthy version, so the wait below is short. The verdict
+	// never decides the status by itself: a short wait confirms the version is still healthy;
+	// the checks that follow judge the run (a rolled_back verdict turns the code at the end
+	// into a genuine rollback instead of "update verification failed"). The boot task may
+	// still be holding the state lock when the service starts, so the verdict is polled.
+	waitUntil := time.Now().Add(e.getReconcileTimeout())
+	verdict := ""
+	verdictVersion := ""
+	var readyErr error
+	for {
+		if verdict == "" && e.usesState() {
+			if v, ver, ok := e.recoveryVerdict(pending.RunID); ok {
+				verdict, verdictVersion = v, ver
+				waitUntil = time.Now().Add(recoveryVerdictWait)
+				slog.Info("boot recovery verdict", "run", pending.RunID, "verdict", v, "version", ver)
+			}
+		}
+		left := time.Until(waitUntil)
+		if left <= 0 || rctx.Err() != nil {
+			if readyErr == nil {
+				readyErr = rctx.Err()
+				if readyErr == nil {
+					readyErr = context.DeadlineExceeded
+				}
+			}
+			break
+		}
+		want, rolledBack := pending.ToVersion, false
+		if verdict == "rolled_back" && verdictVersion != "" {
+			// The version recovery found healthy (normally the from_version) must still be
+			// there; the rollback status itself is set by the version check below.
+			want, rolledBack = verdictVersion, true
+		}
+		slice := left
+		if slice > time.Second {
+			slice = time.Second
+		}
+		sctx, scancel := context.WithTimeout(rctx, slice)
+		werr := e.waitReadyWithTimeout(sctx, want, slice)
+		scancel()
+		if werr == nil {
+			if rolledBack {
+				readyErr = errRecoveredPrevious
+			}
+			break
+		}
+		readyErr = werr
+	}
 	rcancel()
 	wg.Wait()
 
@@ -1893,9 +1984,13 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 	now := time.Now().UTC()
 	rec.FinishedAt = &now
 
+	recoveredPrev := errors.Is(readyErr, errRecoveredPrevious)
 	if readyErr == nil {
 		rec.Status = "succeeded"
 		rec.ErrorMessage = ""
+	} else if recoveredPrev {
+		rec.Status = "rolled_back"
+		rec.ErrorMessage = fmt.Sprintf("the update was interrupted; boot recovery kept %s running (the new version did not answer)", pending.FromVersion)
 	} else {
 		activeVer, verErr := fetchActiveVersion(e.cfg.VersionURL)
 		status := msiStatus(pending.LogPath, exitCode)
@@ -1918,9 +2013,15 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 		}
 	}
 
-	backupFailed := rec.Status != "succeeded" && msiLogMatches(pending.LogPath, backupFailedLine)
+	backupFailed := rec.Status != "succeeded" && !recoveredPrev && msiLogMatches(pending.LogPath, backupFailedLine)
 	if pending.Trigger != "rollback" {
 		e.judgeMSI(&rec, pending, msiStatus(pending.LogPath, exitCode), backupFailed)
+	}
+	if recoveredPrev {
+		// The interrupted install left no exit code; this is the interrupted update, not an
+		// install failure (the data stays unknown: migrations may have run before the cut).
+		rec.ReasonCode = reasonInterrupted
+		rec.Recovered = true
 	}
 	// The dashboard turns this prefix into a sentence the admin can act on.
 	if backupFailed {
@@ -1929,9 +2030,24 @@ func (e *Engine) reconcilePending(ctx context.Context, exitCode int) error {
 
 	e.addInstallerCause(&rec)
 
-	_ = os.Remove(e.pendingPath())
 	e.recordRun(rec)
+	if err := e.saveHistoryStrict(); err != nil {
+		return fmt.Errorf("save final history (pending kept for the next start): %w", err)
+	}
+	_ = os.Remove(e.pendingPath())
+	if e.usesState() {
+		e.removeStateFor(pending.RunID)
+		e.removeRecoveryVerdict(pending.RunID)
+	}
 	return nil
+}
+
+// saveHistoryStrict saves the in-memory history and reports a write error, for the final
+// record of an update: nothing is removed before it is on disk.
+func (e *Engine) saveHistoryStrict() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.saveHistory()
 }
 
 // judgeMSI records what an update through msiexec left behind.
@@ -1942,14 +2058,23 @@ func (e *Engine) judgeMSI(rec *RunRecord, pending pendingMSIUpdate, status int, 
 		return
 	}
 	rec.Recovered = e.alive(pending.FromVersion, untouchedTimeout)
-	migrated := !backupFailed && msiMigrationsBegan(pending.LogPath)
-	// RunPreUpgrade stops the installer before anything is replaced.
-	rec.DataUnchanged = backupFailed || !migrated && e.unchanged(pending.Applied, pending.AppliedKnown)
+	ev := readMSILogEvidence(pending.LogPath)
+	// Only positive evidence counts: the installer's own "migrations applied: 0" or a backup
+	// failure (RunPreUpgrade stops the installer before anything is replaced). A truncated log
+	// or one without those lines proves nothing, whatever the migration snapshot says.
+	noMigration := ev.migrations == msiMigrationsNone
+	rec.DataUnchanged = backupFailed || noMigration && e.unchanged(pending.Applied, pending.AppliedKnown)
 	switch {
 	case backupFailed:
 		rec.ReasonCode = reasonBackupFailed
-	case status != 0 && migrated:
+	case status != 0 && ev.notReady:
+		// WaitReady runs after Migrate: a healthy failure here is not a migration failure.
+		rec.ReasonCode = reasonNotHealthy
+	case status != 0 && ev.migrations == msiMigrationsFailed:
 		rec.ReasonCode = reasonMigrationFailed
+	case status != 0 && ev.migrations == msiMigrationsDone:
+		// Migrations finished, then the installer failed before the server was healthy.
+		rec.ReasonCode = reasonNotHealthy
 	case status != 0:
 		rec.ReasonCode = reasonInstallFailed
 	default:
@@ -1963,18 +2088,51 @@ func (e *Engine) judgeMSI(rec *RunRecord, pending pendingMSIUpdate, status int, 
 // setup.ps1 announces migrations before it runs them and counts them afterwards.
 var (
 	migrationsStartLine = regexp.MustCompile(`(?m)^WixQuietExec:\s+\S+Z applying database migrations`)
-	noMigrationLine     = regexp.MustCompile(`(?m)^WixQuietExec:\s+\S+Z migrations applied: 0\s*$`)
+	migrationsDoneLine  = regexp.MustCompile(`(?m)^WixQuietExec:\s+\S+Z migrations applied: (\d+)\s*$`)
+	waitReadyFailLine   = regexp.MustCompile(`(?m)^WixQuietExec:\s+\S+Z (?:ERROR )?(?:the server|License Server) did not become ready\b`)
 )
 
-// msiMigrationsBegan is true unless the log shows that no migration ran. The whole log is read:
-// these lines sit in the middle of a verbose one.
-func msiMigrationsBegan(logPath string) bool {
+type msiMigrations int
+
+const (
+	msiMigrationsUnknown msiMigrations = iota
+	msiMigrationsNone
+	msiMigrationsDone
+	msiMigrationsFailed
+)
+
+// msiLogEvidence is what the installer's own output proves about one MSI run. A log that is
+// missing or truncated before these lines proves nothing.
+type msiLogEvidence struct {
+	migrations msiMigrations
+	notReady   bool // WaitReady failed: the installer's own line or its FAILED line
+	failedLine string
+}
+
+// readMSILogEvidence reads the whole log: these lines sit in the middle of a verbose one.
+func readMSILogEvidence(logPath string) (ev msiLogEvidence) {
 	raw, err := os.ReadFile(logPath)
 	if err != nil {
-		return true
+		return ev
 	}
 	text := decodeMSILogBytes(raw)
-	return migrationsStartLine.MatchString(text) && !noMigrationLine.MatchString(text)
+	start := migrationsStartLine.FindStringIndex(text)
+	done := migrationsDoneLine.FindStringSubmatchIndex(text)
+	switch {
+	case done != nil && (start == nil || done[0] > start[1]):
+		if text[done[2]:done[3]] == "0" {
+			ev.migrations = msiMigrationsNone
+		} else {
+			ev.migrations = msiMigrationsDone
+		}
+	case start != nil:
+		ev.migrations = msiMigrationsFailed
+	}
+	if m := setupFailedLine.FindStringSubmatch(text); m != nil {
+		ev.failedLine = strings.TrimSpace(m[1])
+	}
+	ev.notReady = waitReadyFailLine.MatchString(text) || strings.Contains(strings.ToLower(ev.failedLine), "did not become ready")
+	return ev
 }
 
 // msiStatus is the failure code of the install, preferring the log's over the process exit

@@ -246,6 +246,7 @@ try {
     # Restore mocks for DoRestore tests.
     function EnsureService { }
     function EnsureFirewall { }
+    function EnsureRecoveryTask { }
     function EnsurePostgres { WaitPostgres }
     function Start-Service { param($Name) if ($Name -eq $Service -and -not (ServerStart)) { throw 'restored server not ready' } }
     function Stop-Service { param($Name, [switch]$Force, $ErrorAction) }

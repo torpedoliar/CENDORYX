@@ -11,7 +11,7 @@
 #   setup.ps1 -Mode uninstall [-Purge]
 #   setup.ps1 -Mode restore -Backup C:\path\cendoryx-backup.zip
 #   setup.ps1 -Mode backup         (writes ProgramData\Cendoryx\backups\cendoryx-manual-*.zip)
-#   setup.ps1 -Mode start          (MSI rollback: start the services again)
+#   setup.ps1 -Mode start          (MSI rollback: stop the failed version's services, start the installed one, check it)
 #
 # Layout: Program Files\Cendoryx\{cendoryx.exe, cendoryx-admin.exe, pgsql\, migrations\,
 # app-role.sql}; ProgramData\Cendoryx\{cendoryx.conf, data\, pgdata\, logs\, backups\}.
@@ -84,6 +84,10 @@ $UpdaterPort = 18910
 $ServiceAccount = 'NT SERVICE\Cendoryx'
 $Db = 'cendoryx'
 $Task = 'Cendoryx custody retention'
+$RecoveryTask = 'Cendoryx update recovery'
+$RecoveryDir = Join-Path $Root 'recovery'
+$StateDir = Join-Path $Root 'updater-state'
+$UpgradeCode = '{3F1C2B8E-6A0D-4C55-9E21-7B4D0F6A9C13}'
 
 New-Item -ItemType Directory -Force -Path $Root, $Logs | Out-Null
 $LogFile = Join-Path $Logs 'setup.log'
@@ -761,6 +765,34 @@ function EnsureFirewall {
     }
 }
 
+# EnsureRecoveryTask copies the boot recovery script (recovery.ps1, shipped in INSTALLFOLDER)
+# beside ProgramData, outside every file the MSI replaces, and registers a startup task as
+# SYSTEM (no login needed). It runs when a power cut left a Windows update half done; see
+# recovery.ps1 and docs/modules/deploy.md.
+function EnsureRecoveryTask {
+    $src = Join-Path $App 'recovery.ps1'
+    if (-not (Test-Path -LiteralPath $src)) { Log 'warning: recovery.ps1 is not in the package; boot recovery is not installed'; return }
+    New-Item -ItemType Directory -Force -Path $RecoveryDir | Out-Null
+    $rc = Get-Item -LiteralPath $RecoveryDir -Force -ErrorAction SilentlyContinue
+    if ($rc -and ($rc.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Fail "$RecoveryDir is a link (reparse point); refusing to install boot recovery" }
+    Restrict $RecoveryDir @()
+    $dst = Join-Path $RecoveryDir 'recovery.ps1'
+    # Write through a temp file, flush to disk, then replace: a power cut while the copy is in
+    # flight must never leave a zero-filled recovery.ps1 (unlike Copy-Item, no flush at all).
+    $tmp = $dst + '.tmp'
+    $bytes = [IO.File]::ReadAllBytes($src)
+    $fs = [IO.File]::Open($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Close() }
+    if (Test-Path -LiteralPath $dst) { [IO.File]::Replace($tmp, $dst, [NullString]::Value) } else { [IO.File]::Move($tmp, $dst) }
+    Exec 'icacls.exe' @($dst, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
+    $arg = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Root "{1}" -StateDir "{2}" -Service "{3}" -PgService "{4}" -UpdaterService "{5}" -UpgradeCode "{6}"' -f $dst, $Root, $StateDir, $Service, $PgService, $UpdaterService, $UpgradeCode
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 60)
+    Register-ScheduledTask -TaskName $RecoveryTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+}
+
 function EnsureRetentionTask {
     # Custody retention is a privileged job (ADR 0025): a daily task as SYSTEM, reading the
     # cluster password from the protected file.
@@ -771,12 +803,17 @@ function EnsureRetentionTask {
     Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
 }
 
-function WaitReady {
+function ListenPort {
     $port = $DashboardPort
     if (Test-Path $Conf) {
         $m = Select-String -Path $Conf -Pattern '^CENDORYX_LISTEN_ADDR=.*:(\d+)$'
         if ($m) { $port = [int]$m.Matches[0].Groups[1].Value }
     }
+    return $port
+}
+
+function WaitReady {
+    $port = ListenPort
     for ($i = 0; $i -lt 60; $i++) {
         try {
             $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$port/readyz"
@@ -785,6 +822,51 @@ function WaitReady {
         Start-Sleep -Seconds 1
     }
     return $false
+}
+
+# LiveVersion is the version of the server answering on $port, or '' when it is not ready.
+function LiveVersion([int]$port) {
+    try {
+        $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$port/readyz"
+        if ($r.StatusCode -ne 200) { return '' }
+        $v = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$port/v1/version"
+        if ($v.StatusCode -ne 200) { return '' }
+        return (([string](($v.Content | ConvertFrom-Json).version)).Trim() -replace '^v')
+    } catch { return '' }
+}
+
+# DoRollbackStart runs when an MSI upgrade or repair fails and the old files are back
+# (RunRollbackStart). Cendoryx and CendoryxUpdater of the failed version may still be running
+# from memory, holding the restored files and answering 503, so they are stopped and started
+# again from the installed files. An installed version that already answers ready is left
+# alone; the database and other services are never stopped.
+function DoRollbackStart {
+    $want = ''
+    $verFile = Join-Path $App 'VERSION'
+    if (Test-Path $verFile) { $want = ((Get-Content -Raw $verFile).Trim() -replace '^v') }
+    $port = ListenPort
+    $got = LiveVersion $port
+    if ($got -and (-not $want -or $got -eq $want)) {
+        $upd = Get-Service $UpdaterService -ErrorAction SilentlyContinue
+        if ($upd -and $upd.Status -ne 'Running') { Start-Service $UpdaterService }
+    } else {
+        $upd = Get-Service $UpdaterService -ErrorAction SilentlyContinue
+        if ($upd -and $upd.Status -ne 'Stopped') { Stop-Service $UpdaterService -Force }
+        $svc = Get-Service $Service -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service $Service -Force }
+        if (Get-Service $PgService -ErrorAction SilentlyContinue) {
+            if ((Get-Service $PgService).Status -ne 'Running') { Start-Service $PgService }
+            WaitPostgres
+        }
+        if (Get-Service $Service -ErrorAction SilentlyContinue) { Start-Service $Service }
+        if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
+        if (-not (WaitReady)) { Fail "rollback: the server on port $port is not ready after the restart" }
+        $got = LiveVersion $port
+        if ($got -and $want -and $got -ne $want) { Fail "rollback: the server reports version $got, but $want is installed" }
+        if (-not $got) { Fail "rollback: the server on port $port does not report its version" }
+        Log 'the services of the failed version were stopped; the installed version is running again'
+    }
+    Log "rollback: Cendoryx $got is answering on port $port"
 }
 
 function StartAll {
@@ -951,6 +1033,7 @@ function DoInstall {
     SecureFiles
     EnsureFirewall
     EnsureRetentionTask
+    EnsureRecoveryTask
     Start-Service $Service
     if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
     if (-not (WaitReady)) {
@@ -978,6 +1061,8 @@ function DoUninstall {
         Exec 'sc.exe' @('delete', $Service) | Out-Null
     }
     Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $RecoveryTask -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $RecoveryDir -Recurse -Force -ErrorAction SilentlyContinue
     Get-NetFirewallRule -DisplayName 'Cendoryx dashboard', 'Cendoryx devices' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     if (Get-Service $PgService -ErrorAction SilentlyContinue) {
         Stop-Service $PgService -Force -ErrorAction SilentlyContinue
@@ -1076,6 +1161,7 @@ function DoRestore {
     SecureFiles
     EnsureFirewall
     EnsureRetentionTask
+    EnsureRecoveryTask
     Start-Service $Service
     if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
     if (-not (WaitReady)) { Fail 'the restored server did not become ready' }
@@ -1111,7 +1197,7 @@ try {
         'uninstall' { DoUninstall }
         'restore' { DoRestore }
         'backup' { DoBackup 'manual' | Out-Null }
-        'start' { StartAll }
+        'start' { DoRollbackStart }
     }
     exit 0
 } catch {

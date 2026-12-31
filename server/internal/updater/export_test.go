@@ -1,6 +1,7 @@
 package updater
 
 import (
+	"context"
 	"errors"
 	"os"
 	"time"
@@ -51,4 +52,35 @@ func SetCopyBinaryHookForTest(hook func(dst string) error) func() {
 		return copyFileMode(src, dst, mode)
 	}
 	return func() { copyBinaryFn = copyFileMode }
+}
+
+// SetStateTrustForTest makes every state path trusted in tests (the real service runs as
+// SYSTEM; test temp folders belong to the test user).
+func SetStateTrustForTest(v bool) (restore func()) {
+	prev := stateTrustFn
+	stateTrustFn = func(string) bool { return v }
+	return func() { stateTrustFn = prev }
+}
+
+// SetMSICheckForTest replaces the Windows Installer busy check.
+func SetMSICheckForTest(fn func() error) (restore func()) {
+	prev := msiCheckFn
+	msiCheckFn = fn
+	return func() { msiCheckFn = prev }
+}
+
+// SetStateLockForTest replaces the boot recovery state-lock probe.
+func SetStateLockForTest(fn func() bool) (restore func()) {
+	prev := stateLockFn
+	stateLockFn = fn
+	return func() { stateLockFn = prev }
+}
+
+// RecoverStateForTest runs the state recovery synchronously.
+func (e *Engine) RecoverStateForTest(ctx context.Context) error { return e.recoverState(ctx) }
+
+// LoadConfigErrorForTest exposes LoadConfig for config-copy tests.
+func LoadConfigErrorForTest(path string) error {
+	_, _, err := LoadConfig(path)
+	return err
 }

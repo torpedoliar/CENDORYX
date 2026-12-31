@@ -1145,6 +1145,7 @@ func TestParseMSILogStatus(t *testing.T) {
 }
 
 func TestReconcilePendingMSI(t *testing.T) {
+	t.Cleanup(updater.SetStateTrustForTest(true))
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	kr, _ := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
 
@@ -1211,6 +1212,7 @@ func TestReconcilePendingMSI(t *testing.T) {
 		ReadyURL:   srv.URL + "/readyz",
 		VersionURL: srv.URL + "/v1/version",
 		Mode:       "native",
+		StateDir:   filepath.Join(dataOK, "state"),
 	}
 	engOK := updater.NewEngine(cfgOK, kr, nil)
 	engOK.SetReconcileTimeoutForTest(500 * time.Millisecond)
@@ -1298,6 +1300,7 @@ func TestReconcilePendingMSI(t *testing.T) {
 }
 
 func TestWindowsMSIRollbackAvailableAndStart(t *testing.T) {
+	t.Cleanup(updater.SetStateTrustForTest(true))
 	restoreOS := updater.SetTargetOSForTest("windows")
 	t.Cleanup(restoreOS)
 
@@ -1339,6 +1342,7 @@ func TestWindowsMSIRollbackAvailableAndStart(t *testing.T) {
 		ReadyURL:   srv.URL + "/readyz",
 		VersionURL: srv.URL + "/v1/version",
 		Mode:       "native",
+		StateDir:   filepath.Join(dataDir, "state"),
 	}
 	eng := updater.NewEngine(cfg, kr, nil)
 	eng.SetSkipDBForTest(true)

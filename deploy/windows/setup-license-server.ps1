@@ -64,6 +64,10 @@ $UpdaterPort = 18911
 $ServiceAccount = 'NT SERVICE\CendoryxLicenseServer'
 $Db = 'cendoryx_central'
 $DbRole = 'cendoryx_license'
+$RecoveryTask = 'Cendoryx license update recovery'
+$RecoveryDir = Join-Path $Root 'recovery'
+$StateDir = Join-Path $Root 'updater-state'
+$UpgradeCode = '{8E7B4D0F-6A9C-4C55-9E21-3F1C2B8E6A0D}'
 
 New-Item -ItemType Directory -Force -Path $Root, $Logs | Out-Null
 $LogFile = Join-Path $Logs 'setup.log'
@@ -451,7 +455,9 @@ function EnsureUpdaterConfig {
         "CENDORYX_UPDATER_DATABASE_URL=postgres://postgres:${spw}@127.0.0.1:${PgPort}/${Db}?sslmode=disable",
         "CENDORYX_UPDATER_TARGET_SERVICE=$Service",
         "CENDORYX_UPDATER_READY_URL=http://127.0.0.1:$Port/readyz",
-        "CENDORYX_UPDATER_VERSION_URL=http://127.0.0.1:$Port/v1/version"
+        "CENDORYX_UPDATER_VERSION_URL=http://127.0.0.1:$Port/v1/version",
+        # Must equal $StateDir: the MSI lock action and the boot recovery task use that folder.
+        "CENDORYX_UPDATER_STATE_DIR=$StateDir"
     )
     [IO.File]::WriteAllText($UpdaterConf, ($ulines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
 }
@@ -540,12 +546,17 @@ function EnsureFirewall {
     }
 }
 
-function WaitReady {
+function ListenPort {
     $p = $Port
     if (Test-Path $Conf) {
         $m = Select-String -Path $Conf -Pattern '^CENDORYX_CENTRAL_LISTEN_ADDR=.*:(\d+)$'
         if ($m) { $p = [int]$m.Matches[0].Groups[1].Value }
     }
+    return $p
+}
+
+function WaitReady {
+    $p = ListenPort
     for ($i = 0; $i -lt 60; $i++) {
         try {
             $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$p/readyz"
@@ -554,6 +565,77 @@ function WaitReady {
         Start-Sleep -Seconds 1
     }
     return $false
+}
+
+# LiveVersion is the version of the server answering on $p, or '' when it is not ready.
+function LiveVersion([int]$p) {
+    try {
+        $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$p/readyz"
+        if ($r.StatusCode -ne 200) { return '' }
+        $v = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$p/v1/version"
+        if ($v.StatusCode -ne 200) { return '' }
+        return (([string](($v.Content | ConvertFrom-Json).version)).Trim() -replace '^v')
+    } catch { return '' }
+}
+
+# DoRollbackStart runs when an MSI upgrade or repair fails and the old files are back
+# (RunRollbackStart). CendoryxLicenseServer and CendoryxLicenseUpdater of the failed version
+# may still be running from memory, holding the restored files, so they are stopped and started
+# again from the installed files. An installed version that already answers ready is left
+# alone; the database and other services are never stopped.
+# EnsureRecoveryTask copies recovery.ps1 beside ProgramData (outside the MSI's files) and
+# registers the SYSTEM startup task; see deploy/windows/recovery.ps1.
+function EnsureRecoveryTask {
+    $src = Join-Path $App 'recovery.ps1'
+    if (-not (Test-Path -LiteralPath $src)) { Log 'warning: recovery.ps1 is not in the package; boot recovery is not installed'; return }
+    New-Item -ItemType Directory -Force -Path $RecoveryDir | Out-Null
+    $rc = Get-Item -LiteralPath $RecoveryDir -Force -ErrorAction SilentlyContinue
+    if ($rc -and ($rc.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Fail "$RecoveryDir is a link (reparse point); refusing to install boot recovery" }
+    Restrict $RecoveryDir @()
+    $dst = Join-Path $RecoveryDir 'recovery.ps1'
+    # Write through a temp file, flush to disk, then replace: a power cut while the copy is in
+    # flight must never leave a zero-filled recovery.ps1 (unlike Copy-Item, no flush at all).
+    $tmp = $dst + '.tmp'
+    $bytes = [IO.File]::ReadAllBytes($src)
+    $fs = [IO.File]::Open($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Close() }
+    if (Test-Path -LiteralPath $dst) { [IO.File]::Replace($tmp, $dst, [NullString]::Value) } else { [IO.File]::Move($tmp, $dst) }
+    Exec 'icacls.exe' @($dst, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
+    $arg = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Root "{1}" -StateDir "{2}" -Service "{3}" -PgService "{4}" -UpdaterService "{5}" -UpgradeCode "{6}"' -f $dst, $Root, $StateDir, $Service, $PgService, $UpdaterService, $UpgradeCode
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 60)
+    Register-ScheduledTask -TaskName $RecoveryTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+}
+
+function DoRollbackStart {
+    $want = ''
+    $verFile = Join-Path $App 'VERSION'
+    if (Test-Path $verFile) { $want = ((Get-Content -Raw $verFile).Trim() -replace '^v') }
+    $p = ListenPort
+    $got = LiveVersion $p
+    if ($got -and (-not $want -or $got -eq $want)) {
+        $upd = Get-Service $UpdaterService -ErrorAction SilentlyContinue
+        if ($upd -and $upd.Status -ne 'Running') { Start-Service $UpdaterService }
+    } else {
+        $upd = Get-Service $UpdaterService -ErrorAction SilentlyContinue
+        if ($upd -and $upd.Status -ne 'Stopped') { Stop-Service $UpdaterService -Force }
+        $svc = Get-Service $Service -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service $Service -Force }
+        if (Get-Service $PgService -ErrorAction SilentlyContinue) {
+            if ((Get-Service $PgService).Status -ne 'Running') { Start-Service $PgService }
+            WaitPostgres
+        }
+        if (Get-Service $Service -ErrorAction SilentlyContinue) { Start-Service $Service }
+        if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
+        if (-not (WaitReady)) { Fail "rollback: License Server on port $p is not ready after the restart" }
+        $got = LiveVersion $p
+        if ($got -and $want -and $got -ne $want) { Fail "rollback: License Server reports version $got, but $want is installed" }
+        if (-not $got) { Fail "rollback: License Server on port $p does not report its version" }
+        Log 'the services of the failed version were stopped; the installed version is running again'
+    }
+    Log "rollback: License Server $got is answering on port $p"
 }
 
 function StartAll {
@@ -856,6 +938,7 @@ function DoInstall {
     EnsureService
     SecureFiles
     EnsureFirewall
+    EnsureRecoveryTask
     Start-Service $Service
     if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
     if (-not (WaitReady)) { Fail "License Server did not become ready on port $Port" }
@@ -874,6 +957,10 @@ function DoUninstall {
         Stop-Service $Service -Force -ErrorAction SilentlyContinue
         Exec 'sc.exe' @('delete', $Service) | Out-Null
     }
+    # Only a real removal drops the boot recovery task and its copy; install, upgrade and
+    # restore keep them (they register the task again via EnsureRecoveryTask).
+    Unregister-ScheduledTask -TaskName $RecoveryTask -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $RecoveryDir -Recurse -Force -ErrorAction SilentlyContinue
     Get-NetFirewallRule -DisplayName 'Cendoryx License Server' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     if (Get-Service $PgService -ErrorAction SilentlyContinue) {
         Stop-Service $PgService -Force -ErrorAction SilentlyContinue
@@ -1050,6 +1137,7 @@ function DoRestore {
         EnsureService
         SecureFiles
         EnsureFirewall
+        EnsureRecoveryTask
         Start-Service $Service
         if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
         if (-not (WaitReady)) { Fail 'restored License Server did not become ready' }
@@ -1074,7 +1162,7 @@ try {
         'uninstall' { DoUninstall }
         'restore' { DoRestore }
         'backup' { DoBackup 'manual' | Out-Null }
-        'start' { StartAll }
+        'start' { DoRollbackStart }
     }
     exit 0
 } catch {
