@@ -147,7 +147,21 @@ try {
         $srcText = Get-Content -Raw (Join-Path $root "deploy/windows/$($package.Script)")
         Check "$name installer copies recovery.ps1 to ProgramData durably and registers a SYSTEM startup task" ([bool]($srcText -match '(?s)function EnsureRecoveryTask \{.*?\$dst = Join-Path \$RecoveryDir ''recovery\.ps1''.*?\[IO\.File\]::Replace\(\$tmp, \$dst, \[NullString\]::Value\).*?New-ScheduledTaskTrigger -AtStartup.*?UserId ''SYSTEM''.*?Register-ScheduledTask -TaskName \$RecoveryTask')) True
         Check "$name install and restore register the boot recovery task" ([regex]::Matches($srcText, '(?s)(EnsureRetentionTask\s+)?EnsureRecoveryTask\s+Start-Service \$Service').Count) 2
-        Check "$name uninstall removes the boot recovery task and its copy" ([bool]($srcText -match '(?s)Unregister-ScheduledTask -TaskName \$RecoveryTask.*?Remove-Item -LiteralPath \$RecoveryDir')) True
+        # Uninstall must be the function that removes the SYSTEM recovery task and its copy: an
+        # unrelated function (e.g. EnsureFirewall, called on install/upgrade/restore) must not,
+        # or every upgrade deletes the boot task and its recovery.ps1. Structural scope first,
+        # then behavior in the function harness below.
+        $ast = [Management.Automation.Language.Parser]::ParseInput($srcText, [ref]$null, [ref]$null)
+        function FnText([string]$fn) {
+            $f = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn }, $true)
+            if ($f) { return $f.Extent.Text } else { return '' }
+        }
+        $uninstallFn = FnText 'DoUninstall'
+        $firewallFn = FnText 'EnsureFirewall'
+        Check "$name DoUninstall removes the boot recovery task and its copy" ($uninstallFn -match '(?s)(?m)^\s*Unregister-ScheduledTask -TaskName \$RecoveryTask' -and $uninstallFn -match '(?s)(?m)^\s*Remove-Item -LiteralPath \$RecoveryDir') True
+        Check "$name EnsureFirewall does not remove the boot recovery task or its copy" (-not ($firewallFn -match '\$RecoveryTask|\$RecoveryDir')) True
+        $touching = @('DoInstall', 'DoRestore', 'DoPreUpgrade', 'DoRollbackStart') | Where-Object { $t = FnText $_; $t -and ($t -match '\$RecoveryTask|\$RecoveryDir') }
+        Check "$name install/restore/preupgrade/start never touch the boot recovery task or its copy" (@($touching).Count) 0
         # The boot recovery task, MSI lock action and updater must agree on the state folder.
         # The lock command is "$r = Join-Path $env:ProgramData 'Root'; $d = Join-Path $r 'updater-state'";
         # the setup script has "$Root = Join-Path $env:ProgramData 'Root'" and "$StateDir = Join-Path $Root 'updater-state'".
@@ -667,6 +681,61 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
         } else {
             Check "recovery: $($t.Name) leaves no healthy verdict" (Test-Path $verdictFile) False
         }
+    }
+
+    # --- Uninstall of the License Server: the boot recovery task and its copy are removed
+    # only by DoUninstall (plain uninstall, no PURGE), and the customer data folder is not
+    # touched. Runs DoUninstall with every Windows caller stubbed on a scratch $Root.
+    Set-Content (Join-Path $tmp 'ls-uninstall.ps1') @'
+param($Script, [string]$Scenario)
+$ErrorActionPreference = 'Stop'
+. $Script
+$script:calls = New-Object Collections.ArrayList
+function Get-Service { param($Name, $ErrorAction) return $null }
+function Stop-Service { param($Name, [switch]$Force, $ErrorAction) }
+function StopStrayPostgres { }
+function Exec { param($file, [string[]]$arguments) [void]$script:calls.Add("$file $($arguments -join ' ')"); return @() }
+function Get-NetFirewallRule { param($DisplayName, $ErrorAction) return @() }
+function Remove-NetFirewallRule { }
+function New-NetFirewallRule { param($DisplayName, $Direction, $Protocol, $LocalPort, $RemoteAddress, $Action) }
+function Unregister-ScheduledTask {
+    param($TaskName, [switch]$Confirm, $ErrorAction)
+    [void]$script:calls.Add("unregister $TaskName")
+}
+function Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Principal, $Settings, [switch]$Force) }
+function New-ScheduledTaskAction { param($Execute, $Argument) $null }
+function New-ScheduledTaskTrigger { param([switch]$AtStartup) $null }
+function New-ScheduledTaskPrincipal { param($UserId, $LogonType, $RunLevel) $null }
+function New-ScheduledTaskSettingsSet { param([switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries, [switch]$StartWhenAvailable, $MultipleInstances, $ExecutionTimeLimit) $null }
+# Data the customer has: must survive uninstall.
+New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'releases'), (Join-Path $Root 'recovery'), (Join-Path $Root 'logs') | Out-Null
+Set-Content -Path (Join-Path $DataDir 'licensed.bin') -Value 'customer-data' -NoNewline
+Set-Content -Path (Join-Path $DataDir 'releases\rel.bin') -Value 'release' -NoNewline
+Set-Content -Path (Join-Path $RecoveryDir 'recovery.ps1') -Value 'recovery-copy' -NoNewline
+switch ($Scenario) {
+    'uninstall' { DoUninstall }
+    'uninstall-purge' { $script:Purge = $true; DoUninstall }
+    'upgrade-prep' { EnsureFirewall; EnsureRecoveryTask }
+    'restore-prep' { EnsureFirewall; EnsureRecoveryTask }
+}
+$taskRemoved = @($script:calls | Where-Object { $_ -eq "unregister $RecoveryTask" }).Count
+$dirExists = Test-Path -LiteralPath (Join-Path $RecoveryDir 'recovery.ps1')
+$dataExists = Test-Path -LiteralPath (Join-Path $DataDir 'licensed.bin')
+$relExists = Test-Path -LiteralPath (Join-Path $DataDir 'releases\rel.bin')
+"task=$taskRemoved dirLeft=$dirExists data=$dataExists release=$relExists calls=$($script:calls -join ';')"
+'@
+    foreach ($case in @(
+            @{ Scenario = 'uninstall'; Task = 1; Dir = $false; Data = $true; Release = $true; Name = 'plain uninstall (no PURGE) removes the recovery task and its copy, keeps customer data' },
+            @{ Scenario = 'upgrade-prep'; Task = 0; Dir = $true; Data = $true; Release = $true; Name = 'install/upgrade prep (EnsureFirewall + EnsureRecoveryTask) keeps the task and its copy' },
+            @{ Scenario = 'restore-prep'; Task = 0; Dir = $true; Data = $true; Release = $true; Name = 'restore prep (EnsureFirewall + EnsureRecoveryTask) keeps the task and its copy' })) {
+        $lsRoot = Join-Path $tmp ('ls-un-' + $case.Scenario)
+        Remove-Item -Recurse -Force $lsRoot -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $lsRoot | Out-Null
+        $env:CENDORYX_LS_TEST_ROOT = $lsRoot
+        try { $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $tmp 'ls-uninstall.ps1') -Script (Join-Path $root 'deploy\windows\setup-license-server.ps1') -Scenario $case.Scenario) -join "`n" }
+        finally { Remove-Item Env:CENDORYX_LS_TEST_ROOT }
+        $m = [regex]::Match($out, 'task=(\d+) dirLeft=(\w+) data=(\w+) release=(\w+)')
+        Check "License Server: $($case.Name)" ("$($m.Groups[1].Value)|$($m.Groups[2].Value)|$($m.Groups[3].Value)|$($m.Groups[4].Value)") ("$($case.Task)|$($case.Dir)|$($case.Data)|$($case.Release)")
     }
 } finally {
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()

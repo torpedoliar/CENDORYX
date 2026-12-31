@@ -536,8 +536,6 @@ function EnsureService {
 }
 
 function EnsureFirewall {
-    Unregister-ScheduledTask -TaskName $RecoveryTask -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $RecoveryDir -Recurse -Force -ErrorAction SilentlyContinue
     Get-NetFirewallRule -DisplayName 'Cendoryx License Server' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     if ($ProxyIp) {
         New-NetFirewallRule -DisplayName 'Cendoryx License Server' -Direction Inbound -Protocol TCP -LocalPort $Port -RemoteAddress $ProxyIp -Action Allow | Out-Null
@@ -959,6 +957,10 @@ function DoUninstall {
         Stop-Service $Service -Force -ErrorAction SilentlyContinue
         Exec 'sc.exe' @('delete', $Service) | Out-Null
     }
+    # Only a real removal drops the boot recovery task and its copy; install, upgrade and
+    # restore keep them (they register the task again via EnsureRecoveryTask).
+    Unregister-ScheduledTask -TaskName $RecoveryTask -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $RecoveryDir -Recurse -Force -ErrorAction SilentlyContinue
     Get-NetFirewallRule -DisplayName 'Cendoryx License Server' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     if (Get-Service $PgService -ErrorAction SilentlyContinue) {
         Stop-Service $PgService -Force -ErrorAction SilentlyContinue
