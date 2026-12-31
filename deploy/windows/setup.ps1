@@ -776,8 +776,14 @@ function EnsureRecoveryTask {
     $rc = Get-Item -LiteralPath $RecoveryDir -Force -ErrorAction SilentlyContinue
     if ($rc -and ($rc.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Fail "$RecoveryDir is a link (reparse point); refusing to install boot recovery" }
     Restrict $RecoveryDir @()
-    Copy-Item -LiteralPath $src -Destination (Join-Path $RecoveryDir 'recovery.ps1') -Force
     $dst = Join-Path $RecoveryDir 'recovery.ps1'
+    # Write through a temp file, flush to disk, then replace: a power cut while the copy is in
+    # flight must never leave a zero-filled recovery.ps1 (unlike Copy-Item, no flush at all).
+    $tmp = $dst + '.tmp'
+    $bytes = [IO.File]::ReadAllBytes($src)
+    $fs = [IO.File]::Open($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Close() }
+    [IO.File]::Replace($tmp, $dst, [NullString]::Value)
     Exec 'icacls.exe' @($dst, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
     $arg = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Root "{1}" -StateDir "{2}" -Service "{3}" -PgService "{4}" -UpdaterService "{5}" -UpgradeCode "{6}"' -f $dst, $Root, $StateDir, $Service, $PgService, $UpdaterService, $UpgradeCode
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg

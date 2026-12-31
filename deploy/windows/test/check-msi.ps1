@@ -145,7 +145,7 @@ try {
         Check "$name lock state command is not the installed script (older releases lack the mode)" (-not ($command -match '-File ')) True
         Check "$name package ships recovery.ps1" (@(Column $db "SELECT ``FileName`` FROM ``File`` WHERE ``FileName``='recovery.ps1'").Count) 1
         $srcText = Get-Content -Raw (Join-Path $root "deploy/windows/$($package.Script)")
-        Check "$name installer copies recovery.ps1 to ProgramData and registers a SYSTEM startup task" ([bool]($srcText -match '(?s)function EnsureRecoveryTask \{.*?Copy-Item -LiteralPath \$src -Destination \(Join-Path \$RecoveryDir ''recovery\.ps1''\).*?New-ScheduledTaskTrigger -AtStartup.*?UserId ''SYSTEM''.*?Register-ScheduledTask -TaskName \$RecoveryTask')) True
+        Check "$name installer copies recovery.ps1 to ProgramData durably and registers a SYSTEM startup task" ([bool]($srcText -match '(?s)function EnsureRecoveryTask \{.*?\$dst = Join-Path \$RecoveryDir ''recovery\.ps1''.*?\[IO\.File\]::Replace\(\$tmp, \$dst, \[NullString\]::Value\).*?New-ScheduledTaskTrigger -AtStartup.*?UserId ''SYSTEM''.*?Register-ScheduledTask -TaskName \$RecoveryTask')) True
         Check "$name install and restore register the boot recovery task" ([regex]::Matches($srcText, '(?s)(EnsureRetentionTask\s+)?EnsureRecoveryTask\s+Start-Service \$Service').Count) 2
         Check "$name uninstall removes the boot recovery task and its copy" ([bool]($srcText -match '(?s)Unregister-ScheduledTask -TaskName \$RecoveryTask.*?Remove-Item -LiteralPath \$RecoveryDir')) True
         # The boot recovery task, MSI lock action and updater must agree on the state folder.
