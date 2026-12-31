@@ -435,7 +435,9 @@ function startStaticServer(dir) {
     assert.equal(await page.locator('body').innerText().then((t) => t.includes('PT Sinar Logam')), false);
     const settingsCard = page.locator('div.mx-auto').filter({ hasText: 'Applies to this whole Cendoryx server' }).last();
     await settingsCard.getByRole('radio', { name: 'Updates' }).click();
-    await page.getByText('Updater unreachable').waitFor({ timeout: 10000 });
+    // Contract 0.6.0: the guided update panel shows the history (updateAdvice) and never raw error text.
+    await page.getByText('Update history').waitFor({ timeout: 10000 });
+    await page.getByText('Could not check for a new version').waitFor({ timeout: 10000 });
     const updatesText = await page.locator('body').innerText();
     assert.equal(updatesText.includes('RAW_UPDATER_SOCKET_ERRNO_111'), false, 'UpdatesPanel must not leak raw updater error');
     assert.equal(updatesText.includes('RAW_LICENSE_TLS_HANDSHAKE_INTERNAL_IP'), false, 'UpdatesPanel must not leak raw license server error');

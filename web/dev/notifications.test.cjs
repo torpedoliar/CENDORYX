@@ -15,7 +15,7 @@ function loadTS(relPath, customRequire) {
 }
 
 const roles = loadTS('src/lib/roles.ts', () => ({}));
-const { destinationFor, categoryOf, kindOf, tally, inFilter, groupByDay } = loadTS('src/lib/notifications.ts', () => roles);
+const { destinationFor, categoryOf, kindOf, tally, inFilter, groupByDay, updatePhase, updateBanner } = loadTS('src/lib/notifications.ts', () => roles);
 
 const group = (type, extra = {}) => ({
   key: type, type, severity: 'warning', count: 1, latest_at: '2026-12-27T03:00:00.000001Z', unread: true,
@@ -77,5 +77,23 @@ const days = groupByDay([
 assert.deepEqual(days.map((d) => [d.rel, d.items.map((g) => g.key)]), [
   ['today', ['d', 'c']], ['yesterday', ['b']], ['date', ['a']],
 ]);
+
+// The update.* reminders open the update screen itself (contract 0.6.0), not the generic server card.
+for (const type of ['update.available', 'update.overdue_30', 'update.overdue_60', 'update.security', 'update.unsupported', 'update.not_started']) {
+  assert.equal(kindOf(type) !== 'updateFailed' && kindOf(type) !== 'unknown', true, type);
+  assert.deepEqual(where(type), { to: '/settings', search: { tab: 'server', panel: 'updates' } }, type);
+  assert.equal(destinationFor(group(type), as('owner', false)), null, type + ' is for the server admin only');
+}
+
+// Guided update: last_result is null while a run or an approval is still open (K8 abf41a0); that is never a failure.
+const upd = (extra) => ({ current_version: '0.5.0', updater: {}, releases: [], history: [], ...extra });
+const approval = (status) => ({ id: 'a', version: '0.6.0', source: 'server', status, start_at: '2099-01-01T00:00:00Z', deadline_at: '2099-01-01T03:00:00Z', timezone: 'Asia/Jakarta', approved_by: 'x', reason_code: '' });
+assert.equal(updatePhase(upd({ approval: approval('scheduled'), last_result: null })).k, 'scheduled');
+assert.equal(updateBanner(upd({ approval: approval('scheduled'), last_result: null })).kind, 'scheduled', 'a schedule with no result is not a failure');
+assert.equal(updatePhase(upd({ approval: approval('missed'), last_result: null })).k, 'new');
+assert.equal(updatePhase(upd({ run: { id: 'r', to_version: '0.6.0', step: 'backup', started_at: 'x' }, last_result: null })).k, 'run');
+assert.equal(updateBanner(upd({ run: { id: 'r', to_version: '0.6.0', step: 'backup', started_at: 'x' }, last_result: null })).kind, 'running');
+assert.equal(updatePhase(upd({ approval: approval('started'), last_result: { run_id: 'r', kind: 'ok', from_version: '0.5.0', to_version: '0.6.0' } })).k, 'result');
+assert.equal(updatePhase(upd({ approval: approval('started'), last_result: null })).k, 'run');
 
 console.log('notifications ok');

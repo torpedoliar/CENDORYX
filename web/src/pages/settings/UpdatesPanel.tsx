@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowUpCircle, RefreshCw, Upload } from 'lucide-react'
-import { Badge, Button } from '../../components/ui'
-import { FormRow, inputCls } from '../../components/Modal'
-import { useConfirmDialog } from '../../components/ConfirmDialog'
-import {
-  applyInstanceUpdate, fetchInstanceUpdates, rollbackInstanceUpdate, uploadInstanceUpdateBundle,
-  type ApiInstanceSettings, type ApiInstanceUpdatesResponse,
-} from '../../lib/api'
-import { fmtDateTime } from '../../lib/format'
-import { formatUpdateErrorReason, formatUserError } from '../../lib/errors'
-import { updateAdvice } from '../../lib/updateAdvice'
+import { RefreshCw, Settings2 } from 'lucide-react'
+import { Button, cx } from '../../components/ui'
+import { useSession } from '../../app/AuthSession'
+import type { ApiInstanceSettings } from '../../lib/api'
+import { useUpdateGuide } from './update/useUpdateGuide'
+import { OfferView } from './update/OfferView'
+import { CheckView } from './update/CheckView'
+import { TimeView, ScheduledView } from './update/TimeView'
+import { RunView, WaitingPage } from './update/RunView'
+import { ResultView } from './update/ResultView'
+import { UploadView } from './update/UploadView'
+import { DockerView } from './update/DockerView'
+import { HistoryHub } from './update/HistoryHub'
+import { UpdateSettings } from './update/UpdateSettings'
 
 export type UpdatesDraftFields = {
   updates_window_enabled: boolean
@@ -29,476 +32,209 @@ export type UpdatesDraftFields = {
 
 type Props = {
   base: string
-  loaded: ApiInstanceSettings
+  loaded?: ApiInstanceSettings
   draft: UpdatesDraftFields
-  dirty: boolean
+  dirty?: boolean
   onUpdate: (patch: Partial<UpdatesDraftFields>) => void
+  onReloadSettings?: () => void
 }
 
-function fmtIso(iso?: string): string {
-  if (!iso) return '—'
-  const ts = Date.parse(iso)
-  return Number.isNaN(ts) ? iso : fmtDateTime(ts)
+/** The four phases of the guided update (contract 0.6.0): Check, Pick a time, Running, Done. */
+const PHASE_AT: Record<string, number> = {
+  new: -1, upload: -1, verifying: -1, staged: -1, rejected: -1,
+  check: 0, time: 1, scheduled: 1, run: 2, waiting: 2, result: 3,
 }
 
-function statusTone(status: string): 'ok' | 'danger' | 'warn' | 'info' {
-  if (status === 'succeeded') return 'ok'
-  if (status === 'failed') return 'danger'
-  if (status === 'rolled_back') return 'warn'
-  return 'info'
-}
-
-export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
+function Stepper({ at }: { at: number }) {
   const { t } = useTranslation()
-  const [data, setData] = useState<ApiInstanceUpdatesResponse | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState(false)
-  const [bundleFile, setBundleFile] = useState<File | null>(null)
-  const [msg, setMsg] = useState('')
-  const [err, setErr] = useState('')
-  const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
+  const labels = ['check', 'time', 'run', 'result'].map((x) => t('instance.updates.g.stepper.' + ({ check: 1, time: 2, run: 3, result: 4 }[x])))
+  return (
+    <ol aria-label={t('instance.updates.g.stepper.label')} className="grid grid-cols-4 gap-2">
+      {labels.map((p, i) => {
+        const done = i < at
+        const on = i === at
+        return (
+          <li key={i} aria-current={on ? 'step' : undefined} className="min-w-0">
+            <span className="block h-1.5 overflow-hidden rounded-full bg-sunken">
+              <span className={cx('block h-full rounded-full', done ? 'bg-graphite' : on ? 'bg-safety' : '')} style={{ width: done || on ? '100%' : 0 }} />
+            </span>
+            <span className={cx('mt-1.5 flex items-center gap-1 text-[13px] leading-tight', on ? 'font-bold text-ink' : done ? 'font-semibold text-ink-2' : 'font-medium text-ink-3')}>
+              {done && <span aria-hidden className="text-[13px]">✓</span>}
+              {!done && <span className="hidden sm:inline">{i + 1}.</span>}
+              <span>{p}</span>
+              {done && <span className="sr-only">{t('instance.updates.g.stepper.done')}</span>}
+            </span>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
 
-  const reload = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const res = await fetchInstanceUpdates(base, { signal, credentials: 'include' })
-      if (!signal?.aborted) {
-        setData(res)
-        setLoading(false)
-      }
-    } catch (e) {
-      if (!signal?.aborted) {
-        setErr(formatUserError(e, t, 'instance.updates.loadError'))
-        setLoading(false)
-      }
-    }
-  }, [base, t])
-
+/** Where the admin lands after a fresh read: the result is the end of a run, the offer is a start. */
+export function UpdatesPanel({ base, draft, onUpdate, onReloadSettings }: Props) {
+  const { t } = useTranslation()
+  const { admin } = useSession()
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [firstResultAt, setFirstResultAt] = useState<{ id: string; at: string | null } | null>(null)
+  const g = useUpdateGuide(base)
+  const resultId = g.data?.last_result?.run_id
   useEffect(() => {
-    const c = new AbortController()
-    void reload(c.signal)
-    return () => c.abort()
-  }, [reload])
-
-  const waitForRestart = useCallback(async (targetVersion: string) => {
-    const deadline = Date.now() + 90_000
-    while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 2000))
-      try {
-        const res = await fetchInstanceUpdates(base, { credentials: 'include' })
-        setData(res)
-        const latest = res.history?.[0]
-        if (!latest || latest.status !== 'running') {
-          if (latest?.status === 'rolled_back') {
-            setErr(t('instance.updates.rolledBackNotice', {
-              to: targetVersion || latest.to_version || '?',
-              reason: formatUpdateErrorReason(latest.rollback_reason || latest.error_message, t),
-            }))
-            setMsg('')
-          } else if (latest?.status === 'failed') {
-            setErr(latest.error_message ? formatUpdateErrorReason(latest.error_message, t) : t('instance.updates.applyError'))
-            setMsg('')
-          } else {
-            setMsg(t('instance.updates.completedNotice', { version: res.current_version }))
-          }
-          return
-        }
-      } catch {
-        // Server restarting in the middle of update; keep polling /v1/instance/updates
-      }
+    if (g.data?.last_result && firstResultAt?.id !== g.data.last_result.run_id) {
+      setFirstResultAt({ id: g.data.last_result.run_id, at: g.data.last_result.finished_at || g.data.server_time || new Date().toISOString() })
     }
-    setMsg(t('instance.updates.restartingNotice'))
-  }, [base, t])
+  }, [g.data, firstResultAt])
 
-  const triggerRelease = async (releaseId: string, version: string) => {
-    if (dirty || busy) return
-    setBusy(true); setMsg(''); setErr('')
-    try {
-      await applyInstanceUpdate(base, releaseId, 'include')
-      setMsg(t('instance.updates.startedNotice', { version }))
-      await waitForRestart(version)
-    } catch (e) {
-      setErr(formatUserError(e, t, 'instance.updates.applyError'))
-      await reload()
-    } finally {
-      setBusy(false)
-    }
+  const data = g.data
+  const docker = data?.updater?.mode === 'docker' && !data?.updater?.configured
+  const isAdmin = admin?.instance_admin === true
+
+  const goBeranda = useCallback(() => {
+    g.dismissResult()
+    if (window.location.hash.startsWith('#/settings')) window.location.hash = '#/overview'
+  }, [g])
+
+  const startServerCheck = useCallback(() => {
+    const o = data?.offer
+    if (!o) return
+    g.goCheck('server', { version: o.version, release_id: o.release_id, from: 'new' })
+  }, [data, g])
+
+  const staged = g.local?.k === 'staged' ? g.local : null
+
+  // The waiting page replaces the whole shell: the server cannot answer, so nothing else can load.
+  if (g.viewKey === 'waiting' && g.waiting) {
+    return <WaitingPage since={g.waiting.since} installCode={data?.install_code || ''} support={data?.support} onRetry={g.retryNow} />
   }
 
-  const triggerUpload = async () => {
-    if (!bundleFile || busy) return
-    setBusy(true); setMsg(''); setErr('')
-    try {
-      const res = await uploadInstanceUpdateBundle(base, bundleFile, 'include')
-      setBundleFile(null)
-      setMsg(t('instance.updates.startedNotice', { version: res.run?.to_version || bundleFile.name }))
-      await waitForRestart(res.run?.to_version || '')
-    } catch (e) {
-      setErr(formatUserError(e, t, 'instance.updates.uploadError'))
-      await reload()
-    } finally {
-      setBusy(false)
-    }
+  const at = PHASE_AT[g.viewKey] ?? -1
+
+  if (g.loading && !data) {
+    return <div className="mt-4"><p role="status" className="text-[14px] text-ink-3">{t('instance.updates.g.common.loading')}</p></div>
   }
 
-  const triggerRollback = async (version: string) => {
-    const cleanVer = version.replace(/^v/, '')
-    if (busy || !(await askConfirm(t('instance.updates.rollbackConfirm', { version: cleanVer }), { danger: true, title: t('instance.updates.rollbackTo', { version: cleanVer.replace(/^v/, '') }), confirmLabel: t('instance.updates.rollbackTo', { version: cleanVer.replace(/^v/, '') }) }))) return
-    setBusy(true); setMsg(''); setErr('')
-    try {
-      await rollbackInstanceUpdate(base, 'include')
-      setMsg(t('instance.updates.rollbackStartedNotice', { version: cleanVer }))
-      await waitForRestart(cleanVer)
-    } catch (e) {
-      setErr(formatUserError(e, t, 'instance.updates.rollbackError'))
-      await reload()
-    } finally {
-      setBusy(false)
-    }
+  if (g.loadError && !data) {
+    return (
+      <div className="mt-4 space-y-2" role="alert">
+        <p className="text-[14px] font-semibold text-ink">{t('instance.updates.g.common.loadFailed')}</p>
+        <p className="text-[13px] text-ink-2">{t('instance.updates.g.common.loadFailedHint')}</p>
+        <Button type="button" onClick={g.reload}>{t('instance.updates.g.common.retry')}</Button>
+      </div>
+    )
   }
 
-  const upd = data?.updater
-  // Docker ships no updater on purpose; the server is updated with a script instead.
-  const docker = upd?.mode === 'docker' && !upd.configured
+  if (!data) return null
 
   return (
-    <div className="mt-4 space-y-6">
-      {confirmDialog}
-      {/* Status banner */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-ctl border border-line bg-surface-2 px-4 py-3">
-        <div className="space-y-1 text-[13px]">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold">{t('instance.updates.currentVersion')}:</span>
-            <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[12px]">{data?.current_version || '—'}</code>
-            {upd ? (
-              <Badge tone={upd.reachable ? 'ok' : (upd.configured ? 'danger' : docker ? 'neutral' : 'warn')}>
-                {docker ? t('instance.updates.dockerBadge') : upd.reachable ? t('instance.updates.updaterOnline', { mode: upd.mode || 'native' })
-                  : (upd.configured ? t('instance.updates.updaterDown') : t('instance.updates.updaterUnconfigured'))}
-              </Badge>
-            ) : null}
-            {data?.license_term && (
-              <Badge tone="info">
-                {t('settings.license.ui.terms.' + data.license_term, { defaultValue: data.license_term })}{data.maintenance_until ? ` · maint ${fmtIso(data.maintenance_until)}` : ''}
-              </Badge>
-            )}
-          </div>
-          {docker && <p className="text-[12px] text-ink-2">{t('instance.updates.dockerHint')}</p>}
-          {upd?.configured && !upd.reachable && upd.error && (
-            <p className="text-[12px] text-ink-3">{formatUpdateErrorReason(upd.error, t)}</p>
-          )}
-          {data?.license_server_error && (
-            <p className="text-[12px] text-safety-ink">{t('instance.updates.licenseServerError')}</p>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {upd?.reachable && upd.rollback_available && upd.rollback_to_version ? (
-            <Button
-              type="button"
-              variant="danger"
-              disabled={busy || loading}
-              onClick={() => void triggerRollback(upd.rollback_to_version!)}
-            >
-              <RefreshCw className="size-4" />{t('instance.updates.rollbackTo', { version: upd.rollback_to_version.replace(/^v/, '') })}
-            </Button>
-          ) : null}
-          <Button type="button" disabled={busy || loading} onClick={() => void reload()}>
-            <RefreshCw className="size-4" />{t('health.refresh')}
+    <section aria-label={t('instance.tab.updates')} className="mt-4 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[13px] text-ink-3">
+          {t('instance.updates.currentVersion')}: <span className="font-mono text-[12px] text-ink-2">{data.current_version || '—'}</span>
+        </p>
+        {isAdmin && (
+          <Button type="button" variant="ghost" size="sm" onClick={() => setSettingsOpen((v) => !v)} aria-expanded={settingsOpen}>
+            <Settings2 className="size-4" aria-hidden />{t('instance.updates.g.settings.title')}
           </Button>
-        </div>
+        )}
       </div>
 
-      {msg && <p role="status" className="rounded-ctl border border-ok/40 bg-ok/10 px-3 py-2 text-[13px] text-ok-ink">{msg}</p>}
-      {err && <p role="alert" className="rounded-ctl border border-danger/40 bg-danger/10 px-3 py-2 text-[13px] text-danger">{err}</p>}
+      {g.notice === 'cancelled' && (
+        <p role="status" className="rounded-ctl border border-ok/40 bg-ok-soft px-3 py-2 text-[14px] text-ok">{t('instance.updates.g.scheduled.cancelled')}</p>
+      )}
+      {docker ? <DockerView data={data} /> : (
+        <div className="space-y-4">
+          {at >= 0 && <Stepper at={at} />}
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Maintenance window & agent self-update rollout */}
-        <fieldset className="min-w-0 space-y-3 rounded-ctl border border-line p-4">
-          <legend className="px-1 font-semibold">{t('instance.updates.scheduleTitle')}</legend>
-          <label className="flex items-center gap-2 text-[13px] font-medium">
-            <input
-              type="checkbox"
-              checked={draft.updates_window_enabled}
-              onChange={(e) => onUpdate({ updates_window_enabled: e.target.checked })}
-            />
-            {t('instance.field.updates_window_enabled')}
-          </label>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <FormRow label={t('instance.field.updates_window_time')} hint={t('instance.fieldHint.updates_window_time')}>
-              <input
-                className={inputCls}
-                value={draft.updates_window_time}
-                placeholder="03:00"
-                aria-label={t('instance.field.updates_window_time')}
-                onChange={(e) => onUpdate({ updates_window_time: e.target.value })}
-              />
-            </FormRow>
-            <FormRow label={t('instance.field.updates_channel')} hint={t('instance.fieldHint.updates_channel')}>
-              <select
-                className={inputCls}
-                value={draft.updates_channel}
-                aria-label={t('instance.field.updates_channel')}
-                onChange={(e) => onUpdate({ updates_channel: e.target.value })}
-              >
-                <option value="stable">{t('releases.live.channelStable')}</option>
-                <option value="pilot">{t('releases.live.channelPilot')}</option>
-              </select>
-            </FormRow>
-          </div>
-
-          <div className="border-t border-line pt-3">
-            <h2 className="title-card">{t('instance.updates.centralPolicyTitle')}</h2>
-            <p className="mt-1 text-[12px] text-ink-3">{t('instance.updates.centralPolicyHint')}</p>
-            <label className="mt-2 flex items-center gap-2 text-[13px] font-medium">
-              <input
-                type="checkbox"
-                checked={draft.central_maintenance_window_enabled}
-                onChange={(e) => onUpdate({ central_maintenance_window_enabled: e.target.checked })}
-              />
-              {t('instance.field.central_maintenance_window_enabled')}
-            </label>
-            <div className="mt-2 grid gap-3 sm:grid-cols-3">
-              <FormRow label={t('instance.field.central_maintenance_window_start')} hint={t('instance.fieldHint.central_maintenance_window_start')}>
-                <input
-                  className={inputCls}
-                  value={draft.central_maintenance_window_start}
-                  placeholder="01:00"
-                  aria-label={t('instance.field.central_maintenance_window_start')}
-                  onChange={(e) => onUpdate({ central_maintenance_window_start: e.target.value })}
-                />
-              </FormRow>
-              <FormRow label={t('instance.field.central_maintenance_window_end')} hint={t('instance.fieldHint.central_maintenance_window_end')}>
-                <input
-                  className={inputCls}
-                  value={draft.central_maintenance_window_end}
-                  placeholder="04:00"
-                  aria-label={t('instance.field.central_maintenance_window_end')}
-                  onChange={(e) => onUpdate({ central_maintenance_window_end: e.target.value })}
-                />
-              </FormRow>
-              <FormRow label={t('instance.field.central_maintenance_window_timezone')} hint={t('instance.fieldHint.central_maintenance_window_timezone')}>
-                <input
-                  className={inputCls}
-                  value={draft.central_maintenance_window_timezone}
-                  placeholder="Asia/Jakarta"
-                  aria-label={t('instance.field.central_maintenance_window_timezone')}
-                  onChange={(e) => onUpdate({ central_maintenance_window_timezone: e.target.value })}
-                />
-              </FormRow>
-            </div>
-            <div className="mt-2 grid gap-2">
-              <label className="flex items-center gap-2 text-[13px]">
-                <input
-                  type="checkbox"
-                  checked={draft.central_auto_approve_sync_license}
-                  onChange={(e) => onUpdate({ central_auto_approve_sync_license: e.target.checked })}
-                />
-                {t('instance.field.central_auto_approve_sync_license')}
-              </label>
-              <label className="flex items-center gap-2 text-[13px]">
-                <input
-                  type="checkbox"
-                  checked={draft.central_auto_approve_backup}
-                  onChange={(e) => onUpdate({ central_auto_approve_backup: e.target.checked })}
-                />
-                {t('instance.field.central_auto_approve_backup')}
-              </label>
-              <label className="flex items-center gap-2 text-[13px]">
-                <input
-                  type="checkbox"
-                  checked={draft.central_auto_approve_upgrade}
-                  onChange={(e) => onUpdate({ central_auto_approve_upgrade: e.target.checked })}
-                />
-                {t('instance.field.central_auto_approve_upgrade')}
-              </label>
-            </div>
-          </div>
-
-          <div className="border-t border-line pt-3">
-            <h2 className="title-card">{t('instance.updates.agentRolloutTitle')}</h2>
-            <div className="mt-2 grid gap-3 sm:grid-cols-2">
-              <FormRow label={t('instance.field.agent_update_channel')} hint={t('instance.fieldHint.agent_update_channel')}>
-                <select
-                  className={inputCls}
-                  value={draft.agent_update_channel}
-                  aria-label={t('instance.field.agent_update_channel')}
-                  onChange={(e) => onUpdate({ agent_update_channel: e.target.value })}
-                >
-                  <option value="stable">{t('releases.live.channelStable')}</option>
-                  <option value="pilot">{t('releases.live.channelPilot')}</option>
-                </select>
-              </FormRow>
-              <FormRow label={t('instance.field.agent_update_rollout_percent')} hint={t('instance.fieldHint.agent_update_rollout_percent')}>
-                <div className="flex items-center gap-2">
-                  <input
-                    className="w-full"
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={draft.agent_update_rollout_percent}
-                    aria-label={t('instance.field.agent_update_rollout_percent')}
-                    onChange={(e) => onUpdate({ agent_update_rollout_percent: Number(e.target.value) })}
-                  />
-                  <input
-                    className={`${inputCls} w-20 text-right`}
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={draft.agent_update_rollout_percent}
-                    onChange={(e) => onUpdate({ agent_update_rollout_percent: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })}
-                  />
+          {g.viewKey === 'new' && (data.offer
+            ? <OfferView data={data} onUpdate={startServerCheck} onOffline={g.goUpload} />
+            : data.license_server_error ? (
+              <div className="rounded-card border border-safety/50 bg-safety-soft p-4 sm:p-5" role="status">
+                <p className="text-[15px] font-semibold text-safety-ink">{t('instance.updates.g.common.unknownTitle')}</p>
+                <p className="mt-0.5 text-[14px] text-ink">{t('instance.updates.g.common.unknownHint')}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button type="button" onClick={g.reload}><RefreshCw className="size-4" aria-hidden />{t('instance.updates.g.common.retry')}</Button>
+                  <Button type="button" variant="ghost" onClick={g.goUpload}>{t('instance.updates.g.new.noInternet')}</Button>
                 </div>
-              </FormRow>
-            </div>
-          </div>
-        </fieldset>
+              </div>
+            ) : (
+              <div className="rounded-card border border-line bg-surface p-4 sm:p-5" role="status">
+                <p className="text-[15px] font-semibold">{t('instance.updates.g.common.upToDate')}</p>
+                <p className="mt-0.5 text-[14px] text-ink-2">{t('instance.updates.g.common.upToDateHint')}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button type="button" onClick={g.goUpload}>{t('instance.updates.g.new.noInternet')}</Button>
+                  <Button type="button" variant="ghost" onClick={g.reload}><RefreshCw className="size-4" aria-hidden />{t('instance.updates.g.common.retry')}</Button>
+                </div>
+              </div>
+            ))}
 
-        {/* Offline bundle upload */}
-        {!docker && <fieldset className="min-w-0 space-y-3 rounded-ctl border border-line p-4">
-          <legend className="px-1 font-semibold">{t('instance.updates.offlineTitle')}</legend>
-          <p className="text-[12px] text-ink-3">{t('instance.updates.offlineNote')}</p>
-          <input
-            type="file"
-            accept=".zip,.tar.gz,.tgz"
-            aria-label={t('instance.updates.bundleInput')}
-            className="block w-full text-[13px] file:mr-3 file:rounded-ctl file:border file:border-line file:bg-surface-2 file:px-3 file:py-1.5 file:text-[12px] file:font-medium"
-            onChange={(e) => setBundleFile(e.target.files?.[0] ?? null)}
-          />
-          <div className="flex items-center gap-3">
-            <Button
-              type="button"
-              variant="primary"
-              disabled={!bundleFile || busy || !upd?.reachable}
-              onClick={() => void triggerUpload()}
-            >
-              <Upload className="size-4" />{busy ? t('instance.updates.applying') : t('instance.updates.uploadAndApply')}
-            </Button>
-          </div>
-        </fieldset>}
-      </div>
+          {g.viewKey === 'check' && g.local?.k === 'check' && (
+            <CheckView
+              base={base}
+              items={g.checks}
+              loading={g.checksLoading}
+              error={g.checksError}
+              version={g.local.version}
+              installCode={data.install_code || ''}
+              support={data.support}
+              onBack={g.goBackCheck}
+              onContinue={() => {
+                const l = g.local
+                if (l?.k !== 'check') return
+                g.goTime({ source: l.source, version: l.version, release_id: l.release_id, bundle_sha256: l.bundle_sha256 })
+              }}
+              onRecheck={g.recheck}
+              onOffline={g.goUpload}
+            />
+          )}
 
-      {/* Available releases from License Server */}
-      <div>
-        <h2 className="title-card">{t('instance.updates.availableTitle')}</h2>
-        {loading ? (
-          <p className="mt-2 text-[13px] text-ink-3">{t('instance.loading')}</p>
-        ) : !data?.releases?.length ? (
-          <p className="mt-2 text-[13px] text-ink-3">{t('instance.updates.emptyReleases')}</p>
-        ) : (
-          <div className="mt-2 overflow-x-auto rounded-ctl border border-line">
-            <table className="w-full text-left text-[13px]">
-              <thead className="border-b border-line bg-surface-2 text-[11px] uppercase tracking-wider text-ink-3">
-                <tr>
-                  <th className="px-3 py-2">{t('instance.updates.col.version')}</th>
-                  <th className="px-3 py-2">{t('instance.updates.col.channel')}</th>
-                  <th className="px-3 py-2">{t('instance.updates.col.releasedAt')}</th>
-                  <th className="px-3 py-2">{t('instance.updates.col.notes')}</th>
-                  <th className="px-3 py-2 text-right">{t('instance.updates.col.action')}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {data.releases.map((rel) => (
-                  <tr key={rel.id}>
-                    <td className="px-3 py-2 font-mono text-[12px] font-semibold">
-                      {rel.version}
-                      {rel.android_version_name && (
-                        <div className="text-[11px] font-normal text-ink-3">
-                          agent {rel.android_version_name} ({rel.android_version_code})
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      <Badge tone={rel.channel === 'stable' ? 'ok' : 'warn'}>{t(rel.channel === 'stable' ? 'releases.live.channelStable' : 'releases.live.channelPilot')}</Badge>
-                    </td>
-                    <td className="px-3 py-2 whitespace-nowrap text-ink-2">{fmtIso(rel.released_at)}</td>
-                    <td className="px-3 py-2 text-ink-2">
-                      <div>{rel.release_notes || '—'}</div>
-                      {!rel.eligible && rel.ineligible_reason && (
-                        <div className="mt-0.5 text-[11px] text-danger">{formatUpdateErrorReason(rel.ineligible_reason, t)}</div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-right whitespace-nowrap">
-                      <Button
-                        type="button"
-                        variant="primary"
-                        disabled={!rel.eligible || dirty || busy || !upd?.reachable}
-                        onClick={() => void triggerRelease(rel.id, rel.version)}
-                      >
-                        <ArrowUpCircle className="size-4" />{t('instance.updates.updateNow')}
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+          {g.viewKey === 'time' && g.local?.k === 'time' && (
+            <TimeView
+              data={data}
+              version={g.local.version}
+              releaseId={g.local.release_id}
+              bundleSha={g.local.bundle_sha256}
+              source={g.local.source}
+              changing={g.local.changed}
+              onBack={() => (g.local?.k === 'time' && g.local.source === 'file' && g.local.bundle_sha256 ? g.goCheck('file', { version: g.local.version, bundle_sha256: g.local.bundle_sha256, from: 'new' }) : data.offer ? startServerCheck() : g.goOffer())}
+              onApprove={g.approve}
+            />
+          )}
 
-      {/* History */}
-      <div>
-        <h2 className="title-card">{t('instance.updates.historyTitle')}</h2>
-        {!data?.history?.length ? (
-          <p className="mt-2 text-[13px] text-ink-3">{t('instance.updates.emptyHistory')}</p>
-        ) : (
-          <div className="mt-2 overflow-x-auto rounded-ctl border border-line">
-            <table className="w-full text-left text-[13px]">
-              <thead className="border-b border-line bg-surface-2 text-[11px] uppercase tracking-wider text-ink-3">
-                <tr>
-                  <th className="px-3 py-2">{t('instance.updates.col.time')}</th>
-                  <th className="px-3 py-2">{t('instance.updates.col.versions')}</th>
-                  <th className="px-3 py-2">{t('instance.updates.col.trigger')}</th>
-                  <th className="px-3 py-2">{t('instance.updates.col.status')}</th>
-                  <th className="px-3 py-2">{t('instance.updates.col.detail')}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {data.history.map((run, i) => {
-                  const advice = updateAdvice(data.history, i)
-                  const todo = advice === 'manual_recovery_required' || advice === 'manual_check_required'
-                  const reason = run.rollback_reason || run.error_message
-                  const noticeKey = {
-                    manual_recovery_required: 'manualRecoveryNotice',
-                    manual_check_required: 'manualCheckNotice',
-                    restored: 'restoredNotice',
-                    rollback_cancelled: 'rollbackCancelledNotice',
-                    superseded: run.backup_path ? 'supersededBackupNotice' : 'supersededNotice',
-                    '': '',
-                  }[advice]
-                  return (
-                  <tr key={run.id}>
-                    <td className="px-3 py-2 whitespace-nowrap text-ink-2">{fmtIso(run.started_at)}</td>
-                    <td className="px-3 py-2 font-mono text-[12px]">
-                      {run.from_version || '?'} → {run.to_version || '?'}
-                    </td>
-                    <td className="px-3 py-2 text-ink-2">{run.trigger}</td>
-                    <td className="px-3 py-2">
-                      <Badge tone={advice === 'manual_recovery_required' ? 'danger' : todo ? 'warn' : statusTone(run.status)}>
-                        {todo ? t('instance.centralTasks.statusLabel.' + advice) : run.status}
-                      </Badge>
-                    </td>
-                    <td className="px-3 py-2 text-[12px] text-ink-2">
-                      {advice ? (
-                        <>
-                          {reason && advice !== 'manual_recovery_required' && (
-                            <span className="block">{formatUpdateErrorReason(reason, t)}</span>
-                          )}
-                          <span className="block">
-                            {t('instance.updates.' + noticeKey, { backup: run.backup_path || '—', version: run.from_version || '?' })}
-                          </span>
-                        </>
-                      ) : reason ? (
-                        formatUpdateErrorReason(reason, t)
-                      ) : (
-                        run.backup_path || '—'
-                      )}
-                    </td>
-                  </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </div>
+          {g.viewKey === 'scheduled' && (
+            <ScheduledView data={data} onHome={goBeranda} onChangeTime={g.changeTime} onCancel={g.cancel} />
+          )}
+
+          {g.viewKey === 'run' && g.runInfo && <RunView to={g.runInfo.to} step={g.runInfo.step} onHome={goBeranda} />}
+
+          {g.viewKey === 'result' && data.last_result && (
+            <ResultView base={base} data={data} result={data.last_result} finishedAt={resultId === firstResultAt?.id ? firstResultAt?.at : data.last_result.finished_at} onHome={goBeranda} onOffer={g.dismissResult} onUpload={g.goUpload} onRecheck={g.recheckFromResult} />
+          )}
+
+          {(g.viewKey === 'upload' || g.viewKey === 'verifying' || g.viewKey === 'staged' || g.viewKey === 'rejected') && g.local && (
+            <UploadView
+              version={staged?.bundle.version || data.offer?.version || '?'}
+              stage={g.local.k === 'verifying' ? { k: 'verifying', file: g.local.file }
+                : g.local.k === 'staged' ? { k: 'staged', file: g.local.file, bundle: g.local.bundle }
+                  : g.local.k === 'rejected' ? { k: 'rejected', file: g.local.file, code: g.local.code, place: g.local.place }
+                    : { k: 'upload' }}
+              notice={g.notice}
+              onFile={(f) => void g.startUpload(f)}
+              onCancel={g.cancelUpload}
+              onOther={g.chooseOther}
+              onBack={g.goOffer}
+              onUpdate={(b, file) => g.goCheck('file', { version: b.version, bundle_sha256: b.sha256, staged: b, file, from: 'staged' })}
+              onNewer={() => { g.chooseOther(); setSettingsOpen(true) }}
+            />
+          )}
+        </div>
+      )}
+
+      {settingsOpen && isAdmin && <UpdateSettings draft={draft} onUpdate={onUpdate} onSaved={onReloadSettings} />}
+
+      <HistoryHub base={base} data={data} onReload={g.reload} onRedone={(v) => {
+        const rel = data.releases?.find((r) => r.version === v)
+        if (rel) g.goCheck('server', { version: v, release_id: rel.id, from: 'new' })
+      }} />
+    </section>
   )
 }

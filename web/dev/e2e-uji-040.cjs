@@ -453,10 +453,11 @@ function startStaticServer() {
     await check('Docker updates are explained, not reported as a failure', async () => {
       await goto('/settings?tab=server');
       await page.getByRole('radio', { name: 'Updates' }).click();
-      await page.getByText('docker-update.sh').waitFor();
+      // Contract 0.6.0 (5.5): Docker only informs; updates are installed by the service provider.
+      await page.getByText('Updates to this server are installed by your service provider').waitFor();
       const text = await page.locator('main').innerText();
       assert.doesNotMatch(text, /unconfigured|unreachable|failed/i);
-      assert.equal(await page.getByRole('button', { name: /Upload/ }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: /Upload|Update|Check|Rollback/ }).count(), 0);
     });
 
     await check('#94 an edition refusal talks about the edition, not permission', async () => {
