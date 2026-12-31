@@ -639,6 +639,9 @@ $script:TestHooks = @{
     TrustedOwner = $me
     Identity = {
         param($p, $uc, $bid, $ver, $pc)
+        if ($Scenario.BadPath -and $p -ne $Scenario.BadPath) { return (-not [bool]$Scenario.CandidateBadIdentity) }
+        if ($Scenario.BadIdentity -and $p -eq $Scenario.BadPath) { return $false }
+        if ($Scenario.BadPath -and $p -eq $Scenario.BadPath) { throw 'Windows Installer COM read failed' }
         switch ([string]$Scenario.IdentityResult) {
             'ambiguous' { return @($null, $null, $false) }
             'null' { return $null }
@@ -704,10 +707,14 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
         @{ Name = 'broken install: repair once from the registered package, then previous version answers'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'rolled_back'; Calls = 'repair PKG,start Cendoryx'; State = 'True'; Repair = 'True'; Registered = $true; AnswerAfterRepair = '0.6.0-uji' },
         @{ Name = 'PostgreSQL down after a cut: still checks the installed version and repairs once'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'rolled_back'; Calls = 'start CendoryxPostgreSQL,repair PKG,start CendoryxPostgreSQL,start Cendoryx'; State = 'True'; Repair = 'True'; Registered = $true; PgStuck = $true; AnswerAfterRepair = '0.6.0-uji' },
         @{ Name = 'broken install and repair fails: stop, do not start services'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = 'repair PKG'; State = 'True'; Repair = 'True'; Registered = $true; RepairCode = -1073741819 },
-        @{ Name = 'registered package wrong identity: stop, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; BadIdentity = $true },
+        @{ Name = 'registered package wrong identity: stop, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; BadRegistered = $true },
         @{ Name = 'registered package identity check ambiguous (array result): stop, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; IdentityResult = 'ambiguous' },
-        @{ Name = 'registered package identity check fails with an error: stop, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; IdentityResult = 'error' },
-        @{ Name = 'registered package identity check returns nothing: stop, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; IdentityResult = 'null' }
+        @{ Name = 'registered package unreadable and no other cached package: stop, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; BadRegisteredError = $true },
+        @{ Name = 'registered package identity check returns nothing: stop, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; IdentityResult = 'null' },
+        @{ Name = 'registered package unreadable after a power cut: repair once from the one valid cached copy'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'ok'; Calls = 'repair 26dcf9.msi,start Cendoryx'; State = 'True'; Repair = 'True'; Registered = $true; BadRegisteredError = $true; Candidates = @('26dcf9.msi'); AnswerAfterRepair = '0.6.1-uji'; PackageCode = '' },
+        @{ Name = 'registered package wrong identity: repair once from the one valid cached copy'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'ok'; Calls = 'repair 26dcf9.msi,start Cendoryx'; State = 'True'; Repair = 'True'; Registered = $true; BadRegistered = $true; Candidates = @('26dcf9.msi'); AnswerAfterRepair = '0.6.1-uji' },
+        @{ Name = 'registered package unreadable and two valid cached copies: ambiguous, no repair'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; BadRegisteredError = $true; Candidates = @('26dcf9.msi', '86274.msi') },
+        @{ Name = 'registered package unreadable: a cached copy with another identity is not used'; Live = ''; To = '0.6.1-uji'; From = '0.6.0-uji'; Want = 'help'; Calls = ''; State = 'True'; Repair = 'False'; Registered = $true; BadRegisteredError = $true; Candidates = @('26dcf9.msi'); CandidateBadIdentity = $true }
     )
     foreach ($t in $recTests) {
         $rr = Join-Path $tmp ('rec-' + ($t.Name -replace '[^a-z0-9]', ''))
@@ -726,9 +733,14 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
             $scenario.UpgradeCode = $uc; $scenario.BundleId = $bundleId; $scenario.Package = $fakePkg
             $scenario.DisplayVersion = '0.6.0'; $scenario.PackageCode = 'AABBCCDDEEFF00112233445566778899'
         }
+        if ($t.Candidates) {
+            foreach ($cand in $t.Candidates) { Set-Content -Path (Join-Path $recInstaller $cand) -Value 'other cached msi' -NoNewline }
+            if ($t.CandidateBadIdentity) { $scenario.CandidateBadIdentity = $true }
+        }
+        if ($t.BadRegistered) { $scenario.BadPath = $fakePkg; $scenario.BadIdentity = $true }
+        if ($t.BadRegisteredError) { $scenario.BadPath = $fakePkg }
         if ($t.AnswerAfterRepair) { $scenario.AnswerAfterRepair = $t.AnswerAfterRepair }
         if ($t.RepairCode) { $scenario.RepairCode = $t.RepairCode }
-        if ($t.BadIdentity) { $scenario.BadIdentity = $true }
         if ($t.IdentityResult) { $scenario.IdentityResult = $t.IdentityResult }
         if ($t.PgStuck) { $scenario.PgStuck = $true }
         $json = $scenario | ConvertTo-Json -Compress
@@ -741,7 +753,10 @@ $verdict = Invoke-Recovery -Root $Root -StateDir $StateDir -Service 'Cendoryx' -
         $repairLeft = [regex]::Match($out, '(?m)^repair=(.*)$').Groups[1].Value
         $logText = [regex]::Match($out, '(?m)^log=(.*)$').Groups[1].Value
         $wantCalls = $t.Calls
-        if ($fakePkg) { $wantCalls = $wantCalls.Replace('PKG', $fakePkg) }
+        if ($fakePkg) {
+            $wantCalls = $wantCalls.Replace('PKG', $fakePkg)
+            if ($t.Candidates) { $wantCalls = $wantCalls.Replace('repair 26dcf9.msi', 'repair ' + (Join-Path $recInstaller '26dcf9.msi')) }
+        }
         Check "recovery: $($t.Name)" ("$verdict|$calls|$stateLeft|$repairLeft") ("$($t.Want)|$wantCalls|$($t.State)|$($t.Repair)")
         Remove-Item -Path ('HKCU:\Software\' + $script:RegId) -Recurse -Force -ErrorAction SilentlyContinue
         $verdictFile = Join-Path $rr 'updater-state\recovery.json'

@@ -213,11 +213,33 @@ function Test-MsiIdentity([string]$MsiPath, [string]$UpgradeCode, [string]$Bundl
     return $true
 }
 
+# Find-CachedCopy looks for the product's package among the other Windows Installer cached
+# copies when the registered LocalPackage cannot be read or fails its identity check (a power
+# cut during RunSetup left the registered file zero-filled, and no PackageCode is registered).
+# Only plain files directly under %SystemRoot%\Installer owned by SYSTEM/Administrators that
+# pass the same identity check count; exactly one must match. None or several throws.
+function Find-CachedCopy([string]$UpgradeCode, $Product) {
+    $winInstaller = [IO.Path]::GetFullPath($script:InstallerDir).TrimEnd('\')
+    $matches = @()
+    foreach ($f in @(Get-ChildItem -LiteralPath $winInstaller -Filter '*.msi' -File -Force -ErrorAction SilentlyContinue)) {
+        if ($f.Attributes -match 'ReparsePoint') { continue }
+        if (-not (Test-TrustedPath $f.FullName)) { continue }
+        $ident = $null
+        try { $ident = @(Test-MsiIdentity $f.FullName $UpgradeCode $Product.BundleId $Product.DisplayVersion $Product.PackageCode) } catch { continue }
+        if ($ident.Count -eq 1 -and ($ident[0] -is [bool]) -and $ident[0]) { $matches += $f.FullName }
+    }
+    if ($matches.Count -eq 1) { return $matches[0] }
+    if ($matches.Count -eq 0) { throw ("no other cached package under {0} matches the registered product {1} {2}; nothing repaired" -f $winInstaller, $Product.DisplayVersion, $Product.BundleId) }
+    throw ("more than one cached package under {0} matches the registered product {1} {2} ({3}); ambiguous, nothing repaired" -f $winInstaller, $Product.DisplayVersion, $Product.BundleId, ($matches -join ', '))
+}
+
 # Find-TrustedPackage picks the Windows Installer cached package of the registered product to
 # repair: registered under this UpgradeCode, under %SystemRoot%\Installer, not a link, owned by
 # SYSTEM/Administrators, identity checked against the registry and the MSI itself. Versions are
-# the registered DisplayVersion strings to accept (target first, then source). Ambiguous input
-# throws; the caller stops and reports.
+# the registered DisplayVersion strings to accept (target first, then source). When the
+# registered file is unreadable or fails the identity check, a single valid cached copy with
+# the same product identity (Find-CachedCopy) is used instead. Ambiguous input throws; the
+# caller stops and reports.
 function Find-TrustedPackage([string]$UpgradeCode, [string[]]$WantedVersions) {
     $reg = @(Get-RegisteredProduct $UpgradeCode)
     if ($reg.Count -eq 0) { throw "no registered product for UpgradeCode $UpgradeCode" }
@@ -227,18 +249,36 @@ function Find-TrustedPackage([string]$UpgradeCode, [string[]]$WantedVersions) {
     if ($cands.Count -gt 1) { throw ("more than one registered product matches the update versions ({0}); ambiguous" -f (($cands | ForEach-Object { $_.BundleId + '=' + $_.DisplayVersion }) -join ', ')) }
     $c = $cands[0]
     $winInstaller = [IO.Path]::GetFullPath($script:InstallerDir)
-    if (-not $c.LocalPackage) { throw 'the registered product has no LocalPackage' }
-    $dir = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($c.LocalPackage))
-    if (-not [string]::Equals($dir.TrimEnd('\'), $winInstaller.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { throw ("the registered package is not under {0}" -f $winInstaller) }
-    if (-not (Test-TrustedPath $c.LocalPackage)) { throw ("the registered package {0} is not trusted" -f $c.LocalPackage) }
     # The identity check must be exactly one boolean: several values (the old COM null leak),
-    # no value or an error leave the package unverified, so no repair is recorded or run.
-    $ident = $null
-    try { $ident = @(Test-MsiIdentity $c.LocalPackage $UpgradeCode $c.BundleId $c.DisplayVersion $c.PackageCode) }
-    catch { throw ("the cached package {0} could not be checked: {1}" -f $c.LocalPackage, $_.Exception.Message) }
-    if ($ident.Count -ne 1 -or ($ident[0] -isnot [bool])) { throw ("the identity check of cached package {0} was ambiguous ({1} results); not trusted" -f $c.LocalPackage, $ident.Count) }
-    if (-not $ident[0]) { throw ("the cached package {0} does not match the registered product" -f $c.LocalPackage) }
-    return $c
+    # no value or an error leave the package unverified. Then the single valid cached copy of
+    # the same product is used; none or several stops without a repair.
+    $why = ''
+    if (-not $c.LocalPackage) {
+        $why = 'the registered product has no LocalPackage'
+    } else {
+        $dir = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($c.LocalPackage))
+        if (-not [string]::Equals($dir.TrimEnd('\'), $winInstaller.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
+            throw ("the registered package is not under {0}" -f $winInstaller)
+        }
+        if (-not (Test-TrustedPath $c.LocalPackage)) { throw ("the registered package {0} is not trusted" -f $c.LocalPackage) }
+        $ident = $null
+        try { $ident = @(Test-MsiIdentity $c.LocalPackage $UpgradeCode $c.BundleId $c.DisplayVersion $c.PackageCode) }
+        catch { $why = ("the cached package {0} could not be checked: {1}" -f $c.LocalPackage, $_.Exception.Message) }
+        if (-not $why) {
+            if ($ident.Count -ne 1 -or ($ident[0] -isnot [bool])) { $why = ("the identity check of cached package {0} was ambiguous ({1} results); not trusted" -f $c.LocalPackage, $ident.Count) }
+            elseif (-not $ident[0]) { $why = ("the cached package {0} does not match the registered product" -f $c.LocalPackage) }
+        }
+    }
+    if (-not $why) { return $c }
+    $copy = $null
+    try { $copy = Find-CachedCopy $UpgradeCode $c } catch { throw ("{0}; {1}" -f $why, $_.Exception.Message) }
+    return [pscustomobject]@{
+        BundleId       = $c.BundleId
+        LocalPackage   = $copy
+        DisplayVersion = $c.DisplayVersion
+        PackageCode    = $c.PackageCode
+        Fallback       = $true
+    }
 }
 
 function Write-DurableFile([string]$Path, [string]$Text) {
@@ -371,6 +411,7 @@ function Invoke-Recovery {
         $repairLog = Join-Path (Join-Path $Root 'logs') ("recovery-msi-{0}.log" -f $runId)
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $repairLog) | Out-Null
         Write-DurableFile (Join-Path $StateDir 'recovery-repair.json') (([ordered]@{ run_id = $runId; package = $pkg.LocalPackage; revision = $pkg.PackageCode; version = $pkg.DisplayVersion; at = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json))
+        if ($pkg.Fallback) { Write-RecoveryLog $Root ("run {0}: registered package not usable; using the one valid cached copy {1}" -f $runId, $pkg.LocalPackage) }
         Write-RecoveryLog $Root ("run {0}: repairing registered product {1} ({2}) from {3}" -f $runId, $pkg.DisplayVersion, $pkg.BundleId, $pkg.LocalPackage)
         $code = Invoke-MsiRepair $pkg.LocalPackage $repairLog $RepairWaitSeconds
         Write-RecoveryLog $Root ("run {0}: msiexec /fa exit {1}" -f $runId, $code)
